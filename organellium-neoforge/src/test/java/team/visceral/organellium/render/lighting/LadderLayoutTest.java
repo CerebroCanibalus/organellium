@@ -152,6 +152,27 @@ class LadderLayoutTest {
                 "el kernel tiene que decodificar x = id%32, y = (id/32)%8, z = id/256");
     }
 
+    /**
+     * [DELTA] (2026-11-16) EL BUCKET POR COLUMNA: Java Y EL SHADER DICEN LOS MISMOS NUMEROS.
+     *
+     * <p>El kernel lee `buckets[]` con `BUCK_STRIDE` etc. Si Java escribe con un layout y el shader lee
+     * con otro, la luz lejana sale corrida o en negro. Ancla contra la deriva (como el gate del indice).</p>
+     */
+    @Test
+    void lasConstantesDelBucketCoincidenConElShader() throws Exception {
+        String kernel = leer("/assets/vulkanmod/shaders/basic/field_ladder/field_ladder.csh");
+        assertTrue(kernel.contains("const int BUCK_K = " + LadderEmitters.BUCK_K + ";"),
+                "BUCK_K del shader != LadderEmitters.BUCK_K");
+        assertTrue(kernel.contains("const int BUCK_STRIDE = " + LadderEmitters.BUCK_STRIDE + ";"),
+                "BUCK_STRIDE del shader != LadderEmitters.BUCK_STRIDE");
+        assertTrue(kernel.contains("const int BUCK_PASO = " + LadderEmitters.PASO + ";"),
+                "BUCK_PASO del shader != LadderEmitters.PASO");
+        assertTrue(kernel.contains("const int BUCK_YBIAS = " + LadderEmitters.Y_BIAS + ";"),
+                "BUCK_YBIAS del shader != LadderEmitters.Y_BIAS");
+        assertTrue(kernel.contains("buffer EmitterBuckets"),
+                "el kernel tiene que declarar el buffer EmitterBuckets");
+    }
+
     /** Lee un recurso del classpath como ASCII. (o_-) */
     private static String leer(String path) throws Exception {
         try (java.io.InputStream in = LadderLayoutTest.class.getResourceAsStream(path)) {

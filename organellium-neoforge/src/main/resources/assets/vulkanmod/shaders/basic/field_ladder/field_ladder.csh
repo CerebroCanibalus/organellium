@@ -26,10 +26,17 @@ layout(local_size_x = 64) in;
 // El COMPOSITO del campo (el mismo `Sampler6` que lee el terreno): la escalera vive en las filas de
 // abajo del atlas (`pc.base`), asi que NO hace falta sampler ni uniform nuevos.
 layout(binding = 0, rgba8ui) uniform writeonly uimage2D ladderImage;
-// La lista compacta de emisores: 5 uints por emisor (x, y, z, nivel, color RGB empaquetado).
-layout(std430, binding = 1) readonly buffer EmitterList {
-    uint emitters[];
+// [DELTA] (2026-11-16) BUCKETS POR COLUMNA DE CHUNK (docs/plans/luz-cascadas.md; espejo de
+// `CascadeGather` / `LadderEmitters`). La lista PLANA global con tope saturaba (`n=2048 max=2048` => lo
+// lejano fuera). Ahora cada COLUMNA de chunk (16x16 XZ, todo Y) guarda sus K emisores mas fuertes, y una
+// celda junta SOLO las columnas que cubre => local, sin saturacion, sin reordenarse al caminar.
+layout(std430, binding = 1) readonly buffer EmitterBuckets {
+    uint buckets[];   // por columna: [count, (u0,u1) x K]
 };
+const int BUCK_K = 4;           // emisores por columna (ESPEJO: LadderEmitters.BUCK_K)
+const int BUCK_STRIDE = 9;      // 1 + 2*K (ESPEJO: LadderEmitters.BUCK_STRIDE)
+const int BUCK_PASO = 16;       // bloques por columna (ESPEJO: LadderEmitters.PASO)
+const int BUCK_YBIAS = 1024;    // altura + BIAS en u0 (ESPEJO: LadderEmitters.Y_BIAS)
 
 // [DELTA] (2026-11-14) LA OCLUSION DE LA LUZ LEJANA: el mapa de alturas (`LadderHeights` en Java).
 // Un uint por chunk de la ventana (+-512 bloques): la altura del bloque SOLIDO mas alto, + BIAS, y
@@ -277,33 +284,48 @@ void main() {
     float frac = clamp(diam / float(lado), 0.0, 1.0);
     frac = frac * frac * frac;
 
+    // [DELTA] (2026-11-16) GATHER LOCAL: junta los emisores de las COLUMNAS que cubre la celda (espejo
+    // de `CascadeGather.celda`). Sin lista global => sin saturacion; la columna de un lago lejano tiene
+    // sus emisores aunque el jugador este en otro sitio.
+    int mitad = lado / 2;
+    int ccx0 = orgFloorDiv(centro.x - mitad, BUCK_PASO);
+    int ccx1 = orgFloorDiv(centro.x + mitad, BUCK_PASO);
+    int ccz0 = orgFloorDiv(centro.z - mitad, BUCK_PASO);
+    int ccz1 = orgFloorDiv(centro.z + mitad, BUCK_PASO);
     uint best = 0u;         // la intensidad (0..255) del emisor que MAS aporta
     uint bestR = 0u;
     uint bestG = 0u;
     uint bestB = 0u;
-
-    for (uint e = 0u; e < pc.count; e++) {
-        uint b = e * 5u;
-        ivec3 ep = ivec3(int(emitters[b]), int(emitters[b + 1u]), int(emitters[b + 2u]));
-        int level = int(emitters[b + 3u] & 255u);
-        uint color = emitters[b + 4u];
-        int dist = max(abs(ep.x - centro.x), max(abs(ep.y - centro.y), abs(ep.z - centro.z)));
-        float w = orgEmitterWeightLadder(level, dist) * frac;
-        uint i255 = uint(clamp(w, 0.0, 1.0) * 255.0 + 0.5);
-        if (i255 <= best) {
-            continue;
+    for (int cz = ccz0; cz <= ccz1; cz++) {
+        int colZ = orgFloorMod(cz, H_LADO);
+        int wbz = cz * BUCK_PASO;
+        for (int cx = ccx0; cx <= ccx1; cx++) {
+            int base = (orgFloorMod(cx, H_LADO) + H_LADO * colZ) * BUCK_STRIDE;
+            int n = int(buckets[base]);
+            int wbx = cx * BUCK_PASO;
+            for (int i = 0; i < n; i++) {
+                uint p = buckets[base + 1 + i * 2];
+                int wx = wbx + int(p & 15u);
+                int wz = wbz + int((p >> 4u) & 15u);
+                int wy = int((p >> 8u) & 0xFFFFu) - BUCK_YBIAS;
+                int level = int((p >> 24u) & 15u);
+                int dist = max(abs(wx - centro.x), max(abs(wy - centro.y), abs(wz - centro.z)));
+                float w = orgEmitterWeightLadder(level, dist) * frac;
+                uint i255 = uint(clamp(w, 0.0, 1.0) * 255.0 + 0.5);
+                if (i255 <= best) {
+                    continue;
+                }
+                // La oclusion solo corre para el emisor que va a GANAR (1-3 veces por celda).
+                if (orgBloquea(ivec3(wx, wy, wz), centro)) {
+                    continue;
+                }
+                uint color = buckets[base + 2 + i * 2];
+                best = i255;
+                bestR = color & 255u;
+                bestG = (color >> 8u) & 255u;
+                bestB = (color >> 16u) & 255u;
+            }
         }
-        // [DELTA] (2026-11-14) LA OCLUSION, DESPUES DEL DESCARTE POR INTENSIDAD.
-        //
-        // EL ORDEN IMPORTA (y es gratis): la marcha solo corre para el emisor que va a GANAR. Como
-        // `best` arranca en 0 y sube, en la practica se marcha 1-3 veces por celda, no 512.
-        if (orgBloquea(ep, centro)) {
-            continue;
-        }
-        best = i255;
-        bestR = color & 255u;
-        bestG = (color >> 8) & 255u;
-        bestB = (color >> 16) & 255u;
     }
 
     uint outR = best * bestR / 255u;
