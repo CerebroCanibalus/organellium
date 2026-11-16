@@ -2747,7 +2747,7 @@ public final class OrganelliumField {
                     VK_PIPELINE_STAGE_ALL_COMMANDS_BIT,
                     VK_ACCESS_MEMORY_READ_BIT | VK_ACCESS_MEMORY_WRITE_BIT,
                     VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
-                    VK_ACCESS_SHADER_WRITE_BIT | VK_ACCESS_SHADER_READ_BIT);
+                    VK_ACCESS_SHADER_WRITE_BIT);
             // Los emisores los sube `LadderEmitters.upload` por TRANSFERENCIA: sin barrera la GPU lee
             // ceros (la landmine de siempre). Van los DOS buffers: los buckets y el mapa de alturas.
             VkBufferMemoryBarrier.Buffer inBarrier = VkBufferMemoryBarrier.calloc(2, stack);
@@ -2769,10 +2769,13 @@ public final class OrganelliumField {
             inBarrier.get(1).dstAccessMask(VK_ACCESS_SHADER_READ_BIT);
             vkCmdPipelineBarrier(cb, VK_PIPELINE_STAGE_TRANSFER_BIT,
                     VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, 0, null, inBarrier, null);
-            // [DELTA] (2026-11-16) FASE 4: los CUATRO niveles en el mismo frame y ENCADENADOS (el
-            // nivel N>0 lee las celdas del N-1). La barrera compute->compute de abajo es lo que hace
-            // que esas lecturas vean las escrituras: `transitionLayout` con el MISMO layout emite una
-            // barrera de memoria pura (mismo patron que el splat, ver `splat`).
+            // [DELTA] (2026-11-16) LOS CUATRO NIVELES EN EL MISMO FRAME (la actualizacion ATOMICA).
+            //
+            // El motivo sigue en pie y es el que quito el parpadeo: si cada nivel se rehace en un
+            // frame distinto, durante la vuelta el atlas tiene niveles de EDADES distintas y el
+            // muestreo los mezcla. Ahora se escribe todo de una vez: el que mira ve una escalera
+            // CONSISTENTE. Cada nivel es independiente (una sola regla: el gather por buckets), asi
+            // que no hace falta barrera entre ellos: solo la de la imagen al entrar.
             for (int nivel = 0; nivel < LADDER_LEVELS; nivel++) {
                 // [DELTA] (2026-11-14) EL ORIGEN DE LA REJILLA ES POR NIVEL (ver `orgLadderSample`).
                 // La rejilla mide 32 x 8 x 32 celdas DEL LADO DE ESTE NIVEL: para centrarla en la caja
@@ -2791,13 +2794,6 @@ public final class OrganelliumField {
                 LADDER_PUSH.putInt(oz);
                 LADDER_PUSH.putInt(ATLAS_W);
                 LADDER_PUSH.flip();
-                if (nivel > 0) {
-                    // Lo escrito por el nivel anterior TIENE que verse antes de leerlo.
-                    VulkanImage.transitionLayout(stack, cb, composite, 0,
-                            VK_IMAGE_LAYOUT_GENERAL, VK_IMAGE_LAYOUT_GENERAL,
-                            VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_ACCESS_SHADER_WRITE_BIT,
-                            VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_ACCESS_SHADER_READ_BIT);
-                }
                 ladderPipeline.bind(cb);
                 ladderPipeline.pushConstants(cb, LADDER_PUSH);
                 ladderPipeline.bindResources(cb,

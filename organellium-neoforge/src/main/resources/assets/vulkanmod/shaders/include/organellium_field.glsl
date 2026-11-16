@@ -146,7 +146,6 @@ vec3 orgLadderSample(vec3 local, int nivel) {
     ivec3 c0 = ivec3(floor(q));
     vec3 f = q - vec3(c0);
     vec3 suma = vec3(0.0);
-    float pesoTotal = 0.0;
     for (int dz = 0; dz <= 1; dz++) {
         for (int dy = 0; dy <= 1; dy++) {
             for (int dx = 0; dx <= 1; dx++) {
@@ -172,18 +171,17 @@ vec3 orgLadderSample(vec3 local, int nivel) {
                 int idx = LADDER_BASE + nivel * LADDER_CELLS + slot;
                 uvec4 t = texelFetch(Sampler6, ivec2(idx % FIELD_ATLAS_W, idx / FIELD_ATLAS_W), 0);
                 suma += w * (vec3(t.rgb) / 255.0);
-                pesoTotal += w;
             }
         }
     }
-    // [DELTA] (2026-11-16) NORMALIZADO POR EL PESO QUE SI HAY.
+    // [DELTA] (2026-11-16) SIN NORMALIZAR, A PROPOSITO.
     //
-    // ANTES se devolvia la suma SIN dividir: en el borde de la rejilla de un nivel (cuando alguna
-    // esquina ya cae fuera) el valor se APAGABA hacia 0 en vez de valer lo de dentro. Como cada nivel
-    // tiene su rejilla y la mezcla entre niveles se hace justo en esos bordes, el resultado era un
-    // anillo OSCURO donde se cruzan. Dividiendo, el borde vale exactamente la celda de dentro y el
-    // corte cae donde el nivel ya pesa 0. (o_-)
-    return (pesoTotal > 0.0) ? (suma / pesoTotal) : vec3(0.0);
+    // Se probo a dividir por el peso (para que el borde de la rejilla de un nivel valga lo de dentro
+    // en vez de apagarse). MEDIDO en juego: convierte el DESVANECIDO del borde en un CORTE SECO, y con
+    // el nivel ya anclado al MUNDO ese corte queda clavado (el borde en Y cae a 32 bloques por encima
+    // y por debajo del jugador: "hay lugares donde siempre que paso se iluminan"). El desvanecido que
+    // habia no era un descuido: era lo que cosia el borde. Se deja como estaba. (o_-)
+    return suma;
 }
 
 /** [DELTA] (2026-11-14) La escalera en un punto, con la mezcla entre niveles por DISTANCIA AL MUNDO. */
