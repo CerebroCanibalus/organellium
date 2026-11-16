@@ -39,7 +39,7 @@ public final class CascadeGather {
 
     /** [DELTA] (2026-11-16) EL AURA DE ALCANCE. ESPEJO de `AURA`/`ALCANCE_AURA` en `field_ladder.csh`:
      *  sin esto la luz lejana moria a ~80 bloques (la cola 1/d^2 cae por debajo de 1/255). */
-    static final float AURA = 0.05f;
+    static final float AURA = 0.10f;
     static final float ALCANCE = 256f;
 
     private final int[] count = new int[LADO * LADO];
@@ -105,6 +105,14 @@ public final class CascadeGather {
     /** La ley del emisor (la misma que la escalera): lineal dentro del nivel, cola 1/d^2 fuera, y el
      *  AURA de alcance (ver {@link #AURA}). */
     static float peso(int level, int dist) {
+        return peso(level, dist, true);
+    }
+
+    /**
+     * La ley con el AURA condicionada: {@code conAura = false} = el emisor esta bajo tierra (espejo de
+     * `alAire` en el kernel). El aura es un efecto de "faro visto de lejos"; una cueva no lo lleva.
+     */
+    static float peso(int level, int dist, boolean conAura) {
         if (level <= 0) {
             return 0f;
         }
@@ -115,6 +123,9 @@ public final class CascadeGather {
             float d = Math.max(dist, 1);
             float n = level - 1;
             w = (1f / level) * ((n / d) * (n / d));
+        }
+        if (!conAura) {
+            return w;
         }
         // [DELTA] (2026-11-16) EL AURA DE ALCANCE (ESPEJO de `orgEmitterWeightLadder` en el kernel).
         // La cola fisica vale 0,0012 a 100 bloques y el atlas guarda 8 bits => se redondea a cero. El

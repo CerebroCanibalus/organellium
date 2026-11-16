@@ -282,10 +282,20 @@ const int CELLS = GRID * GRID_Y * GRID;   // 8192
 // POR QUE AQUI Y NO EN LA CAJA: el horneado del near tier solo mira el halo de al lado; un alcance de
 // 256 bloques le costaria 33^3 secciones por muestra. La escalera ya tiene los emisores de toda la
 // ventana (buckets), asi que es el unico sitio donde el aura es barata. (o_-)
-const float AURA = 0.05;        // amplitud: 12,7/255 en la fuente (ESPEJO: CascadeGather.AURA)
+const float AURA = 0.10;        // amplitud: 25/255 en la fuente (ESPEJO: CascadeGather.AURA)
 const float ALCANCE_AURA = 256.0;   // bloques donde el aura se apaga (ESPEJO: CascadeGather.ALCANCE)
 
-float orgEmitterWeightLadder(int level, int dist) {
+/**
+ * La ley del emisor de la escalera. `conAura` = el emisor esta AL AIRE LIBRE.
+ *
+ * <p>[DELTA] (2026-11-16) EL AURA SOLO SALE AL AIRE LIBRE. Medido en juego con captura: al spawnear, una
+ * cueva con glow lichen / sculk inundaba el bosque de arriba con un parche verdoso de 256 bloques que no
+ * se iba hasta alejarse. Motivo: el aura valia para CUALQUIER emisor, y la roca no la detiene porque las
+ * secciones sin clasificar cuentan como AIRE. El aura es un efecto de "faro visto de lejos": si el
+ * emisor esta bajo la superficie de su propio chunk, NO la lleva (la ley fisica sigue iluminando la
+ * cueva). (x_x)</p>
+ */
+float orgEmitterWeightLadder(int level, int dist, bool conAura) {
     if (level <= 0) {
         return 0.0;
     }
@@ -296,6 +306,9 @@ float orgEmitterWeightLadder(int level, int dist) {
         float d = float(max(dist, 1));
         float n = float(level - 1);
         w = (1.0 / float(level)) * ((n / d) * (n / d));
+    }
+    if (!conAura) {
+        return w;
     }
     float aura = AURA * (float(level) / 15.0) * max(0.0, 1.0 - float(dist) / ALCANCE_AURA);
     return max(w, aura);
@@ -406,6 +419,12 @@ void main() {
                 int wz = wbz + int((p >> 4u) & 15u);
                 int wy = int((p >> 8u) & 0xFFFFu) - BUCK_YBIAS;
                 int level = int((p >> 24u) & 15u);
+                // [DELTA] (2026-11-16) ¿EL EMISOR ESTA AL AIRE LIBRE? Solo entonces lleva AURA: una cueva
+                // con glow lichen no puede inundar el bosque de arriba a 256 bloques (y la roca no la
+                // detiene: las secciones sin clasificar cuentan como AIRE). Sin dato de altura => NO
+                // (conservador: mejor no tener aura que tener la de una cueva). (o_-)
+                int hEmisor = orgHeightAt(wx, wz);
+                bool alAire = (hEmisor != H_SIN_DATO) && (wy >= hEmisor);
                 // PROMEDIO DE VOLUMEN: la ley en los 8 centros de octante de la celda.
                 float wAcum = 0.0;
                 for (int j = 0; j < 8; j++) {
@@ -413,7 +432,7 @@ void main() {
                             ((j >> 1) & 1) != 0 ? cuarto : -cuarto,
                             ((j >> 2) & 1) != 0 ? cuarto : -cuarto);
                     int dist = max(abs(wx - sub.x), max(abs(wy - sub.y), abs(wz - sub.z)));
-                    wAcum += orgEmitterWeightLadder(level, dist);
+                    wAcum += orgEmitterWeightLadder(level, dist, alAire);
                 }
                 float w = wAcum * 0.125;
                 uint i255 = uint(clamp(w, 0.0, 1.0) * 255.0 + 0.5);

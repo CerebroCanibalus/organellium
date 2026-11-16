@@ -269,12 +269,24 @@ class LadderChainTest {
         // Los numeros viven en DOS sitios: kernel y modelo. Si divergen, la GPU y la CPU mienten.
         String codigo = sinComentarios(
                 leer("/assets/vulkanmod/shaders/basic/field_ladder/field_ladder.csh"));
-        assertTrue(codigo.contains("const float AURA = " + CascadeGather.AURA + ";"),
+        assertTrue(codigo.contains("const float AURA = "
+                        + String.format(java.util.Locale.ROOT, "%.2f", CascadeGather.AURA) + ";"),
                 "AURA del kernel != CascadeGather.AURA");
         assertTrue(codigo.contains("const float ALCANCE_AURA = " + CascadeGather.ALCANCE + ";"),
                 "ALCANCE_AURA del kernel != CascadeGather.ALCANCE");
         assertTrue(codigo.contains("return max(w, aura);"),
                 "el aura tiene que entrar con max: no puede APAGAR la ley fisica");
+        // EL AURA NO SALE DE UNA CUEVA (con captura: un parche verdoso inundaba el bosque al spawnear).
+        float bajoTierra = CascadeGather.peso(14, 100, false) * 255f;
+        assertTrue(bajoTierra < 1f,
+                "un emisor bajo tierra NO lleva aura: a 100 bloques tiene que quedarse en la fisica (da "
+                        + bajoTierra + ")");
+        assertTrue(CascadeGather.peso(14, 100, true) > CascadeGather.peso(14, 100, false),
+                "al aire libre si la lleva");
+        assertTrue(codigo.contains("bool alAire = (hEmisor != H_SIN_DATO) && (wy >= hEmisor);"),
+                "el aura tiene que depender de que el emisor este AL AIRE LIBRE");
+        assertTrue(codigo.contains("orgEmitterWeightLadder(level, dist, alAire)"),
+                "y la ley tiene que recibir esa condicion");
         // Y la composicion: max, NO mix (el mix dejaba un hueco de 15 a 64 bloques).
         String include = sinComentarios(
                 leer("/assets/vulkanmod/shaders/include/organellium_field.glsl"));
