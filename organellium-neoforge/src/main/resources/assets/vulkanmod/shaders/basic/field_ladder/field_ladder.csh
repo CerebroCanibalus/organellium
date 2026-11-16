@@ -26,7 +26,11 @@ layout(local_size_x = 64) in;
 // El COMPOSITO del campo (el mismo `Sampler6` que lee el terreno): la escalera vive en las filas de
 // abajo del atlas (`pc.base`), asi que NO hace falta sampler ni uniform nuevos.
 //
-layout(binding = 0, rgba8ui) uniform writeonly uimage2D ladderImage;
+// [DELTA] (2026-11-16) NO ES `writeonly`: la cadena ENCADENA los niveles (el nivel L>0 lee las celdas
+// del L-1: su interior es el promedio de sus 8 hijas, y su anillo se cose con el borde del anterior).
+// Con `writeonly` el compilador rechaza el `imageLoad`. La visibilidad entre niveles la da la barrera
+// compute->compute que pone `OrganelliumField.ladder`.
+layout(binding = 0, rgba8ui) uniform uimage2D ladderImage;
 // [DELTA] (2026-11-16) BUCKETS POR COLUMNA DE CHUNK (docs/plans/luz-cascadas.md; espejo de
 // `CascadeGather` / `LadderEmitters`). La lista PLANA global con tope saturaba (`n=2048 max=2048` => lo
 // lejano fuera). Ahora cada COLUMNA de chunk (16x16 XZ, todo Y) guarda sus K emisores mas fuertes, y una
@@ -268,41 +272,64 @@ void main() {
     if (id >= CELLS) {
         return;
     }
+    // ---- [DELTA] (2026-11-16) LA CADENA: CADA NIVEL ES LA VERSION BORROSA DEL ANTERIOR ----
+    //
+    // EL PROBLEMA DE DISENO QUE CIERRA ESTO (por que hubo que rehacerlo dos veces): la luz lejana
+    // tenia CUATRO capas independientes (lightmap de vanilla, caja, far tier, escalera) y DENTRO de
+    // la escalera, cuatro niveles que se calculaban por su cuenta. Cada frontera era una costura, y
+    // ninguna capa estaba construida a partir de la anterior: no habia forma de que coincidieran.
+    //
+    // AHORA, una sola cadena:
+    //   * El GATHER es un PROMEDIO DE VOLUMEN: se evalua la ley en los OCHO sub-centros de la celda
+    //     (los centros de sus octantes) y se promedia. Es la MISMA magnitud que el promedio de las
+    //     hijas => el interior encadenado y el anillo no pueden tener escalas distintas.
+    //     [ANTES: `ley(centro) * frac` con frac = 1, 1, 0.82, 0.10 por nivel => el brillo SALTABA
+    //     entre niveles y era imposible coserlo. `frac` SE RETIRA: el promedio ya es la correccion.]
+    //   * El INTERIOR de cada nivel es el PROMEDIO de sus 8 hijas del nivel anterior (mipmap): no se
+    //     recalcula, se hereda.
+    //   * El ANILLO nuevo (lo que este nivel cubre de mas) mezcla el gather con el BORDE del nivel
+    //     anterior, extrapolado, en una rampa de 2 celdas: ahi esta la costura, y se cose en vez de
+    //     cortarse.
+    //
+    // El muestreo (`orgLadder`) elige nivel por distancia AL MUNDO y mezcla dos consecutivos. Ahora
+    // coinciden porque uno es la version borrosa del otro. (o_-)
     int lvl = int(pc.nivel);
-    // [DELTA] (2026-11-14, tarde) 8, 16, 32, 64: el nivel 0 baja a 8 bloques para que la banda de
-    // 64-128 mida 96..48 px (la ley `celda ~= profundidad/8`). Ver `OrganelliumField.LADDER_LEVELS`.
     int lado = 8 << lvl;                  // bloques por celda: 8, 16, 32, 64
 
     ivec3 c = ivec3(id % GRID, (id / GRID) % GRID_Y, id / (GRID * GRID_Y));
     ivec3 minBlk = ivec3(int(pc.originX), int(pc.originY), int(pc.originZ)) + c * lado;
     ivec3 centro = minBlk + lado / 2;
 
-    // La fraccion de volumen que un emisor de nivel L cubre en una celda de `lado`:
-    // (diametro / lado)^3, con diametro = 2*L. Con L=14 y lado=16 => 1 (la celda cabe en la luz);
-    // con lado=64 => 0,09 (la antorcha no pinta el cubo entero).
-    float diam = float(2 * 15);
-    float frac = clamp(diam / float(lado), 0.0, 1.0);
-    frac = frac * frac * frac;
+    int idxSalida = int(pc.base) + id;
 
-    // [DELTA] (2026-11-16) EL ENCADENADO (mipmap de niveles) SE RETIRA. POR QUE, CON LA LECCION
-    // APRENDIDA: encadenar dejo DOS REGLAS en el mismo nivel -- dentro el PROMEDIO de las 8 hijas,
-    // fuera el emisor directo x `frac` -- y son ESCALAS DISTINTAS. El borde entre las dos es una
-    // costura de brillo. Mientras el nivel lo eligio la profundidad de VISTA esa costura se movia con
-    // la camara y se leia como "parpadeo"; desde que el nivel se ancla al MUNDO (Fase 4.1) se queda
-    // CLAVADA en el mundo: "hay lugares donde siempre que paso se iluminan" (General, 2026-11-16).
-    //
-    // UNA SOLA REGLA POR NIVEL. El suavizado tipo mipmap volvera, pero como dice el plan
-    // (docs/plans/luz-cascadas.md, 3.4): anillo + gather de borde + PROPAGACION LATERAL normalizada,
-    // que es lo que hace que las dos piezas sean la MISMA regla. A medias, no.
-    //
-    // Lo que NO se toca: la actualizacion ATOMICA (los 4 niveles en el mismo frame) y el ANCLAJE AL
-    // MUNDO del nivel. Esas dos no tienen costura y arreglan dos defectos reales.
-    //
-    // (El push constante ya no lleva `count`: el gather es por buckets por columna.) (o_-)
+    // ---- 1) EL INTERIOR: herencia del nivel anterior (mipmap). ----
+    // La geometria cuadra EXACTA: los origenes son `-16*lado + 64` / `32 - 4*lado` y `lado` se DOBLA
+    // por nivel => la hija 0 es `2*(c - (16,4,16)) + (16,4,16)` y la celda gruesa cubre 2x2x2 hijas.
+    // Lo fija `LadderChainTest` con los origenes de verdad (Java), no con un texto.
+    ivec3 h0 = ivec3(0);
+    bool encadenable = false;
+    if (lvl > 0) {
+        h0 = 2 * (c - ivec3(16, 4, 16)) + ivec3(16, 4, 16);
+        encadenable = (h0.x >= 0 && h0.x + 1 < GRID && h0.y >= 0 && h0.y + 1 < GRID_Y
+                && h0.z >= 0 && h0.z + 1 < GRID);
+    }
+    if (encadenable) {
+        int prevBase = int(pc.base) - CELLS;    // los niveles son contiguos en el atlas
+        uvec3 acc = uvec3(0u);
+        for (int j = 0; j < 8; j++) {
+            ivec3 h = h0 + ivec3(j & 1, (j >> 1) & 1, (j >> 2) & 1);
+            int idxH = prevBase + (h.x + GRID * h.y + GRID * GRID_Y * h.z);
+            acc += imageLoad(ladderImage, ivec2(idxH % int(pc.atlasW), idxH / int(pc.atlasW))).rgb;
+        }
+        // Redondeo (no truncamiento) y alfa 255: fuera del near tier manda la escalera.
+        imageStore(ladderImage, ivec2(idxSalida % int(pc.atlasW), idxSalida / int(pc.atlasW)),
+                uvec4((acc + uvec3(4u)) / 8u, 255u));
+        return;
+    }
 
-    // [DELTA] (2026-11-16) GATHER LOCAL: junta los emisores de las COLUMNAS que cubre la celda (espejo
-    // de `CascadeGather.celda`). Sin lista global => sin saturacion; la columna de un lago lejano tiene
-    // sus emisores aunque el jugador este en otro sitio.
+    // ---- 2) EL GATHER: promedio de volumen de la ley, sobre las columnas que cubre la celda. ----
+    // (espejo de `CascadeGather.celda`; sin lista global => sin saturacion)
+    int cuarto = lado / 4;                // medio lado de sub-celda: los 8 centros de octante
     int mitad = lado / 2;
     int ccx0 = orgFloorDiv(centro.x - mitad, BUCK_PASO);
     int ccx1 = orgFloorDiv(centro.x + mitad, BUCK_PASO);
@@ -325,8 +352,16 @@ void main() {
                 int wz = wbz + int((p >> 4u) & 15u);
                 int wy = int((p >> 8u) & 0xFFFFu) - BUCK_YBIAS;
                 int level = int((p >> 24u) & 15u);
-                int dist = max(abs(wx - centro.x), max(abs(wy - centro.y), abs(wz - centro.z)));
-                float w = orgEmitterWeightLadder(level, dist) * frac;
+                // PROMEDIO DE VOLUMEN: la ley en los 8 centros de octante de la celda.
+                float wAcum = 0.0;
+                for (int j = 0; j < 8; j++) {
+                    ivec3 sub = centro + ivec3((j & 1) != 0 ? cuarto : -cuarto,
+                            ((j >> 1) & 1) != 0 ? cuarto : -cuarto,
+                            ((j >> 2) & 1) != 0 ? cuarto : -cuarto);
+                    int dist = max(abs(wx - sub.x), max(abs(wy - sub.y), abs(wz - sub.z)));
+                    wAcum += orgEmitterWeightLadder(level, dist);
+                }
+                float w = wAcum * 0.125;
                 uint i255 = uint(clamp(w, 0.0, 1.0) * 255.0 + 0.5);
                 if (i255 <= best) {
                     continue;
@@ -343,13 +378,28 @@ void main() {
             }
         }
     }
-
     uint outR = best * bestR / 255u;
     uint outG = best * bestG / 255u;
     uint outB = best * bestB / 255u;
 
-    int idx = int(pc.base) + id;
-    ivec2 uv = ivec2(idx % int(pc.atlasW), idx / int(pc.atlasW));
-    // Alfa 255: fuera del near tier la escalera manda (misma semantica que la autoridad del gather).
-    imageStore(ladderImage, uv, uvec4(outR, outG, outB, 255u));
+    // ---- 3) EL ANILLO: se cose con el BORDE del nivel anterior en una rampa de 2 celdas. ----
+    if (lvl > 0) {
+        // El borde del nivel anterior, LEIDO EN LA CELDA FINA MAS CERCANA (lectura clampada): es el
+        // valor que el interior de este nivel tiene justo al lado, asi que la rampa arranca pegada.
+        ivec3 hc = clamp(h0, ivec3(0), ivec3(GRID - 1, GRID_Y - 1, GRID - 1));
+        int idxE = (int(pc.base) - CELLS) + (hc.x + GRID * hc.y + GRID * GRID_Y * hc.z);
+        uvec3 borde = imageLoad(ladderImage, ivec2(idxE % int(pc.atlasW), idxE / int(pc.atlasW))).rgb;
+        // Cuanto mas alla del interior esta la celda, en celdas FINAS (la hija valida mas alta es
+        // GRID-2 / GRID_Y-2). Rampa de 4 celdas finas = 2 celdas gruesas.
+        ivec3 fuera = max(max(-h0, h0 - ivec3(GRID - 2, GRID_Y - 2, GRID - 2)), ivec3(0));
+        int dk = max(fuera.x, max(fuera.y, fuera.z));
+        float t = clamp(1.0 - float(dk) / 4.0, 0.0, 1.0);
+        uvec3 mezcla = uvec3(round(mix(vec3(outR, outG, outB), vec3(borde), t)));
+        imageStore(ladderImage, ivec2(idxSalida % int(pc.atlasW), idxSalida / int(pc.atlasW)),
+                uvec4(mezcla, 255u));
+        return;
+    }
+
+    imageStore(ladderImage, ivec2(idxSalida % int(pc.atlasW), idxSalida / int(pc.atlasW)),
+            uvec4(outR, outG, outB, 255u));
 }

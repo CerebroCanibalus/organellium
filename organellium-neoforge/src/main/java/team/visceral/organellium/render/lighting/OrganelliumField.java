@@ -2747,7 +2747,7 @@ public final class OrganelliumField {
                     VK_PIPELINE_STAGE_ALL_COMMANDS_BIT,
                     VK_ACCESS_MEMORY_READ_BIT | VK_ACCESS_MEMORY_WRITE_BIT,
                     VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
-                    VK_ACCESS_SHADER_WRITE_BIT);
+                    VK_ACCESS_SHADER_WRITE_BIT | VK_ACCESS_SHADER_READ_BIT);
             // Los emisores los sube `LadderEmitters.upload` por TRANSFERENCIA: sin barrera la GPU lee
             // ceros (la landmine de siempre). Van los DOS buffers: los buckets y el mapa de alturas.
             VkBufferMemoryBarrier.Buffer inBarrier = VkBufferMemoryBarrier.calloc(2, stack);
@@ -2794,6 +2794,15 @@ public final class OrganelliumField {
                 LADDER_PUSH.putInt(oz);
                 LADDER_PUSH.putInt(ATLAS_W);
                 LADDER_PUSH.flip();
+                if (nivel > 0) {
+                    // LA CADENA: lo que escribio el nivel anterior TIENE que verse antes de leerlo
+                    // (su interior hereda de el y su anillo se cose con su borde).
+                    VulkanImage.transitionLayout(stack, cb, composite, 0,
+                            VK_IMAGE_LAYOUT_GENERAL, VK_IMAGE_LAYOUT_GENERAL,
+                            VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_ACCESS_SHADER_WRITE_BIT,
+                            VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
+                            VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT);
+                }
                 ladderPipeline.bind(cb);
                 ladderPipeline.pushConstants(cb, LADDER_PUSH);
                 ladderPipeline.bindResources(cb,

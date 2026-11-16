@@ -113,10 +113,17 @@ public final class CascadeGather {
     /**
      * El resultado de agregar en una celda gruesa de lado `lado` (bloques) centrada en (px,py,pz): junta
      * SOLO los emisores de las columnas que cubre (XZ) y de las que su Y esta a <= `reach` del centro.
-     * Devuelve la intensidad 0..1 y el color en `outRgb` (r|g&lt;&lt;8|b&lt;&lt;16). Espejo de `field_cascade`.
+     * Devuelve la intensidad 0..1 y el color en `outRgb` (r|g&lt;&lt;8|b&lt;&lt;16). Espejo de `field_ladder`.
+     *
+     * <p>[DELTA] (2026-11-16) PROMEDIO DE VOLUMEN, NO UN PUNTO: se evalua la ley en los OCHO centros de
+     * octante de la celda y se promedia (espejo del kernel). Es la misma magnitud que el promedio de
+     * las hijas, y es lo que permite que los niveles encadenados y el anillo coincidan. El `frac` por
+     * nivel que habia en el kernel NO existe aqui (nunca existio en este modelo): quitarlo del kernel
+     * los alinea. (o_-)</p>
      */
     public float celda(int px, int py, int pz, int lado, int reach, int[] outRgb) {
         int h = lado / 2;
+        int cuarto = lado / 4;
         int cx0 = floorDiv(px - h, PASO);
         int cx1 = floorDiv(px + h, PASO);
         int cz0 = floorDiv(pz - h, PASO);
@@ -136,11 +143,20 @@ public final class CascadeGather {
                     int wz = wbz + ((p >> 4) & 15);
                     int wy = ((p >>> 8) & 0xFFFF) - Y_BIAS;
                     int level = (p >>> 24) & 15;
-                    int dist = Math.max(Math.abs(wx - px), Math.max(Math.abs(wy - py), Math.abs(wz - pz)));
-                    if (dist > reach) {
+                    int distCentro = Math.max(Math.abs(wx - px), Math.max(Math.abs(wy - py), Math.abs(wz - pz)));
+                    if (distCentro > reach) {
                         continue;
                     }
-                    float w = peso(level, dist);
+                    float suma = 0f;
+                    for (int j = 0; j < 8; j++) {
+                        int dx = ((j & 1) != 0) ? cuarto : -cuarto;
+                        int dy = (((j >> 1) & 1) != 0) ? cuarto : -cuarto;
+                        int dz = (((j >> 2) & 1) != 0) ? cuarto : -cuarto;
+                        int d = Math.max(Math.abs(wx - px - dx),
+                                Math.max(Math.abs(wy - py - dy), Math.abs(wz - pz - dz)));
+                        suma += peso(level, d);
+                    }
+                    float w = suma / 8f;
                     if (w > best) {
                         best = w;
                         bestColor = u1[base + i];

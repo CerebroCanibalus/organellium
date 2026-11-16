@@ -222,8 +222,9 @@ class LadderLayoutTest {
                 "falta `orgLadderDistancia`: el nivel tiene que anclarse al mundo");
         assertTrue(include.contains("vec4 orgLadder(vec3 local)"),
                 "`orgLadder` ya no lleva profundidad de vista");
-        assertTrue(include.contains("float d = max(orgLadderDistancia(local), 1.0);"),
-                "la distancia que decide el nivel tiene que ser la de la CAJA (mundo), no la camara");
+        assertTrue(include.contains("float d = max(orgLadderDistancia(local) + 64.0, 1.0);"),
+                "la distancia que decide el nivel tiene que ser la de la CAJA (mundo) + su medio ancho, "
+                        + "no la camara");
         for (String vsh : new String[]{"/assets/vulkanmod/shaders/basic/terrain/terrain.vsh",
                 "/assets/vulkanmod/shaders/basic/terrain/terrain_fade.vsh"}) {
             String src = leer(vsh);

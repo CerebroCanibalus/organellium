@@ -212,8 +212,16 @@ vec4 orgLadder(vec3 local) {
     //
     // Se pierde el "detalle constante en pantalla" que motivo `prof`. Se paga a gusto: con los
     // niveles ENCADENADOS (Fase 4) una frontera de banda ya no salta.
-    float d = max(orgLadderDistancia(local), 1.0);
-    // u = nivel (continuo). La base son 64 bloques FUERA DE LA CAJA: d 64 => 0 (nivel 0), 128 => 1.
+    float d = max(orgLadderDistancia(local) + 64.0, 1.0);
+    // [DELTA] (2026-11-16) `+ 64`: EL FIN DE CADA REJILLA TIENE QUE CAER EN EL FIN DE SU BANDA.
+    //
+    // El nivel n mide celdas de `8<<n` y su rejilla llega a `16*(8<<n)` del CENTRO de la caja, o sea
+    // `128<<n - 64` bloques FUERA de la caja (la caja tiene 64 de medio ancho). Su banda es
+    // `[64<<n, 128<<n)` de distancia a la caja. Sumando el medio ancho de la caja, el fin de la
+    // rejilla (`d+64 = 128<<n`) cae EXACTAMENTE donde el nivel deja de pesar (fr = 1): asi el
+    // desvanecido del borde de la rejilla no apaga nada que se este usando. Sin ese `+64` queda una
+    // franja de 64 bloques donde el nivel todavia pesa y ya no tiene dato => ANILLO OSCURO.
+    // Lo fija `LadderLayoutTest.laRejillaDeCadaNivelAcabaDondeAcabaSuBanda`.
     float u = log2(max(d, 64.0) / 64.0);
     if (u <= 0.0) {
         return vec4(orgLadderSample(local, 0), 1.0);

@@ -1,0 +1,223 @@
+// [DELTA] (2026-11-16) - Module: neoforge
+//
+// EL GATE DE LA CADENA (LUMINA, la luz lejana).
+//
+// POR QUE EXISTE: la luz lejana se rompio TRES veces seguidas (parpadeo -> parche -> "lugares que se
+// iluminan") porque tenia cuatro capas y cuatro niveles independientes: cada frontera era una costura.
+// La cadena las junta: cada nivel es la version BORROSA del anterior, y el gather es la MISMA magnitud
+// (promedio de volumen) que ese promedio.
+//
+// ESTE TEST FIJA LAS TRES COSAS QUE HACEN QUE NO HAYA COSTURA, y que son faciles de romper sin darse
+// cuenta:
+//   1. GEOMETRIA: la celda gruesa cubre EXACTAMENTE 2x2x2 hijas (con los origenes de verdad: si se
+//      toca la formula del origen en Java o en el kernel, el promedio mezcla celdas de otra zona).
+//   2. ESCALA: el gather es `promedio de los 8 sub-centros` y NO lleva `frac` (el `frac` cambiaba por
+//      nivel -- 1, 1, 0.82, 0.10 -- y era un salto de brillo garantizado entre niveles).
+//   3. MUESTREO: el fin de la rejilla de cada nivel cae donde acaba su banda (`+64` = medio ancho de
+//      la caja). Sin eso, el desvanecido del borde apaga una franja que todavia se usa: anillo oscuro.
+//
+// ASCII puro. (o_-)
+package team.visceral.organellium.render.lighting;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+import org.junit.jupiter.api.Test;
+
+class LadderChainTest {
+
+    /** El lado de la celda de un nivel: 8, 16, 32, 64. ESPEJO del kernel (`8 << lvl`). (o_-) */
+    private static int lado(int nivel) {
+        return 8 << nivel;
+    }
+
+    /**
+     * El origen de la rejilla de un nivel, en BLOQUES y RELATIVO al origen de la caja (el termino
+     * `originSx*16` se cancela en todas las comparaciones).
+     *
+     * <p>ESPEJO de `OrganelliumField.ladder` (`-16*lado + 64` en X/Z, `32 - 4*lado` en Y) y del
+     * muestreo (`off = 16*lado - 64`, `q = (local + off)/lado`). (o_-)</p>
+     */
+    private static int origen(int lado, int eje) {
+        return (eje == 1) ? (32 - 4 * lado) : (64 - 16 * lado);
+    }
+
+    private static int bloqueMin(int lado, int c, int eje) {
+        return origen(lado, eje) + c * lado;
+    }
+
+    /** La hija 0 de una celda gruesa: la formula del kernel. ESPEJO de `field_ladder.csh`. (o_-) */
+    private static int hija0(int c, int eje) {
+        int centro = (eje == 1) ? 4 : 16;
+        return 2 * (c - centro) + centro;
+    }
+
+    /**
+     * LA PROPIEDAD QUE SOSTIENE LA HERENCIA: la celda gruesa cubre EXACTAMENTE sus 8 hijas (2x2x2).
+     *
+     * <p>Celda por celda, eje por eje, contra los origenes reales. (⌒‿⌒)</p>
+     */
+    @Test
+    void laCeldaGruesaCubreExactamenteSusOchoHijas() {
+        for (int nivel = 1; nivel < OrganelliumField.LADDER_LEVELS; nivel++) {
+            int lado = lado(nivel);
+            int fino = lado / 2;
+            for (int cz = 8; cz < 24; cz++) {
+                for (int cy = 2; cy < 6; cy++) {
+                    for (int cx = 8; cx < 24; cx++) {
+                        int[] c = {cx, cy, cz};
+                        for (int eje = 0; eje < 3; eje++) {
+                            int h0 = hija0(c[eje], eje);
+                            assertEquals(bloqueMin(lado, c[eje], eje),
+                                    bloqueMin(fino, h0, eje),
+                                    "el borde bajo de la celda gruesa tiene que ser el de su hija 0 "
+                                            + "(nivel " + nivel + ", eje " + eje + ")");
+                            assertEquals(bloqueMin(lado, c[eje], eje) + fino,
+                                    bloqueMin(fino, h0 + 1, eje),
+                                    "la hija 1 empieza en la mitad de la celda gruesa "
+                                            + "(nivel " + nivel + ", eje " + eje + ")");
+                            assertEquals(bloqueMin(lado, c[eje], eje) + lado,
+                                    bloqueMin(fino, h0 + 1, eje) + fino,
+                                    "las dos hijas cubren la celda gruesa ENTERA "
+                                            + "(nivel " + nivel + ", eje " + eje + ")");
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    /**
+     * La region encadenada (celdas con sus 8 hijas dentro) es EXACTAMENTE la rejilla del nivel fino.
+     *
+     * <p>Es lo que permite decir "donde el fino tiene dato, el grueso es su mipmap". Fuera de ahi no
+     * hay hijas y la celda se resuelve con el gather + la costura del anillo. (o_-)</p>
+     */
+    @Test
+    void laRegionEncadenadaEsExactamenteLaDelNivelFino() {
+        for (int nivel = 1; nivel < OrganelliumField.LADDER_LEVELS; nivel++) {
+            int lado = lado(nivel);
+            int fino = lado / 2;
+            assertEquals(bloqueMin(fino, 0, 0), bloqueMin(lado, 8, 0),
+                    "el borde bajo X de la region encadenada es el de la rejilla fina");
+            assertEquals(bloqueMin(fino, 32, 0), bloqueMin(lado, 24, 0),
+                    "el borde alto X de la region encadenada es el de la rejilla fina");
+            assertEquals(bloqueMin(fino, 0, 1), bloqueMin(lado, 2, 1),
+                    "el borde bajo Y de la region encadenada es el de la rejilla fina");
+            assertEquals(bloqueMin(fino, 8, 1), bloqueMin(lado, 6, 1),
+                    "el borde alto Y de la region encadenada es el de la rejilla fina");
+            assertTrue(hija0(7, 0) < 0, "c=7 ya se sale por abajo (nivel " + nivel + ")");
+            assertTrue(hija0(24, 0) + 1 >= OrganelliumField.LADDER_GRID,
+                    "c=24 ya se sale por arriba (nivel " + nivel + ")");
+            assertTrue(hija0(1, 1) < 0, "c.y=1 ya se sale por abajo (nivel " + nivel + ")");
+            assertTrue(hija0(6, 1) + 1 >= OrganelliumField.LADDER_GRID_Y,
+                    "c.y=6 ya se sale por arriba (nivel " + nivel + ")");
+        }
+    }
+
+    /**
+     * LA ESCALA: el gather es un PROMEDIO DE VOLUMEN y no lleva `frac`.
+     *
+     * <p>`frac` = `(30/lado)^3` valia 1, 1, 0.82 y 0.10 segun el nivel: un salto de brillo POR NIVEL.
+     * Mientras los niveles se calculaban por su cuenta eso "se compensaba" mal y el encadenado no
+     * podia coincidir nunca con el gather. Ahora el promedio de los 8 sub-centros ES la correccion
+     * (una fuente extensa conserva su valor; una puntual se reparte), la misma magnitud que el
+     * promedio de las hijas. (x_x)</p>
+     */
+    @Test
+    void elGatherEsUnPromedioDeVolumenYNoLlevaFrac() throws Exception {
+        String kernel = leer("/assets/vulkanmod/shaders/basic/field_ladder/field_ladder.csh");
+        // OJO: se mira el CODIGO sin comentarios. Un gate que lee prosa se rompe con su propia
+        // explicacion (el comentario de arriba NOMBRA `frac` justo para decir que se retiro). (x_x)
+        String codigo = sinComentarios(kernel);
+        assertFalse(codigo.contains("frac"),
+                "`frac` cambia por nivel: es un salto de brillo garantizado. El promedio ya lo cubre");
+        assertTrue(codigo.contains("int cuarto = lado / 4;"),
+                "el gather tiene que evaluar la ley en los 8 centros de octante de la celda");
+        assertTrue(codigo.contains("float w = wAcum * 0.125;"),
+                "y PROMEDIARLOS (1/8), no quedarse con uno");
+        assertTrue(codigo.contains("2 * (c - ivec3(16, 4, 16)) + ivec3(16, 4, 16)"),
+                "la hija 0 tiene que usar la misma formula que este test");
+        assertTrue(codigo.contains("int prevBase = int(pc.base) - CELLS;"),
+                "el nivel anterior es el bloque contiguo de arriba en el atlas");
+        assertTrue(codigo.contains("imageLoad(ladderImage"),
+                "la cadena LEE las celdas del nivel anterior (interior heredado y borde del anillo)");
+        assertTrue(codigo.contains("float t = clamp(1.0 - float(dk) / 4.0, 0.0, 1.0);"),
+                "el anillo se cose con una rampa de 2 celdas gruesas (4 finas), no de golpe");
+    }
+
+    /**
+     * EL MUESTREO: el fin de cada rejilla cae donde acaba su banda.
+     *
+     * <p>El nivel n llega a `128*nivelDelNivel - 64` bloques fuera de la caja, y su banda acaba en
+     * `128<<n` de distancia a la caja. El `+64` del muestreo es exactamente el medio ancho de la caja:
+     * si alguien lo cambia (o cambia la caja), queda una franja donde el nivel pesa y no tiene dato.
+     * (o_O)</p>
+     */
+    @Test
+    void laRejillaDeCadaNivelAcabaDondeAcabaSuBanda() throws Exception {
+        int medioAnchoCaja = VoxelOccupancyBuffer.BOX_X * 16 / 2;
+        for (int nivel = 0; nivel < OrganelliumField.LADDER_LEVELS; nivel++) {
+            int alcanzaFuera = (OrganelliumField.LADDER_GRID / 2) * lado(nivel) - medioAnchoCaja;
+            int finDeBanda = (128 << nivel) - medioAnchoCaja;
+            assertEquals(finDeBanda, alcanzaFuera,
+                    "el nivel " + nivel + " tiene que acabar justo donde acaba su banda");
+        }
+        String include = leer("/assets/vulkanmod/shaders/include/organellium_field.glsl");
+        assertTrue(include.contains("orgLadderDistancia(local) + " + medioAnchoCaja + ".0"),
+                "el muestreo tiene que sumar el medio ancho de la caja (" + medioAnchoCaja
+                        + ") para alinear rejilla y banda");
+    }
+
+    /**
+     * EL PROMEDIO NO SUBE LA ENERGIA (la puerta contra el velo) y reparte la de una fuente puntual.
+     *
+     * <p>Espejo aritmetico: el valor de una celda nunca puede pasar del pico de la ley evaluada en su
+     * centro, y con un emisor puntual el promedio de los 8 sub-centros es CLARAMENTE menor (eso es lo
+     * que quita el "bloque uniforme", sin inventar ningun `frac`). (o_-)</p>
+     */
+    @Test
+    void elPromedioNoSubeLaEnergiaYParteLaDeUnaFuentePuntual() {
+        int[] lados = {8, 16, 32, 64};
+        for (int lado : lados) {
+            int cuarto = lado / 4;
+            // Emisor de nivel 14 con la celda encima: pico en el centro, media en los sub-centros.
+            float pico = CascadeGather.peso(14, 0);
+            float suma = 0f;
+            for (int j = 0; j < 8; j++) {
+                int dx = ((j & 1) != 0) ? cuarto : -cuarto;
+                int dy = (((j >> 1) & 1) != 0) ? cuarto : -cuarto;
+                int dz = (((j >> 2) & 1) != 0) ? cuarto : -cuarto;
+                suma += CascadeGather.peso(14, Math.max(Math.abs(dx), Math.max(Math.abs(dy), Math.abs(dz))));
+            }
+            float media = suma / 8f;
+            assertTrue(media <= pico + 1e-6f,
+                    "con lado " + lado + ": el promedio (" + media + ") no puede pasar el pico (" + pico + ")");
+            assertTrue(media > 0f, "con lado " + lado + ": el promedio no puede ser cero");
+            if (lado >= 32) {
+                assertTrue(media < pico * 0.95f,
+                        "con lado " + lado + ": una fuente puntual tiene que REPARTIRSE (media " + media
+                                + " vs pico " + pico + "), o vuelve el bloque uniforme");
+            }
+        }
+    }
+
+    /** Lee un recurso del classpath como ASCII. (o_-) */
+    private static String leer(String path) throws Exception {
+        try (java.io.InputStream in = LadderChainTest.class.getResourceAsStream(path)) {
+            assertTrue(in != null, "no se encuentra " + path);
+            return new String(in.readAllBytes(), java.nio.charset.StandardCharsets.US_ASCII);
+        }
+    }
+
+    /** El texto SIN comentarios de linea: un gate de texto tiene que mirar codigo, no prosa. (x_x) */
+    private static String sinComentarios(String src) {
+        StringBuilder out = new StringBuilder(src.length());
+        for (String linea : src.split("\n", -1)) {
+            int i = linea.indexOf("//");
+            out.append(i >= 0 ? linea.substring(0, i) : linea).append('\n');
+        }
+        return out.toString();
+    }
+}
