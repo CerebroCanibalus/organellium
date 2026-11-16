@@ -537,21 +537,7 @@ public final class OrganelliumField {
     private static long ladderRuns;
     private static long lastLadderPub = -1;
     private static long lastLadderLogNs;
-    /**
-     * [DELTA] (2026-11-16) EL ALCANCE DE LA ESCALERA, en bloques, y el numero de uints del push.
-     *
-     * <p>El alcance es el CORTE de distancia del compute (ver `field_ladder.csh`): mas alla, un emisor
-     * no aporta a la celda. Sin ese corte, sumar los emisores daria un velo naranja global. 192 deja
-     * que un lago de lava brille a cientos de bloques sin repartir luz por todo el cielo.</p>
-     *
-     * <p>`LADDER_PUSH_UINTS` es el ESPEJO del bloque `layout(push_constant) LadderPush { ... }` del
-     * shader: si Java y el shader no dicen el mismo numero, el push se lee corrido (landmine clasica).
-     * Lo fija `LadderLayoutTest`.</p>
-     */
-    public static final int LADDER_REACH =
-            Math.max(32, Math.min(512, Integer.getInteger("organellium.light.ladder.reach", 192)));
-    public static final int LADDER_PUSH_UINTS = 8;
-    private static final int LADDER_PUSH_SIZE = LADDER_PUSH_UINTS * Integer.BYTES;
+    private static final int LADDER_PUSH_SIZE = 7 * Integer.BYTES;
     private static final java.nio.ByteBuffer LADDER_PUSH =
             java.nio.ByteBuffer.allocateDirect(LADDER_PUSH_SIZE).order(java.nio.ByteOrder.LITTLE_ENDIAN);
     /** El buffer de la subida: los valores de UNA seccion (16 KB con lattice 16). */
@@ -2758,19 +2744,31 @@ public final class OrganelliumField {
                     VK_PIPELINE_STAGE_ALL_COMMANDS_BIT,
                     VK_ACCESS_MEMORY_READ_BIT | VK_ACCESS_MEMORY_WRITE_BIT,
                     VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_ACCESS_SHADER_WRITE_BIT);
-            // [DELTA] (2026-11-16) LOS CUATRO NIVELES SE REHACEN EN EL MISMO FRAME, NO UNO POR FRAME.
+            // [DELTA] (2026-11-14) EL ORIGEN DE LA REJILLA ES POR NIVEL (ver `orgLadderSample`).
+            // La rejilla mide 32 x 8 x 32 celdas del lado de ESTE nivel: para centrarla en la caja
+            // (que mide ORG_BOX*16) el origen esta `16*lado - 64` bloques por debajo en X/Z y
+            // `4*lado - 32` en Y. Con un numero fijo la Y caia fuera de la rejilla y la escalera
+            // escribia CERO en todas las celdas (medido el 2026-11-14: `n=512, pasadas=21` y ni un
+            // pixel de luz a 90 bloques).
             //
-            // EL BUG (parpadeo reportado por el General: "veo parpadeos de luz de repente como si por
-            // un ms llegara a haber una antorcha"): con un nivel por frame, mientras la lista de
-            // emisores cambia (el barrido publica un prefijo NUEVO cada frame) los otros tres niveles
-            // siguen con la lista VIEJA. El muestreo mezcla por profundidad dos niveles que describen
-            // listas distintas => una celda muestra luz un frame (nivel recien rehecho) y se apaga al
-            // siguiente (nivel viejo). Rehaciendo los CUATRO juntos, todo nivel describe LA MISMA lista
-            // y el valor de una celda es coherente: la luz crece, no parpadea. El coste son 4
-            // dispatches SOLO cuando hay cambio; quieto, `ladderDirty` es false y no corre nada.
-            //
-            // La lista la sube `LadderEmitters.upload` por TRANSFERENCIA: sin barrera la GPU lee ceros
-            // (la landmine de siempre). [DELTA] (2026-11-14) DOS buffers: emisores y mapa de alturas.
+            // [DELTA] (2026-11-14, tarde) EL NIVEL 0 PASA DE 16 A 8 BLOQUES (ver `LADDER_LEVELS`): la
+            // formula del origen no cambia, solo el lado que se le pasa.
+            int lado = 8 << ladderNivel;
+            int ox = VoxelOccupancyBuffer.originSx() * 16 - (16 * lado - 64);
+            int oy = VoxelOccupancyBuffer.originSy() * 16 + 32 - 4 * lado;
+            int oz = VoxelOccupancyBuffer.originSz() * 16 - (16 * lado - 64);
+            LADDER_PUSH.clear();
+            LADDER_PUSH.putInt(ladderNivel);
+            LADDER_PUSH.putInt(LADDER_BASE + ladderNivel * LADDER_CELLS);
+            LADDER_PUSH.putInt(emisores);
+            LADDER_PUSH.putInt(ox);
+            LADDER_PUSH.putInt(oy);
+            LADDER_PUSH.putInt(oz);
+            LADDER_PUSH.putInt(ATLAS_W);
+            LADDER_PUSH.flip();
+            // La lista de emisores la sube `LadderEmitters.upload` por TRANSFERENCIA: sin barrera la
+            // GPU lee ceros (la landmine de siempre).
+            // [DELTA] (2026-11-14) DOS buffers ahora: los emisores y el mapa de alturas (la oclusion).
             VkBufferMemoryBarrier.Buffer inBarrier = VkBufferMemoryBarrier.calloc(2, stack);
             inBarrier.get(0).sType$Default();
             inBarrier.get(0).srcQueueFamilyIndex(VK_QUEUE_FAMILY_IGNORED);
@@ -2791,36 +2789,18 @@ public final class OrganelliumField {
             vkCmdPipelineBarrier(cb, VK_PIPELINE_STAGE_TRANSFER_BIT,
                     VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, 0, null, inBarrier, null);
             ladderPipeline.bind(cb);
-            for (int nivel = 0; nivel < LADDER_LEVELS; nivel++) {
-                // [DELTA] (2026-11-14) EL ORIGEN DE LA REJILLA ES POR NIVEL (ver `orgLadderSample`).
-                // La rejilla mide 32 x 8 x 32 celdas del lado de ESTE nivel: para centrarla en la caja
-                // (que mide ORG_BOX*16) el origen esta `16*lado - 64` bloques por debajo en X/Z y
-                // `4*lado - 32` en Y. Con un numero fijo la Y caia fuera de la rejilla y la escalera
-                // escribia CERO (medido el 2026-11-14: `n=512, pasadas=21` y ni un pixel de luz a 90
-                // bloques). El nivel 0 es de 8 bloques (ver `LADDER_LEVELS`).
-                int lado = 8 << nivel;
-                int ox = VoxelOccupancyBuffer.originSx() * 16 - (16 * lado - 64);
-                int oy = VoxelOccupancyBuffer.originSy() * 16 + 32 - 4 * lado;
-                int oz = VoxelOccupancyBuffer.originSz() * 16 - (16 * lado - 64);
-                LADDER_PUSH.clear();
-                LADDER_PUSH.putInt(nivel);
-                LADDER_PUSH.putInt(LADDER_BASE + nivel * LADDER_CELLS);
-                LADDER_PUSH.putInt(emisores);
-                LADDER_PUSH.putInt(ox);
-                LADDER_PUSH.putInt(oy);
-                LADDER_PUSH.putInt(oz);
-                LADDER_PUSH.putInt(ATLAS_W);
-                LADDER_PUSH.putInt(LADDER_REACH);   // [DELTA] (2026-11-16) el corte de distancia
-                LADDER_PUSH.flip();
-                ladderPipeline.pushConstants(cb, LADDER_PUSH);
-                ladderPipeline.bindResources(cb,
-                        new ComputePipeline.StorageImageResource(composite.getImageView()),
-                        new ComputePipeline.BufferResource(LadderEmitters.buffer().getId(), 0, VK_WHOLE_SIZE),
-                        new ComputePipeline.BufferResource(LadderHeights.buffer().getId(), 0, VK_WHOLE_SIZE));
-                ladderPipeline.dispatch(cb, LADDER_CELLS / 64, 1, 1);
-                ladderRuns++;
+            ladderPipeline.pushConstants(cb, LADDER_PUSH);
+            ladderPipeline.bindResources(cb,
+                    new ComputePipeline.StorageImageResource(composite.getImageView()),
+                    new ComputePipeline.BufferResource(LadderEmitters.buffer().getId(), 0, VK_WHOLE_SIZE),
+                    new ComputePipeline.BufferResource(LadderHeights.buffer().getId(), 0, VK_WHOLE_SIZE));
+            ladderPipeline.dispatch(cb, LADDER_CELLS / 64, 1, 1);
+            ladderRuns++;
+            ladderNivel++;
+            if (ladderNivel >= LADDER_LEVELS) {
+                ladderNivel = 0;
+                ladderDirty = false;
             }
-            ladderDirty = false;
         } catch (Throwable t) {
             pipelineFailed = true;
             Initializer.LOGGER.error("[OrganelliumField] fallo la escalera por profundidad", t);

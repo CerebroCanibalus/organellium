@@ -15,14 +15,9 @@
 // emisivo se leen sus bloques. En un mundo normal eso descarta el 95 % de las secciones por el precio
 // de una comparacion de paleta. (o_O)
 //
-// LA LISTA es dura (MAX) y se reescribe entera: `MAX` emisores x 5 uints. Si el mundo tiene mas, se
-// quedan los que entraron primero (el cursor recorre de cerca a lejos) — el sesgo es el correcto: lo
-// que esta cerca del jugador es lo que mas se ve.
-//
-// [DELTA] (2026-11-16) MAX SUBE DE 512 A 2048: con la escalera SUMANDO energia y un corte de distancia
-// de 192 bloques, una lista de 512 se LLENABA en una zona densa (lava/antorchas) antes de cubrir el
-// area, y las celdas lejanas no encontraban sus emisores locales => seguian oscuras. 2048 = 40 KB
-// (antes 10 KB) y el bucle del shader corta por distancia, asi que el coste extra es bajo.
+// LA LISTA es dura (MAX) y se reescribe entera: 512 emisores x 5 uints = 10 KB. Si el mundo tiene
+// mas, se quedan los que entraron primero (el cursor recorre de cerca a lejos) — el sesgo es el
+// correcto: lo que esta cerca del jugador es lo que mas se ve.
 //
 // ASCII puro. (⌒‿⌒)
 package team.visceral.organellium.render.lighting;
@@ -48,8 +43,8 @@ import team.visceral.organellium.render.chunk.EmitterColor;
 
 public final class LadderEmitters {
 
-    /** El tope de la lista (5 uints por emisor). [DELTA] (2026-11-16): 512 -> 2048 (ver cabecera). */
-    public static final int MAX = 2048;
+    /** El tope de la lista (5 uints por emisor). */
+    public static final int MAX = 512;
     /** x, y, z, nivel, color RGB. */
     public static final int INTS = 5;
     public static final int BYTES = MAX * INTS * Integer.BYTES;
@@ -69,17 +64,11 @@ public final class LadderEmitters {
         ByteBuffer.allocateDirect(BYTES).order(ByteOrder.LITTLE_ENDIAN),
     };
     private static final IntBuffer[] STAGING_I = {STAGING[0].asIntBuffer(), STAGING[1].asIntBuffer()};
-    /**
-     * [DELTA] (2026-11-16) DOBLE BUFFER CON SWAP ATOMICO (ya no son `final`).
-     *
-     * <p>ANTES eran fijos (construir en 0, publicar en 1) y `publicar()` copiaba el prefijo cada frame.
-     * Eso, al REINICIAR la vuelta (`building = 0`), publicaba una lista cada vez mas pequena => la luz
-     * lejana se apagaba y volvia a crecer cada ~17 s. Ahora la lista publicada NO se toca durante la
-     * vuelta: al cerrarla, se intercambian los buffers (`cual` pasa a ser el que la GPU lee) y la lista
-     * cambia UNA vez, completa. La progresiva queda solo para la primerisima vez (nada publicado).
-     */
-    private static int cual = 0;
-    private static int publicado = 1;
+    /** Cual se esta construyendo (la otra es la que la GPU lee). */
+    /** La que se construye: SIEMPRE la 0. */
+    private static final int cual = 0;
+    /** La que upload sube: la 1, para que la copia del prefijo no se pise con la construccion. */
+    private static final int publicado = 1;
 
     /** Emisores validos AHORA (lo que el kernel lee). */
     private static int count;
@@ -226,18 +215,6 @@ public final class LadderEmitters {
         for (int n = 0; n < POR_FRAME; n++) {
             if (cursor >= ORDEN.length) {
                 cursor = 0;
-                // [DELTA] (2026-11-16) SWAP ATOMICO AL CERRAR LA VUELTA. `cual` tiene la lista NUEVA
-                // completa; se intercambia con la publicada DE GOLPE (una vez por vuelta) para que la
-                // luz lejana nunca vea una lista a medias ni encogida (el parpadeo de ~17 s). El
-                // recuento se pone al de la lista nueva y `vueltas` marca la escalera como sucia para
-                // que se rehaga UNA vez (los cuatro niveles juntos).
-                {
-                    int tmp = cual;
-                    cual = publicado;
-                    publicado = tmp;
-                    count = Math.min(building, MAX);
-                    vueltas++;
-                }
                 building = 0;          // vuelta nueva: se reconstruye desde cero
                 completo = false;
                 // [DELTA] (2026-11-15) LA VUELTA TERMINO: se guarda lo descubierto (la sesion
@@ -264,16 +241,6 @@ public final class LadderEmitters {
         // guarda, el primer chunk escaneado publicaba su prefijo (2-3 emisores) y BORRABA los 512 que
         // se acababan de cargar: la persistencia duraba 4 frames y volvia el horizonte a oscuras.
         if (sembradoDelDisco) {
-            return;
-        }
-        // [DELTA] (2026-11-16) YA HAY UNA LISTA PUBLICADA: NO SE TOCA HASTA EL SWAP ATOMICO.
-        //
-        // POR QUE: si publicaramos el prefijo cada frame, al reiniciar la vuelta la lista encogeria
-        // (0, 1, 2, ...) y la luz lejana se apagaria y volveria a crecer cada ~17 s (el "parpadeo").
-        // Con `count > 0` la lista vieja sigue publicada y estable; al cerrar la vuelta, `tick` cambia
-        // de buffer de golpe con la nueva lista completa. La progresiva solo corre la PRIMERISIMA vez
-        // (nada publicado todavia), para no arrancar con el horizonte vacio.
-        if (count > 0) {
             return;
         }
         if (building == count) {
