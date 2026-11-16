@@ -161,10 +161,13 @@ class LadderOcclusionTest {
         assertTrue(glsl.contains("const int S_PASO = " + LadderHeights.SEC_PASO + ";"),
                 "S_PASO del kernel != LadderHeights.SEC_PASO (" + LadderHeights.SEC_PASO + ")");
         // Y que la marcha esta DE VERDAD en el bucle (una puerta que pasa sin probar nada es peor).
-        // [DELTA] (2026-11-16) el gather ya no usa `ep` (lista plana) sino el emisor decodificado del
-        // bucket: la marcha se llama con la posicion del emisor. Se comprueba que sigue en el bucle.
-        assertTrue(glsl.contains("orgBloquea(ivec3(wx, wy, wz), centro)"),
-                "el kernel no llama a la marcha: la oclusion no esta puesta");
+        // [DELTA] (2026-11-16) y que se mide contra el SUELO de la celda (`objetivo`), no contra su
+        // centro: el centro de una celda de 32/64 bloques esta en el AIRE y el rayo pasaba por encima de
+        // las crestas => "un parche de luz amarilla por todo el terreno llano" al cruzar una montana.
+        assertTrue(glsl.contains("orgBloquea(ivec3(wx, wy, wz), objetivo)"),
+                "el kernel no llama a la marcha, o la mide contra el centro (que esta en el aire)");
+        assertTrue(glsl.contains("int sueloCelda = orgHeightAt(centro.x, centro.z);"),
+                "la oclusion tiene que apuntar al SUELO que hay dentro de la celda");
     }
 
     /**

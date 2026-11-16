@@ -351,6 +351,21 @@ void main() {
     uint bestR = 0u;
     uint bestG = 0u;
     uint bestB = 0u;
+    // [DELTA] (2026-11-16) LA OCLUSION SE MIDE CONTRA EL SUELO DE LA CELDA, NO CONTRA SU CENTRO.
+    //
+    // EL DEFECTO (medido en juego): una celda de 32 o 64 bloques tiene el centro EN EL AIRE, por encima
+    // del terreno. El rayo del emisor iba al centro => pasaba POR ENCIMA de la cresta => la celda entera
+    // (y el llano que hay dentro) se iluminaba. "Tengo una aldea con luces al lado y cuando cruzo la
+    // montana aparece un parche de luz amarilla por todo el terreno llano" (2026-11-16).
+    //
+    // AHORA: si el mapa de alturas sabe donde esta el suelo bajo el centro de la celda, el rayo apunta
+    // AL SUELO (o al centro, si el centro esta mas bajo: celdas bajo tierra). Es la misma pregunta que
+    // hace el ojo: "¿llega la luz al terreno de esta celda, o hay una montana en medio?". (o_O)
+    int sueloCelda = orgHeightAt(centro.x, centro.z);
+    ivec3 objetivo = centro;
+    if (sueloCelda != H_SIN_DATO && sueloCelda < objetivo.y) {
+        objetivo.y = sueloCelda;
+    }
     for (int cz = ccz0; cz <= ccz1; cz++) {
         int colZ = orgFloorMod(cz, H_LADO);
         int wbz = cz * BUCK_PASO;
@@ -383,8 +398,9 @@ void main() {
                 if (i255 <= best) {
                     continue;
                 }
-                // La oclusion solo corre para el emisor que va a GANAR (1-3 veces por celda).
-                if (orgBloquea(ivec3(wx, wy, wz), centro)) {
+                // La oclusion solo corre para el emisor que va a GANAR (1-3 veces por celda), y se mide
+                // contra el SUELO de la celda (`objetivo`), no contra su centro (que esta en el aire).
+                if (orgBloquea(ivec3(wx, wy, wz), objetivo)) {
                     continue;
                 }
                 uint color = buckets[base + 3 + i * 2];
