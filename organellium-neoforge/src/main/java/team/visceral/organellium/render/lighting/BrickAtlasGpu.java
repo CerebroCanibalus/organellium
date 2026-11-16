@@ -105,7 +105,22 @@ public final class BrickAtlasGpu {
      * codigo nativo. Por eso el transporte no comparte estado con el vendor.</p>
      */
     public static void tick() {
-        if (roto || !activo()) {
+        if (roto) {
+            return;
+        }
+        // [DELTA] (2026-11-15) CON LA FEATURE APAGADA SE ENLAZA BLANCO, A PROPOSITO.
+        //
+        // El vertice comprueba el tag SIEMPRE (no hay flag en el UBO: `Uniforms.java` es compartido). Si el
+        // slot 11 se quedara con lo que bindeara el vendor, el tag leido seria basura y una de cada 2^20
+        // comparaciones casaria por casualidad (con ~1 M de vertices por frame, eso es un vertice por
+        // frame leyendo un texel sin escribir). Con BLANCO el tag es `0xFFFFF` = el valor RESERVADO, que
+        // ninguna clave produce => nunca casa. Determinista y sin depender de nadie.
+        if (!activo()) {
+            try {
+                VTextureSelector.bindOwnedTexture(SLOT, VTextureSelector.getWhiteTexture());
+            } catch (Throwable t) {
+                roto = true;
+            }
             return;
         }
         try {
@@ -143,13 +158,15 @@ public final class BrickAtlasGpu {
 
         // La franja de tags, a TAG_INVALIDO. Son 4096 texeles (16 KB) en una imagen de 9 MB: se sube entera
         // UNA vez con un buffer propio (landmine 127: el staging del vendor NO se toca desde aqui).
-        ByteBuffer lleno = ByteBuffer.allocateDirect(BrickAtlas.ANCHO * BrickAtlas.TAG_FILAS * 4)
+        // La franja de tags, a TAG_INVALIDO. Solo la REGION util: 64 columnas x 64 filas (16 KB), no el
+        // ancho entero del atlas (el tag del slot s vive en (s%64, TAG_FILA0 + s/64)).
+        ByteBuffer lleno = ByteBuffer.allocateDirect(BrickAtlas.BRICKS_POR_FILA * BrickAtlas.TAG_FILAS * 4)
                 .order(ByteOrder.LITTLE_ENDIAN);
         int tag = BrickPool.TAG_INVALIDO;
         int r = tag & 0xFF;
         int g = (tag >> 8) & 0xFF;
         int b = (tag >> 16) & 0x0F;
-        for (int i = 0; i < BrickAtlas.ANCHO * BrickAtlas.TAG_FILAS; i++) {
+        for (int i = 0; i < BrickAtlas.BRICKS_POR_FILA * BrickAtlas.TAG_FILAS; i++) {
             lleno.put((byte) r).put((byte) g).put((byte) b).put((byte) 0);
         }
         CommandPool.CommandBuffer cb = DeviceManager.getGraphicsQueue().getCommandBuffer();
@@ -177,7 +194,10 @@ public final class BrickAtlasGpu {
      * Es memoria del proceso hasta que el juego cierra: 16 KB.</p>
      */
     private static void subirFranjaDeTags(CommandPool.CommandBuffer cb, ByteBuffer datos) {
-        int bytes = datos.remaining();
+        // CAPACITY, NO `remaining()`: el buffer llega LLENO (todas las put ya hechas) asi que
+        // `remaining()` es 0, y `createBuffer(0)` responde VK_ERROR_INITIALIZATION_FAILED (medido
+        // 2026-11-15: el atlas se apagaba solo en el primer frame por esto).
+        int bytes = datos.capacity();
         long bufferId;
         long bufferMemoria;
         try (org.lwjgl.system.MemoryStack stack = stackPush()) {
@@ -195,10 +215,10 @@ public final class BrickAtlasGpu {
         datos.clear();
         destino.put(datos);
 
-        // La franja va a las filas TAG_FILA0.. (debajo de los bricks), ancho completo.
+        // La REGION util de la franja: 64 columnas x 64 filas, debajo de los bricks.
         ImageUtil.copyBufferToImageCmd(cb.getHandle(), bufferId, atlas.getId(), 0,
-                BrickAtlas.ANCHO, BrickAtlas.TAG_FILAS, 0, BrickAtlas.TAG_FILA0, 0,
-                BrickAtlas.ANCHO, BrickAtlas.TAG_FILAS);
+                BrickAtlas.BRICKS_POR_FILA, BrickAtlas.TAG_FILAS, 0, BrickAtlas.TAG_FILA0, 0,
+                BrickAtlas.BRICKS_POR_FILA, BrickAtlas.TAG_FILAS);
     }
 
     /**

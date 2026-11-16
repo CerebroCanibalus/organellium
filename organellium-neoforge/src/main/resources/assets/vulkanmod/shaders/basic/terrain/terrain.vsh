@@ -135,6 +135,31 @@ void main() {
     } else if (u_FieldSky > 0.5) {
         vec3 skyTerm = sample_lightmap_sky(Sampler2, Position.a).rgb;
         vec4 fld = orgFieldMask(preWavePos, gl_Position.w);
+        // [DELTA] (2026-11-15) LUMINA DISPERSA: SI EL BRICK DE ESTE BLOQUE ESTA AL DIA, SU LUZ MANDA.
+        //
+        // POR QUE ASI Y NO UN FLAG EN EL UBO: `Uniforms.java` es un fichero COMPARTIDO con otro track y
+        // anadirle una entrada obligaba a commitear trabajo ajeno. La garantia la da la aritmetica: con la
+        // feature apagada el slot 11 lleva BLANCO, el tag leido es `0xFFFFF`, que es el valor RESERVADO y
+        // ninguna clave produce => `orgBrickTiene` devuelve false y esta rama NO se toma. La escena queda
+        // exactamente como hoy.
+        //
+        // LO QUE CAMBIA CUANDO SI CASA: solo el RGB. El `fade`/cobertura (el `.a`) se queda el del campo,
+        // porque el brick solo existe DENTRO de la caja y el borde lo sigue resolviendo `orgFieldMask`.
+        // Si se tomara tambien el alfa, el borde de la caja perderia el degradado y volveria el corte.
+        //
+        // LA CLAVE ES DE MUNDO, igual que en la CPU (`BrickPool.claveDe` recibe bricks de mundo): un brick
+        // son 8 bloques, y el indice local es el bloque modulo 8 con `floor` (las coordenadas negativas
+        // tienen que caer en 0..7, no en -1..6, o la mitad del mundo leería el brick de al lado).
+        {
+            ivec3 bpos = ivec3(floor(preWavePos / 8.0));
+            uint bslot;
+            if (orgBrickDentro(bpos)
+                    && orgBrickTiene(Sampler11, orgBrickClave(bpos), bslot)) {
+                uvec3 m = uvec3(ivec3(floor(preWavePos)) & 7);
+                uvec4 t = texelFetch(Sampler11, orgBrickAtlasTexel(bslot, orgBrickLocal(m)), 0);
+                fld = vec4(vec3(t.rgb) / 255.0, fld.a);
+            }
+        }
         // El termino de BLOQUE de vanilla (el fallback fuera de la caja): `full - sky` es exactamente la
         // parte de bloque (la tabla es max(bloque, cielo) + ambiente => la diferencia es la de bloque).
         vec3 full = sample_lightmap2(Sampler2, Position.a).rgb;
