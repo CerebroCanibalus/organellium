@@ -53,8 +53,8 @@ public final class LadderEmitters {
     // ---- [DELTA] (2026-11-16) EL BUCKET POR COLUMNA (espejo EXACTO de field_ladder.csh) ----
     /** Emisores guardados por columna (los de mas nivel). */
     public static final int BUCK_K = 4;
-    /** 1 (count) + 2 (u0,u1) x K. ESPEJO del shader (`BUCK_STRIDE`). */
-    public static final int BUCK_STRIDE = 1 + 2 * BUCK_K;
+    /** 1 (count) + 1 (SELLO del chunk) + 2 (u0,u1) x K. ESPEJO del shader (`BUCK_STRIDE`). */
+    public static final int BUCK_STRIDE = 2 + 2 * BUCK_K;
     public static final int BUCK_COLS = LADO * LADO;
     public static final int BUCK_INTS = BUCK_COLS * BUCK_STRIDE;
     /** Bloques por columna (un chunk). ESPEJO del shader (`BUCK_PASO`). */
@@ -118,6 +118,24 @@ public final class LadderEmitters {
 
     private static int colSlot(int cx, int cz) {
         return LadderHeights.floorMod(cx, LADO) + LADO * LadderHeights.floorMod(cz, LADO);
+    }
+
+    /**
+     * [DELTA] (2026-11-16) EL SELLO DE LA COLUMNA: QUE CHUNK DESCRIBE ESA COLUMNA.
+     *
+     * <p>POR QUE HACE FALTA (el defecto medido): el barrido salta los chunks NO CARGADOS y deja la
+     * columna con el contenido del chunk que ocupaba ese slot del anillo ANTES -- que esta a 65 chunks
+     * de distancia. El gather lee esa columna creyendo que es la del chunk que le toca y coloca los
+     * emisores viejos en la posicion del nuevo => LUZ DONDE NO HAY NADA, clavada en el terreno mientras
+     * el jugador no se mueve, y se apaga cuando el barrido reescribe la columna ("a veces no aparece de
+     * plano"). Reportado: parches entrecortados en terreno llano y abierto (2026-11-16).</p>
+     *
+     * <p>Con el sello, una columna que no es la del chunk pedido NO APORTA: se prefiere no tener dato
+     * (oscuridad, que se corrige sola en la vuelta del barrido) a tener el de otro sitio. ESPEJO EXACTO
+     * de `orgSelloCol` en `field_ladder.csh`. 0 = columna vacia (nunca es un sello valido). (o_-)</p>
+     */
+    public static int sello(int cx, int cz) {
+        return ((cx & 0xFFFF) | ((cz & 0xFFFF) << 16)) + 1;
     }
 
     /** El orden del barrido: DE CERCA A LEJOS, calculado UNA vez. (o_-) */
@@ -282,14 +300,15 @@ public final class LadderEmitters {
         return tn;
     }
 
-    /** Escribe la columna (count + pares) si CAMBIO. (o_-) */
+    /** Escribe la columna (count + sello + pares) si CAMBIO. (o_-) */
     private static void escribirColumna(int cx, int cz, int tn) {
         int base = colSlot(cx, cz) * BUCK_STRIDE;
-        boolean cambio = BUCK.get(base) != tn;
+        int s = sello(cx, cz);
+        boolean cambio = BUCK.get(base) != tn || BUCK.get(base + 1) != s;
         if (!cambio) {
             for (int k = 0; k < tn; k++) {
-                if (BUCK.get(base + 1 + k * 2) != TOPK_U0[k]
-                        || BUCK.get(base + 2 + k * 2) != TOPK_U1[k]) {
+                if (BUCK.get(base + 2 + k * 2) != TOPK_U0[k]
+                        || BUCK.get(base + 3 + k * 2) != TOPK_U1[k]) {
                     cambio = true;
                     break;
                 }
@@ -299,9 +318,10 @@ public final class LadderEmitters {
             return;
         }
         BUCK.put(base, tn);
+        BUCK.put(base + 1, s);
         for (int k = 0; k < tn; k++) {
-            BUCK.put(base + 1 + k * 2, TOPK_U0[k]);
-            BUCK.put(base + 2 + k * 2, TOPK_U1[k]);
+            BUCK.put(base + 2 + k * 2, TOPK_U0[k]);
+            BUCK.put(base + 3 + k * 2, TOPK_U1[k]);
         }
         dirty = true;
         versiones++;

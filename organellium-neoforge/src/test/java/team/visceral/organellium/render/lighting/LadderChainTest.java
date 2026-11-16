@@ -203,6 +203,40 @@ class LadderChainTest {
         }
     }
 
+    /**
+     * LA COLUMNA DICE A QUE CHUNK PERTENECE (el sello).
+     *
+     * <p>El barrido se salta los chunks no cargados y deja la columna con los emisores del chunk que
+     * ocupaba ese slot del anillo ANTES (65 chunks mas alla). Sin sello, el gather los coloca en la
+     * posicion del chunk pedido: luz donde no hay nada. Con sello, la columna no aporta. (o_-)</p>
+     */
+    @Test
+    void laColumnaDiceAQueChunkPertenece() throws Exception {
+        assertTrue(LadderEmitters.sello(0, 0) != 0,
+                "un chunk real nunca puede dar sello 0 (0 es 'columna vacia')");
+        java.util.Set<Integer> vistos = new java.util.HashSet<>();
+        for (int cz = -40; cz <= 40; cz += 7) {
+            for (int cx = -40; cx <= 40; cx += 7) {
+                assertTrue(vistos.add(LadderEmitters.sello(cx, cz)),
+                        "dos chunks distintos no pueden compartir sello: (" + cx + "," + cz + ")");
+            }
+        }
+        assertTrue(LadderEmitters.sello(0, 0) != LadderEmitters.sello(65, 0),
+                "el chunk que comparte slot del anillo (65 mas alla) TIENE que dar otro sello");
+        assertTrue(LadderEmitters.sello(-1, -1) != LadderEmitters.sello(-1, 0),
+                "las coordenadas negativas tambien tienen que distinguirse");
+
+        String codigo = sinComentarios(leer("/assets/vulkanmod/shaders/basic/field_ladder/field_ladder.csh"));
+        assertTrue(codigo.contains("(cz & 0xFFFF) << 16)) + 1"),
+                "el kernel tiene que calcular el sello con la MISMA formula que LadderEmitters.sello");
+        assertTrue(codigo.contains("buckets[base + 1] != orgSelloCol(cx, cz)"),
+                "el kernel tiene que comprobar el sello ANTES de leer los emisores");
+        assertTrue(codigo.contains("uint p = buckets[base + 2 + i * 2];"),
+                "los pares van despues del sello (stride 2 + 2K)");
+        assertTrue(codigo.contains("uint color = buckets[base + 3 + i * 2];"),
+                "y el color en la posicion siguiente");
+    }
+
     /** Lee un recurso del classpath como ASCII. (o_-) */
     private static String leer(String path) throws Exception {
         try (java.io.InputStream in = LadderChainTest.class.getResourceAsStream(path)) {

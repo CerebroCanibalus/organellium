@@ -36,12 +36,24 @@ layout(binding = 0, rgba8ui) uniform uimage2D ladderImage;
 // lejano fuera). Ahora cada COLUMNA de chunk (16x16 XZ, todo Y) guarda sus K emisores mas fuertes, y una
 // celda junta SOLO las columnas que cubre => local, sin saturacion, sin reordenarse al caminar.
 layout(std430, binding = 1) readonly buffer EmitterBuckets {
-    uint buckets[];   // por columna: [count, (u0,u1) x K]
+    uint buckets[];   // por columna: [count, sello, (u0,u1) x K]
 };
 const int BUCK_K = 4;           // emisores por columna (ESPEJO: LadderEmitters.BUCK_K)
-const int BUCK_STRIDE = 9;      // 1 + 2*K (ESPEJO: LadderEmitters.BUCK_STRIDE)
+const int BUCK_STRIDE = 10;     // 2 + 2*K (ESPEJO: LadderEmitters.BUCK_STRIDE)
 const int BUCK_PASO = 16;       // bloques por columna (ESPEJO: LadderEmitters.PASO)
 const int BUCK_YBIAS = 1024;    // altura + BIAS en u0 (ESPEJO: LadderEmitters.Y_BIAS)
+
+/**
+ * [DELTA] (2026-11-16) EL SELLO DE LA COLUMNA: a que chunk pertenece. ESPEJO de `LadderEmitters.sello`.
+ *
+ * <p>Una columna del anillo puede seguir teniendo los emisores de OTRO chunk (el barrido se salta los
+ * chunks no cargados y no la limpia). Sin este test, el gather coloca esos emisores en la posicion del
+ * chunk pedido => luz donde no hay nada, clavada en el terreno. Con el test, una columna que no es la
+ * del chunk pedido NO APORTA. 0 = columna vacia. (o_-)</p>
+ */
+uint orgSelloCol(int cx, int cz) {
+    return uint(((cx & 0xFFFF) | ((cz & 0xFFFF) << 16)) + 1);
+}
 
 // [DELTA] (2026-11-14) LA OCLUSION DE LA LUZ LEJANA: el mapa de alturas (`LadderHeights` en Java).
 // Un uint por chunk de la ventana (+-512 bloques): la altura del bloque SOLIDO mas alto, + BIAS, y
@@ -344,10 +356,15 @@ void main() {
         int wbz = cz * BUCK_PASO;
         for (int cx = ccx0; cx <= ccx1; cx++) {
             int base = (orgFloorMod(cx, H_LADO) + H_LADO * colZ) * BUCK_STRIDE;
+            // EL SELLO: la columna tiene que ser la de ESTE chunk. Si no, sus emisores son de otro
+            // sitio (el barrido no la reescribio) y colocarlos aqui inventaria luz. (o_-)
+            if (buckets[base + 1] != orgSelloCol(cx, cz)) {
+                continue;
+            }
             int n = int(buckets[base]);
             int wbx = cx * BUCK_PASO;
             for (int i = 0; i < n; i++) {
-                uint p = buckets[base + 1 + i * 2];
+                uint p = buckets[base + 2 + i * 2];
                 int wx = wbx + int(p & 15u);
                 int wz = wbz + int((p >> 4u) & 15u);
                 int wy = int((p >> 8u) & 0xFFFFu) - BUCK_YBIAS;
@@ -370,7 +387,7 @@ void main() {
                 if (orgBloquea(ivec3(wx, wy, wz), centro)) {
                     continue;
                 }
-                uint color = buckets[base + 2 + i * 2];
+                uint color = buckets[base + 3 + i * 2];
                 best = i255;
                 bestR = color & 255u;
                 bestG = (color >> 8u) & 255u;
