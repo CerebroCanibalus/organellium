@@ -141,13 +141,48 @@ public final class LadderHeights {
     }
 
     /**
-     * [DELTA] (2026-11-15) EL TAMANO DEL BUFFER: alturas + rejilla de secciones. Se declara AQUI (y no
-     * arriba) a proposito: si referenciara `SEC_INTS` antes de su declaracion, eso es una REFERENCIA
-     * ADELANTADA y javac la rechaza salvo que el campo sea una constante plegable. No se juega con eso.
+     * [DELTA] (2026-11-16) FASE 1 DE LUMINA POR CASCADAS: EL MAX-MIP DE ALTURAS (docs/plans/luz-cascadas.md).
+     *
+     * <p>QUE ES: una piramide de "altura MAXIMA" (maximum mipmap), un nivel por potencia de 2: la celda
+     * de nivel `l` mide `2^l` chunks de lado y guarda la altura SOLIDA mas alta de la region que cubre.
+     * Es el mismo dato de {@link #H} (un texel por chunk) pero en version jerarquica.</p>
+     *
+     * <p>PARA QUE: atajo CONSERVADOR de la marcha. Un rayo de luz lejano hoy recorre hasta ~60 pasos de
+     * 8 bloques consultando la altura uno a uno. Con el mip, si la altura MAXIMA de TODA la caja (en
+     * chunks) que cubre el rayo esta por debajo del punto mas bajo del rayo, el rayo NO puede tocar
+     * terreno => se aclara en O(1) (<=4 lecturas) sin marchar. Es conservador por construccion
+     * (maximo), asi que NUNCA aclara un rayo que la marcha exacta taparia: solo ahorra pasos.</p>
+     *
+     * <p>MEMORIA: 1498 ints = 6 KB, anexados al MISMO buffer (cero descriptores nuevos, landmine 119).
+     * Se reconstruye del {@link #H} crudo (no se persiste: es derivado).</p>
      */
-    public static final int BYTES_TOTAL = (TEXELES + SEC_INTS) * Integer.BYTES;
+    public static final int MIP_LEVELS = 7;                  // L1 (2 chunks) .. L7 (128 chunks)
+    public static final int MIP_BASE = TEXELES + SEC_INTS;   // despues de las alturas y las secciones
+    private static final int[] MIP_DIM = new int[MIP_LEVELS];
+    private static final int[] MIP_OFF = new int[MIP_LEVELS];
+    private static final int MIP_TOTAL;
+    static {
+        int total = 0;
+        for (int l = 1; l <= MIP_LEVELS; l++) {
+            int dim = (LADO + (1 << l) - 1) >> l;            // ceil(LADO / 2^l)
+            MIP_DIM[l - 1] = dim;
+            MIP_OFF[l - 1] = total;
+            total += dim * dim;
+        }
+        MIP_TOTAL = total;
+    }
+
+    /**
+     * [DELTA] (2026-11-15) EL TAMANO DEL BUFFER: alturas + rejilla de secciones + max-mip de alturas. Se
+     * declara AQUI (y no arriba) a proposito: si referenciara `SEC_INTS` antes de su declaracion, eso es
+     * una REFERENCIA ADELANTADA y javac la rechaza salvo que el campo sea una constante plegable.
+     */
+    public static final int BYTES_TOTAL = (TEXELES + SEC_INTS + MIP_TOTAL) * Integer.BYTES;
     private static final ByteBuffer STAGING = ByteBuffer.allocateDirect(BYTES_TOTAL).order(ByteOrder.LITTLE_ENDIAN);
     private static final IntBuffer STAGING_I = STAGING.asIntBuffer();
+
+    /** El espejo de CPU del max-mip (para no releer la GPU y para la puerta). (o_-) */
+    private static final int[] MIP = new int[MIP_TOTAL];
 
     private static StorageBuffer buffer;
     private static boolean sucio;
@@ -229,6 +264,7 @@ public final class LadderHeights {
             sucio = true;
             texelesEscritos += escritos;
         }
+        reconstruirMip();              // [DELTA] (2026-11-16) el max-mip se deriva de H
     }
 
     /**
@@ -278,12 +314,122 @@ public final class LadderHeights {
             STAGING_I.put(t, valorCrudo);
             sucio = true;
             texelesEscritos++;
+            reconstruirMip();          // [DELTA] (2026-11-16) el max-mip depende de H
         }
     }
 
     /** Fija la altura SOLIDA de un chunk (el API comodo: la llama `scanChunk` y el test). */
     public static void fijarAltura(int cx, int cz, int alturaSolida) {
         fijar(cx, cz, alturaSolida + BIAS);
+    }
+
+    /**
+     * [DELTA] (2026-11-16) RECONSTRUYE EL MAX-MIP desde {@link #H} crudo. Se llama al cambiar H (fijar,
+     * importar, limpiar). Cuesta ~5.700 lecturas, y solo corre cuando el barrido escribe algo (no por
+     * frame), asi que es ruido. (o_-)
+     */
+    public static void reconstruirMip() {
+        int prevOff = 0;
+        int prevDim = LADO;
+        boolean prevEsH = true;                 // solo el nivel 1 lee de H
+        for (int l = 1; l <= MIP_LEVELS; l++) {
+            int dim = MIP_DIM[l - 1];
+            int off = MIP_OFF[l - 1];
+            for (int z = 0; z < dim; z++) {
+                for (int x = 0; x < dim; x++) {
+                    int m = 0;
+                    for (int dz = 0; dz < 2; dz++) {
+                        int pz = 2 * z + dz;
+                        if (pz >= prevDim) {
+                            continue;
+                        }
+                        for (int dx = 0; dx < 2; dx++) {
+                            int px = 2 * x + dx;
+                            if (px >= prevDim) {
+                                continue;
+                            }
+                            int v = prevEsH ? H[pz * LADO + px] : MIP[prevOff + pz * prevDim + px];
+                            if (v > m) {
+                                m = v;
+                            }
+                        }
+                    }
+                    MIP[off + z * dim + x] = m;
+                    STAGING_I.put(MIP_BASE + off + z * dim + x, m);
+                }
+            }
+            prevOff = off;
+            prevDim = dim;
+            prevEsH = false;
+        }
+    }
+
+    /**
+     * El maximo CRUDO (altura + BIAS) sobre la caja de TEXELES [tx0..tx1] x [tz0..tz1] (coords del anillo,
+     * sin envolver). Elige el nivel cuyo lado (2^l chunks) cubre la caja en <= 2 celdas por eje => <= 4
+     * lecturas. Devuelve 0 si no hay dato. (o_-)
+     */
+    static int mipMaxEnTexeles(int tx0, int tz0, int tx1, int tz1) {
+        int span = Math.max(tx1 - tx0, tz1 - tz0);
+        int l = 1;
+        while (l < MIP_LEVELS && (1 << l) < span) {
+            l++;
+        }
+        int dim = MIP_DIM[l - 1];
+        int off = MIP_OFF[l - 1];
+        int ix0 = tx0 >> l;
+        int ix1 = tx1 >> l;
+        int iz0 = tz0 >> l;
+        int iz1 = tz1 >> l;
+        int m = 0;
+        for (int iz = iz0; iz <= iz1; iz++) {
+            if (iz < 0 || iz >= dim) {
+                continue;
+            }
+            for (int ix = ix0; ix <= ix1; ix++) {
+                if (ix < 0 || ix >= dim) {
+                    continue;
+                }
+                int v = MIP[off + iz * dim + ix];
+                if (v > m) {
+                    m = v;
+                }
+            }
+        }
+        return m;
+    }
+
+    /**
+     * [DELTA] (2026-11-16) ¿EL RAYO ES CLARAMENTE CLARO? (atajo conservador de la marcha).
+     *
+     * <p>true SOLO si la altura MAXIMA de todo el terreno que cubre la caja (en chunks) del segmento esta
+     * por debajo del punto mas bajo del rayo => nada puede taparlo. Es conservador: ante envolver el
+     * anillo o no tener dato, devuelve FALSE (se sigue con la marcha exacta). Nunca aclara algo tapado.</p>
+     */
+    static boolean mipDiceClaro(int ax, int az, int bx, int bz, int minY) {
+        int cax = floorDiv(ax, PASO);
+        int caz = floorDiv(az, PASO);
+        int cbx = floorDiv(bx, PASO);
+        int cbz = floorDiv(bz, PASO);
+        int wminx = Math.min(cax, cbx);
+        int wmaxx = Math.max(cax, cbx);
+        int wminz = Math.min(caz, cbz);
+        int wmaxz = Math.max(caz, cbz);
+        if (wmaxx - wminx >= LADO || wmaxz - wminz >= LADO) {
+            return false;                      // cruza todo el anillo: no hay atajo seguro
+        }
+        int t0x = floorMod(wminx, LADO);
+        int t1x = floorMod(wmaxx, LADO);
+        int t0z = floorMod(wminz, LADO);
+        int t1z = floorMod(wmaxz, LADO);
+        if (t1x - t0x != wmaxx - wminx || t1z - t0z != wmaxz - wminz) {
+            return false;                      // el rango se envolvio en el anillo: no atajo
+        }
+        int raw = mipMaxEnTexeles(t0x, t0z, t1x, t1z);
+        if (raw == 0) {
+            return false;                      // sin dato: se sigue con la marcha (nunca peor)
+        }
+        return (raw - BIAS) < minY;            // todo el terreno del bbox esta bajo el rayo
     }
 
     /**
@@ -294,6 +440,21 @@ public final class LadderHeights {
      * ({@link #PASO_MARCHA}, {@link #SIN_DATO}) y el test comprueba que el GLSL dice lo mismo. (o_-)</p>
      */
     public static boolean bloquea(int ax, int ay, int az, int bx, int by, int bz) {
+        // [DELTA] (2026-11-16) ATAJO CONSERVADOR (max-mip de alturas, docs/plans/luz-cascadas.md).
+        // Si TODO el terreno de la caja del rayo esta por debajo del rayo, no puede tapar => claro en
+        // O(1) sin marchar. Es conservador (maximo), asi que el resultado es IDENTICO a la marcha
+        // exacta; solo se ahorran pasos. Lo fija `LadderMipTest` (equivalencia contra `marchaExacta`).
+        if (mipDiceClaro(ax, az, bx, bz, Math.min(ay, by))) {
+            return false;
+        }
+        return marchaExacta(ax, ay, az, bx, by, bz);
+    }
+
+    /**
+     * La marcha SIN el atajo (el cuerpo de siempre). <b>Espejo</b> de `orgBloquea` del kernel. La puerta
+     * de equivalencia de `LadderMipTest` comprueba que el atajo no cambia el resultado.
+     */
+    static boolean marchaExacta(int ax, int ay, int az, int bx, int by, int bz) {
         int ha = orgHeightAt(ax, az);
         int hb = orgHeightAt(bx, bz);
         if (ha == SIN_DATO || hb == SIN_DATO) {
@@ -385,6 +546,7 @@ public final class LadderHeights {
         // [DELTA] (2026-11-15) la rejilla tambien: un salto de teletransporte invalida las DOS cosas
         // (las secciones son de mundo, igual que los texeles del anillo).
         limpiarSecciones();
+        reconstruirMip();          // [DELTA] (2026-11-16) H esta a cero => el max-mip tambien
         sucio = true;
         limpiezas++;
     }

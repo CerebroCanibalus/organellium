@@ -57,6 +57,14 @@ const int S_PASO = 16;       // bloques por paso de la marcha bajo tierra
 const int S_AIRE = 0;
 const int S_SOLIDA = 1;
 
+// [DELTA] (2026-11-16) EL MAX-MIP DE ALTURAS (docs/plans/luz-cascadas.md, Fase 1): atajo conservador de
+// la marcha. Va tras las secciones (MIP_BASE = S_BASE + S_INTS = 4225 + 4096). Lado de nivel l = 2^l
+// chunks; dim = ceil(65/2^l). ESPEJO de `LadderHeights.MIP_*`: si divergen, GPU y CPU mienten distinto.
+const int MIP_LEVELS = 7;
+const int MIP_BASE = 8321;   // H_LADO*H_LADO + (S_LADO*S_ALTO*S_LADO/16)
+const int MIP_DIM[7] = int[7](33, 17, 9, 5, 3, 2, 1);
+const int MIP_OFF[7] = int[7](0, 1089, 1378, 1459, 1484, 1493, 1497);
+
 /** Division hacia -infinito (GLSL no garantiza el signo de `>>`). ESPEJO de `LadderHeights.floorDiv`. */
 int orgFloorDiv(int a, int b) {
     return (a >= 0) ? (a / b) : -(((-a) + b - 1) / b);
@@ -118,6 +126,66 @@ int orgHeightAt(int wx, int wz) {
 }
 
 /**
+ * [DELTA] (2026-11-16) EL MAX-MIP: el maximo CRUDO de la caja de TEXELES [tx0..tx1]x[tz0..tz1]. Elige el
+ * nivel cuyo lado cubre la caja en <=2 celdas por eje (<=4 lecturas). Espejo de `mipMaxEnTexeles`.
+ */
+int orgMipMaxEnTexeles(int tx0, int tz0, int tx1, int tz1) {
+    int span = max(tx1 - tx0, tz1 - tz0);
+    int l = 1;
+    while (l < MIP_LEVELS && (1 << l) < span) {
+        l++;
+    }
+    int li = l - 1;
+    int dim = MIP_DIM[li];
+    int off = MIP_OFF[li];
+    int ix0 = max(0, tx0 >> l);
+    int ix1 = min(dim - 1, tx1 >> l);
+    int iz0 = max(0, tz0 >> l);
+    int iz1 = min(dim - 1, tz1 >> l);
+    int m = 0;
+    for (int iz = iz0; iz <= iz1; iz++) {
+        for (int ix = ix0; ix <= ix1; ix++) {
+            int v = int(heights[MIP_BASE + off + iz * dim + ix]);
+            if (v > m) {
+                m = v;
+            }
+        }
+    }
+    return m;
+}
+
+/**
+ * [DELTA] (2026-11-16) ¿EL RAYO ES CLARAMENTE CLARO? (espejo de `LadderHeights.mipDiceClaro`). true SOLO
+ * si el terreno MAXIMO de la caja del segmento esta entero por debajo del rayo. Conservador: ante
+ * envolver el anillo o no tener dato, devuelve FALSE. Nunca aclara un rayo que la marcha taparia.
+ */
+bool orgDiceClaro(ivec3 a, ivec3 b, int minY) {
+    int cax = orgFloorDiv(a.x, 16);
+    int caz = orgFloorDiv(a.z, 16);
+    int cbx = orgFloorDiv(b.x, 16);
+    int cbz = orgFloorDiv(b.z, 16);
+    int wminx = min(cax, cbx);
+    int wmaxx = max(cax, cbx);
+    int wminz = min(caz, cbz);
+    int wmaxz = max(caz, cbz);
+    if (wmaxx - wminx >= H_LADO || wmaxz - wminz >= H_LADO) {
+        return false;
+    }
+    int t0x = orgFloorMod(wminx, H_LADO);
+    int t1x = orgFloorMod(wmaxx, H_LADO);
+    int t0z = orgFloorMod(wminz, H_LADO);
+    int t1z = orgFloorMod(wmaxz, H_LADO);
+    if (t1x - t0x != wmaxx - wminx || t1z - t0z != wmaxz - wminz) {
+        return false;
+    }
+    int raw = orgMipMaxEnTexeles(t0x, t0z, t1x, t1z);
+    if (raw == 0) {
+        return false;
+    }
+    return (raw - H_BIAS) < minY;
+}
+
+/**
  * [DELTA] (2026-11-14) LA MARCHA: ¿una montaña tapa el segmento de `a` a `b`?
  *
  * <p><b>LAS DOS REGLAS DECLARADAS</b>: (1) si CUALQUIERA de los extremos esta por debajo de la
@@ -126,6 +194,11 @@ int orgHeightAt(int wx, int wz) {
  * antes. Nunca peor. (o_-)</p>
  */
 bool orgBloquea(ivec3 a, ivec3 b) {
+    // [DELTA] (2026-11-16) ATAJO CONSERVADOR (max-mip). Si todo el terreno de la caja del rayo esta por
+    // debajo del rayo, no puede tapar => claro en O(1) sin marchar. Espejo de `LadderHeights.bloquea`.
+    if (orgDiceClaro(a, b, min(a.y, b.y))) {
+        return false;
+    }
     int ha = orgHeightAt(a.x, a.z);
     int hb = orgHeightAt(b.x, b.z);
     if (ha == H_SIN_DATO || hb == H_SIN_DATO) {
