@@ -53,6 +53,8 @@ class FieldShadersCompileTest {
     private static final String SHADOW = "/assets/vulkanmod/shaders/basic/field_shadow/field_shadow";
     /** [DELTA] (2026-11-14) la escalera por profundidad. */
     private static final String LADDER = "/assets/vulkanmod/shaders/basic/field_ladder/field_ladder";
+    /** [DELTA] (2026-11-15) el reparto del tile horneado en los 8 bricks de la seccion (LUMINA dispersa). */
+    private static final String BRICK_PACK = "/assets/vulkanmod/shaders/basic/brick_pack/brick_pack";
     private static final String TERRAIN = "/assets/vulkanmod/shaders/basic/terrain/terrain";
     private static final String TERRAIN_FADE = "/assets/vulkanmod/shaders/basic/terrain/terrain_fade";
 
@@ -110,6 +112,19 @@ class FieldShadersCompileTest {
     void cacheShadersCompileToSpirv() {        assumeWindows();
         compile(UPLOAD + ".csh", SPIRVUtils.ShaderKind.COMPUTE_SHADER);
         compile(READBACK + ".csh", SPIRVUtils.ShaderKind.COMPUTE_SHADER);
+    }
+
+    /**
+     * [DELTA] (2026-11-15) EL REPARTO EN BRICKS compila a SPIR-V.
+     *
+     * <p>Es su unico gate barato: el kernel no se puede probar en JUnit (necesita la GPU, el atlas y la
+     * tabla), y un error de GLSL aqui deja el paso MUDO sin un solo error en el log del juego -el pipeline
+     * no se crea y el `catch` lo cuenta-, que es exactamente la landmine 119.</p>
+     */
+    @Test
+    void brickPackComputesToSpirv() {
+        assumeWindows();
+        compile(BRICK_PACK + ".csh", SPIRVUtils.ShaderKind.COMPUTE_SHADER);
     }
 
     @Test
