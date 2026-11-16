@@ -37,6 +37,11 @@ public final class CascadeGather {
     /** Altura + BIAS para poder guardar Y negativas en el empaquetado (0 = sin emisor). */
     private static final int Y_BIAS = 1024;
 
+    /** [DELTA] (2026-11-16) EL AURA DE ALCANCE. ESPEJO de `AURA`/`ALCANCE_AURA` en `field_ladder.csh`:
+     *  sin esto la luz lejana moria a ~80 bloques (la cola 1/d^2 cae por debajo de 1/255). */
+    static final float AURA = 0.05f;
+    static final float ALCANCE = 256f;
+
     private final int[] count = new int[LADO * LADO];
     private final int[] u0 = new int[LADO * LADO * K];     // pos+sectionY+level, empaquetado
     private final int[] u1 = new int[LADO * LADO * K];     // color
@@ -97,17 +102,25 @@ public final class CascadeGather {
         }
     }
 
-    /** La ley del emisor (la misma que la escalera): lineal dentro del nivel, cola 1/d^2 fuera. */
+    /** La ley del emisor (la misma que la escalera): lineal dentro del nivel, cola 1/d^2 fuera, y el
+     *  AURA de alcance (ver {@link #AURA}). */
     static float peso(int level, int dist) {
         if (level <= 0) {
             return 0f;
         }
+        float w;
         if (dist < level) {
-            return (level - dist) / (float) level;
+            w = (level - dist) / (float) level;
+        } else {
+            float d = Math.max(dist, 1);
+            float n = level - 1;
+            w = (1f / level) * ((n / d) * (n / d));
         }
-        float d = Math.max(dist, 1);
-        float n = level - 1;
-        return (1f / level) * ((n / d) * (n / d));
+        // [DELTA] (2026-11-16) EL AURA DE ALCANCE (ESPEJO de `orgEmitterWeightLadder` en el kernel).
+        // La cola fisica vale 0,0012 a 100 bloques y el atlas guarda 8 bits => se redondea a cero. El
+        // aura mantiene la luz legible hasta ALCANCE bloques (decision del General). (o_-)
+        float aura = AURA * (level / 15f) * Math.max(0f, 1f - dist / ALCANCE);
+        return Math.max(w, aura);
     }
 
     /**

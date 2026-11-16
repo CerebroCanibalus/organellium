@@ -267,16 +267,38 @@ const int CELLS = GRID * GRID_Y * GRID;   // 8192
 // compute NO dependa de la grilla de ocupacion del near tier: esa rejilla ES la caja del campo (256
 // secciones) y no llega a 200 bloques. La oclusion de la luz LEJANA la da el mapa de alturas de
 // arriba (`orgBloquea`), que cuesta 16 KB y no toca nada del near tier. (o_-)
+//
+// [DELTA] (2026-11-16) EL AURA DE ALCANCE (decision del General: "en la aldea no deberia ver ni una
+// sola degradacion; deberia ocurrir apenas como a 256 bloques").
+//
+// EL PROBLEMA MEDIDO: la cola fisica `(n/d)^2` vale 0,0012 a 100 bloques, y el atlas guarda 8 bits =>
+// se redondea a CERO. Con eso, la luz lejana existia de 64 a ~80 bloques y moria: las casas a 100
+// bloques no se degradaban, simplemente NO TENIAN DATO.
+//
+// LA SOLUCION: un aura LINEAL por emisor hasta `ALCANCE`, escalada por el nivel (un bloque de nivel 1
+// no ilumina como la lava), y `max` con la ley fisica. De cerca NO cambia nada (a 16 bloques las dos
+// valen casi lo mismo: 0,047 fisica vs 0,045 aura), y de lejos mantiene la aldea legible.
+//
+// POR QUE AQUI Y NO EN LA CAJA: el horneado del near tier solo mira el halo de al lado; un alcance de
+// 256 bloques le costaria 33^3 secciones por muestra. La escalera ya tiene los emisores de toda la
+// ventana (buckets), asi que es el unico sitio donde el aura es barata. (o_-)
+const float AURA = 0.05;        // amplitud: 12,7/255 en la fuente (ESPEJO: CascadeGather.AURA)
+const float ALCANCE_AURA = 256.0;   // bloques donde el aura se apaga (ESPEJO: CascadeGather.ALCANCE)
+
 float orgEmitterWeightLadder(int level, int dist) {
     if (level <= 0) {
         return 0.0;
     }
+    float w;
     if (dist < level) {
-        return float(level - dist) / float(level);
+        w = float(level - dist) / float(level);
+    } else {
+        float d = float(max(dist, 1));
+        float n = float(level - 1);
+        w = (1.0 / float(level)) * ((n / d) * (n / d));
     }
-    float d = float(max(dist, 1));
-    float n = float(level - 1);
-    return (1.0 / float(level)) * ((n / d) * (n / d));
+    float aura = AURA * (float(level) / 15.0) * max(0.0, 1.0 - float(dist) / ALCANCE_AURA);
+    return max(w, aura);
 }
 
 void main() {

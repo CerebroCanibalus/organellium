@@ -362,11 +362,21 @@ vec4 orgFieldMaskCore(vec3 blockWorld, bool escalera) {
             }
         }
     }
-    // [DELTA] (2026-11-14) EL BORDE NO CAE AL GRIS: en los ultimos 8 bloques se mezcla con la
-    // ESCALERA (que a esa profundidad vale casi lo mismo) => el color no se corta en un anillo.
-    // Solo en el camino de la GEOMETRIA (la niebla no la usa, ver `orgFieldMaskCerca`).
-    if (escalera && fade < 1.0) {
-        light = mix(orgLadder(rel).rgb, light, fade);
+    // [DELTA] (2026-11-16) LA ESCALERA DEJA DE SER "OTRA CAPA": ES EL SUELO DE LA LUZ.
+    //
+    // Antes: `mix(escalera, caja, fade)` — dos autoridades que se relevan en el borde de la caja, y un
+    // HUECO de luz entre los 15 bloques de la caja (donde muere el emisor en vanilla) y los 64 donde
+    // empieza la escalera. Ahora: `max`. Donde la caja tiene luz, manda la caja (detalle de bloque);
+    // donde no, manda la escalera, que con el AURA llega a 256 bloques. El cruce entre las dos es
+    // continuo POR CONSTRUCCION (se comparan punto a punto), asi que no hay borde que coser.
+    //
+    // Coste: dentro de la caja el nivel es SIEMPRE el 0 (d = 64 exacto, u = 0), asi que es UNA muestra
+    // de 8 texeles, y solo se paga cuando la caja esta a oscuras (el resto del tiempo no aportaria).
+    if (escalera) {
+        float brilloCaja = max(light.r, max(light.g, light.b));
+        if (fade < 1.0 || brilloCaja < 0.08) {
+            light = max(light, orgLadder(rel).rgb);
+        }
     }
     // [DELTA] (2026-11-14) EL ALFA VUELVE A SER `fade` (era `1.0` por error y rompia la
     // composicion DENTRO de la caja: el terreno dejaba de mezclar con el termino de bloque de
