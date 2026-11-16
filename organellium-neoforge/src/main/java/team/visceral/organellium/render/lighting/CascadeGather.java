@@ -102,36 +102,32 @@ public final class CascadeGather {
         }
     }
 
-    /** La ley del emisor (la misma que la escalera): lineal dentro del nivel, cola 1/d^2 fuera, y el
-     *  AURA de alcance (ver {@link #AURA}). */
+    /** La ley FISICA del emisor (la misma que la escalera): lineal dentro del nivel, cola 1/d^2 fuera.
+     *  Es la que se OCLUYE (espejo de `orgEmitterFisica`). */
     static float peso(int level, int dist) {
-        return peso(level, dist, true);
-    }
-
-    /**
-     * La ley con el AURA condicionada: {@code conAura = false} = el emisor esta bajo tierra (espejo de
-     * `alAire` en el kernel). El aura es un efecto de "faro visto de lejos"; una cueva no lo lleva.
-     */
-    static float peso(int level, int dist, boolean conAura) {
         if (level <= 0) {
             return 0f;
         }
-        float w;
         if (dist < level) {
-            w = (level - dist) / (float) level;
-        } else {
-            float d = Math.max(dist, 1);
-            float n = level - 1;
-            w = (1f / level) * ((n / d) * (n / d));
+            return (level - dist) / (float) level;
         }
-        if (!conAura) {
-            return w;
+        float d = Math.max(dist, 1);
+        float n = level - 1;
+        return (1f / level) * ((n / d) * (n / d));
+    }
+
+    /**
+     * [DELTA] (2026-11-16) EL AURA: un FARO, no luz fisica, y NO se ocluye (espejo de `orgAura`).
+     *
+     * <p>Por que no se ocluye: las lamparas de una aldea estan DENTRO de las casas; si el aura pasara por
+     * la oclusion, la pared de su propia casa la bloquearia y la aldea se veria apagada de noche. Un faro
+     * se ve de lejos aunque haya una pared. Bajo tierra NO hay aura (una cueva inundaria el bosque).</p>
+     */
+    static float aura(int level, int dist) {
+        if (level <= 0 || dist >= ALCANCE) {
+            return 0f;
         }
-        // [DELTA] (2026-11-16) EL AURA DE ALCANCE (ESPEJO de `orgEmitterWeightLadder` en el kernel).
-        // La cola fisica vale 0,0012 a 100 bloques y el atlas guarda 8 bits => se redondea a cero. El
-        // aura mantiene la luz legible hasta ALCANCE bloques (decision del General). (o_-)
-        float aura = AURA * (level / 15f) * Math.max(0f, 1f - dist / ALCANCE);
-        return Math.max(w, aura);
+        return AURA * (level / 15f) * (1f - dist / ALCANCE);
     }
 
     /**
@@ -154,6 +150,8 @@ public final class CascadeGather {
         int cz1 = floorDiv(pz + h, PASO);
         float best = 0f;
         int bestColor = 0;
+        float bestAura = 0f;
+        int colorAura = 0;
         for (int cz = cz0; cz <= cz1; cz++) {
             for (int cx = cx0; cx <= cx1; cx++) {
                 int col = colSlot(cx, cz);
@@ -180,13 +178,23 @@ public final class CascadeGather {
                                 Math.max(Math.abs(wy - py - dy), Math.abs(wz - pz - dz)));
                         suma += peso(level, d);
                     }
-                    float w = suma / 8f;
-                    if (w > best) {
-                        best = w;
+                    // La FISICA se oculta (aqui el modelo no modela oclusion) y el AURA no: es un faro.
+                    float wf = suma / 8f;
+                    float wa = aura(level, distCentro);
+                    if (wf > best) {
+                        best = wf;
                         bestColor = u1[base + i];
+                    }
+                    if (wa > bestAura) {
+                        bestAura = wa;
+                        colorAura = u1[base + i];
                     }
                 }
             }
+        }
+        if (bestAura > best) {
+            best = bestAura;
+            bestColor = colorAura;
         }
         if (outRgb != null && outRgb.length > 0) {
             outRgb[0] = bestColor;

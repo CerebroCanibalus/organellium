@@ -135,7 +135,7 @@ class LadderChainTest {
                 "`frac` cambia por nivel: es un salto de brillo garantizado. El promedio ya lo cubre");
         assertTrue(codigo.contains("int cuarto = lado / 4;"),
                 "el gather tiene que evaluar la ley en los 8 centros de octante de la celda");
-        assertTrue(codigo.contains("float w = wAcum * 0.125;"),
+        assertTrue(codigo.contains("uint iF = uint(clamp(wAcum * 0.125, 0.0, 1.0) * 255.0 + 0.5);"),
                 "y PROMEDIARLOS (1/8), no quedarse con uno");
         assertTrue(codigo.contains("2 * (c - ivec3(16, 4, 16)) + ivec3(16, 4, 16)"),
                 "la hija 0 tiene que usar la misma formula que este test");
@@ -238,32 +238,36 @@ class LadderChainTest {
     }
 
     /**
-     * EL AURA LLEVA LA LUZ HASTA 256 BLOQUES (y por eso las casas a 100 bloques dejan de apagarse).
+     * EL AURA LLEVA LA LUZ HASTA 256 BLOQUES, Y NO SE OCLUYE (por eso la aldea se lee encendida).
      *
      * <p>MEDIDO antes: la cola `(n/d)^2` daba 0,0012 a 100 bloques y el atlas guarda 8 bits => se
-     * redondeaba a CERO. La luz lejana no se degradaba: NO EXISTIA mas alla de ~80 bloques. El aura es
-     * lineal hasta 256 y se queda con el maximo de las dos leyes. (o_-)</p>
+     * redondeaba a CERO. La luz lejana no se degradaba: NO EXISTIA mas alla de ~80 bloques.</p>
+     *
+     * <p>Y el aura NO pasa por la oclusion: las lamparas de una aldea estan DENTRO de las casas, asi que
+     * la pared de su propia casa la bloqueaba y la aldea se veia apagada de noche (la hipotesis del
+     * General). Un faro se ve de lejos aunque haya una pared.</p>
      */
     @Test
-    void elAuraLlevaLaLuzHasta256Bloques() throws Exception {
+    void elAuraLlevaLaLuzHasta256BloquesYNoseOcluye() throws Exception {
         // Una antorcha (nivel 14): valores EN 8 BITS, que es lo que acaba en el atlas.
-        float a100 = CascadeGather.peso(14, 100) * 255f;
-        float a128 = CascadeGather.peso(14, 128) * 255f;
-        float a200 = CascadeGather.peso(14, 200) * 255f;
+        float a100 = CascadeGather.aura(14, 100) * 255f;
+        float a128 = CascadeGather.aura(14, 128) * 255f;
+        float a200 = CascadeGather.aura(14, 200) * 255f;
         assertTrue(a100 >= 5f, "a 100 bloques tiene que quedar luz visible, no 0/255 (da " + a100 + ")");
         assertTrue(a128 >= 3f, "a 128 bloques tambien (da " + a128 + ")");
         assertTrue(a200 >= 1f, "a 200 bloques al menos 1/255 (da " + a200 + ")");
-        assertTrue(CascadeGather.peso(14, 256) * 255f < 2f,
-                "a 256 bloques se apaga (el alcance es 256)");
-        // El aura SOLO SUMA: nunca deja la luz por debajo de la ley fisica, y no rompe la monotonica.
+        assertTrue(CascadeGather.aura(14, 256) * 255f < 2f, "a 256 bloques se apaga");
+        // La FISICA sin aura muere a 100 bloques: el aura es lo unico que queda ahi.
+        assertTrue(CascadeGather.peso(14, 100) * 255f < 1f,
+                "la ley fisica a 100 bloques es 0/255: si el aura no llega, no hay dato");
+        // Monotona y escalada por nivel.
         float anterior = Float.MAX_VALUE;
         for (int d = 0; d <= 300; d++) {
-            float w = CascadeGather.peso(14, d);
-            assertTrue(w <= anterior + 1e-6f, "la ley tiene que ser monotona (d=" + d + ")");
+            float w = CascadeGather.aura(14, d);
+            assertTrue(w <= anterior + 1e-6f, "el aura tiene que ser monotona (d=" + d + ")");
             anterior = w;
         }
-        // Escala con el nivel: un bloque de nivel 2 no ilumina a 200 bloques como la lava.
-        assertTrue(CascadeGather.peso(15, 200) > CascadeGather.peso(2, 200),
+        assertTrue(CascadeGather.aura(15, 200) > CascadeGather.aura(2, 200),
                 "el aura tiene que escalar con el nivel del emisor");
 
         // Los numeros viven en DOS sitios: kernel y modelo. Si divergen, la GPU y la CPU mienten.
@@ -274,19 +278,15 @@ class LadderChainTest {
                 "AURA del kernel != CascadeGather.AURA");
         assertTrue(codigo.contains("const float ALCANCE_AURA = " + CascadeGather.ALCANCE + ";"),
                 "ALCANCE_AURA del kernel != CascadeGather.ALCANCE");
-        assertTrue(codigo.contains("return max(w, aura);"),
-                "el aura tiene que entrar con max: no puede APAGAR la ley fisica");
-        // EL AURA NO SALE DE UNA CUEVA (con captura: un parche verdoso inundaba el bosque al spawnear).
-        float bajoTierra = CascadeGather.peso(14, 100, false) * 255f;
-        assertTrue(bajoTierra < 1f,
-                "un emisor bajo tierra NO lleva aura: a 100 bloques tiene que quedarse en la fisica (da "
-                        + bajoTierra + ")");
-        assertTrue(CascadeGather.peso(14, 100, true) > CascadeGather.peso(14, 100, false),
-                "al aire libre si la lleva");
-        assertTrue(codigo.contains("bool alAire = (hEmisor != H_SIN_DATO) && (wy >= hEmisor);"),
-                "el aura tiene que depender de que el emisor este AL AIRE LIBRE");
-        assertTrue(codigo.contains("orgEmitterWeightLadder(level, dist, alAire)"),
-                "y la ley tiene que recibir esa condicion");
+        // LA ESTRUCTURA: la fisica se ocluye, el aura NO (son dos maximos separados).
+        assertTrue(codigo.contains("if (iF > mejorF && !orgBloquea(ivec3(wx, wy, wz), objetivo))"),
+                "la luz fisica tiene que pasar por la oclusion");
+        assertTrue(codigo.contains("if (alAire) {"),
+                "el aura tiene que exigir que el emisor este AL AIRE LIBRE (si no, la cueva inunda el bosque)");
+        assertTrue(codigo.contains("uint iA = uint(clamp(orgAura(level, distCentro)"),
+                "el aura se calcula APARTE y sin oclusion: es un faro, no luz fisica");
+        assertTrue(codigo.contains("if (mejorA > mejorF)"),
+                "el aura es un SUELO: entra con maximo, no se suma a la fisica");
         // Y la composicion: max, NO mix (el mix dejaba un hueco de 15 a 64 bloques).
         String include = sinComentarios(
                 leer("/assets/vulkanmod/shaders/include/organellium_field.glsl"));
