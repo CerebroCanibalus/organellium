@@ -51,17 +51,29 @@ public final class LadderEmitters {
     public static final int LADO = 2 * RADIO + 1;
 
     // ---- [DELTA] (2026-11-16) EL BUCKET POR COLUMNA (espejo EXACTO de field_ladder.csh) ----
-    /** Emisores guardados por columna (los de mas nivel). */
-    public static final int BUCK_K = 4;
+    /**
+     * Emisores guardados por columna (los de mas nivel).
+     *
+     * <p>[DELTA] (2026-11-16) K = 8 (antes 4), Y EL RESTO NO SE TIRA: el pase unico SUMA la luz, y
+     * guardar solo 4 fuentes de una columna con lava deja el lago 16 veces mas apagado de lo que es
+     * ("la luz no llega"). Las que no caben van a `RESTO` como UN cluster con su intensidad total, asi
+     * que la energia de la columna se conserva exacta. (x_x)</p>
+     */
+    public static final int BUCK_K = 8;
     /** 1 (count) + 1 (SELLO del chunk) + 2 (u0,u1) x K. ESPEJO del shader (`BUCK_STRIDE`). */
     public static final int BUCK_STRIDE = 2 + 2 * BUCK_K;
     public static final int BUCK_COLS = LADO * LADO;
     public static final int BUCK_INTS = BUCK_COLS * BUCK_STRIDE;
+    /** La intensidad (bits de float) de los emisores que NO caben en el top-K, por columna. */
+    public static final int RESTO_I = BUCK_INTS;
+    /** La altura (y + BIAS) media de esos emisores, por columna. 0 = no hay resto. */
+    public static final int RESTO_Y = BUCK_INTS + BUCK_COLS;
+    public static final int INTS_TOTAL = BUCK_INTS + 2 * BUCK_COLS;
     /** Bloques por columna (un chunk). ESPEJO del shader (`BUCK_PASO`). */
     public static final int PASO = 16;
     /** Altura + BIAS en u0 (para que quepa en un uint positivo). ESPEJO (`BUCK_YBIAS`). */
     public static final int Y_BIAS = 1024;
-    public static final int BYTES = BUCK_INTS * Integer.BYTES;
+    public static final int BYTES = INTS_TOTAL * Integer.BYTES;
 
     /** SOLO para la cabecera del `LadderCache` (que persiste alturas + una lista vacia). Ya NO es la
      *  lista de emisores: los emisores van por bucket. */
@@ -94,6 +106,9 @@ public final class LadderEmitters {
     private static final int[] TOPK_U0 = new int[BUCK_K];
     private static final int[] TOPK_U1 = new int[BUCK_K];
     private static final int[] TOPK_LV = new int[BUCK_K];
+    /** La energia de TODA la columna (para sacar el REST0 que no cabe en el top-K). (o_-) */
+    private static float totalE;
+    private static float totalSy;
 
     private static Object nivelVisto;
     private static String dimVista;
@@ -148,6 +163,36 @@ public final class LadderEmitters {
         return BUCK.get(colSlot(cx, cz) * BUCK_STRIDE + i);
     }
 
+    /** La intensidad de las fuentes de una columna que NO caben en el top-K. (o_-) */
+    static float restoIntensidad(int col) {
+        return Float.intBitsToFloat(BUCK.get(RESTO_I + col));
+    }
+
+    /** La altura media (con BIAS) de esas fuentes. (o_-) */
+    static int restoAltura(int col) {
+        return BUCK.get(RESTO_Y + col);
+    }
+
+    /**
+     * SOLO PARA LAS PUERTAS: escribe una columna del bucket sin Minecraft.
+     *
+     * <p>Sin esto, el arbol (`ArbolLuz`) solo se podria probar arrancando un mundo, y su conservacion de
+     * energia quedaria sin puerta. Es un banco de pruebas, no una via de datos: nadie mas la llama.
+     * (o_-)</p>
+     */
+    static void columnaDePrueba(int cx, int cz, int[] u0, int[] u1, float resto, int restoY) {
+        int slot = colSlot(cx, cz);
+        int base = slot * BUCK_STRIDE;
+        BUCK.put(base, u0.length);
+        BUCK.put(base + 1, sello(cx, cz));
+        for (int k = 0; k < u0.length; k++) {
+            BUCK.put(base + 2 + k * 2, u0[k]);
+            BUCK.put(base + 3 + k * 2, u1[k]);
+        }
+        BUCK.put(RESTO_I + slot, Float.floatToRawIntBits(resto));
+        BUCK.put(RESTO_Y + slot, restoY);
+    }
+
     /** El orden del barrido: DE CERCA A LEJOS, calculado UNA vez. (o_-) */
     private static void construirOrden(int radio) {
         int lado = 2 * radio + 1;
@@ -199,7 +244,7 @@ public final class LadderEmitters {
         }
         // [DELTA] (2026-11-16) LA PIRAMIDE DE LUCES CLUSTERIZADAS: centrada en el mundo (no en la vista).
         // Va ANTES del barrido para que las columnas que se reescriban tengan sus grupos vivos.
-        LightClusters.centrar(cx, cz);
+        ArbolLuz.centrar(cx, cz);
         if (ORDEN == null || ordenLado != 2 * RADIO + 1) {
             construirOrden(RADIO);
         }
@@ -217,12 +262,12 @@ public final class LadderEmitters {
 
     /** Al entrar a un mundo / cambiar de dimension: vaciar las columnas (son de mundo) y traer alturas. */
     private static void alCambiarMundo() {
-        for (int i = 0; i < BUCK_INTS; i++) {
+        for (int i = 0; i < INTS_TOTAL; i++) {
             BUCK.put(i, 0);
         }
         dirty = true;
         versiones++;
-        LightClusters.vaciarTodo();
+        ArbolLuz.vaciarTodo();
         cargarDelDisco();
     }
 
@@ -246,6 +291,8 @@ public final class LadderEmitters {
         }
         // Top-K de ESTE chunk (= su columna), por nivel.
         int tn = 0;
+        totalE = 0f;
+        totalSy = 0f;
         for (int i = 0; i < chunk.getSectionsCount(); i++) {
             LevelChunkSection sec = chunk.getSection(i);
             int sy = chunk.getSectionYFromSectionIndex(i);
@@ -279,6 +326,11 @@ public final class LadderEmitters {
                         int b = clamp255(Math.round(c[2] * 255.0f));
                         int u0 = x | (z << 4) | ((wy + Y_BIAS) << 8) | ((emision & 15) << 24);
                         int u1 = r | (g << 8) | (b << 16);
+                        // La energia de la COLUMNA (todas, no solo las del top-K): lo que no cabe se
+                        // guarda como un unico cluster en `RESTO` para no perderla. (o_-)
+                        float ie = PaseLuz.intensidadDeNivel(emision);
+                        totalE += ie;
+                        totalSy += ie * wy;
                         tn = insertarTopK(tn, u0, u1, emision);
                     }
                 }
@@ -314,11 +366,29 @@ public final class LadderEmitters {
         return tn;
     }
 
-    /** Escribe la columna (count + sello + pares) si CAMBIO. (o_-) */
+    /** Escribe la columna (count + sello + pares + RESTO) si CAMBIO. (o_-) */
     private static void escribirColumna(int cx, int cz, int tn) {
-        int base = colSlot(cx, cz) * BUCK_STRIDE;
+        int slot = colSlot(cx, cz);
+        int base = slot * BUCK_STRIDE;
         int s = sello(cx, cz);
-        boolean cambio = BUCK.get(base) != tn || BUCK.get(base + 1) != s;
+        // La energia del top-K y su centroide en Y, para sacar por diferencia el RESTO. (o_-)
+        float topE = 0f;
+        float topSy = 0f;
+        for (int k = 0; k < tn; k++) {
+            float ie = PaseLuz.intensidadDeNivel(TOPK_LV[k]);
+            topE += ie;
+            topSy += ie * (((TOPK_U0[k] >>> 8) & 0xFFFF) - Y_BIAS);
+        }
+        float resto = totalE - topE;
+        if (resto < 1e-4f) {
+            resto = 0f;
+        }
+        int restoY = (resto > 0f)
+                ? Math.round((totalSy - topSy) / resto) + Y_BIAS
+                : 0;
+        int restoBits = Float.floatToRawIntBits(resto);
+        boolean cambio = BUCK.get(base) != tn || BUCK.get(base + 1) != s
+                || BUCK.get(RESTO_I + slot) != restoBits || BUCK.get(RESTO_Y + slot) != restoY;
         if (!cambio) {
             for (int k = 0; k < tn; k++) {
                 if (BUCK.get(base + 2 + k * 2) != TOPK_U0[k]
@@ -337,11 +407,13 @@ public final class LadderEmitters {
             BUCK.put(base + 2 + k * 2, TOPK_U0[k]);
             BUCK.put(base + 3 + k * 2, TOPK_U1[k]);
         }
+        BUCK.put(RESTO_I + slot, restoBits);
+        BUCK.put(RESTO_Y + slot, restoY);
         dirty = true;
         versiones++;
-        // [DELTA] (2026-11-16) LA PIRAMIDE DE NODOS se rehace con la columna: es su unico consumidor
-        // aguas abajo y asi no puede quedar desfasada de lo que sube a la GPU. (o_-)
-        LightClusters.columna(cx, cz);
+        // [DELTA] (2026-11-16) EL ARBOL DE CLUSTERS se rehace con la columna: es su unico consumidor
+        // aguas abajo y asi no puede quedar desfasado de lo que sube a la GPU. (o_-)
+        ArbolLuz.columna(cx, cz);
     }
 
     /** Sube el bucket a la GPU (snapshot entero) si cambio. 152 KB. (o_-) */
@@ -374,6 +446,15 @@ public final class LadderEmitters {
 
     public static boolean completo() {
         return true;
+    }
+
+    /** El centro de la ventana, en chunks (el arbol guarda sus X/Z relativas a el). (o_-) */
+    public static int centroX() {
+        return centroX;
+    }
+
+    public static int centroZ() {
+        return centroZ;
     }
 
     /** Cambios publicados (lo que ensucia la escalera). (o_-) */

@@ -161,13 +161,18 @@ class LadderOcclusionTest {
         assertTrue(glsl.contains("const int S_PASO = " + LadderHeights.SEC_PASO + ";"),
                 "S_PASO del kernel != LadderHeights.SEC_PASO (" + LadderHeights.SEC_PASO + ")");
         // Y que la marcha esta DE VERDAD en el bucle (una puerta que pasa sin probar nada es peor).
-        // [DELTA] (2026-11-16) y que se mide contra el SUELO de la celda (`objetivo`), no contra su
-        // centro: el centro de una celda de 32/64 bloques esta en el AIRE y el rayo pasaba por encima de
-        // las crestas => "un parche de luz amarilla por todo el terreno llano" al cruzar una montana.
-        assertTrue(glsl.contains("orgBloquea(ivec3(wx, wy, wz), objetivo)"),
-                "el kernel no llama a la marcha, o la mide contra el centro (que esta en el aire)");
-        assertTrue(glsl.contains("int sueloCelda = orgHeightAt(centro.x, centro.z);"),
+        // [DELTA] (2026-11-16) y que apunta AL SUELO de la celda levantado (`hasta`), no al centro: el
+        // centro de una celda tiene el aire encima y el rayo a ras de suelo pasa por encima de las
+        // crestas => "un parche de luz amarilla por todo el terreno llano" al cruzar una montana. Y a ras
+        // de suelo, cualquier mogote apaga la celda entera => bordes duros.
+        assertTrue(glsl.contains("orgBloquea(ivec3(ex, ey, ez), hasta)"),
+                "el kernel no marcha la oclusion de las fuentes de la hoja");
+        assertTrue(glsl.contains("orgBloquea(p, hasta)"),
+                "el kernel no marcha la oclusion de los nodos");
+        assertTrue(glsl.contains("int h = orgHeightAt(centro.x, centro.z);"),
                 "la oclusion tiene que apuntar al SUELO que hay dentro de la celda");
+        assertTrue(glsl.contains("ivec3 hasta = objetivo + ivec3(0, RAYO_LEVANTE, 0);"),
+                "el rayo tiene que ir POR ENCIMA DEL HORIZONTE (los dos extremos levantados)");
     }
 
     /**

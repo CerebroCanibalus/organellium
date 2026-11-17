@@ -322,17 +322,20 @@ public final class OrganelliumField {
     // se ve ridiculo que apenas me muevo unos metros se degrada". La causa NO era el numero de capas
     // (mas capas alargan el FONDO) sino el TAMANO DE LA REJILLA: con 32 celdas el nivel 0 (8 bloques)
     // cubria +-128 bloques y a partir de ahi ya se saltaba a celdas de 16, 32 y 64 => casi todo lo que
-    // se ve a 18 chunks estaba en celdas gruesas. Doblando la rejilla, el nivel 0 cubre +-256 y el 1
-    // +-512: la degradacion se va al fondo de la vista. Coste: 4x celdas por capa y 4x memoria del
-    // atlas (128 KB -> 786 KB con 6 capas), que siguen siendo calderilla frente a los 4 MB del campo.
-    public static final int LADDER_LEVELS = 6;
+    // se ve a 18 chunks estaba en celdas gruesas.
+    //
+    // [DELTA] (2026-11-16) UNA SOLA CAPA (antes 6). El pase unico escribe una rejilla de celdas de 16
+    // bloques que cubre los 1024 de la ventana, y el muestreo interpola ESA rejilla: no hay niveles que
+    // mezclar, asi que las otras cinco capas eran memoria muerta (655 KB de 786). La calidad por
+    // distancia la pone el kernel con el criterio de error del arbol, no el numero de capas. (o_-)
+    public static final int LADDER_LEVELS = 1;
     public static final int LADDER_GRID = 64;
     public static final int LADDER_GRID_Y = 8;
     public static final int LADDER_CELLS = LADDER_GRID * LADDER_GRID_Y * LADDER_GRID;
     /** El primer texel de la escalera = justo debajo de los 256 tiles del campo. */
     public static final int LADDER_BASE = ATLAS_H * ATLAS_W;
     public static final int LADDER_TEXELS = LADDER_CELLS * LADDER_LEVELS;
-    /** Filas que se anaden al atlas para la escalera (6 con lattice 16). */
+    /** Filas que se anaden al atlas para el pase unico (una capa de 64x8x64 celdas). */
     public static final int LADDER_ROWS = (LADDER_TEXELS + ATLAS_W - 1) / ATLAS_W;
     /** La altura REAL de las imagenes (campo + escalera). */
     public static final int ATLAS_H_TOTAL = ATLAS_H + LADDER_ROWS;
@@ -545,8 +548,6 @@ public final class OrganelliumField {
     private static ComputePipeline ladderPipeline;
     private static boolean ladderDirty = true;
     private static long ladderRuns;
-    /** La ultima capa que se calculo (telemetria; -1 = todavia no). (o_-) */
-    private static int nivelEscalera = -1;
     private static long lastLadderPub = -1;
     /** La version de la piramide de nodos que se subio (para marcarse sucio al cambiar). (o_-) */
     private static long lastNodosPub = -1;
@@ -955,16 +956,16 @@ public final class OrganelliumField {
             // SHADER_READ_ONLY). Los emisores lejanos se descubren a 4 chunks/frame (`LadderEmitters`).
             LadderEmitters.tick();
             if (LadderEmitters.publicaciones() != lastLadderPub || originMoved || firstTime
-                    || LightClusters.publicaciones() != lastNodosPub) {
+                    || ArbolLuz.publicaciones() != lastNodosPub) {
                 lastLadderPub = LadderEmitters.publicaciones();
-                lastNodosPub = LightClusters.publicaciones();
+                lastNodosPub = ArbolLuz.publicaciones();
                 ladderDirty = true;
             }
             LadderEmitters.upload(cb);
-            // [DELTA] (2026-11-16) LA PIRAMIDE DE LUCES CLUSTERIZADAS (6 KB): la entrada del gather de
-            // las capas 2..5. Se sube como los buckets, por transferencia (y con su barrera, o la GPU
-            // lee ceros: la landmine de siempre).
-            LightClusters.upload(cb);
+            // [DELTA] (2026-11-16) EL ARBOL DE CLUSTERS (274 KB): la entrada del pase unico. Se sube
+            // como los buckets, por transferencia (y con su barrera, o la GPU lee ceros: la landmine de
+            // siempre).
+            ArbolLuz.upload(cb);
             // [DELTA] (2026-11-14) EL MAPA DE ALTURAS de la escalera: la oclusion de la luz lejana (16 KB,
             // se sube solo cuando el barrido escribe algo nuevo).
             LadderHeights.upload(cb);
@@ -980,7 +981,7 @@ public final class OrganelliumField {
             if (LADDER_ENABLED && ahora - lastLadderLogNs > 3_000_000_000L) {
                 lastLadderLogNs = ahora;
                 Initializer.LOGGER.info("[escalera] n={} pasadas={} sucia={} capa={} {} {} {}", LadderEmitters.count(),
-                        ladderRuns, ladderDirty, nivelEscalera, LightClusters.stats(),
+                        ladderRuns, ladderDirty, ArbolLuz.raicesConLuz(), ArbolLuz.stats(),
                         LadderEmitters.stats(), LadderHeights.stats());
             }
             // [DELTA] P4 (2026-10-20): GUARDAR EL CACHE. Solo con la cola de horneado VACIA (el juego
@@ -2789,113 +2790,51 @@ public final class OrganelliumField {
             inBarrier.get(2).sType$Default();
             inBarrier.get(2).srcQueueFamilyIndex(VK_QUEUE_FAMILY_IGNORED);
             inBarrier.get(2).dstQueueFamilyIndex(VK_QUEUE_FAMILY_IGNORED);
-            inBarrier.get(2).buffer(LightClusters.buffer().getId());
+            inBarrier.get(2).buffer(ArbolLuz.buffer().getId());
             inBarrier.get(2).offset(0L);
             inBarrier.get(2).size(VK_WHOLE_SIZE);
             inBarrier.get(2).srcAccessMask(VK_ACCESS_TRANSFER_WRITE_BIT);
             inBarrier.get(2).dstAccessMask(VK_ACCESS_SHADER_READ_BIT);
             vkCmdPipelineBarrier(cb, VK_PIPELINE_STAGE_TRANSFER_BIT,
                     VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, 0, null, inBarrier, null);
-            // [DELTA] (2026-11-16) CUANTAS CAPAS SE CALCULAN LO DECIDE LA DISTANCIA DE DIBUJADO.
+            // [DELTA] (2026-11-16) EL PASE UNICO (docs/plans/luz-clusters.md, F6): UN dispatch.
             //
-            // Antes: siempre 4. Ahora: las que hacen falta para cubrir el doble de lo que se dibuja
-            // (`nivelParaRadio`), y las demas se APAGAN (se escriben a cero) en vez de gastar un gather.
-            // Por que el DOBLE: el muestreo empieza a mezclar con el nivel siguiente en la mitad de la
-            // banda de cada nivel, asi que apagar en R dejaria un degradado a negro DENTRO de la vista.
-            //
-            // LO QUE NO SE HACE, Y POR QUE: usar UNA sola capa con el lado elegido por la distancia de
-            // dibujado. El muestreo (`orgLadderSample`) calcula el origen de la rejilla A PARTIR DEL
-            // NIVEL, asi que necesitaria saber ese lado; el shader del terreno no tiene un uniform libre
-            // (los suyos son de otro track). Cuando haya un hueco en `Uniforms`, esa version es mejor.
-            int nivelCalculado = nivelParaRadioActual();
-            int nivelesUsados = nivelCalculado + 1;
-            for (int nivel = 0; nivel < LADDER_LEVELS; nivel++) {
-                // [DELTA] (2026-11-14) EL ORIGEN DE LA REJILLA ES POR NIVEL (ver `orgLadderSample`).
-                // La rejilla mide 32 x 8 x 32 celdas DEL LADO DE ESTE NIVEL: para centrarla en la caja
-                // (que mide ORG_BOX*16) el origen esta `16*lado - 64` bloques por debajo en X/Z y
-                // `4*lado - 32` en Y. Con un numero fijo la Y caia fuera de la rejilla y la escalera
-                // escribia CERO en todas las celdas.
-                boolean usado = nivel < nivelesUsados;
-                int ladoN = 8 << nivel;
-                // [DELTA] (2026-11-16) EL ORIGEN SE CENTRA CON LA REJILLA (GRID/2 celdas), no con 16:
-                // con 32 celdas el numero era 16*lado, con 64 es 32*lado. Un literal aqui corria TODA la
-                // rejilla respecto de la caja (los tests de geometria lo cazan).
-                int oxN = VoxelOccupancyBuffer.originSx() * 16 - ((LADDER_GRID / 2) * ladoN - 64);
-                int oyN = VoxelOccupancyBuffer.originSy() * 16 + 32 - (LADDER_GRID_Y / 2) * ladoN;
-                int ozN = VoxelOccupancyBuffer.originSz() * 16 - ((LADDER_GRID / 2) * ladoN - 64);
-                LADDER_PUSH.clear();
-                LADDER_PUSH.putInt(nivel);
-                LADDER_PUSH.putInt(LADDER_BASE + nivel * LADDER_CELLS);
-                LADDER_PUSH.putInt(oxN);
-                LADDER_PUSH.putInt(oyN);
-                LADDER_PUSH.putInt(ozN);
-                LADDER_PUSH.putInt(ATLAS_W);
-                // 0 = calcular; 1 = apagar (escribir cero).
-                LADDER_PUSH.putInt(usado ? 0 : 1);
-                LADDER_PUSH.flip();
-                if (nivel > 0) {
-                    // La CADENA: lo que escribio el nivel anterior TIENE que verse antes de leerlo (su
-                    // interior hereda de el y su anillo se cose con su borde).
-                    VulkanImage.transitionLayout(stack, cb, composite, 0,
-                            VK_IMAGE_LAYOUT_GENERAL, VK_IMAGE_LAYOUT_GENERAL,
-                            VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_ACCESS_SHADER_WRITE_BIT,
-                            VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
-                            VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT);
-                }
-                ladderPipeline.bind(cb);
-                ladderPipeline.pushConstants(cb, LADDER_PUSH);
-                ladderPipeline.bindResources(cb,
-                        new ComputePipeline.StorageImageResource(composite.getImageView()),
-                        new ComputePipeline.BufferResource(LadderEmitters.buffer().getId(), 0,
-                                VK_WHOLE_SIZE),
-                        new ComputePipeline.BufferResource(LadderHeights.buffer().getId(), 0,
-                                VK_WHOLE_SIZE),
-                        new ComputePipeline.BufferResource(LightClusters.buffer().getId(), 0,
-                                VK_WHOLE_SIZE));
-                ladderPipeline.dispatch(cb, LADDER_CELLS / 64, 1, 1);
-                ladderRuns++;
-            }
-            nivelEscalera = nivelCalculado;
+            // Sustituye los 6 dispatches con su cadena (interior = promedio de las 8 hijas, anillo cosido
+            // con el borde de la capa anterior). De ahi salieron todas las costuras de la semana. Ahora
+            // una sola rejilla de celdas de 16 bloques (64x8x64 = 1024x128x1024 bloques, la ventana
+            // entera) y el kernel recorre el arbol de clusters con un criterio de error acotado.
+            int lado = 16;
+            int ox = VoxelOccupancyBuffer.originSx() * 16 - ((LADDER_GRID / 2) * lado - 64);
+            int oy = VoxelOccupancyBuffer.originSy() * 16 + 32 - (LADDER_GRID_Y / 2) * lado;
+            int oz = VoxelOccupancyBuffer.originSz() * 16 - ((LADDER_GRID / 2) * lado - 64);
+            LADDER_PUSH.clear();
+            // Las X/Z del arbol viajan RELATIVAS al centro de la ventana (y con bias, para que sean
+            // uints positivos: `int(uint)` con valores > 2^31 es indefinido en GLSL).
+            LADDER_PUSH.putInt(LadderEmitters.centroX() * 16);
+            LADDER_PUSH.putInt(LadderEmitters.centroZ() * 16);
+            LADDER_PUSH.putInt(LADDER_BASE);
+            LADDER_PUSH.putInt(ox);
+            LADDER_PUSH.putInt(oy);
+            LADDER_PUSH.putInt(oz);
+            LADDER_PUSH.putInt(ATLAS_W);
+            LADDER_PUSH.flip();
+            ladderPipeline.bind(cb);
+            ladderPipeline.pushConstants(cb, LADDER_PUSH);
+            ladderPipeline.bindResources(cb,
+                    new ComputePipeline.StorageImageResource(composite.getImageView()),
+                    new ComputePipeline.BufferResource(ArbolLuz.buffer().getId(), 0,
+                            VK_WHOLE_SIZE),
+                    new ComputePipeline.BufferResource(LadderHeights.buffer().getId(), 0,
+                            VK_WHOLE_SIZE),
+                    new ComputePipeline.BufferResource(LadderEmitters.buffer().getId(), 0,
+                            VK_WHOLE_SIZE));
+            ladderPipeline.dispatch(cb, LADDER_CELLS / 64, 1, 1);
+            ladderRuns++;
             ladderDirty = false;
         } catch (Throwable t) {
             pipelineFailed = true;
             Initializer.LOGGER.error("[OrganelliumField] fallo la escalera por profundidad", t);
         }
-    }
-
-    /**
-     * [DELTA] (2026-11-16) CUANTAS CAPAS SE CALCULAN LO DECIDE LA DISTANCIA DE DIBUJADO.
-     *
-     * <p>Tabla del General: 8 chunks => 3 capas, 12 => 4, 16-24 => 5, 32+ => 6. Devuelve la ULTIMA capa
-     * (capas - 1). Con mas capas el alcance crece (cada capa cubre el doble que la anterior) y el aura
-     * de cada capa llega hasta el final de su banda. Puro y testeable. (o_-)</p>
-     */
-    public static int nivelParaRadio(int radioBloques) {
-        int chunks = radioBloques / 16;
-        if (chunks <= 8) {
-            return 2;                   // 3 capas
-        }
-        if (chunks <= 12) {
-            return 3;                   // 4 capas
-        }
-        if (chunks <= 24) {
-            return 4;                   // 5 capas
-        }
-        return Math.min(5, LADDER_LEVELS - 1);   // 6 capas
-    }
-
-    /** La ultima capa a calcular con el radio de dibujado ACTUAL. Sin cliente => 12 chunks. (o_-) */
-    public static int nivelParaRadioActual() {
-        int chunks = 12;
-        try {
-            Minecraft mc = Minecraft.getInstance();
-            if (mc != null && mc.options != null) {
-                chunks = mc.options.renderDistance().get();
-            }
-        } catch (Throwable t) {
-            chunks = 12;
-        }
-        return nivelParaRadio(chunks * 16);
     }
 
     private static boolean ensureLadderPipeline() {

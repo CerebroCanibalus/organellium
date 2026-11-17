@@ -71,8 +71,6 @@ const int LADDER_BASE = 256 * (TILES_PER_ROW * TILE_W);
 const int LADDER_GRID = 64;
 const int LADDER_GRID_Y = 8;
 const int LADDER_CELLS = LADDER_GRID * LADDER_GRID_Y * LADDER_GRID;
-/** La ultima capa que se puede muestrear (ESPEJO: OrganelliumField.LADDER_LEVELS - 1). */
-const int LADDER_NIVEL_TOPE = 5;
 
 /**
  * [DELTA] (2026-11-14) EL INDICE DE UNA CELDA DE LA ESCALERA: `x + 32*y + 256*z`.
@@ -114,37 +112,19 @@ vec3 fieldSample(ivec3 worldSec, ivec3 ls) {
 }
 
 /**
- * [DELTA] (2026-11-14) LA ESCALERA POR PROFUNDIDAD: el campo fuera de la caja, a 16/32/64 bloques.
+ * [DELTA] (2026-11-16) LA REJILLA DEL PASE UNICO: UNA sola, celdas de 16 bloques.
  *
- * <p><b>EL PROBLEMA QUE ARREGLA</b>: fuera de la caja el campo devolvia 0 y el terreno caia al
- * <i>lightmap</i> de vanilla, que es GRIS y muere a los 15 bloques del emisor => el color se apagaba
- * en un anillo a ~56 bloques y no habia NADA mas alla. Es el <b>anillo</b> que el General ve.</p>
+ * <p>Antes habia un nivel por resolucion (8/16/32/64) y el muestreo mezclaba DOS de ellos segun la
+ * distancia. Cada frontera entre niveles era una costura que habia que coser, y la cadena que la cosia
+ * (interior = promedio de las 8 hijas, anillo con rampa) era la fuente de los parches. Ahora el kernel
+ * escribe UNA rejilla de 16 bloques (que cubre los 1024 de la ventana) y aqui solo se interpola. Sin
+ * niveles no hay nada que casar. (o_-)</p>
  *
- * <p><b>EL NIVEL LO ELIGE LA PROFUNDIDAD DE VISTA</b> (`gl_Position.w`, lo mismo que guarda el depth
- * buffer), NO la distancia radial: dos muestras a la misma profundidad de pantalla caen en el MISMO
- * nivel aunque una este en el centro y otra en una esquina. Con la radial las esquinas se degradaban
- * antes (el defecto reportado).</p>
- *
- * <p><b>LA LEY</b>: la celda tiene que medir un numero de pixeles parecido en todo el rango =>
- * `celda ~= profundidad / 8` => nivel 0 (8 bloques) de 64 a 128, nivel 1 (16) de 128 a 256, nivel 2
- * (32) de 256 a 512, nivel 3 (64) de ahi en adelante, y <b>mezcla entre niveles vecinos</b> con la
- * parte fraccionaria de `log2(prof/64)`: sin mezcla, cada frontera es otro anillo.</p>
- *
- * <p><b>LOS DATOS</b>: la escalera vive en las 6 filas de abajo del atlas del campo (el MISMO
- * `Sampler6`), y la llena `field_ladder.csh` a partir de `LadderEmitters` (los emisores hasta +-512,
- * que `SectionEmitters` no tiene porque solo cubre la caja). Fuera de esa rejilla no hay dato y se
- * devuelve 0 (el <i>lightmap</i> de vanilla cubre el cielo).</p>
+ * <p>La rejilla se centra en la caja: con GRID celdas de LADO el origen esta `(GRID/2)*LADO - 64` en X/Z
+ * (la caja tiene 64 de medio ancho) y `(GRID_Y/2)*LADO - 32` en Y. Lo fija `PaseUnicoTest`.</p>
  */
-vec3 orgLadderSample(vec3 local, int nivel) {
-    // [DELTA] (2026-11-14, tarde) 8 << nivel (8, 16, 32, 64). Antes 16 << nivel (16, 32, 64): le
-    // faltaba el nivel fino y la banda de 64-128 bloques se degradaba al doble de rapido.
-    int lado = 8 << nivel;
-    // [DELTA] (2026-11-14) EL OFFSET ES POR NIVEL (el bug que dejo la escalera a CERO).
-    //
-    // La rejilla mide 32xGRID_Y celdas DE ESTE NIVEL, asi que su centro en bloques depende del lado:
-    // 16*lado de ancho y 4*lado de alto. Centrarla con un numero fijo (256/224) solo vale para celdas
-    // de 64: con celdas de 16 la Y del jugador caia en la celda 16 de una rejilla de 8 =&gt; fuera
-    // =&gt; 0 en TODAS las muestras (medido: `n=512, pasadas=21` y ni un pixel de luz lejos).
+vec3 orgLadderSample(vec3 local) {
+    const int lado = 16;
     vec3 off = vec3(float((LADDER_GRID / 2) * lado - 64), float((LADDER_GRID_Y / 2) * lado - 32),
             float((LADDER_GRID / 2) * lado - 64));
     vec3 q = (local + off) / float(lado);
@@ -165,81 +145,31 @@ vec3 orgLadderSample(vec3 local, int nivel) {
                 if (w <= 0.0) {
                     continue;
                 }
-                // [DELTA] (2026-11-14) EL INDICE ES `x + 32*y + 256*z`, EL MISMO QUE EL KERNEL.
-                //
-                // EL BUG (medido el 2026-11-14): aqui se calculaba `((y*32)+z)*32+x` y el kernel
-                // escribe en `id` con el decode `x = id%32, y = (id/32)%8, z = id/256` =&gt;
-                // `x + 32*y + 256*z`. Las DOS formulas no son la misma permutacion: el muestreo leia
-                // OTRA celda (con la Y y la Z cruzadas y otro paso) =&gt; la escalera parecia vacia
-                // aunque el kernel escribiera bien (`n=512, pasadas=21` y ni un pixel de luz).
-                // Lo fija `LadderLayoutTest.elIndiceDeLaCeldaEsElMismoQueElDelKernel`.
+                // [DELTA] (2026-11-14) EL INDICE ES `x + GRID*y + GRID*GRID_Y*z`, EL MISMO QUE EL
+                // KERNEL. Con otra permutacion el muestreo lee OTRA celda (paso el 2026-11-14: la
+                // escalera parecia vacia aunque el kernel escribiera bien).
                 int slot = LADDER_CELL_INDEX(c);
-                int idx = LADDER_BASE + nivel * LADDER_CELLS + slot;
+                int idx = LADDER_BASE + slot;
                 uvec4 t = texelFetch(Sampler6, ivec2(idx % FIELD_ATLAS_W, idx / FIELD_ATLAS_W), 0);
                 suma += w * (vec3(t.rgb) / 255.0);
             }
         }
     }
-    // [DELTA] (2026-11-16) SIN NORMALIZAR, A PROPOSITO.
-    //
-    // Se probo a dividir por el peso (para que el borde de la rejilla de un nivel valga lo de dentro
-    // en vez de apagarse). MEDIDO en juego: convierte el DESVANECIDO del borde en un CORTE SECO, y con
-    // el nivel ya anclado al MUNDO ese corte queda clavado (el borde en Y cae a 32 bloques por encima
-    // y por debajo del jugador: "hay lugares donde siempre que paso se iluminan"). El desvanecido que
-    // habia no era un descuido: era lo que cosia el borde. Se deja como estaba. (o_-)
+    // SIN NORMALIZAR, A PROPOSITO: el borde de la rejilla tiene que desvanecerse a 0 (asi el paso al
+    // lightmap de vanilla fuera de la ventana no es un corte). Si se normalizara, el borde valdria lo de
+    // dentro y apareceria una pared de luz en el limite.
     return suma;
 }
 
-/** [DELTA] (2026-11-14) La escalera en un punto, con la mezcla entre niveles por DISTANCIA AL MUNDO. */
 /**
- * [DELTA] (2026-11-16) LA DISTANCIA QUE DECIDE EL NIVEL: la de la MUESTRA a la CAJA.
+ * [DELTA] (2026-11-16) LA LUZ LEJANA EN UN PUNTO: UNA rejilla, una interpolacion.
  *
- * <p>0 sobre la superficie de la caja y crece hacia fuera. Es una funcion PURA DEL MUNDO (no mira la
- * camara), que es lo que hace falta para que la luz no cambie al girar. Ver `orgLadder`.</p>
+ * <p>Ya no hay nivel que elegir ni dos niveles que mezclar. La "calidad por distancia" la pone el
+ * KERNEL con el criterio de error del arbol de clusters, no el muestreo: es el mismo dato a cualquier
+ * distancia, asi que no puede haber degradacion por distancia ni costura entre bandas. (⌒‿⌒)</p>
  */
-float orgLadderDistancia(vec3 rel) {
-    vec3 ext = vec3(float(ORG_BOX_X * 16), float(ORG_BOX_Y * 16), float(ORG_BOX_Z * 16));
-    vec3 fuera = max(max(-rel, rel - ext), vec3(0.0));
-    return length(fuera);
-}
-
 vec4 orgLadder(vec3 local) {
-    // [DELTA] (2026-11-16) EL NIVEL SE ANCLA AL MUNDO, NO A LA CAMARA (Fase 4.1).
-    //
-    // ANTES: `d = prof`, la profundidad de VISTA. El mismo punto del mundo cambiaba de nivel al GIRAR
-    // (su `w` cambia aunque no se mueva) => el nivel grueso PROMEDIA el foco y lo borra, el fino lo
-    // ve. Reportado con captura: "una charca de lava ilumina y la otra no, y depende de hacia donde
-    // mire" (2026-11-16). Un nivel de detalle de la LUZ tiene que anclarse al mundo: la luz no muda
-    // al mirar a otro lado.
-    //
-    // AHORA: `d` es la distancia a la CAJA y las bandas caen donde acaba cada rejilla (el nivel n
-    // tiene celdas de `8<<n` y llega a `16*(8<<n)` del centro de la caja; su banda de distancia a la
-    // caja es `64<<n`). Lo fija `LadderLayoutTest.laRejillaDeCadaNivelCubreSuBanda`.
-    //
-    // Se pierde el "detalle constante en pantalla" que motivo `prof`. Se paga a gusto: con los
-    // niveles ENCADENADOS (Fase 4) una frontera de banda ya no salta.
-    float d = max(orgLadderDistancia(local) + 64.0, 1.0);
-    // [DELTA] (2026-11-16) `+ 64`: EL FIN DE CADA REJILLA TIENE QUE CAER EN EL FIN DE SU BANDA.
-    //
-    // El nivel n mide celdas de `8<<n` y su rejilla llega a `16*(8<<n)` del CENTRO de la caja, o sea
-    // `128<<n - 64` bloques FUERA de la caja (la caja tiene 64 de medio ancho). Su banda es
-    // `[64<<n, 128<<n)` de distancia a la caja. Sumando el medio ancho de la caja, el fin de la
-    // rejilla (`d+64 = 128<<n`) cae EXACTAMENTE donde el nivel deja de pesar (fr = 1): asi el
-    // desvanecido del borde de la rejilla no apaga nada que se este usando. Sin ese `+64` queda una
-    // franja de 64 bloques donde el nivel todavia pesa y ya no tiene dato => ANILLO OSCURO.
-    // Lo fija `LadderLayoutTest.laRejillaDeCadaNivelAcabaDondeAcabaSuBanda`.
-    float u = log2(max(d, 64.0) / 64.0);
-    if (u <= 0.0) {
-        return vec4(orgLadderSample(local, 0), 1.0);
-    }
-    int n0 = int(min(floor(u), float(LADDER_NIVEL_TOPE)));
-    float fr = (n0 >= LADDER_NIVEL_TOPE) ? 0.0 : (u - float(n0));
-    vec3 a = orgLadderSample(local, n0);
-    if (fr <= 0.001) {
-        return vec4(a, 1.0);
-    }
-    vec3 b = orgLadderSample(local, n0 + 1);
-    return vec4(mix(a, b, fr), 1.0);
+    return vec4(orgLadderSample(local), 1.0);
 }
 
 /**
