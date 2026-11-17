@@ -137,6 +137,7 @@ class PaseUnicoTest {
         assertTrue(k.contains("const int BUCK_YBIAS = " + LadderEmitters.Y_BIAS + ";"), "BUCK_YBIAS");
         assertTrue(k.contains("const int RESTO_I = " + LadderEmitters.RESTO_I + ";"), "RESTO_I");
         assertTrue(k.contains("const int RESTO_Y = " + LadderEmitters.RESTO_Y + ";"), "RESTO_Y");
+        assertTrue(k.contains("const int RESTO_RGB = " + LadderEmitters.RESTO_RGB + ";"), "RESTO_RGB");
         assertTrue(k.contains("const int GRID = " + OrganelliumField.LADDER_GRID + ";"), "GRID");
         assertTrue(k.contains("const int GRID_Y = " + OrganelliumField.LADDER_GRID_Y + ";"), "GRID_Y");
         assertTrue(k.contains("const int PASE_LADO = 16;"), "la celda del pase unico son 16 bloques");
@@ -164,8 +165,14 @@ class PaseUnicoTest {
         assertTrue(k.contains("crudo * rel * rel > NODO_ERROR"),
                 "el kernel tiene que DESCENDER con el criterio de error");
         assertTrue(k.contains("nodos[o + 8] == NODO_HOJA"), "y sumar EXACTO en la hoja");
+        // Y la combinacion entre nodos: MAXIMO. Sumarlos era el lienzo blanco (un nodo de lava con
+        // intensidad ~31.000 inundaba el terreno entero).
+        assertTrue(k.contains("acc = max(acc, min(v, 1.0) * c);"),
+                "la combinacion entre nodos tiene que ser MAXIMO; sumar entre nodos es el velo");
         assertTrue(k.contains("uintBitsToFloat(buckets[RESTO_I + col])"),
                 "la hoja tiene que sumar el RESTO de la columna (o la lava se queda apagada)");
+        assertTrue(k.contains("buckets[RESTO_RGB + col]"),
+                "y con SU color: un resto pintado de blanco es luz blanca por todo el terreno");
         // UN solo despacho: una escritura en la imagen y sin `pc.nivel`.
         int escrituras = 0;
         int pos = 0;

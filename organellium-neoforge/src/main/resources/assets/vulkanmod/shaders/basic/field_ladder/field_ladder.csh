@@ -80,6 +80,7 @@ const int BUCK_PASO = 16;
 const int BUCK_YBIAS = 1024;
 const int RESTO_I = 76050;       // 4225 * BUCK_STRIDE
 const int RESTO_Y = 80275;       // RESTO_I + 4225
+const int RESTO_RGB = 84500;     // RESTO_Y + 4225
 
 layout(push_constant) uniform PasePush {
     int ventanaX;    // el centro de la ventana, en bloques: las X/Z del arbol son relativas a el
@@ -244,10 +245,18 @@ float orgEmitterFisica(int level, int dist) {
     return (1.0 / float(level)) * ((n / d) * (n / d));
 }
 
-/** Suma una contribucion (intensidad y color) al acumulador RGB. (o_-) */
+/**
+ * COMBINA una contribucion con la que ya habia: **MAXIMO**, no suma.
+ *
+ * <p>[DELTA] (2026-11-16) POR QUE MAX Y NO SUMA (el lienzo blanco): la SUMA se queda DENTRO del cluster
+ * (un nodo ya suma sus fuentes: eso es lo que hace que un pueblo o un lago se lean a distancia). Pero
+ * sumar ademas ENTRE nodos hace que dos focos cualesquiera se refuercen en todo el medio: con la lava
+ * de una columna (intensidad ~31.000, medido en el log) el terreno entero se iba a 255. Un nodo ya
+ * agregado es una fuente; dos fuentes no se suman en el ojo, se combinan. (x_x)</p>
+ */
 void orgSuma(inout vec3 acc, float v, uint color) {
     vec3 c = vec3(float(color & 255u), float((color >> 8u) & 255u), float((color >> 16u) & 255u)) / 255.0;
-    acc += min(v, 1.0) * c;
+    acc = max(acc, min(v, 1.0) * c);
 }
 
 void main() {
@@ -324,7 +333,7 @@ void main() {
                 int drm = max(dr, NODO_DIST_MIN);
                 float vr = resto / float(drm * drm);
                 if (vr * 255.0 >= 0.25 && !orgBloquea(rp, hasta)) {
-                    orgSuma(acc, vr, 0xFFFFFFu);
+                    orgSuma(acc, vr, buckets[RESTO_RGB + col]);
                 }
             }
             continue;

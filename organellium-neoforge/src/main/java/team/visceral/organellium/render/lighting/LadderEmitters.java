@@ -68,7 +68,9 @@ public final class LadderEmitters {
     public static final int RESTO_I = BUCK_INTS;
     /** La altura (y + BIAS) media de esos emisores, por columna. 0 = no hay resto. */
     public static final int RESTO_Y = BUCK_INTS + BUCK_COLS;
-    public static final int INTS_TOTAL = BUCK_INTS + 2 * BUCK_COLS;
+    /** El COLOR medio (r|g&lt;&lt;8|b&lt;&lt;16) de esos emisores, por columna. */
+    public static final int RESTO_RGB = BUCK_INTS + 2 * BUCK_COLS;
+    public static final int INTS_TOTAL = BUCK_INTS + 3 * BUCK_COLS;
     /** Bloques por columna (un chunk). ESPEJO del shader (`BUCK_PASO`). */
     public static final int PASO = 16;
     /** Altura + BIAS en u0 (para que quepa en un uint positivo). ESPEJO (`BUCK_YBIAS`). */
@@ -106,9 +108,12 @@ public final class LadderEmitters {
     private static final int[] TOPK_U0 = new int[BUCK_K];
     private static final int[] TOPK_U1 = new int[BUCK_K];
     private static final int[] TOPK_LV = new int[BUCK_K];
-    /** La energia de TODA la columna (para sacar el REST0 que no cabe en el top-K). (o_-) */
+    /** La energia de TODA la columna (para sacar el RESTO que no cabe en el top-K). (o_-) */
     private static float totalE;
     private static float totalSy;
+    private static float totalSr;
+    private static float totalSg;
+    private static float totalSb;
 
     private static Object nivelVisto;
     private static String dimVista;
@@ -171,6 +176,11 @@ public final class LadderEmitters {
     /** La altura media (con BIAS) de esas fuentes. (o_-) */
     static int restoAltura(int col) {
         return BUCK.get(RESTO_Y + col);
+    }
+
+    /** El color medio (r|g&lt;&lt;8|b&lt;&lt;16) de esas fuentes. (o_-) */
+    static int restoColor(int col) {
+        return BUCK.get(RESTO_RGB + col);
     }
 
     /**
@@ -271,6 +281,42 @@ public final class LadderEmitters {
         cargarDelDisco();
     }
 
+    /**
+     * [DELTA] (2026-11-16) ¿EL EMISOR SE VE? (¿tiene aire al lado?)
+     *
+     * <p>POR QUE (la cifra que lo delato): el log de la corrida dio un nodo con intensidad **31.882**.
+     * Eso es ~2.400 bloques de lava sumados en UNA columna: el VOLUMEN de un lago, no su superficie. Un
+     * bloque de lava rodeado de lava no irradia a nada -la luz no sale de ahi-, pero sumando el volumen
+     * el nodo se vuelve un faro de 2.850 bloques de radio y satura el terreno a blanco. Solo cuenta lo
+     * que tiene aire al lado. Es la misma pregunta que hace la oclusion, hecha una vez al barrer (aqui
+     * es barata: solo para los emisores). (x_x)</p>
+     *
+     * <p>Conservador en los bordes de seccion: si el vecino cae FUERA de la seccion no se puede saber
+     * sin pedir otra, asi que se toma por expuesto (mejor contar de mas que apagar una fuente).</p>
+     */
+    private static boolean expuesto(LevelChunkSection sec, int x, int y, int z) {
+        if (x > 0 && sec.getBlockState(x - 1, y, z).isAir()) {
+            return true;
+        }
+        if (x < 15 && sec.getBlockState(x + 1, y, z).isAir()) {
+            return true;
+        }
+        if (z > 0 && sec.getBlockState(x, y, z - 1).isAir()) {
+            return true;
+        }
+        if (z < 15 && sec.getBlockState(x, y, z + 1).isAir()) {
+            return true;
+        }
+        if (y > 0 && sec.getBlockState(x, y - 1, z).isAir()) {
+            return true;
+        }
+        if (y < 15 && sec.getBlockState(x, y + 1, z).isAir()) {
+            return true;
+        }
+        // En el borde de la seccion no se sabe: se cuenta (conservador).
+        return x == 0 || x == 15 || y == 0 || y == 15 || z == 0 || z == 15;
+    }
+
     private static int clasificarSeccion(LevelChunkSection sec) {
         if (sec == null || sec.hasOnlyAir()) {
             return LadderHeights.AIRE;
@@ -293,6 +339,9 @@ public final class LadderEmitters {
         int tn = 0;
         totalE = 0f;
         totalSy = 0f;
+        totalSr = 0f;
+        totalSg = 0f;
+        totalSb = 0f;
         for (int i = 0; i < chunk.getSectionsCount(); i++) {
             LevelChunkSection sec = chunk.getSection(i);
             int sy = chunk.getSectionYFromSectionIndex(i);
@@ -317,6 +366,9 @@ public final class LadderEmitters {
                         if (emision <= 0) {
                             continue;
                         }
+                        if (!expuesto(sec, x, y, z)) {
+                            continue;               // encerrado en su propio volumen: no irradia
+                        }
                         int wx = bx0 + x;
                         int wy = by0 + y;
                         int wz = bz0 + z;
@@ -331,6 +383,9 @@ public final class LadderEmitters {
                         float ie = PaseLuz.intensidadDeNivel(emision);
                         totalE += ie;
                         totalSy += ie * wy;
+                        totalSr += ie * r;
+                        totalSg += ie * g;
+                        totalSb += ie * b;
                         tn = insertarTopK(tn, u0, u1, emision);
                     }
                 }
@@ -374,10 +429,16 @@ public final class LadderEmitters {
         // La energia del top-K y su centroide en Y, para sacar por diferencia el RESTO. (o_-)
         float topE = 0f;
         float topSy = 0f;
+        float topSr = 0f;
+        float topSg = 0f;
+        float topSb = 0f;
         for (int k = 0; k < tn; k++) {
             float ie = PaseLuz.intensidadDeNivel(TOPK_LV[k]);
             topE += ie;
             topSy += ie * (((TOPK_U0[k] >>> 8) & 0xFFFF) - Y_BIAS);
+            topSr += ie * (TOPK_U1[k] & 255);
+            topSg += ie * ((TOPK_U1[k] >> 8) & 255);
+            topSb += ie * ((TOPK_U1[k] >> 16) & 255);
         }
         float resto = totalE - topE;
         if (resto < 1e-4f) {
@@ -387,8 +448,19 @@ public final class LadderEmitters {
                 ? Math.round((totalSy - topSy) / resto) + Y_BIAS
                 : 0;
         int restoBits = Float.floatToRawIntBits(resto);
+        // [DELTA] (2026-11-16) EL COLOR DEL RESTO. Estaba fijo a blanco y era la mitad del sintoma
+        // "luces blancas por todo el terreno": un nodo de resto domina a distancia (es la intensidad de
+        // cientos de bloques de lava) y pintaba BLANCO. Tiene que llevar el color medio de sus fuentes.
+        int restoRgb = 0;
+        if (resto > 0f) {
+            int tr = Math.min(255, Math.round((totalSr - topSr) / resto));
+            int tg = Math.min(255, Math.round((totalSg - topSg) / resto));
+            int tb = Math.min(255, Math.round((totalSb - topSb) / resto));
+            restoRgb = tr | (tg << 8) | (tb << 16);
+        }
         boolean cambio = BUCK.get(base) != tn || BUCK.get(base + 1) != s
-                || BUCK.get(RESTO_I + slot) != restoBits || BUCK.get(RESTO_Y + slot) != restoY;
+                || BUCK.get(RESTO_I + slot) != restoBits || BUCK.get(RESTO_Y + slot) != restoY
+                || BUCK.get(RESTO_RGB + slot) != restoRgb;
         if (!cambio) {
             for (int k = 0; k < tn; k++) {
                 if (BUCK.get(base + 2 + k * 2) != TOPK_U0[k]
@@ -409,6 +481,7 @@ public final class LadderEmitters {
         }
         BUCK.put(RESTO_I + slot, restoBits);
         BUCK.put(RESTO_Y + slot, restoY);
+        BUCK.put(RESTO_RGB + slot, restoRgb);
         dirty = true;
         versiones++;
         // [DELTA] (2026-11-16) EL ARBOL DE CLUSTERS se rehace con la columna: es su unico consumidor

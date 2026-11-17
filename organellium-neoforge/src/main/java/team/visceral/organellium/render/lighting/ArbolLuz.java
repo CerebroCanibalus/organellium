@@ -126,6 +126,8 @@ public final class ArbolLuz {
     }
 
     private static boolean anunciado;
+    /** Contador de la sonda de una vez (ver hoja). (o_-) */
+    private static int sondas;
 
     /** Al cambiar de mundo: el arbol entero es del mundo y hay que rehacerlo. (o_-) */
     public static void vaciarTodo() {
@@ -226,7 +228,11 @@ public final class ArbolLuz {
         float resto = LadderEmitters.restoIntensidad(col);
         if (resto > 0f) {
             int restoY = LadderEmitters.restoAltura(col);
-            sumar(s, resto, wbx + 8, restoY - LadderEmitters.Y_BIAS, wbz + 8, 0xFFFFFF);
+            // [DELTA] (2026-11-16) CON SU COLOR, no blanco: el resto de una columna de lava es la
+            // intensidad de cientos de bloques y a distancia DOMINA. Pintarlo blanco era llenar el
+            // terreno de luz blanca.
+            sumar(s, resto, wbx + 8, restoY - LadderEmitters.Y_BIAS, wbz + 8,
+                    LadderEmitters.restoColor(col));
         }
     }
 
@@ -404,7 +410,26 @@ public final class ArbolLuz {
                 max = si[s];
             }
         }
+        // [DELTA] (2026-11-16) EL CENSO DE LAS COLUMNAS: sin esto no se puede distinguir "el barrido no
+        // ha llegado" de "el sello de la columna no casa" de "la hoja no suma". Las tres dan
+        // `nodos=0/5709` y las tres se arreglan en sitios distintos. (x_x)
+        int selloOk = 0;
+        int conEmisores = 0;
+        for (int dz = -LADO / 2; dz <= LADO / 2; dz++) {
+            for (int dx = -LADO / 2; dx <= LADO / 2; dx++) {
+                int cx = centroCx + dx;
+                int cz = centroCz + dz;
+                if (LadderEmitters.lectura(cx, cz, 1) != LadderEmitters.sello(cx, cz)) {
+                    continue;
+                }
+                selloOk++;
+                if (LadderEmitters.lectura(cx, cz, 0) > 0) {
+                    conEmisores++;
+                }
+            }
+        }
         return "arbol nodos=" + nodosConLuz() + "/" + NODOS + " raices=" + nRaices + "/" + (N[0] * N[0])
-                + " max=" + String.format(java.util.Locale.ROOT, "%.1f", max);
+                + " max=" + String.format(java.util.Locale.ROOT, "%.1f", max)
+                + " cols[sello=" + selloOk + " conLuz=" + conEmisores + "/" + (LADO * LADO) + "]";
     }
 }
