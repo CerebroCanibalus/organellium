@@ -183,7 +183,7 @@ void main() {
         // fuentes que hay aqui. Es lo que mantiene el color a la distancia sin necesitar un campo fino
         // hasta el horizonte: la FORMA y el detalle son de vanilla (1 bloque, exactos), el COLOR es
         // nuestro. Y como el termino tenido es el mismo dentro y fuera de la caja, no hay costura.
-        vec3 tono = mix(vec3(1.0), colaLuz.rgb, LADDER_TONO_FUERZA);
+        vec3 tono = orgTinte(orgTonoLuz(fld, colaLuz), LADDER_TONO_FUERZA);
         // [DELTA] P0 (2026-10-20): ESCALAR, NO RECORTAR (`min` por canal corria el HUE). Solo a NUESTRO
         // aporte: el de vanilla ya respeta su propio presupuesto (lo trae el lightmap).
         vec3 propio = orgScaleToBudget((fld.rgb * fld.a + cola) * mix(vec3(1.0), Color.rgb, 0.5), room);

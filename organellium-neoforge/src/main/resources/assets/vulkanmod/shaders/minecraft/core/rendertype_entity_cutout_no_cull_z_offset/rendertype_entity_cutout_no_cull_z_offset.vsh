@@ -71,7 +71,7 @@ void main() {
     // esto REEMPLAZABA el termino de bloque de vanilla, asi que una entidad con el campo a oscuras se
     // quedaba negra aunque hubiera una antorcha al lado (reportado: "las entidades no se iluminan").
     vec4 orgColaLuz = orgColaLuz(Position.xyz);
-    vec3 orgTono = mix(vec3(1.0), orgColaLuz.rgb, LADDER_TONO_FUERZA);
+    vec3 orgTono = orgTinte(orgTonoLuz(orgFld, orgColaLuz), LADDER_TONO_FUERZA);
     vec3 orgOwn = orgScaleToBudget(orgFld.rgb * orgFld.a + orgColaRgb(orgColaLuz), orgRoom);
     // [DELTA] (2026-11-14) EL FADE va a su propio varying: el alfa de este vec4 vuelve a
     // 1.0 (es el del modelo). Lo usa el fragment para el GATE del sombreado por cara.

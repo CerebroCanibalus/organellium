@@ -90,7 +90,7 @@ void main() {
         // ella, el lightmap de vanilla. El `max` del final garantiza no quedar por debajo de vanilla.
         // [DELTA] (2026-11-16, tarde) EL TONO mantiene el COLOR a la distancia (ver `terrain.vsh`).
         vec4 colaLuz = orgColaLuz(preWavePos);
-        vec3 tono = mix(vec3(1.0), colaLuz.rgb, LADDER_TONO_FUERZA);
+        vec3 tono = orgTinte(orgTonoLuz(fld, colaLuz), LADDER_TONO_FUERZA);
         vec3 cola = orgColaRgb(colaLuz);
         // [DELTA] P0 (2026-10-20): ESCALAR, NO RECORTAR (mismo cambio que terrain.vsh: el recorte por
         // canal corria el HUE). Ver `orgScaleToBudget` en organellium_field.glsl.

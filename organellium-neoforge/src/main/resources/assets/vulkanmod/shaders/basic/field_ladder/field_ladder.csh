@@ -47,8 +47,12 @@ const int NODO_DIST_MIN = 8;
 const float NODO_ERROR = 1.0 / 255.0;
 /** EL TOPE DE LA COLA (ESPEJO: `PaseLuz.TAIL_MAX`). Es la garantia de que el campo lejano no puede
  *  pintar blanco: con la lava de una columna sumando ~31.000 de intensidad, sin tope el terreno entero
- *  salia a 255 (el "lienzo blanco" del 16-11). (x_x) */
-const float COLA_MAX = 0.2;
+ *  salia a 255 (el "lienzo blanco" del 16-11). (x_x)
+ *
+ *  `[DELTA] (2026-11-16, noche 2)` ERA 0,2 (51/255) y con ese tope el resplandor de un campo de lava
+ *  dejaba un VELO del 20 % de luz sobre todo el terreno visible: una capa de pintura. 0,12 (31/255) se lee
+ *  como resplandor y no altera el color de una superficie oscura. */
+const float COLA_MAX = 0.12;
 
 // La oclusion: el mapa de alturas (y la rejilla de secciones para las cuevas). Va en el MISMO buffer
 // que antes, asi que las constantes no cambian.
@@ -374,7 +378,17 @@ void main() {
                 float v = orgEmitterCola(nivel, de);
                 float nuc = orgEmitterNucleo(nivel, de);
                 if (v * 255.0 < 0.25 && nuc < 0.06) {
-                    // No aporta NI luz (la cola) NI color (el nucleo): ni se marcha.
+                    // [DELTA] (2026-11-16, noche 2) **NO APORTA LUZ, PERO SI PUEDE APORTAR COLOR.**
+                    //
+                    // Antes se iba sin votar el tono, y por eso el mundo se veia BLANCO a partir de ~30
+                    // bloques de la fuente: la luz de vanilla llega a 15 bloques y el TONO de la rejilla
+                    // solo existia en celdas con una fuente a menos de ~15. Aqui el color vota con su
+                    // peso inverso al cuadrado SIN marchar la oclusion: la oclusion de una cromaticidad
+                    // de baja frecuencia no paga una marcha de alturas (el brillo, que si paga, ya va en
+                    // `magAcc` y ese SI se marcha). (⌒‿⌒)
+                    float wt = 1.0 / (float(max(de, NODO_DIST_MIN)) * float(max(de, NODO_DIST_MIN)));
+                    tonoAcc += wt * orgColor(buckets[baseB + 3 + i * 2]);
+                    pesoAcc += wt;
                     continue;
                 }
                 if (orgBloquea(ivec3(ex, ey, ez), hasta)) {
@@ -397,6 +411,12 @@ void main() {
                     tonoAcc += vr * orgColor(buckets[RESTO_RGB + col]);
                     pesoAcc += vr;
                     magAcc += vr;
+                } else if (vr * 255.0 < 0.25) {
+                    // [DELTA] (2026-11-16, noche 2) el RESTO tambien vota el TONO cuando ya no aporta
+                    // luz (mismo motivo que la hoja: el color tiene que llegar donde la luz no llega).
+                    float wt = 1.0 / (float(drm) * float(drm));
+                    tonoAcc += wt * orgColor(buckets[RESTO_RGB + col]);
+                    pesoAcc += wt;
                 }
             }
             continue;
@@ -423,14 +443,18 @@ void main() {
         magAcc += crudo;
     }
 
-    // EL TOPE: la cola no puede pintar blanco nunca. Es un limite DECLARADO (COLA_MAX = 51/255), no un
-    // numero de gusto: con el, por mucha lava que haya, el campo lejano jamas satura. (x_x)
+    // EL TOPE: la cola no puede pintar blanco nunca. Es un limite DECLARADO (COLA_MAX), no un numero de
+    // gusto: con el, por mucha lava que haya, el campo lejano jamas satura. (x_x)
     //
-    // [DELTA] (2026-11-16, tarde) Y EL ATLAS GUARDA **TONO + MAGNITUD**, no el color premultiplicado: el
-    // tono va en RGB normalizado (8 bits enteros a cualquier distancia) y la magnitud en el ALFA (0..1 en
-    // pasos de COLA_MAX/255, o sea 0,4 niveles de 8 bits: mas precision que antes). (⌒‿⌒)
+    // [DELTA] (2026-11-16, noche 2) **SATURACION SUAVE, NO RECORTE**. El recorte duro (`clamp`) hace que
+    // todo lo que exceda el tope valga EXACTAMENTE lo mismo: alrededor de un lago de lava se pintaba un
+    // DISCO PLANO del tope (medido: 103 bloques) con un borde de escalon, y dentro de ese disco el terreno
+    // tenia un velo uniforme que se leia como pintura. `x/(1+x)` es monotona, no tiene escalon y sigue
+    // apuntando al tope: el mismo lago da 0,99·tope en su vera y 0,5·tope donde la fisica pide la mitad.
+    // Lo que se ve es un GRADIENTE, que es lo que una fuente de luz tiene que parecer. (⌒‿⌒)
     vec3 tono = orgTono(tonoAcc, pesoAcc);
-    float mag = clamp(magAcc, 0.0, COLA_MAX) / COLA_MAX;
+    float x = magAcc / COLA_MAX;
+    float mag = x / (1.0 + x);
     int idx = int(pc.base) + id;
     imageStore(ladderImage, ivec2(idx % int(pc.atlasW), idx / int(pc.atlasW)),
             uvec4(uint(tono.r * 255.0 + 0.5), uint(tono.g * 255.0 + 0.5), uint(tono.b * 255.0 + 0.5),

@@ -79,11 +79,13 @@ public final class PaseLuz {
      * <p>La cola es la parte DEBIL de la luz: por definicion empieza donde el nucleo ya vale 0. Su tope
      * no es un numero de gusto, es la garantia de que **el campo lejano no puede pintar blanco**: con
      * la lava de una columna sumando ~31.000 de intensidad (medido en el log de la corrida del 16-11:
-     * `max=31882`), sin tope la cola valia 1,0 a 180 bloques y el terreno entero salia a 255. Con el
-     * tope, la cola aporta un velo suave y acotado, y el brillo cerca de la fuente lo pone el nucleo
-     * (que es el que tiene derecho a saturar, porque ahi si hay una lampara). (x_x)</p>
+     * `max=31882`), sin tope la cola valia 1,0 a 180 bloques y el terreno entero salia a 255. (x_x)</p>
+     *
+     * <p>[DELTA] (2026-11-16, noche 2) **BAJA DE 0,2 A 0,12 Y ESO ES LO QUE MATA EL VELO.** Con 51/255
+     * el resplandor lejano de un campo de lava ponia un 20 % de luz sobre TODO el terreno visible: la
+     * captura del General lo enseño como una capa de pintura marron. 31/255 se lee como resplandor.</p>
      */
-    public static final float TAIL_MAX = 0.2f;
+    public static final float TAIL_MAX = 0.12f;
 
     /** Un nodo del arbol: un grupo de fuentes (o, en la hoja, las fuentes mismas). (o_-) */
     private static final class Nodo {
@@ -287,6 +289,17 @@ public final class PaseLuz {
 
     /** La cola EXACTA en un punto: la suma de todas las fuentes, acotada. (o_-) */
     public float colaExacta(int px, int py, int pz) {
+        return Math.min(TAIL_MAX, colaExactaCruda(px, py, pz));
+    }
+
+    /**
+     * [DELTA] (2026-11-16, noche 2) La cola EXACTA **SIN ACOTAR**: la suma fisica de todas las fuentes.
+     *
+     * <p>Existe porque el kernel ya no recorta en duro: satura suave (`magnitudEscrita`). Sin este metodo
+     * no se puede comprobar que la saturacion suave hace lo que dice, porque el valor recortado esconde
+     * justo el numero que se satura. (o_-)</p>
+     */
+    public float colaExactaCruda(int px, int py, int pz) {
         float s = 0f;
         for (Nodo hoja : porNivel.values()) {
             if (hoja.emisores == null) {
@@ -296,7 +309,26 @@ public final class PaseLuz {
                 s += cola(e[3], cheb(px, py, pz, e[0], e[1], e[2]));
             }
         }
-        return Math.min(TAIL_MAX, s);
+        return s;
+    }
+
+    /**
+     * [DELTA] (2026-11-16, noche 2) **LO QUE ACABA ESCRITO EN EL ATLAS**: `x/(1+x)` con
+     * `x = suma/TAIL_MAX`. ESPEJO de `float mag = x / (1.0 + x);` del kernel.
+     *
+     * <p>El recorte duro (`min(suma, TAIL_MAX)`) hacia que TODO lo que pasaba del tope valiera exactamente
+     * lo mismo: alrededor de un lago de lava se pintaba un disco plano del tope de mas de 90 bloques, con
+     * escalon en el borde, y eso se lee como una capa de pintura. La saturacion suave es monotona, no
+     * tiene escalon y sigue apuntando al tope, asi que lo que se ve es un gradiente. (⌒‿⌒)</p>
+     */
+    public static float magnitudEscrita(float suma) {
+        float x = Math.max(0f, suma) / TAIL_MAX;
+        return x / (1f + x);
+    }
+
+    /** El radio (en bloques) donde la magnitud escrita llega al 90 % del tope: `raiz(I/(9*TAIL_MAX))`. (o_-) */
+    public static float radioDeNoventa(float intensidad) {
+        return (float) Math.sqrt(Math.max(0f, intensidad) / (9f * TAIL_MAX));
     }
 
     /** La cola que devuelve el ARBOL (lo que se porta al kernel). (o_-) */
@@ -364,10 +396,17 @@ public final class PaseLuz {
             }
             for (int[] e : hoja.emisores) {
                 int d = cheb(px, py, pz, e[0], e[1], e[2]);
-                double p = nucleo(e[3], d) + cola(e[3], d);
-                if (p <= 0) {
-                    continue;
-                }
+                // [DELTA] (2026-11-16, noche 2) EL PESO ES `1/d^2` SIN UMBRAL, NO `nucleo + cola`.
+                //
+                // POR QUE: el nucleo vale CERO a partir de `nivel` bloques, asi que con `nucleo + cola`
+                // el unico voto que contaba era el de las fuentes a menos de ~15 bloques, y una celda
+                // cuyo emisor mas cercano estaba a 20 salia BLANCA. Eso es el "pierde todo el color,
+                // incluso a veces justo al lado": el tinte saltaba entre la celda con fuente y la blanca.
+                // Una cromaticidad no es energia: un emisor lejano aporta poco BRILLO pero su COLOR es el
+                // mismo, y por eso el peso tiene que ser puramente inverso al cuadrado, sin corte (el
+                // SPEED espejo en `field_ladder.csh`, ramas "no aporta luz pero si color"). (⌒‿⌒)
+                double dm = Math.max(d, 1);
+                double p = 1.0 / (dm * dm);
                 r += p * (e[4] & 255);
                 g += p * ((e[4] >> 8) & 255);
                 b += p * ((e[4] >> 16) & 255);

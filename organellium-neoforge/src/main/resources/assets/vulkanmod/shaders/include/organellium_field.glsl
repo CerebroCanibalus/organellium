@@ -71,14 +71,76 @@ const int LADDER_BASE = 256 * (TILES_PER_ROW * TILE_W);
 const int LADDER_GRID = 64;
 const int LADDER_GRID_Y = 1;
 const int LADDER_CELLS = LADDER_GRID * LADDER_GRID_Y * LADDER_GRID;
-/** El tope de la magnitud de la cola (ESPEJO de `PaseLuz.TAIL_MAX` y de `COLA_MAX` del kernel): 51/255.
- *  Es lo que hace IMPOSIBLE que el campo lejano pinte blanco. (x_x) */
-const float LADDER_COLA_MAX = 0.2;
-/** Cuanto manda el TONO sobre la luz de bloque de vanilla (que es blanca). Al 100 % el color es el exacto
- *  de la fuente -lo mismo que hace la caja dentro de sus 64 bloques-, pero cualquier error del tono se
- *  ve; al 0 % se queda la luz blanca de vanilla, que es justo lo que el General no quiere. 0,85 mantiene
- *  el color con continuidad en el borde de la caja y deja un 15 % de la luz original. (⌒‿⌒) */
-const float LADDER_TONO_FUERZA = 0.85;
+/** El tope de la magnitud de la cola (ESPEJO de `PaseLuz.TAIL_MAX` y de `COLA_MAX` del kernel): 31/255.
+ *
+ *  <p>[DELTA] (2026-11-16, noche 2) ERA 51/255. Con 51 el resplandor lejano de un campo de lava dejaba un
+ *  VELO de un 20 % de luz sobre todo el terreno visible: se leia como una capa de pintura marron, no como
+ *  luz (la captura del General). El tope no es una perilla de gusto: marca donde el campo lejano deja de
+ *  poder alterar el aspecto de una superficie oscura. 31/255 = 12 %, que se ve como resplandor. (x_x)</p> */
+const float LADDER_COLA_MAX = 0.12;
+/** Cuanto manda el TONO sobre la luz de bloque de vanilla (que es blanca), DESPUES de compensar la
+ *  luminancia. Al 100 % el color es el exacto de la fuente; al 0 % queda el blanco de vanilla, que es
+ *  justo lo que el General no quiere. 0,8 da color inequivoco sin que la penumbra se vuelva sepia,
+ *  porque `orgTinte` ya devuelve el brillo original. (⌒‿⌒) */
+const float LADDER_TONO_FUERZA = 0.8;
+/** La luminancia (Rec. 709). Es la que se conserva al teñir: si se conserva la ENERGIA y no la
+ *  luminancia, la luz naranja (que pierde el azul) sale mas oscura y la penumbra se ve MARRON. (o_-) */
+const vec3 LADDER_LUM = vec3(0.2126, 0.7152, 0.0722);
+
+/**
+ * [DELTA] (2026-11-16, noche 2) **LA MITAD QUE FALTABA PARA QUE EL COLOR LLEGUE**: el tono de un color de
+ * muestra, normalizado para que el canal mas fuerte valga 1. Sin dato devuelve BLANCO, que es neutro.
+ *
+ * <p>El atlas de la cola ya guarda tono+magnitud, pero la CAJA (`fld`) guarda el color PREMULTIPLICADO por
+ * la intensidad. Normalizar aqui lo convierte en el TONO de la muestra, que es lo que necesita el tinte y
+ * es EXACTO SEA CUAL SEA la intensidad: una muestra con 3/255 conserva su proporcion igual que una con
+ * 255/255. (⌒‿⌒)</p>
+ */
+vec3 orgTonoDe(vec3 rgb) {
+    float m = max(rgb.r, max(rgb.g, rgb.b));
+    return (m <= 1e-5) ? vec3(1.0) : rgb / m;
+}
+
+/**
+ * [DELTA] (2026-11-16, noche 2) **EL TINTE QUE NO OSCURECE**.
+ *
+ * <p>El defecto que reporto el General -"empieza a aparecer la luz tenue marron alrededor"- no era el color
+ * de la fuente: era la ARITMETICA. Multiplicar la luz por el tono crudo de una antorcha `(1, 0,62, 0,12)`
+ * tira el azul al 12 % => la energia baja un 35 % => en la penumbra, que ya es oscura, naranja + oscuro =
+ * MARRON. Y en el centro del charco, al reves: los tres canales a tope = CREMA/blanco.</p>
+ *
+ * <p>La forma correcta: teñir conservando la LUMINANCIA. Se divide el tono por su luminancia (la energia
+ * vuelve a 1) y NO se recorta por canal: recortar el canal dominante -el rojo de una antorcha pide 1,5-
+ * cambiaria la CROMATICIDAD, que es justo lo que hay que conservar (saldria crema). Dividir por un escalar
+ * deja las proporciones intactas, asi que el tono es EXACTAMENTE el de la fuente; lo que puede pasar de 1
+ * se recorta solo donde la superficie ya esta saturada (el centro del charco), no en la penumbra. El suelo
+ * del divisor (0,5) limita la compensacion a 2x para que un color muy saturado -la lava, luminancia
+ * 0,34- no pida multiplicar por 3. (⌒‿⌒)</p>
+ */
+vec3 orgTinte(vec3 hue, float fuerza) {
+    float lum = dot(hue, LADDER_LUM);
+    vec3 comp = hue / max(lum, 0.5);
+    return mix(vec3(1.0), comp, fuerza);
+}
+
+/**
+ * [DELTA] (2026-11-16, noche 2) **EL TONO DE LA LUZ EN UN PUNTO, EN DOS ESCALAS**.
+ *
+ * <p>EL BUG QUE CIERRA: el tinte se tomaba de la rejilla de la COLA (celdas de 16 bloques) y esa rejilla
+ * solo tiene dato donde hay una fuente DENTRO del circulo de vanilla. Consecuencia medida: una antorcha
+ * ilumina 15 bloques de vanilla, pero su TONO solo existia en las celdas cuyo centro caia a menos de 15
+ * bloques de ella; en cuanto el centro de la celda quedaba lejos, la celda era BLANCA y el charco perdia
+ * el color "incluso justo al lado" (reportado, y el motivo de que apareciera y desapareciera al caminar:
+ * el tinte saltaba entre la celda coloreada y la blanca).</p>
+ *
+ * <p>Ahora manda la CAJA, que es de **1 muestra por bloque** y esta exactamente donde esta la luz de
+ * vanilla: el color es el mismo bloque a bloque, sin celdas, sin costuras y sin saltos. La rejilla de la
+ * cola queda para lo que solo ella ve -el resplandor lejano, fuera de la caja-. `fld.a` es la autoridad
+ * (el fade del borde), asi que la mezcla entre las dos escalas es continua. (⌒‿⌒)</p>
+ */
+vec3 orgTonoLuz(vec4 fld, vec4 colaLuz) {
+    return mix(orgTonoDe(colaLuz.rgb), orgTonoDe(fld.rgb), clamp(fld.a, 0.0, 1.0));
+}
 
 /**
  * [DELTA] (2026-11-14) EL INDICE DE UNA CELDA DE LA COLA: `x + GRID*y + GRID*GRID_Y*z` (con GRID_Y = 1

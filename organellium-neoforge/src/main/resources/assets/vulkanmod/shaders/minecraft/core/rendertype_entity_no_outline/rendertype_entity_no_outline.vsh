@@ -44,7 +44,7 @@ vec4 orgLuzEntidad(vec3 camRelPos, ivec2 lightUV) {
     v_OrgFade = fld.a;
     // [DELTA] (2026-11-16) NUCLEO + COLA y `max` con vanilla (ver `terrain.vsh` y `PaseLuz`).
     vec4 colaLuz = orgColaLuz(camRelPos);
-    vec3 tono = mix(vec3(1.0), colaLuz.rgb, LADDER_TONO_FUERZA);
+    vec3 tono = orgTinte(orgTonoLuz(fld, colaLuz), LADDER_TONO_FUERZA);
     vec3 propio = orgScaleToBudget(fld.rgb * fld.a + orgColaRgb(colaLuz), room);
     return vec4(sky + max(block * tono, propio), 1.0);
 }

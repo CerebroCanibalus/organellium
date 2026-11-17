@@ -430,12 +430,12 @@ public final class ArbolLuz {
         }
         return "arbol nodos=" + nodosConLuz() + "/" + NODOS + " raices=" + nRaices + "/" + (N[0] * N[0])
                 + " maxI=" + String.format(java.util.Locale.ROOT, "%.1f", max)
-                // [DELTA] (2026-11-16, noche) `plano=` ES EL NUMERO QUE DELATA EL BARNIZ: el radio (en
-                // bloques) dentro del cual el nodo mas brillante deja la cola PEGADA AL TOPE. Si pasa de
-                // ~100, el terreno de alrededor se ve como una capa de pintura en vez de como luz (el
-                // 16-11 daba 309 con `maxI=19134`: por eso el mundo entero salia marron). Con la
-                // radiancia bien escalada, un lago de lava da ~83 y una antorcha sola ~2.
-                + " plano=" + Math.round(Math.sqrt(max / PaseLuz.TAIL_MAX)) + "b"
+                // [DELTA] (2026-11-16, noche 2) `plano=` ES EL NUMERO QUE DELATA EL BARNIZ: el radio (en
+                // bloques) dentro del cual el nodo mas brillante deja la magnitud escrita al 90 % del tope.
+                // Se mide con la saturacion SUAVE (`radioDeNoventa`), que es la que de verdad escribe el
+                // kernel; con el recorte duro anterior el mismo lago daba 97. Si pasa de ~40 el terreno de
+                // alrededor se ve como una capa de pintura en vez de como luz.
+                + " plano=" + Math.round(PaseLuz.radioDeNoventa(max)) + "b"
                 + " cols[sello=" + selloOk + " conLuz=" + conEmisores + "/" + (LADO * LADO) + "]";
     }
 }

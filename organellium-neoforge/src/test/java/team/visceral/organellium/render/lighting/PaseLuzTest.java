@@ -196,15 +196,18 @@ class PaseLuzTest {
         }
         int plano = 0;
         for (int d = 1; d <= 400; d++) {
-            if (p.colaExacta(20 + d, 70, 0) >= PaseLuz.TAIL_MAX * 0.99f) {
+            // [DELTA] (2026-11-16, noche 2) EL JUEZ ES LA MAGNITUD **ESCRITA** (`x/(1+x)`), no la recortada:
+            // con el recorte duro el disco plano llegaba a 97 bloques porque el recorte aplana todo lo que
+            // pasa del tope. Aqui se mide lo que de verdad acaba en el atlas.
+            if (PaseLuz.magnitudEscrita(p.colaExactaCruda(20 + d, 70, 0)) >= 0.9f) {
                 plano = d;
             }
         }
-        float a300 = p.colaExacta(20 + 300, 70, 0) * 255f;
-        System.out.println("[ley] lago de 40x40: tope plano hasta " + plano + " bloques; a 300 = "
+        float a300 = PaseLuz.magnitudEscrita(p.colaExactaCruda(20 + 300, 70, 0)) * PaseLuz.TAIL_MAX * 255f;
+        System.out.println("[ley] lago de 40x40: al 90 % del tope hasta " + plano + " bloques; a 300 = "
                 + String.format(java.util.Locale.ROOT, "%.2f", a300) + "/255");
-        assertTrue(plano <= 100,
-                "el lago deja la cola pegada al tope hasta " + plano + " bloques: eso es un BARNIZ");
+        assertTrue(plano <= 40,
+                "el lago deja la cola al 90 % del tope hasta " + plano + " bloques: eso es un BARNIZ");
         assertTrue(a300 <= 10f, "y a 300 bloques tiene que ser un resplandor (da " + a300 + "/255)");
     }
 
@@ -309,6 +312,46 @@ class PaseLuzTest {
         assertEquals(1f, t[0], 1e-6f);
         assertEquals(1f, t[1], 1e-6f);
         assertEquals(1f, t[2], 1e-6f);
+    }
+
+    /**
+     * **EL TINTE CONSERVA LA CROMATICIDAD Y EL BRILLO** (espejo de `orgTinte` del include).
+     *
+     * <p>Es la puerta que cierra el "empieza a aparecer la luz tenue marron alrededor". Multiplicar por el
+     * tono crudo tira el azul al 12 % y la luz pierde un 35 % de energia: en la penumbra eso es MARRON. La
+     * forma correcta divide por la LUMINANCIA, que como es un escalar deja las proporciones EXACTAS, y no
+     * recorta por canal (recortar el rojo cambiaria la cromaticidad y saldria crema). (⌒‿⌒)</p>
+     */
+    @Test
+    void elTinteConservaElTonoYElBrillo() {
+        // Los tres colores MEDIDOS en la corrida del 16-11 (`[EmitterColor]` del log).
+        float[][] colores = {{1f, 0.619f, 0.120f}, {1f, 0.174f, 0.012f}, {0.669f, 0.379f, 1f}};
+        String[] nombres = {"antorcha", "lava", "amatista"};
+        for (int i = 0; i < colores.length; i++) {
+            float[] hue = colores[i];
+            float lum = 0.2126f * hue[0] + 0.7152f * hue[1] + 0.0722f * hue[2];
+            float[] comp = new float[3];
+            float[] t = new float[3];
+            for (int c = 0; c < 3; c++) {
+                comp[c] = hue[c] / Math.max(lum, 0.5f);
+                t[c] = 1f + 0.8f * (comp[c] - 1f);
+            }
+            float lumT = 0.2126f * t[0] + 0.7152f * t[1] + 0.0722f * t[2];
+            System.out.println("[ley] tinte de " + nombres[i] + ": (" + String.format(java.util.Locale.ROOT,
+                    "%.3f, %.3f, %.3f", t[0], t[1], t[2]) + ")  luminancia="
+                    + String.format(java.util.Locale.ROOT, "%.3f", lumT));
+            // 1) la CROMATICIDAD es la de la fuente, canal a canal (dividir por un escalar no la toca)
+            for (int c = 1; c < 3; c++) {
+                assertEquals(hue[c] / hue[0], comp[c] / comp[0], 1e-4f,
+                        nombres[i] + ": la compensacion de luminancia tiene que conservar el tono");
+            }
+            // 2) y el BRILLO no se desploma (ni un 30 % de perdida): sin esto la penumbra se ve marron
+            assertTrue(lumT >= 0.7f, nombres[i] + ": el tinte no puede oscurecer la luz (luminancia "
+                    + lumT + ")");
+            // 3) y sigue sin ser blanco (que es lo que el General no quiere)
+            assertTrue(Math.max(t[0], Math.max(t[1], t[2])) - Math.min(t[0], Math.min(t[1], t[2])) > 0.15f,
+                    nombres[i] + ": el tinte tiene que teñir, no dejar la luz blanca");
+        }
     }
 
     /** La ley del nodo y la de la cola del emisor tienen que coincidir. (o_-) */

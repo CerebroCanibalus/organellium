@@ -170,8 +170,17 @@ class PaseUnicoTest {
         // suma) y el resultado se ACOTA a COLA_MAX, que es lo que hace imposible el lienzo blanco.
         assertTrue(k.contains("magAcc += v;"),
                 "la cola se suma en la magnitud: es lo que hace que un pueblo se lea y una antorcha sola no");
-        assertTrue(k.contains("float mag = clamp(magAcc, 0.0, COLA_MAX) / COLA_MAX;"),
-                "la magnitud va aparte y acotada: sin tope, una columna de lava pinta el terreno entero a 255");
+        // [DELTA] (2026-11-16, noche 2) SATURACION SUAVE, NO RECORTE. El recorte duro pintaba un DISCO
+        // PLANO del tope alrededor de cada fuente grande (medido: 103 bloques) con un escalon en el borde:
+        // eso es la "capa de pintura marron". `x/(1+x)` es monotona y sin escalon.
+        assertTrue(k.contains("float mag = x / (1.0 + x);"),
+                "la magnitud se satura SUAVE: un recorte duro deja un disco plano con escalon");
+        assertFalse(k.contains("clamp(magAcc, 0.0, COLA_MAX)"),
+                "no puede volver el recorte duro de la magnitud");
+        // [DELTA] (2026-11-16, noche 2) Y EL COLOR VOTA DONDE YA NO HAY LUZ: si la rama que descarta un
+        // emisor lejano se va sin votar el tono, el mundo sale BLANCO a partir de ~30 bloques.
+        assertTrue(k.contains("tonoAcc += wt * orgColor("),
+                "un emisor que no aporta luz SI tiene que votar el tono (si no, la luz lejana es blanca)");
         // [DELTA] (2026-11-16, tarde) EL ATLAS GUARDA TONO + MAGNITUD. Sin esto, el color premultiplicado
         // se colapsa a 1/255 y el General ve luz blanca a la distancia.
         assertTrue(k.contains("vec3 tono = orgTono(tonoAcc, pesoAcc);"),
@@ -219,8 +228,8 @@ class PaseUnicoTest {
             String s = Files.readString(Path.of(ruta));
             assertTrue(s.contains("max(Color.rgb * blockTerm * tono, propio);"),
                     ruta + ": la luz de bloque de vanilla tiene que entrar con `max` Y TEÑIDA con el tono");
-            assertTrue(s.contains("vec3 tono = mix(vec3(1.0), colaLuz.rgb, LADDER_TONO_FUERZA);"),
-                    ruta + ": el tono de la cola tiene que aplicarse a la luz de vanilla");
+            assertTrue(s.contains("vec3 tono = orgTinte(orgTonoLuz(fld, colaLuz), LADDER_TONO_FUERZA);"),
+                    ruta + ": el tono tiene que salir del campo de 1 muestra/bloque (la caja) y no de la rejilla de 16");
             assertFalse(s.contains("mix(Color.rgb * blockTerm"),
                     ruta + ": `mix` SUSTITUYE a vanilla (era el corte de luz y los mobs a oscuras)");
             assertTrue(s.contains("orgColaLuz(preWavePos)"),
@@ -244,6 +253,13 @@ class PaseUnicoTest {
                         p.getFileName() + ": la entidad no puede sustituir la luz de bloque de vanilla");
                 assertTrue(s.contains("LADDER_TONO_FUERZA"),
                         p.getFileName() + ": y tiene que teñirla con el tono (o el mob sale blanco)");
+                // [DELTA] (2026-11-16, noche 2) LA ENTIDAD TIENE QUE LEER EL TONO DEL MISMO SITIO QUE EL
+                // SUELO. Antes lo leia de la rejilla de 16 bloques, que es blanca donde no hay fuente a
+                // menos de 15 => la oveja blanca sobre suelo naranja. El campo `orgFld` que ya calcula es
+                // de 1 muestra por bloque: mismo color que el bloque que pisa.
+                assertTrue(s.contains("orgTinte(orgTonoLuz("),
+                        p.getFileName() + ": el tono de la entidad tiene que salir de SU campo (1 muestra/bloque),"
+                                + " no de la rejilla de 16 (si no, la entidad y el suelo que pisa no coinciden)");
             }
         }
         assertTrue(entidades >= 10, "hay que revisar TODAS las variantes de entidad (se vieron "
@@ -272,6 +288,12 @@ class PaseUnicoTest {
                 "LADDER_COLA_MAX tiene que ser el espejo de `PaseLuz.TAIL_MAX`");
         assertTrue(g.contains("const float LADDER_TONO_FUERZA = "),
                 "y la fuerza del tono sobre la luz de vanilla tiene que estar declarada, no incrustada");
+        assertTrue(g.contains("vec3 orgTinte(vec3 hue, float fuerza)"),
+                "el tinte tiene que pasar por `orgTinte` (el que conserva la LUMINANCIA)");
+        assertTrue(g.contains("min(hue / max(lum, 0.5), vec3(1.0))") || g.contains("vec3 comp = hue / max(lum, 0.5);"),
+                "conservar la energia en vez de la luminancia es lo que vuelve MARRON la penumbra");
+        assertTrue(g.contains("vec3 orgTonoLuz(vec4 fld, vec4 colaLuz)"),
+                "el tono tiene que mezclar las DOS escalas: la caja (1 muestra/bloque) y la cola (16 bloques)");
         assertTrue(g.contains("vec3 orgColaRgb(vec4 colaLuz)"),
                 "el aporte aditivo sale de tono * magnitud, en un solo sitio");
         assertFalse(g.contains("LADDER_NIVEL_TOPE"), "no queda el tope de niveles");
