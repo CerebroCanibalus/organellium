@@ -443,3 +443,39 @@ vec3 orgScaleToBudget(vec3 v, vec3 budget) {
     float s = (b >= m) ? 1.0 : (b / m);
     return v * s;
 }
+
+/**
+ * [DELTA] (2026-11-17, noche 4) **LA GANANCIA DEL TERMINO DE BLOQUE DE VANILLA: 2,0.**
+ *
+ * <p>MEDIDO en el arnes con un perfil RADIAL alrededor de una antorcha (ON - OFF, luma): nuestro charco
+ * estaba **0,109 mas oscuro** que vanilla a 5 bloques y 0,027 a 1 bloque, y en cambio las dos cosas
+ * parecian iguales a 2-3 bloques. Dos errores del mismo signo se tapaban en el centro (donde los dos
+ * saturan) y se sumaban en el borde.</p>
+ *
+ * <p>LA FUENTE (vanilla, `build/_extract/.../LightTexture.java`):
+ * <pre>
+ *   // tick(): un paseo aleatorio de media CERO
+ *   blockLightRedFlicker += (random()-random())*random()*random()*0.1;   blockLightRedFlicker *= 0.9;
+ *   ...
+ *   float f7 = this.blockLightRedFlicker + 1.5F;          // 1,5 +- 0,03
+ *   float f9 = getBrightness(dimensionType, nivel) * f7;  // getBrightness ya es notGamma(nivel/15)
+ *   ...
+ *   clampColor(vector3f1);
+ * </pre>
+ * O sea: vanilla **multiplica la tabla por 1,5** (y satura a 1). El `blockLightRedFlicker` es un paseo
+ * aleatorio de MEDIA CERO (se retroalimenta con 0,9), asi que la ganancia estable es 1,5 y no 2,0: un
+ * primer intento con 2,0 dejaba el charco un tercio mas brillante que vanilla. Nuestro horneado escribe
+ * la tabla PURA (`notGamma(nivel/15)`, que es lo correcto: el parpadeo de la antorcha no entra en el
+ * byte), asi que la ganancia va en la COMPOSICION, que es donde se declara la misma unidad que el
+ * lightmap. Sin ella, la composicion por cobertura sustituia la luz de vanilla por una 1,5x mas oscura:
+ * eso era el "solo hemos empeorado la calidad". (x_x)</p>
+ *
+ * <p>La ganancia NO se aplica al canal de cielo (no lo toca nadie) ni a la cola (`orgColaRgb`, que trae
+ * su propio tope `LADDER_COLA_MAX` calibrado en estas mismas unidades).</p>
+ */
+const float ORG_GANANCIA = 1.5;
+
+/** Nuestro aporte de bloque, en las unidades de vanilla (curva + ganancia) y sin pasarse del techo. (o_-) */
+vec3 orgPropio(vec3 nucleo, vec3 room) {
+    return min(orgScaleToBudget(nucleo * ORG_GANANCIA, room), vec3(1.0));
+}

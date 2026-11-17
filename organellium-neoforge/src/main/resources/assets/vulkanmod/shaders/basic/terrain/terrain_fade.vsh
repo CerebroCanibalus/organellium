@@ -94,7 +94,7 @@ void main() {
         vec3 cola = orgColaRgb(colaLuz);
         // [DELTA] P0 (2026-10-20): ESCALAR, NO RECORTAR (mismo cambio que terrain.vsh: el recorte por
         // canal corria el HUE). Ver `orgScaleToBudget` en organellium_field.glsl.
-        vec3 propio = orgScaleToBudget(fld.rgb * mix(vec3(1.0), Color.rgb, 0.5), room);
+        vec3 propio = orgPropio(fld.rgb * mix(vec3(1.0), Color.rgb, 0.5), room);
         // [DELTA] P8-bis (2026-10-21): la sombra de las entidades (solo a nuestro aporte, no al cielo).
         propio *= orgEntityShadow(preWavePos);
         // [DELTA] LUMINA (2026-10-21): EL TINTE DEL BLOQUE TAMBIEN SE APLICA AL CAMPO.

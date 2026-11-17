@@ -185,7 +185,7 @@ void main() {
         vec3 tono = orgTinte(orgTonoLuz(fld, colaLuz), LADDER_TONO_FUERZA);
         // [DELTA] P0 (2026-10-20): ESCALAR, NO RECORTAR (`min` por canal corria el HUE). Solo a NUESTRO
         // aporte: el de vanilla ya respeta su propio presupuesto (lo trae el lightmap).
-        vec3 propio = orgScaleToBudget(fld.rgb * mix(vec3(1.0), Color.rgb, 0.5), room);
+        vec3 propio = orgPropio(fld.rgb * mix(vec3(1.0), Color.rgb, 0.5), room);
         // [DELTA] P8-bis (2026-10-21): LA SOMBRA DE LAS ENTIDADES, solo a nuestro aporte (el cielo no lo
         // tapa un mob, y el sol tiene su propia sombra).
         propio *= orgEntityShadow(preWavePos);

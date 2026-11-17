@@ -3252,8 +3252,21 @@ public final class OrganelliumField {
                                         // convierte nivel -> brillo con `notGamma(x) = x/(4-3x)`
                                         // (`LightTexture`); la rampa lineal hacia el charco casi 3x mas
                                         // grande. ESPEJO EXACTO de `field_bake.csh`.
+                                        //
+                                        // [DELTA] (2026-11-17, noche 4) **Y EL DENOMINADOR ES 15, NO
+                                        // `reach`.** La fuente de vanilla dice
+                                        // `f = nivel/15; f1 = f/(4-3f)` => la tabla es de 15 niveles. Con
+                                        // `4*reach` el charco salia ~15 % mas brillante que vanilla (medido
+                                        // en el arnes: a 5 bloques de una antorcha estabamos 0,109 MAS
+                                        // OSCUROS que vanilla... y aun asi el denominador estaba mal: los
+                                        // dos errores -la curva y la ganancia `f7` del lightmap- se comian
+                                        // entre si en el borde y no en el centro). 60 = 4*15.
                                         int w = reach - dist;
-                                        long i255 = (long) w * 255L / (4L * reach - 3L * w);
+                                        long den = 60L - 3L * w;          // w <= 15 => den >= 15
+                                        if (den == 0L) {
+                                            continue;
+                                        }
+                                        long i255 = (long) w * 255L / den;
                                         if (i255 == 0L) {
                                             continue;
                                         }

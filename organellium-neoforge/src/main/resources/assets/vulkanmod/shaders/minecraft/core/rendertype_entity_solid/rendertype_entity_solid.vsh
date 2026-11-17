@@ -74,7 +74,7 @@ void main() {
     // (⌒‿⌒)
     vec4 orgColaLuz = orgColaLuz(Position.xyz);
     vec3 orgTono = orgTinte(orgTonoLuz(orgFld, orgColaLuz), LADDER_TONO_FUERZA);
-    vec3 orgOwn = orgScaleToBudget(orgFld.rgb, orgRoom);
+    vec3 orgOwn = orgPropio(orgFld.rgb, orgRoom);
     // [DELTA] (2026-11-14) EL FADE va a su propio varying: el alfa de este vec4 vuelve a
     // 1.0 (es el del modelo). Lo usa el fragment para el GATE del sombreado por cara.
     v_OrgFade = orgFld.a;

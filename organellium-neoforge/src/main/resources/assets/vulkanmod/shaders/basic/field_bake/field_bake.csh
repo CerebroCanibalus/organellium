@@ -290,10 +290,21 @@ void main() {
                         // vanilla 0,08 => el charco se veia **casi 3x mas grande y mas cremoso** de lo que
                         // debe. Con la misma curva: `255*w / (4*reach - 3*w)`. (x_x)
                         //
-                        // ESPEJO EXACTO: `OrganelliumField.referenceChecksum` (la sonda [FieldProbe]
-                        // compara los dos byte a byte).
+                        // [DELTA] (2026-11-17, noche 4) **EL DENOMINADOR ES 15, NO `reach`.** La fuente de
+                        // vanilla (`build/_extract/.../LightTexture.java`) dice:
+                        //     float f = nivel / 15.0F;  float f1 = f / (4.0F - 3.0F * f);
+                        // o sea `notGamma(nivel/15)`. Con `4*reach - 3*w` el denominador era el NIVEL DEL
+                        // EMISOR (14 para una antorcha) y el resultado salia ~15 % mas brillante que la
+                        // tabla de vanilla. MEDIDO con el arnes (perfil RADIAL alrededor de una antorcha,
+                        // ON - OFF en luma): el charco de 5 bloques estaba 0,109 MAS OSCURO que vanilla y
+                        // a 1 bloque 0,027. Con 60 (=4*15) la curva es EXACTAMENTE la de vanilla.
+                        // ESPEJO EXACTO: `OrganelliumField.referenceChecksum`.
                         uint w = uint(reach - dist);
-                        uint i255 = (w * 255u) / (4u * uint(reach) - 3u * w);
+                        uint den = 60u - 3u * w;            // 4*15 - 3*w (w <= 15 => den >= 15)
+                        if (den == 0u) {
+                            continue;
+                        }
+                        uint i255 = (w * 255u) / den;
                         if (i255 == 0u) {
                             continue;
                         }

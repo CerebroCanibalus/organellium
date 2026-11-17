@@ -52,7 +52,7 @@ vec4 orgLuzEntidad(vec3 camRelPos, ivec2 lightUV) {
     // era la que dejaba el anillo mas brillante que la fuente. (⌒‿⌒)
     vec4 colaLuz = orgColaLuz(camRelPos);
     vec3 tono = orgTinte(orgTonoLuz(fld, colaLuz), LADDER_TONO_FUERZA);
-    vec3 propio = orgScaleToBudget(fld.rgb, room);
+    vec3 propio = orgPropio(fld.rgb, room);
     vec3 bloque = mix(block * tono, propio, clamp(fld.a, 0.0, 1.0)) + orgColaRgb(colaLuz);
     return vec4(sky + bloque, 1.0);
 }
