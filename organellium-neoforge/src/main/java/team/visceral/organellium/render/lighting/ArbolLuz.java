@@ -429,7 +429,14 @@ public final class ArbolLuz {
             }
         }
         return "arbol nodos=" + nodosConLuz() + "/" + NODOS + " raices=" + nRaices + "/" + (N[0] * N[0])
-                + " max=" + String.format(java.util.Locale.ROOT, "%.1f", max)
+                + " maxI=" + String.format(java.util.Locale.ROOT, "%.1f", max)
+                // [DELTA] (2026-11-16) `cola=` es EL NUMERO QUE IMPORTA: lo maximo que puede acabar
+                // escrito en el atlas (un nodo a la distancia minima, acotado por `TAIL_MAX`), en
+                // unidades de 8 bits. Si algun dia pasa de 51 hay un tope roto; con el lienzo blanco del
+                // 16-11 este numero era 255 en TODO el terreno. `maxI` es la intensidad CRUDA del nodo
+                // (suma de la cola de sus fuentes): sirve para juzgar los emisores, no la luz.
+                + " cola=" + Math.round(Math.min(PaseLuz.TAIL_MAX,
+                        max / (float) (PaseLuz.DIST_MIN * PaseLuz.DIST_MIN)) * 255f) + "/255"
                 + " cols[sello=" + selloOk + " conLuz=" + conEmisores + "/" + (LADO * LADO) + "]";
     }
 }
