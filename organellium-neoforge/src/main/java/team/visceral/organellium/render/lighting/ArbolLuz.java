@@ -430,13 +430,12 @@ public final class ArbolLuz {
         }
         return "arbol nodos=" + nodosConLuz() + "/" + NODOS + " raices=" + nRaices + "/" + (N[0] * N[0])
                 + " maxI=" + String.format(java.util.Locale.ROOT, "%.1f", max)
-                // [DELTA] (2026-11-16) `cola=` es EL NUMERO QUE IMPORTA: lo maximo que puede acabar
-                // escrito en el atlas (un nodo a la distancia minima, acotado por `TAIL_MAX`), en
-                // unidades de 8 bits. Si algun dia pasa de 51 hay un tope roto; con el lienzo blanco del
-                // 16-11 este numero era 255 en TODO el terreno. `maxI` es la intensidad CRUDA del nodo
-                // (suma de la cola de sus fuentes): sirve para juzgar los emisores, no la luz.
-                + " cola=" + Math.round(Math.min(PaseLuz.TAIL_MAX,
-                        max / (float) (PaseLuz.DIST_MIN * PaseLuz.DIST_MIN)) * 255f) + "/255"
+                // [DELTA] (2026-11-16, noche) `plano=` ES EL NUMERO QUE DELATA EL BARNIZ: el radio (en
+                // bloques) dentro del cual el nodo mas brillante deja la cola PEGADA AL TOPE. Si pasa de
+                // ~100, el terreno de alrededor se ve como una capa de pintura en vez de como luz (el
+                // 16-11 daba 309 con `maxI=19134`: por eso el mundo entero salia marron). Con la
+                // radiancia bien escalada, un lago de lava da ~83 y una antorcha sola ~2.
+                + " plano=" + Math.round(Math.sqrt(max / PaseLuz.TAIL_MAX)) + "b"
                 + " cols[sello=" + selloOk + " conLuz=" + conEmisores + "/" + (LADO * LADO) + "]";
     }
 }

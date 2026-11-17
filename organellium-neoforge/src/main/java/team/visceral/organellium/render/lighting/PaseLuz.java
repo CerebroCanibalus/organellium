@@ -135,21 +135,20 @@ public final class PaseLuz {
     }
 
     /**
-     * LA COLA: lo que vanilla no tiene, `(nivel-1)^2 / (nivel * d^2)`, y CERO dentro del circulo.
+     * LA COLA: lo que vanilla no tiene, `R(L) / d^2` con `R(L) = (L/15)^2` (la radiancia), y CERO dentro
+     * del circulo.
      *
-     * <p>Es la misma cola fisica de siempre -la que hace que un pueblo se lea a 100 bloques y una
-     * antorcha sola no-, pero ahora empieza donde termina el circulo de vanilla en vez de sustituirlo.
-     * En el cruce vale `(nivel-1)^2/nivel^3` (0,061 para una antorcha), que es menos que la pendiente de
-     * un bloque del nucleo (1/16 = 0,0625): el escalon es mas pequeño que el degradado que ya hay, o sea
-     * INVISIBLE. (⌒‿⌒)</p>
+     * <p>Es lo que hace que un pueblo se lea a 100 bloques y una antorcha sola no, pero sin el 12x de
+     * mas que covertia el mundo en un barniz (ver {@link #intensidadDeNivel}). En el cruce vale
+     * `R/L^2` (0,0044 para una antorcha), que es 14 veces menos que el ultimo escalon del nucleo
+     * (1/16): no hay anillo. (⌒‿⌒)</p>
      */
     public static float cola(int nivel, int dist) {
         if (nivel <= 1 || dist <= nivel) {
             return 0f;
         }
-        float n = nivel - 1;
         float d = Math.max(dist, 1);
-        return (n * n) / (nivel * d * d);
+        return intensidadDeNivel(nivel) / (d * d);
     }
 
     /** La ley COMPLETA de un emisor (nucleo + cola), en 0..1. (o_-) */
@@ -158,17 +157,25 @@ public final class PaseLuz {
     }
 
     /**
-     * El coeficiente de la cola de un emisor de nivel L: `(L-1)^2/L`.
+     * EL COEFICIENTE DE LA COLA de un emisor de nivel L: **su RADIANCIA**, en unidades de vanilla
+     * (luz de brillo pleno = 1). Un bloque de nivel 15 emite 1,0; una antorcha (14), 0,87.
      *
-     * <p>Es lo que suma un nodo del arbol: la cola de `n` fuentes evaluada en un centroide es
-     * `(SUM I_i)/d^2 * (1 + O((s/d)^2))`, o sea la SUMA de estos coeficientes. (o_-)</p>
+     * <p>[DELTA] (2026-11-16, noche) AQUI ESTABA EL DEFECTO QUE ARRUINABA EL COLOR: valia
+     * `(L-1)^2/L`, o sea **12** para una antorcha y **12** por cada bloque de lava. Ese 12 sale de
+     * fingir que la rampa de vanilla (`1 bloque por nivel, cero a L`) es una cola `1/d^2`, y no lo es:
+     * vanilla corta en seco a 15 bloques, su radiancia es ~1. Con 12, un lago de lava de 40x40 (1.600
+     * bloques) sumaba **19.134** y la cola se quedaba PLANO a tope (51/255) por
+     * `raiz(19134/0.2)` = **309 bloques** — el mundo entero barnizado de marron (la captura del
+     * 16-11), y los charcos saturados a blanco (los tres canales a 1 = color perdido). Con la
+     * radiancia, ese lago llega a 0,14 a 100 bloques y 0,015 a 300: un resplandor, no un barniz.
+     * (x_x)</p>
      */
     public static float intensidadDeNivel(int nivel) {
-        if (nivel <= 1) {
+        if (nivel <= 0) {
             return 0f;
         }
-        float n = nivel - 1;
-        return (n * n) / nivel;
+        float n = Math.min(nivel, 15) / 15f;
+        return n * n;
     }
 
     private static int cheb(int ax, int ay, int az, int bx, int by, int bz) {

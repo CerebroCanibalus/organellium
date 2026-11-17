@@ -254,9 +254,12 @@ float orgEmitterCola(int level, int dist) {
     if (level <= 1 || dist <= level) {
         return 0.0;
     }
+    // [DELTA] (2026-11-16, noche) LA RADIANCIA, NO `(L-1)^2/L`: ESPEJO de `PaseLuz.intensidadDeNivel`.
+    // Con 12 en vez de 1, un lago de lava sumaba 19.134 y la cola se quedaba PLANA a tope por 309
+    // bloques: el mundo entero barnizado y los charcos saturados a blanco (color perdido).
+    float n = float(min(level, 15)) / 15.0;
     float d = float(max(dist, 1));
-    float n = float(level - 1);
-    return (n * n) / (float(level) * d * d);
+    return (n * n) / (d * d);
 }
 
 /**

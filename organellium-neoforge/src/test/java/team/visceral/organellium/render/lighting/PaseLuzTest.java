@@ -159,20 +159,53 @@ class PaseLuzTest {
     }
 
     /**
-     * LA PROPIEDAD VISUAL: una antorcha sola no se ve a 100 bloques y un pueblo si. Y a 40 bloques se ve
-     * un lago (la cola llega, pero no pasa del tope). En 8 bits.
+     * LA PROPIEDAD VISUAL, CON LA ESCALA DE RADIANCIA: **una antorcha y un pueblo de 40 no hacen halo;
+     * un lago de lava si se ve**. El pueblo se lee por su SUELO iluminado (que es de vanilla y va
+     * teñido con su color), no por un resplandor flotante.
      */
     @Test
-    void unaAntorchaSolaNoSeVeALaLejaniaYUnPuebloSi() {
+    void unPuebloNoHaceHaloPeroUnLagoSi() {
         float sola = unaAntorcha().irradiancia(100, 70, 0) * 255f;
         float muchos = pueblo().irradiancia(100, 70, 0) * 255f;
         float lagoCerca = lago().irradiancia(40, 70, 0) * 255f;
         System.out.println("[ley] a 100 bloques: antorcha=" + String.format(java.util.Locale.ROOT, "%.2f", sola)
                 + "/255 pueblo=" + String.format(java.util.Locale.ROOT, "%.2f", muchos)
                 + "/255 | lago a 40: " + String.format(java.util.Locale.ROOT, "%.2f", lagoCerca) + "/255");
-        assertTrue(sola < 1f, "una antorcha sola a 100 bloques no aporta (da " + sola + ")");
-        assertTrue(muchos >= 6f, "un pueblo de 40 si (da " + muchos + ")");
-        assertTrue(lagoCerca <= PaseLuz.TAIL_MAX * 255f + 0.01f, "y la cola nunca pasa de su tope");
+        assertTrue(sola < 0.5f, "una antorcha sola a 100 bloques no aporta nada (da " + sola + ")");
+        assertTrue(muchos < 2f, "un pueblo de 40 a 100 bloques no puede hacer halo (da " + muchos
+                + "/255): se lee por el suelo, que ya va teñido");
+        assertTrue(lagoCerca >= 8f, "pero un lago de lava si se ve (da " + lagoCerca + "/255)");
+        assertTrue(lagoCerca <= PaseLuz.TAIL_MAX * 255f + 0.01f, "y nunca pasa de su tope");
+    }
+
+    /**
+     * **LA PUERTA CONTRA EL BARNIZ** (la captura del 16-11: el mundo entero marron).
+     *
+     * <p>Con la intensidad mal escalada (`(L-1)^2/L` = 12 por bloque), un campo de lava de 40x40 sumaba
+     * 19.134 y la cola se quedaba **plana a tope** hasta `raiz(19134/0,2)` = **309 bloques**: dentro de
+     * ese radio TODO el terreno tenia un velo de 51/255 y fuera no habia nada, o sea una capa de pintura.
+     * Con la radiancia el mismo campo solo satura en su vera y a 300 bloques ya es un resplandor suave.
+     * (x_x)</p>
+     */
+    @Test
+    void unLagoGrandeNoBarnizaElMundo() {
+        // 40x40 de lava = 1.600 emisores: la escena que midio `maxI=19134` en el log de la partida.
+        PaseLuz p = new PaseLuz();
+        for (int i = 0; i < 1600; i++) {
+            p.anadir((i % 40) - 20, 70, (i / 40) - 20, 15, 0x2080FF);
+        }
+        int plano = 0;
+        for (int d = 1; d <= 400; d++) {
+            if (p.colaExacta(20 + d, 70, 0) >= PaseLuz.TAIL_MAX * 0.99f) {
+                plano = d;
+            }
+        }
+        float a300 = p.colaExacta(20 + 300, 70, 0) * 255f;
+        System.out.println("[ley] lago de 40x40: tope plano hasta " + plano + " bloques; a 300 = "
+                + String.format(java.util.Locale.ROOT, "%.2f", a300) + "/255");
+        assertTrue(plano <= 100,
+                "el lago deja la cola pegada al tope hasta " + plano + " bloques: eso es un BARNIZ");
+        assertTrue(a300 <= 10f, "y a 300 bloques tiene que ser un resplandor (da " + a300 + "/255)");
     }
 
     /**
