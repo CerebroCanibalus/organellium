@@ -372,6 +372,29 @@ public final class LadderEmitters {
                         int wx = bx0 + x;
                         int wy = by0 + y;
                         int wz = bz0 + z;
+                        // [DELTA] (2026-11-17) LA COLA ES UN EFECTO DE HORIZONTE: **EL EMISOR ENTERRADO
+                        // NO CUENTA**.
+                        //
+                        // MEDIDO (arnes de captura, escena de DOS antorchas sobre nieve plana de noche):
+                        // el log dio `maxI=3553.8 plano=57b`, o sea la cola saturada en 57 bloques con dos
+                        // antorchas. Eso es el lavado calido que cubre todo el terreno. No eran las
+                        // antorchas: era la LAVA DE LAS CUEVAS. La oclusion de la cola es un mapa de
+                        // ALTURAS y en esa corrida solo tenia dato en **609 de 4.225 texeles**, y el
+                        // criterio del mapa es "sin dato = no bloquea" (=correcto para no inventar sombra,
+                        // pero deja pasar todo lo enterrado). Al cargar chunks el mapa se llena y el
+                        // lavado cambia => los "parches intermitentes al cargar el mundo". (x_x)
+                        //
+                        // LO QUE SE PIERDE, DECLARADO: el resplandor LEJANO de lo enterrado (una cueva
+                        // con lava no tiñe el horizonte). La CAJA (1 muestra/bloque, con su propia
+                        // oclusion por vóxeles) los sigue llevando, asi que una cueva se ve iluminada de
+                        // cerca como siempre. (⌒‿⌒)
+                        boolean cielo = level.canSeeSky(new net.minecraft.core.BlockPos(wx, wy, wz));
+                        if (!cielo) {
+                            int sup = LadderHeights.orgHeightAt(wx, wz);
+                            if (sup == LadderHeights.SIN_DATO || wy < sup - 2) {
+                                continue;           // enterrado: lo lleva la CAJA, no la cola
+                            }
+                        }
                         float[] c = EmitterColor.of(state, level, wx, wy, wz);
                         int r = clamp255(Math.round(c[0] * 255.0f));
                         int g = clamp255(Math.round(c[1] * 255.0f));

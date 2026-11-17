@@ -3217,9 +3217,14 @@ public final class OrganelliumField {
                                         // aqui y ANTES de la oclusion. ESPEJO de `field_bake.csh`.
                                         covered = 1L;
                                         // [DELTA] P1 (2026-10-20): LA CURVA DE VANILLA: el nivel baja 1
-                                        // por bloque => `i255 = (nivel - d) * 255 / nivel`.
+                                        // por bloque.
+                                        //
+                                        // [DELTA] (2026-11-17) **Y EL NIVEL NO ES EL BRILLO**: vanilla
+                                        // convierte nivel -> brillo con `notGamma(x) = x/(4-3x)`
+                                        // (`LightTexture`); la rampa lineal hacia el charco casi 3x mas
+                                        // grande. ESPEJO EXACTO de `field_bake.csh`.
                                         int w = reach - dist;
-                                        long i255 = (long) w * 255L / reach;
+                                        long i255 = (long) w * 255L / (4L * reach - 3L * w);
                                         if (i255 == 0L) {
                                             continue;
                                         }

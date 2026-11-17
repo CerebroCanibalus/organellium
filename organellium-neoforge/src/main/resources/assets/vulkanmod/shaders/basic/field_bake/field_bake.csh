@@ -265,10 +265,20 @@ void main() {
                         // [DELTA] P8 (2026-10-21): la cobertura se marca aqui (el emisor esta en
                         // el alcance de esta muestra) y ANTES de la oclusion (ver la nota de `covered`).
                         covered = 1u;
-                        // [DELTA] P1 (2026-10-20): LA CURVA DE VANILLA: el nivel baja 1 por bloque =>
-                        // `i255 = (nivel - d) * 255 / nivel` (lineal, entera, determinista).
+                        // [DELTA] P1 (2026-10-20): LA CURVA DE VANILLA: el nivel baja 1 por bloque.
+                        //
+                        // [DELTA] (2026-11-17) **Y EL NIVEL NO ES EL BRILLO**: aqui se escribia
+                        // `w * 255 / reach`, o sea una rampa LINEAL en nivel, y el shader la usaba como
+                        // BRILLO. La de vanilla no es lineal: su lightmap convierte nivel -> brillo con
+                        // `notGamma(x) = x / (4 - 3x)` (`LightTexture` de Minecraft). MEDIDO en el arnes
+                        // (2 antorchas sobre nieve, punto a 10 bloques): nuestro campo daba 0,27 lineal y
+                        // vanilla 0,08 => el charco se veia **casi 3x mas grande y mas cremoso** de lo que
+                        // debe. Con la misma curva: `255*w / (4*reach - 3*w)`. (x_x)
+                        //
+                        // ESPEJO EXACTO: `OrganelliumField.referenceChecksum` (la sonda [FieldProbe]
+                        // compara los dos byte a byte).
                         uint w = uint(reach - dist);
-                        uint i255 = w * 255u / uint(reach);
+                        uint i255 = (w * 255u) / (4u * uint(reach) - 3u * w);
                         if (i255 == 0u) {
                             continue;
                         }
