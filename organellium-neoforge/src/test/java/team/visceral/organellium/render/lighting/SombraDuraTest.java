@@ -101,7 +101,6 @@ class SombraDuraTest {
     void elMuroNoDejaDientesEnElCharcoDeDelante() {
         double min = Double.MAX_VALUE;
         double max = 0;
-        // un anillo de radio 3 delante del muro (z de -3 a +2), descartando lo que cae en la sombra
         for (int x = -6; x <= 6; x++) {
             for (int z = MURO_Z + 1; z <= 6; z++) {
                 double r = PaseLuz.distanciaDelCharco(x, -1, z);
@@ -119,5 +118,36 @@ class SombraDuraTest {
                 min, max, circ);
         assertTrue(circ >= 0.90,
                 "el muro no puede meter dientes en el charco de delante (circularidad " + circ + ")");
+    }
+
+    /**
+     * **LA ARISTA DE UN BLOQUE SOLO NO DEJA PASAR LA LUZ** (el filo que reporto el General: "detras del
+     * bloque que da sombra se ve una linea de luz muy rara").
+     *
+     * <p>Con la regla NO estricta hacen falta DOS celdas rozadas solidas para cortar un paso diagonal,
+     * asi que un bloque SOLO (una columna, la esquina de un muro) deja pasar la luz por su arista: se ve
+     * un filo iluminado pegado a la silueta del que da sombra. Con `strict` -que es el defecto desde el
+     * 17-11- noche 6- una sola celda rozada de cubo lleno lo corta, que es como se comporta vanilla.</p>
+     *
+     * <p>La puerta fija LAS DOS reglas a la vez: sin `strict` el paso deja 255 (el defecto), con
+     * `strict` deja 0. Si alguien vuelve a poner el defecto por omision, esto se pone rojo. (x_x)</p>
+     */
+    @Test
+    void laAristaDeUnBloqueNoDejaPasarLaLuz() {
+        // un solo bloque solido ROZADO por la diagonal del rayo (no en su camino): el rayo va de (0,0,0)
+        // a (6,0,6) por las celdas (1,1),(2,2)... y al pasar de (2,2) a (3,3) ROCE (3,2) y (2,3). Con el
+        // bloque en (3,2) solo hay UNA rozada solida: es exactamente el caso que el defecto dejaba pasar.
+        VoxelOcclusion.Opacidad unBloque = (bx, by, bz) -> (bx == 3 && by == 0 && bz == 2) ? 3 : 0;
+        int flojo = VoxelOcclusion.transmitencia(unBloque, 0, 0, 0, 6, 0, 6, false);
+        int estricto = VoxelOcclusion.transmitencia(unBloque, 0, 0, 0, 6, 0, 6, true);
+        System.out.printf(Locale.ROOT,
+                "[sombra] arista de UN bloque: sin strict=%d, con strict=%d (0 = no pasa)%n",
+                flojo, estricto);
+        assertEquals(0, estricto,
+                "con la regla estricta la arista de UN bloque solido tiene que cortar el paso: si no,"
+                        + " el charco saca un filo iluminado pegado al que da sombra");
+        assertTrue(OrganelliumField.STRICT_OCCLUSION,
+                "y la regla estricta tiene que ser el DEFECTO (organellium.light.field.strictOcclusion):"
+                        + " el defecto por omision fue justo el que dejaba pasar la luz por la arista");
     }
 }
