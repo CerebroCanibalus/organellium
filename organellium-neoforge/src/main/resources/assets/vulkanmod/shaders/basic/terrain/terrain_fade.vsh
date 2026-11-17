@@ -95,6 +95,9 @@ void main() {
         // [DELTA] P0 (2026-10-20): ESCALAR, NO RECORTAR (mismo cambio que terrain.vsh: el recorte por
         // canal corria el HUE). Ver `orgScaleToBudget` en organellium_field.glsl.
         vec3 propio = orgScaleToBudget((fld.rgb * fld.a + cola) * mix(vec3(1.0), Color.rgb, 0.5), room);
+        // [DELTA] (2026-11-16, noche 3) SOLO EN EL HUECO: donde vanilla ya ilumina, manda vanilla. Sin esto
+        // el `max` de las dos formas de sombra deja manchas que no son ni de una ni de la otra.
+        propio *= orgHueco(blockTerm);
         // [DELTA] P8-bis (2026-10-21): la sombra de las entidades (solo a nuestro aporte, no al cielo).
         propio *= orgEntityShadow(preWavePos);
         // [DELTA] LUMINA (2026-10-21): EL TINTE DEL BLOQUE TAMBIEN SE APLICA AL CAMPO.

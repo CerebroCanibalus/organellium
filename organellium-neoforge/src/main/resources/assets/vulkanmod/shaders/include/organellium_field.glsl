@@ -143,6 +143,24 @@ vec3 orgTonoLuz(vec4 fld, vec4 colaLuz) {
 }
 
 /**
+ * [DELTA] (2026-11-16, noche 3) **EL HUECO QUE DEJA VANILLA**: 1 donde la luz de bloque de vanilla no
+ * llega, 0 donde ya esta llena.
+ *
+ * <p>POR QUE EXISTE: nuestro campo y la luz de vanilla son DOS calculos distintos del MISMO fenomeno
+ * (distinto muestreo, distinta oclusion). Meterlos con `max` significa quedarse con la UNION de las dos
+ * formas de sombra: donde nuestro campo no ve el muro, ilumina; donde vanilla no llega, lo tapa. El
+ * resultado son manchas y bordes duros que no son ni de uno ni del otro -"parches a lo random" y sombras
+ * partidas, reportado con captura-. El campo de LUMINA ya no compite en el sitio donde vanilla ya tiene
+ * luz: **rellena el hueco y punto**. Donde hay una antorcha de vanilla manda vanilla (que es exacta, 1
+ * bloque, con su sombra suave); donde no hay nada, manda el nuestro (el resplandor). Y la dinamica sigue
+ * entrando donde tiene que entrar (a oscuras). (⌒‿⌒)</p>
+ */
+float orgHueco(vec3 terminoDeBloque) {
+    float m = max(terminoDeBloque.r, max(terminoDeBloque.g, terminoDeBloque.b));
+    return 1.0 - smoothstep(0.04, 0.35, m);
+}
+
+/**
  * [DELTA] (2026-11-14) EL INDICE DE UNA CELDA DE LA COLA: `x + GRID*y + GRID*GRID_Y*z` (con GRID_Y = 1
  * queda `x + 64*z`, porque no hay Y).
  *

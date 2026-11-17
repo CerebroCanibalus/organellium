@@ -121,6 +121,12 @@ void main() {
     // [DELTA] (2026-11-14) CON GATE: `lightMapColor.a` es el FADE del campo. En la GUI
     // no hay mundo => fade 0 => factor 1 (los objetos de la GUI no se oscurecen; antes salian un 18 %
     // mas oscuros). En el mundo con el campo encendido, fade 1 => sombreado por cara.
-    color.rgb *= mix(vec3(1.0), orgFaceShade(v_FragViewPos), v_OrgFade);
+    // [DELTA] (2026-11-16, noche 3) AQUI HABIA UN SEGUNDO SOMBREADO POR CARA
+    // (`color.rgb *= mix(1.0, orgFaceShade(...), v_OrgFade)`). El `Normal` SI llega a este backend
+    // (el formato de entidad tiene 6 elementos y `GraphicsPipeline` asigna location por indice, asi
+    // que location 5 = NORMAL) y `minecraft_mix_light` ya da el difuso de vanilla en [0,4 .. 1,0].
+    // Multiplicar encima lo dejaba en [0,22 .. 1,0] y ADEMAS dependia del fade de la caja => la misma
+    // entidad cambiaba de brillo al cruzar los 64 bloques ("las entidades estan bugeadas de luz, y de
+    // brillo sobre todo"). La cara la sombrea vanilla, una sola vez. (x_x)
 fragColor = linear_fog(color, vertexDistance, FogStart, FogEnd, FogColor);
 }

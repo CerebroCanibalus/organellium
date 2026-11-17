@@ -234,6 +234,10 @@ class PaseUnicoTest {
                     ruta + ": `mix` SUSTITUYE a vanilla (era el corte de luz y los mobs a oscuras)");
             assertTrue(s.contains("orgColaLuz(preWavePos)"),
                     ruta + ": y la cola tiene que sumarse aparte");
+            // [DELTA] (2026-11-16, noche 3) SOLO EN EL HUECO DE VANILLA: dos calculos distintos del mismo
+            // fenomeno metidos con `max` dan la UNION de las dos sombras, y eso son las manchas.
+            assertTrue(s.contains("propio *= orgHueco(blockTerm);"),
+                    ruta + ": nuestro campo solo rellena donde vanilla no ilumina (si no, manchas y bordes duros)");
         }
         // Las 11 variantes de entidad: el mismo criterio (si una se queda con el camino viejo, el mob de
         // esa capa se apaga o pierde el color aunque las demas esten bien).
@@ -260,10 +264,39 @@ class PaseUnicoTest {
                 assertTrue(s.contains("orgTinte(orgTonoLuz("),
                         p.getFileName() + ": el tono de la entidad tiene que salir de SU campo (1 muestra/bloque),"
                                 + " no de la rejilla de 16 (si no, la entidad y el suelo que pisa no coinciden)");
+                assertTrue(s.contains("orgOwn *= orgHueco(orgBlock);") || s.contains("propio *= orgHueco(block);"),
+                        p.getFileName() + ": la entidad tambien rellena solo el hueco de vanilla");
             }
         }
         assertTrue(entidades >= 10, "hay que revisar TODAS las variantes de entidad (se vieron "
                 + entidades + ")");
+    }
+
+    /**
+     * **LAS ENTIDADES SE SOMBRAN UNA VEZ**, la de vanilla.
+     *
+     * <p>[DELTA] (2026-11-16, noche 3) Aqui habia un segundo sombreado por cara (`orgFaceShade`) multiplicado
+     * sobre el de `minecraft_mix_light`. El `Normal` SI llega (el formato de entidad tiene 6 elementos y
+     * `GraphicsPipeline` asigna `location` por indice => location 5 = NORMAL), asi que el difuso de vanilla
+     * ya estaba; el segundo factor dejaba las caras laterales a 0,4·0,66 = 0,26 y la de abajo a 0,22, y
+     * ademas dependia del fade de la caja: la misma entidad cambiaba de brillo al cruzar los 64 bloques.
+     * Reportado: "las entidades estan bugeadas de luz, y de brillo sobre todo". (x_x)</p>
+     */
+    @Test
+    void lasEntidadesSeSombranUnaSolaVez() throws Exception {
+        Path dir = Path.of("src/main/resources/assets/vulkanmod/shaders");
+        int revisados = 0;
+        try (java.util.stream.Stream<Path> raiz = Files.walk(dir)) {
+            for (Path p : (Iterable<Path>) raiz.filter(x -> x.toString().endsWith(".fsh"))::iterator) {
+                String s = Files.readString(p);
+                revisados++;
+                assertFalse(s.contains("mix(vec3(1.0), orgFaceShade"),
+                        p.getFileName() + ": el difuso por cara ya lo pone `minecraft_mix_light`; multiplicarlo"
+                                + " otra vez deja la cara a 0,22 y el brillo cambia con el borde de la caja");
+            }
+        }
+        assertTrue(revisados >= 10, "hay que revisar todas las variantes de entidad (se vieron "
+                + revisados + " fragment shaders)");
     }
 
     /** El muestreo lee UNA rejilla y no mezcla niveles. (o_-) */

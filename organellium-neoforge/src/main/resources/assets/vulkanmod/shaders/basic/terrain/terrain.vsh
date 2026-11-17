@@ -187,6 +187,9 @@ void main() {
         // [DELTA] P0 (2026-10-20): ESCALAR, NO RECORTAR (`min` por canal corria el HUE). Solo a NUESTRO
         // aporte: el de vanilla ya respeta su propio presupuesto (lo trae el lightmap).
         vec3 propio = orgScaleToBudget((fld.rgb * fld.a + cola) * mix(vec3(1.0), Color.rgb, 0.5), room);
+        // [DELTA] (2026-11-16, noche 3) SOLO EN EL HUECO: donde vanilla ya ilumina, manda vanilla. Sin esto
+        // el `max` de las dos formas de sombra deja manchas que no son ni de una ni de la otra.
+        propio *= orgHueco(blockTerm);
         // [DELTA] P8-bis (2026-10-21): LA SOMBRA DE LAS ENTIDADES, solo a nuestro aporte (el cielo no lo
         // tapa un mob, y el sol tiene su propia sombra).
         propio *= orgEntityShadow(preWavePos);
