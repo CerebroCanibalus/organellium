@@ -198,7 +198,11 @@ class LadderOcclusionTest {
         String java = Files.readString(campo);
         int i = java.indexOf("new ComputePipeline(\"basic/field_ladder/field_ladder\"");
         assertTrue(i > 0, "no encuentro la creacion del pipeline de la escalera");
-        String trozo = java.substring(i, Math.min(java.length(), i + 700));
+        // [DELTA] (2026-11-16) HASTA EL CIERRE DE LA LLAMADA, no una ventana fija de caracteres: con
+        // 700 un comentario largo empujaba el CUARTO descriptor fuera de la ventana y la puerta decia
+        // "el pipeline declara 3" aunque estuvieran los 4. (x_x)
+        int fin = java.indexOf("LADDER_PUSH_SIZE);", i);
+        String trozo = java.substring(i, fin > i ? fin : Math.min(java.length(), i + 1400));
         int enJava = 0;
         int pos = 0;
         while ((pos = trozo.indexOf("VK_DESCRIPTOR_TYPE_", pos)) >= 0) {

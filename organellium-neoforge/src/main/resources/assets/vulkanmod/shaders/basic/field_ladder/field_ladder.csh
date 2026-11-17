@@ -63,6 +63,53 @@ layout(std430, binding = 2) readonly buffer HeightGrid {
     uint heights[];
 };
 
+// [DELTA] (2026-11-16) LAS LUCES CLUSTERIZADAS (docs/plans/luz-clusters.md).
+//
+// POR QUE EXISTE: una celda de 256 bloques cubre 256 columnas x K emisores = hasta 1024 evaluaciones
+// por celda, y la cola `1/d^2` de un emisor suelto se redondea a CERO a partir de ~50 bloques (atlas de
+// 8 bits). De ahi nacio el AURA: una rampa de 256 bloques que el General ve como "un degradado que no
+// encaja nada con Minecraft".
+//
+// LA LEY DEL NODO: se clusterizan las LUCES. Para un grupo de emisores de radio `s` visto desde `d`,
+// `SUM_i I_i/d_i^2 = I_cluster/d^2 (1 + O((s/d)^2))` con `I_i = (L_i-1)^2/L_i` (el coeficiente de la
+// cola de `orgEmitterFisica`, ver `LightClusters.intensidadDeNivel`). O sea: es LA MISMA LEY, SUMADA.
+// Un pueblo de 50 luces se ve a 120 bloques; una antorcha sola no llega (0/255), como Minecraft.
+//
+// La piramide (2 niveles): N1 = 4x4 columnas (64x64 bloques) para las celdas de 32-64, N2 = 16x16
+// columnas (256x256) para las de 128-256. ESPEJO EXACTO de `LightClusters`.
+layout(std430, binding = 3) readonly buffer ClusterNodes {
+    uint nodos[];        // por nodo: x, y, z (centroide), color RGB8, intensidad (bits de float), sello
+};
+const int NODO_STRIDE = 6;       // ESPEJO: LightClusters.STRIDE
+const int NODO_GRUPO1 = 4;       // columnas por grupo N1 (ESPEJO: GRUPO1)
+const int NODO_LADO1 = 17;       // ESPEJO: LADO1
+const int NODO_GRUPO2 = 16;      // ESPEJO: GRUPO2
+const int NODO_LADO2 = 5;        // ESPEJO: LADO2
+const int NODO_BASE2 = 289;      // ESPEJO: BASE2 (NODOS1)
+const int NODO_DIST_MIN = 8;     // ESPEJO: DIST_MIN
+const int NODO_DESDE_NIVEL = 2;  // ESPEJO: DESDE_NIVEL
+
+/**
+ * EL SELLO DEL NODO: que region del mundo describe. ESPEJO de `LightClusters.selloNodo`.
+ *
+ * <p>Los indices de la piramide son un anillo MODULO `lado`, asi que una celda de la escalera que caiga
+ * FUERA de la ventana (el nivel 5 llega a +-8.192 bloques) leeria el nodo de otra region y pondria luz
+ * de otro sitio. Con el sello, ese nodo NO aporta: se prefiere oscuridad (que se corrige sola) a luz
+ * inventada. Es la misma regla que el sello de las columnas de emisores. 0 = nodo vacio. (x_x)</p>
+ */
+uint orgSelloNodo(int gx, int gz) {
+    return (uint(gx & 0xFFFF) | (uint(gz & 0xFFFF) << 16)) + 1u;
+}
+
+/** La irradiancia de un nodo: la cola `1/d^2` de la ley fisica, con la intensidad SUMADA. (o_-) */
+float orgClusterLey(float intensidad, int dist) {
+    if (intensidad <= 0.0) {
+        return 0.0;
+    }
+    float d = float(max(dist, NODO_DIST_MIN));
+    return min(1.0, intensidad / (d * d));
+}
+
 const int H_LADO = 65;       // 2*RADIO+1 chunks (ESPEJO: `LadderHeights.LADO`)
 const int H_BIAS = 1024;     // altura + BIAS (0 = sin dato; ESPEJO: `LadderHeights.BIAS`)
 const int H_PASO = 8;        // bloques por paso de la marcha (`LadderHeights.PASO_MARCHA`)
@@ -283,10 +330,9 @@ const int CELLS = GRID * GRID_Y * GRID;   // 32768
 // POR QUE AQUI Y NO EN LA CAJA: el horneado del near tier solo mira el halo de al lado; un alcance de
 // 256 bloques le costaria 33^3 secciones por muestra. La escalera ya tiene los emisores de toda la
 // ventana (buckets), asi que es el unico sitio donde el aura es barata. (o_-)
-const float AURA = 0.10;        // amplitud: 25/255 (ESPEJO: CascadeGather.AURA)
-const float ALCANCE_AURA = 256.0;   // bloques donde el aura se apaga (ESPEJO: CascadeGather.ALCANCE)
-
-/** La ley FISICA del emisor: lineal dentro del nivel, cola 1/d^2 fuera. Es la que se OCLUYE. (o_-) */
+/**
+ * La ley FISICA del emisor: lineal dentro del nivel, cola 1/d^2 fuera. Es la que se OCLUYE. (o_-)
+ */
 float orgEmitterFisica(int level, int dist) {
     if (level <= 0) {
         return 0.0;
@@ -299,27 +345,16 @@ float orgEmitterFisica(int level, int dist) {
     return (1.0 / float(level)) * ((n / d) * (n / d));
 }
 
-/**
- * [DELTA] (2026-11-16) EL AURA: un FARO, no luz fisica. NO SE OCLUYE.
- *
- * <p>POR QUE (la hipotesis del General, y era la buena): las lamparas de una aldea estan DENTRO de las
- * casas. Si el aura pasa por el test de oclusion, la pared de su propia casa la bloquea => de noche la
- * aldea se ve APAGADA desde fuera, y el aura no servia de nada. Un faro se ve de lejos aunque este
- * detras de una pared: eso es exactamente lo que hace legible una aldea.</p>
- *
- * <p>Lo que NO se hace: darle aura a un emisor bajo tierra (`alAire` en el kernel). Si no, una cueva con
- * glow lichen inunda el bosque de arriba (medido con captura: un parche verdoso de 256 bloques).</p>
- *
- * <p>La cola fisica vale 0,0012 a 100 bloques y el atlas guarda 8 bits => se redondea a CERO; por eso
- * la luz lejana "no se degradaba, no existia". El aura es lineal hasta ALCANCE y escala con el nivel
- * (un bloque de nivel 2 no ilumina como la lava). (o_-)</p>
- */
-float orgAura(int level, int dist) {
-    if (level <= 0 || dist >= int(ALCANCE_AURA)) {
-        return 0.0;
-    }
-    return AURA * (float(level) / 15.0) * (1.0 - float(dist) / ALCANCE_AURA);
-}
+// [DELTA] (2026-11-16) EL AURA SE RETIRA (la rampa lineal de 256 bloques).
+//
+// POR QUE: era un RELLENO. Se aplicaba a toda celda con un emisor al aire, con amplitud casi plana
+// (era un `max`, no una suma) y sin oclusion => el aire a 200 bloques quedaba iluminado y todo el
+// paisaje lejano flotaba en el mismo tono. Eso es exactamente lo que se lee como "degradado que no
+// encaja con Minecraft". Lo sustituye la ley del NODO (`orgClusterLey`): la MISMA cola de la fisica,
+// sumada sobre el grupo de luces. Lo unico que sobrevive del aura es la idea del FARO, y ahora es un
+// caso de la oclusion: un nodo AL AIRE (su centroide esta por encima del suelo) se sube a la superficie
+// antes de marchar, asi una aldea se ve desde fuera Y una montana en medio la tapa (que es la verdad).
+// (⌒‿⌒)
 
 void main() {
     int id = int(gl_GlobalInvocationID.x);
@@ -392,97 +427,111 @@ void main() {
         return;
     }
 
-    // ---- 2) EL GATHER: promedio de volumen de la ley, sobre las columnas que cubre la celda. ----
-    // (espejo de `CascadeGather.celda`; sin lista global => sin saturacion)
-    int cuarto = lado / 4;                // medio lado de sub-celda: los 8 centros de octante
-    int mitad = lado / 2;
-    int ccx0 = orgFloorDiv(centro.x - mitad, BUCK_PASO);
-    int ccx1 = orgFloorDiv(centro.x + mitad, BUCK_PASO);
-    int ccz0 = orgFloorDiv(centro.z - mitad, BUCK_PASO);
-    int ccz1 = orgFloorDiv(centro.z + mitad, BUCK_PASO);
-    uint mejorF = 0u;       // la luz FISICA (ocluida) que mas aporta
-    uint colorF = 0u;
-    uint mejorA = 0u;       // el AURA (faro, NO ocluida): para que la aldea se lea encendida de noche
-    uint colorA = 0u;
-    // [DELTA] (2026-11-16) LA OCLUSION SE MIDE CONTRA EL SUELO DE LA CELDA, NO CONTRA SU CENTRO.
-    //
-    // EL DEFECTO (medido en juego): una celda de 32 o 64 bloques tiene el centro EN EL AIRE, por encima
-    // del terreno. El rayo del emisor iba al centro => pasaba POR ENCIMA de la cresta => la celda entera
-    // (y el llano que hay dentro) se iluminaba. "Tengo una aldea con luces al lado y cuando cruzo la
-    // montana aparece un parche de luz amarilla por todo el terreno llano" (2026-11-16).
-    //
-    // AHORA: si el mapa de alturas sabe donde esta el suelo bajo el centro de la celda, el rayo apunta
-    // AL SUELO (o al centro, si el centro esta mas bajo: celdas bajo tierra). Es la misma pregunta que
-    // hace el ojo: "¿llega la luz al terreno de esta celda, o hay una montana en medio?". (o_O)
+    // ---- 2) EL GATHER: la luz que llega al VOLUMEN de la celda. ----
+    // Se SUMA (no se maximiza): dos focos en zonas distintas suman su irradiancia, como en la fisica.
+    // El clamp a 1 se hace al final, por canal.
     int sueloCelda = orgHeightAt(centro.x, centro.z);
     ivec3 objetivo = centro;
     if (sueloCelda != H_SIN_DATO && sueloCelda < objetivo.y) {
         objetivo.y = sueloCelda;
     }
-    for (int cz = ccz0; cz <= ccz1; cz++) {
-        int colZ = orgFloorMod(cz, H_LADO);
-        int wbz = cz * BUCK_PASO;
-        for (int cx = ccx0; cx <= ccx1; cx++) {
-            int base = (orgFloorMod(cx, H_LADO) + H_LADO * colZ) * BUCK_STRIDE;
-            // EL SELLO: la columna tiene que ser la de ESTE chunk. Si no, sus emisores son de otro
-            // sitio (el barrido no la reescribio) y colocarlos aqui inventaria luz. (o_-)
-            if (buckets[base + 1] != orgSelloCol(cx, cz)) {
-                continue;
+    vec3 acc = vec3(0.0);
+    if (lvl >= NODO_DESDE_NIVEL) {
+        // ---- LUCES CLUSTERIZADAS: los nodos que cubren la celda y su vecindad (3x3). ----
+        int nl = (lvl <= 3) ? 1 : 2;
+        int grupos = (nl == 1) ? NODO_GRUPO1 : NODO_GRUPO2;
+        int ladoN = (nl == 1) ? NODO_LADO1 : NODO_LADO2;
+        int baseN = (nl == 1) ? 0 : NODO_BASE2;
+        int ancho = grupos * BUCK_PASO;          // bloques que cubre un nodo
+        int gx0 = orgFloorDiv(centro.x, ancho) - 1;
+        int gz0 = orgFloorDiv(centro.z, ancho) - 1;
+        for (int gz = gz0; gz <= gz0 + 2; gz++) {
+            for (int gx = gx0; gx <= gx0 + 2; gx++) {
+                int o = (baseN + orgFloorMod(gx, ladoN) + ladoN * orgFloorMod(gz, ladoN)) * NODO_STRIDE;
+                if (nodos[o + 5] != orgSelloNodo(gx, gz)) {
+                    continue;                    // el nodo es de OTRA region (anillo modulo): no aporta
+                }
+                float inten = uintBitsToFloat(nodos[o + 4]);
+                if (inten <= 0.0) {
+                    continue;                    // nodo vacio (y la mayoria lo estan: 314 en total)
+                }
+                ivec3 p = ivec3(int(nodos[o]), int(nodos[o + 1]), int(nodos[o + 2]));
+                // EL FARO: si el centroide esta al aire (por encima del suelo de su columna), se sube a
+                // la superficie. Asi una aldea se ve desde fuera y una montana en medio la TAPA.
+                int hN = orgHeightAt(p.x, p.z);
+                if (hN != H_SIN_DATO && p.y >= hN) {
+                    p.y = max(p.y, hN);
+                }
+                int dist = max(abs(p.x - objetivo.x), max(abs(p.y - objetivo.y), abs(p.z - objetivo.z)));
+                uint i8 = uint(orgClusterLey(inten, dist) * 255.0 + 0.5);
+                if (i8 == 0u) {
+                    continue;                    // no aporta: ni se marcha (la oclusion es lo caro)
+                }
+                if (orgBloquea(p, objetivo)) {
+                    continue;
+                }
+                uint c = nodos[o + 3];
+                float w = float(i8) / 255.0;
+                acc += w * vec3(float(c & 255u) / 255.0, float((c >> 8u) & 255u) / 255.0,
+                        float((c >> 16u) & 255u) / 255.0);
             }
-            int n = int(buckets[base]);
-            int wbx = cx * BUCK_PASO;
-            for (int i = 0; i < n; i++) {
-                uint p = buckets[base + 2 + i * 2];
-                int wx = wbx + int(p & 15u);
-                int wz = wbz + int((p >> 4u) & 15u);
-                int wy = int((p >> 8u) & 0xFFFFu) - BUCK_YBIAS;
-                int level = int((p >> 24u) & 15u);
-                // [DELTA] (2026-11-16) ¿EL EMISOR ESTA AL AIRE LIBRE? Solo entonces lleva AURA: una cueva
-                // con glow lichen no puede inundar el bosque de arriba a 256 bloques (y la roca no la
-                // detiene: las secciones sin clasificar cuentan como AIRE). Sin dato de altura => NO
-                // (conservador: mejor no tener aura que tener la de una cueva). (o_-)
-                int hEmisor = orgHeightAt(wx, wz);
-                bool alAire = (hEmisor != H_SIN_DATO) && (wy >= hEmisor);
-                uint color = buckets[base + 3 + i * 2];
-                int distCentro = max(abs(wx - centro.x), max(abs(wy - centro.y), abs(wz - centro.z)));
-                // (1) LA LUZ FISICA: promedio de volumen (8 centros de octante) y OCLUIDA.
-                float wAcum = 0.0;
-                for (int j = 0; j < 8; j++) {
-                    ivec3 sub = centro + ivec3((j & 1) != 0 ? cuarto : -cuarto,
-                            ((j >> 1) & 1) != 0 ? cuarto : -cuarto,
-                            ((j >> 2) & 1) != 0 ? cuarto : -cuarto);
-                    int dist = max(abs(wx - sub.x), max(abs(wy - sub.y), abs(wz - sub.z)));
-                    wAcum += orgEmitterFisica(level, dist);
+        }
+    } else {
+        // ---- LOS EMISORES POR COLUMNA (capas 0 y 1: pegadas a la caja, donde el detalle importa). ----
+        int cuarto = lado / 4;                // medio lado de sub-celda: los 8 centros de octante
+        int mitad = lado / 2;
+        int ccx0 = orgFloorDiv(centro.x - mitad, BUCK_PASO);
+        int ccx1 = orgFloorDiv(centro.x + mitad, BUCK_PASO);
+        int ccz0 = orgFloorDiv(centro.z - mitad, BUCK_PASO);
+        int ccz1 = orgFloorDiv(centro.z + mitad, BUCK_PASO);
+        for (int cz = ccz0; cz <= ccz1; cz++) {
+            int colZ = orgFloorMod(cz, H_LADO);
+            int wbz = cz * BUCK_PASO;
+            for (int cx = ccx0; cx <= ccx1; cx++) {
+                int base = (orgFloorMod(cx, H_LADO) + H_LADO * colZ) * BUCK_STRIDE;
+                // EL SELLO: la columna tiene que ser la de ESTE chunk. Si no, sus emisores son de otro
+                // sitio (el barrido no la reescribio) y colocarlos aqui inventaria luz. (o_-)
+                if (buckets[base + 1] != orgSelloCol(cx, cz)) {
+                    continue;
                 }
-                uint iF = uint(clamp(wAcum * 0.125, 0.0, 1.0) * 255.0 + 0.5);
-                // La oclusion solo corre para el emisor que va a GANAR la luz fisica (1-3 por celda), y
-                // se mide contra el SUELO de la celda (`objetivo`), no contra su centro (esta en el aire).
-                if (iF > mejorF && !orgBloquea(ivec3(wx, wy, wz), objetivo)) {
-                    mejorF = iF;
-                    colorF = color;
-                }
-                // (2) EL AURA: un FARO. NO se ocluye (si no, la lampara de dentro de una casa no se ve
-                // de fuera y la aldea de noche parece apagada). Solo para emisores AL AIRE LIBRE.
-                if (alAire) {
-                    uint iA = uint(clamp(orgAura(level, distCentro), 0.0, 1.0) * 255.0 + 0.5);
-                    if (iA > mejorA) {
-                        mejorA = iA;
-                        colorA = color;
+                int n = int(buckets[base]);
+                int wbx = cx * BUCK_PASO;
+                for (int i = 0; i < n; i++) {
+                    uint p = buckets[base + 2 + i * 2];
+                    int wx = wbx + int(p & 15u);
+                    int wz = wbz + int((p >> 4u) & 15u);
+                    int wy = int((p >> 8u) & 0xFFFFu) - BUCK_YBIAS;
+                    int level = int((p >> 24u) & 15u);
+                    // PROMEDIO DE VOLUMEN: la ley en los 8 centros de octante de la celda.
+                    float wAcum = 0.0;
+                    for (int j = 0; j < 8; j++) {
+                        ivec3 sub = centro + ivec3((j & 1) != 0 ? cuarto : -cuarto,
+                                ((j >> 1) & 1) != 0 ? cuarto : -cuarto,
+                                ((j >> 2) & 1) != 0 ? cuarto : -cuarto);
+                        int dist = max(abs(wx - sub.x), max(abs(wy - sub.y), abs(wz - sub.z)));
+                        wAcum += orgEmitterFisica(level, dist);
                     }
+                    uint i8 = uint(clamp(wAcum * 0.125, 0.0, 1.0) * 255.0 + 0.5);
+                    if (i8 == 0u) {
+                        continue;                // no aporta: ni se marcha
+                    }
+                    // La oclusion mide contra el SUELO de la celda (`objetivo`), no contra su centro
+                    // (una celda gruesa tiene el centro en el aire y el rayo pasaba sobre la cresta).
+                    if (orgBloquea(ivec3(wx, wy, wz), objetivo)) {
+                        continue;
+                    }
+                    uint c = buckets[base + 3 + i * 2];
+                    float w = float(i8) / 255.0;
+                    acc += w * vec3(float(c & 255u) / 255.0, float((c >> 8u) & 255u) / 255.0,
+                            float((c >> 16u) & 255u) / 255.0);
                 }
             }
         }
     }
-    // Gana la que MAS aporta: el aura es un SUELO (faro), no se suma a la luz fisica.
-    uint best = mejorF;
-    uint colorGana = colorF;
-    if (mejorA > mejorF) {
-        best = mejorA;
-        colorGana = colorA;
-    }
-    uint outR = best * (colorGana & 255u) / 255u;
-    uint outG = best * ((colorGana >> 8u) & 255u) / 255u;
-    uint outB = best * ((colorGana >> 16u) & 255u) / 255u;
+    vec3 rgb = clamp(acc, 0.0, 1.0);
+    uint outR = uint(rgb.r * 255.0 + 0.5);
+    uint outG = uint(rgb.g * 255.0 + 0.5);
+    uint outB = uint(rgb.b * 255.0 + 0.5);
 
     // ---- 3) EL ANILLO: se cose con el BORDE del nivel anterior en una rampa de 2 celdas. ----
     if (lvl > 0) {

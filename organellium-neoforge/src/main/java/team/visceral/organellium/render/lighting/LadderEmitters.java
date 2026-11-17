@@ -138,6 +138,16 @@ public final class LadderEmitters {
         return ((cx & 0xFFFF) | ((cz & 0xFFFF) << 16)) + 1;
     }
 
+    /**
+     * [DELTA] (2026-11-16) LECTURA de una columna del bucket (para la piramide de `LightClusters`).
+     *
+     * <p>La piramide se construye en CPU leyendo lo mismo que sube a la GPU: si leyera del mundo por su
+     * cuenta habria dos verdades y el nodo podria describir emisores que el gather no ve. (o_-)</p>
+     */
+    static int lectura(int cx, int cz, int i) {
+        return BUCK.get(colSlot(cx, cz) * BUCK_STRIDE + i);
+    }
+
     /** El orden del barrido: DE CERCA A LEJOS, calculado UNA vez. (o_-) */
     private static void construirOrden(int radio) {
         int lado = 2 * radio + 1;
@@ -187,6 +197,9 @@ public final class LadderEmitters {
             centroX = cx;
             centroZ = cz;
         }
+        // [DELTA] (2026-11-16) LA PIRAMIDE DE LUCES CLUSTERIZADAS: centrada en el mundo (no en la vista).
+        // Va ANTES del barrido para que las columnas que se reescriban tengan sus grupos vivos.
+        LightClusters.centrar(cx, cz);
         if (ORDEN == null || ordenLado != 2 * RADIO + 1) {
             construirOrden(RADIO);
         }
@@ -209,6 +222,7 @@ public final class LadderEmitters {
         }
         dirty = true;
         versiones++;
+        LightClusters.vaciarTodo();
         cargarDelDisco();
     }
 
@@ -325,6 +339,9 @@ public final class LadderEmitters {
         }
         dirty = true;
         versiones++;
+        // [DELTA] (2026-11-16) LA PIRAMIDE DE NODOS se rehace con la columna: es su unico consumidor
+        // aguas abajo y asi no puede quedar desfasada de lo que sube a la GPU. (o_-)
+        LightClusters.columna(cx, cz);
     }
 
     /** Sube el bucket a la GPU (snapshot entero) si cambio. 152 KB. (o_-) */

@@ -143,7 +143,7 @@ class LadderChainTest {
                 "`frac` cambia por nivel: es un salto de brillo garantizado. El promedio ya lo cubre");
         assertTrue(codigo.contains("int cuarto = lado / 4;"),
                 "el gather tiene que evaluar la ley en los 8 centros de octante de la celda");
-        assertTrue(codigo.contains("uint iF = uint(clamp(wAcum * 0.125, 0.0, 1.0) * 255.0 + 0.5);"),
+        assertTrue(codigo.contains("uint i8 = uint(clamp(wAcum * 0.125, 0.0, 1.0) * 255.0 + 0.5);"),
                 "y PROMEDIARLOS (1/8), no quedarse con uno");
         assertTrue(codigo.contains("2 * (c - ivec3(GRID / 2, GRID_Y / 2, GRID / 2))"),
                 "la hija 0 tiene que usar la mitad de la rejilla (no literales atados a 32)");
@@ -245,61 +245,32 @@ class LadderChainTest {
                 "el kernel tiene que comprobar el sello ANTES de leer los emisores");
         assertTrue(codigo.contains("uint p = buckets[base + 2 + i * 2];"),
                 "los pares van despues del sello (stride 2 + 2K)");
-        assertTrue(codigo.contains("uint color = buckets[base + 3 + i * 2];"),
+        assertTrue(codigo.contains("uint c = buckets[base + 3 + i * 2];"),
                 "y el color en la posicion siguiente");
     }
 
     /**
-     * EL AURA LLEVA LA LUZ HASTA 256 BLOQUES, Y NO SE OCLUYE (por eso la aldea se lee encendida).
+     * LA LUZ LEJANA SE SUMA, NO ES UNA RAMPA.
      *
-     * <p>MEDIDO antes: la cola `(n/d)^2` daba 0,0012 a 100 bloques y el atlas guarda 8 bits => se
-     * redondeaba a CERO. La luz lejana no se degradaba: NO EXISTIA mas alla de ~80 bloques.</p>
+     * <p>MEDIDO: la cola `(n/d)^2` de un emisor suelto da 0,0012 a 100 bloques y el atlas guarda 8 bits
+     * => se redondea a CERO. De ahi nacio el aura (una rampa lineal de 256 bloques), que es justo lo que
+     * el General ve como "un degradado que no encaja nada con Minecraft".</p>
      *
-     * <p>Y el aura NO pasa por la oclusion: las lamparas de una aldea estan DENTRO de las casas, asi que
-     * la pared de su propia casa la bloqueaba y la aldea se veia apagada de noche (la hipotesis del
-     * General). Un faro se ve de lejos aunque haya una pared.</p>
+     * <p>LO QUE LA SUSTITUYE: la piramide de luces clusterizadas (`LightClusters`), que es la MISMA ley
+     * sumada sobre el grupo de fuentes. Su contrato esta en `LightClustersTest` (una antorcha sola no se
+     * ve a 100 bloques; un pueblo de 40 si). Aqui solo se fija que el AURA no vuelva y que la
+     * COMPOSICION del muestreo siga siendo la de siempre. (⌜‿⌝)</p>
      */
     @Test
-    void elAuraLlevaLaLuzHasta256BloquesYNoseOcluye() throws Exception {
-        // Una antorcha (nivel 14): valores EN 8 BITS, que es lo que acaba en el atlas.
-        float a100 = CascadeGather.aura(14, 100) * 255f;
-        float a128 = CascadeGather.aura(14, 128) * 255f;
-        float a200 = CascadeGather.aura(14, 200) * 255f;
-        assertTrue(a100 >= 5f, "a 100 bloques tiene que quedar luz visible, no 0/255 (da " + a100 + ")");
-        assertTrue(a128 >= 3f, "a 128 bloques tambien (da " + a128 + ")");
-        assertTrue(a200 >= 1f, "a 200 bloques al menos 1/255 (da " + a200 + ")");
-        assertTrue(CascadeGather.aura(14, 256) * 255f < 2f, "a 256 bloques se apaga");
-        // La FISICA sin aura muere a 100 bloques: el aura es lo unico que queda ahi.
+    void laLuzLejanaSeSumaYNoEsUnaRampa() throws Exception {
         assertTrue(CascadeGather.peso(14, 100) * 255f < 1f,
-                "la ley fisica a 100 bloques es 0/255: si el aura no llega, no hay dato");
-        // Monotona y escalada por nivel.
-        float anterior = Float.MAX_VALUE;
-        for (int d = 0; d <= 300; d++) {
-            float w = CascadeGather.aura(14, d);
-            assertTrue(w <= anterior + 1e-6f, "el aura tiene que ser monotona (d=" + d + ")");
-            anterior = w;
-        }
-        assertTrue(CascadeGather.aura(15, 200) > CascadeGather.aura(2, 200),
-                "el aura tiene que escalar con el nivel del emisor");
-
-        // Los numeros viven en DOS sitios: kernel y modelo. Si divergen, la GPU y la CPU mienten.
-        String codigo = sinComentarios(
-                leer("/assets/vulkanmod/shaders/basic/field_ladder/field_ladder.csh"));
-        assertTrue(codigo.contains("const float AURA = "
-                        + String.format(java.util.Locale.ROOT, "%.2f", CascadeGather.AURA) + ";"),
-                "AURA del kernel != CascadeGather.AURA");
-        assertTrue(codigo.contains("const float ALCANCE_AURA = " + CascadeGather.ALCANCE + ";"),
-                "ALCANCE_AURA del kernel != CascadeGather.ALCANCE");
-        // LA ESTRUCTURA: la fisica se ocluye, el aura NO (son dos maximos separados).
-        assertTrue(codigo.contains("if (iF > mejorF && !orgBloquea(ivec3(wx, wy, wz), objetivo))"),
-                "la luz fisica tiene que pasar por la oclusion");
-        assertTrue(codigo.contains("if (alAire) {"),
-                "el aura tiene que exigir que el emisor este AL AIRE LIBRE (si no, la cueva inunda el bosque)");
-        assertTrue(codigo.contains("uint iA = uint(clamp(orgAura(level, distCentro)"),
-                "el aura se calcula APARTE y sin oclusion: es un faro, no luz fisica");
-        assertTrue(codigo.contains("if (mejorA > mejorF)"),
-                "el aura es un SUELO: entra con maximo, no se suma a la fisica");
-        // Y la composicion: max, NO mix (el mix dejaba un hueco de 15 a 64 bloques).
+                "la cola fisica de una antorcha a 100 bloques es 0/255: eso es lo que el aura tapaba");
+        // El aura no puede volver: ni en el kernel ni en el modelo de CPU.
+        String codigo = sinComentarios(leer("/assets/vulkanmod/shaders/basic/field_ladder/field_ladder.csh"));
+        assertFalse(codigo.contains("orgAura("), "el aura se retiro del kernel");
+        assertTrue(codigo.contains("orgClusterLey(inten, dist)"),
+                "las capas 2..5 tienen que pedir la ley del NODO");
+        // La composicion: la escalera es el SUELO de la luz (max), no otra capa que releva (mix).
         String include = sinComentarios(
                 leer("/assets/vulkanmod/shaders/include/organellium_field.glsl"));
         assertTrue(include.contains("light = max(light, orgLadder(rel).rgb);"),

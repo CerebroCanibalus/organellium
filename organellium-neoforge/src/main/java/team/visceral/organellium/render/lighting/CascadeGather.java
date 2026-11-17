@@ -37,11 +37,6 @@ public final class CascadeGather {
     /** Altura + BIAS para poder guardar Y negativas en el empaquetado (0 = sin emisor). */
     private static final int Y_BIAS = 1024;
 
-    /** [DELTA] (2026-11-16) EL AURA DE ALCANCE. ESPEJO de `AURA`/`ALCANCE_AURA` en `field_ladder.csh`:
-     *  sin esto la luz lejana moria a ~80 bloques (la cola 1/d^2 cae por debajo de 1/255). */
-    static final float AURA = 0.10f;
-    static final float ALCANCE = 256f;
-
     private final int[] count = new int[LADO * LADO];
     private final int[] u0 = new int[LADO * LADO * K];     // pos+sectionY+level, empaquetado
     private final int[] u1 = new int[LADO * LADO * K];     // color
@@ -117,18 +112,12 @@ public final class CascadeGather {
     }
 
     /**
-     * [DELTA] (2026-11-16) EL AURA: un FARO, no luz fisica, y NO se ocluye (espejo de `orgAura`).
-     *
-     * <p>Por que no se ocluye: las lamparas de una aldea estan DENTRO de las casas; si el aura pasara por
-     * la oclusion, la pared de su propia casa la bloquearia y la aldea se veria apagada de noche. Un faro
-     * se ve de lejos aunque haya una pared. Bajo tierra NO hay aura (una cueva inundaria el bosque).</p>
+     * [DELTA] (2026-11-16) EL AURA SE RETIRA. Era un relleno (rampa lineal de 256 bloques, amplitud casi
+     * plana y sin oclusion) = lo que se lee como "degradado que no encaja con Minecraft". La luz lejana
+     * la pone la piramide de luces clusterizadas: `LightClusters.irradiancia` es la MISMA cola `1/d^2` de
+     * `peso`, SUMADA sobre el grupo de fuentes (ver docs/plans/luz-clusters.md). Aqui no queda nada que
+     * espejar: el aura no existe. (o_-)
      */
-    static float aura(int level, int dist) {
-        if (level <= 0 || dist >= ALCANCE) {
-            return 0f;
-        }
-        return AURA * (level / 15f) * (1f - dist / ALCANCE);
-    }
 
     /**
      * El resultado de agregar en una celda gruesa de lado `lado` (bloques) centrada en (px,py,pz): junta
@@ -150,8 +139,6 @@ public final class CascadeGather {
         int cz1 = floorDiv(pz + h, PASO);
         float best = 0f;
         int bestColor = 0;
-        float bestAura = 0f;
-        int colorAura = 0;
         for (int cz = cz0; cz <= cz1; cz++) {
             for (int cx = cx0; cx <= cx1; cx++) {
                 int col = colSlot(cx, cz);
@@ -178,23 +165,14 @@ public final class CascadeGather {
                                 Math.max(Math.abs(wy - py - dy), Math.abs(wz - pz - dz)));
                         suma += peso(level, d);
                     }
-                    // La FISICA se oculta (aqui el modelo no modela oclusion) y el AURA no: es un faro.
+                    // La luz SE OCLUYE (aqui el modelo no modela oclusion, pero la ley es la misma).
                     float wf = suma / 8f;
-                    float wa = aura(level, distCentro);
                     if (wf > best) {
                         best = wf;
                         bestColor = u1[base + i];
                     }
-                    if (wa > bestAura) {
-                        bestAura = wa;
-                        colorAura = u1[base + i];
-                    }
                 }
             }
-        }
-        if (bestAura > best) {
-            best = bestAura;
-            bestColor = colorAura;
         }
         if (outRgb != null && outRgb.length > 0) {
             outRgb[0] = bestColor;

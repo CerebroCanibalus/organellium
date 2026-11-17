@@ -548,6 +548,8 @@ public final class OrganelliumField {
     /** La ultima capa que se calculo (telemetria; -1 = todavia no). (o_-) */
     private static int nivelEscalera = -1;
     private static long lastLadderPub = -1;
+    /** La version de la piramide de nodos que se subio (para marcarse sucio al cambiar). (o_-) */
+    private static long lastNodosPub = -1;
     private static long lastLadderLogNs;
     /** 7 uints: nivel, base, originX/Y/Z, atlasW, copiar. */
     private static final int LADDER_PUSH_SIZE = 7 * Integer.BYTES;
@@ -952,11 +954,17 @@ public final class OrganelliumField {
             // el COMPOSITO (que es lo que lee el vertex) y ANTES de `publishToShaders` (que lo deja en
             // SHADER_READ_ONLY). Los emisores lejanos se descubren a 4 chunks/frame (`LadderEmitters`).
             LadderEmitters.tick();
-            if (LadderEmitters.publicaciones() != lastLadderPub || originMoved || firstTime) {
+            if (LadderEmitters.publicaciones() != lastLadderPub || originMoved || firstTime
+                    || LightClusters.publicaciones() != lastNodosPub) {
                 lastLadderPub = LadderEmitters.publicaciones();
+                lastNodosPub = LightClusters.publicaciones();
                 ladderDirty = true;
             }
             LadderEmitters.upload(cb);
+            // [DELTA] (2026-11-16) LA PIRAMIDE DE LUCES CLUSTERIZADAS (6 KB): la entrada del gather de
+            // las capas 2..5. Se sube como los buckets, por transferencia (y con su barrera, o la GPU
+            // lee ceros: la landmine de siempre).
+            LightClusters.upload(cb);
             // [DELTA] (2026-11-14) EL MAPA DE ALTURAS de la escalera: la oclusion de la luz lejana (16 KB,
             // se sube solo cuando el barrido escribe algo nuevo).
             LadderHeights.upload(cb);
@@ -971,8 +979,9 @@ public final class OrganelliumField {
             long ahora = System.nanoTime();
             if (LADDER_ENABLED && ahora - lastLadderLogNs > 3_000_000_000L) {
                 lastLadderLogNs = ahora;
-                Initializer.LOGGER.info("[escalera] n={} pasadas={} sucia={} capa={} {} {}", LadderEmitters.count(),
-                        ladderRuns, ladderDirty, nivelEscalera, LadderEmitters.stats(), LadderHeights.stats());
+                Initializer.LOGGER.info("[escalera] n={} pasadas={} sucia={} capa={} {} {} {}", LadderEmitters.count(),
+                        ladderRuns, ladderDirty, nivelEscalera, LightClusters.stats(),
+                        LadderEmitters.stats(), LadderHeights.stats());
             }
             // [DELTA] P4 (2026-10-20): GUARDAR EL CACHE. Solo con la cola de horneado VACIA (el juego
             // quieto): el readback del atlas es un STALL (la CPU espera a la GPU) y hacerlo mientras
@@ -2758,8 +2767,9 @@ public final class OrganelliumField {
                     VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
                     VK_ACCESS_SHADER_WRITE_BIT | VK_ACCESS_SHADER_READ_BIT);
             // Los emisores los sube `LadderEmitters.upload` por TRANSFERENCIA: sin barrera la GPU lee
-            // ceros (la landmine de siempre). Van los DOS buffers: los buckets y el mapa de alturas.
-            VkBufferMemoryBarrier.Buffer inBarrier = VkBufferMemoryBarrier.calloc(2, stack);
+            // ceros (la landmine de siempre). Van los TRES buffers: los buckets, el mapa de alturas y
+            // la piramide de nodos. (o_-)
+            VkBufferMemoryBarrier.Buffer inBarrier = VkBufferMemoryBarrier.calloc(3, stack);
             inBarrier.get(0).sType$Default();
             inBarrier.get(0).srcQueueFamilyIndex(VK_QUEUE_FAMILY_IGNORED);
             inBarrier.get(0).dstQueueFamilyIndex(VK_QUEUE_FAMILY_IGNORED);
@@ -2776,6 +2786,14 @@ public final class OrganelliumField {
             inBarrier.get(1).size(VK_WHOLE_SIZE);
             inBarrier.get(1).srcAccessMask(VK_ACCESS_TRANSFER_WRITE_BIT);
             inBarrier.get(1).dstAccessMask(VK_ACCESS_SHADER_READ_BIT);
+            inBarrier.get(2).sType$Default();
+            inBarrier.get(2).srcQueueFamilyIndex(VK_QUEUE_FAMILY_IGNORED);
+            inBarrier.get(2).dstQueueFamilyIndex(VK_QUEUE_FAMILY_IGNORED);
+            inBarrier.get(2).buffer(LightClusters.buffer().getId());
+            inBarrier.get(2).offset(0L);
+            inBarrier.get(2).size(VK_WHOLE_SIZE);
+            inBarrier.get(2).srcAccessMask(VK_ACCESS_TRANSFER_WRITE_BIT);
+            inBarrier.get(2).dstAccessMask(VK_ACCESS_SHADER_READ_BIT);
             vkCmdPipelineBarrier(cb, VK_PIPELINE_STAGE_TRANSFER_BIT,
                     VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, 0, null, inBarrier, null);
             // [DELTA] (2026-11-16) CUANTAS CAPAS SE CALCULAN LO DECIDE LA DISTANCIA DE DIBUJADO.
@@ -2791,10 +2809,6 @@ public final class OrganelliumField {
             // (los suyos son de otro track). Cuando haya un hueco en `Uniforms`, esa version es mejor.
             int nivelCalculado = nivelParaRadioActual();
             int nivelesUsados = nivelCalculado + 1;
-            int lado = 8 << nivelCalculado;
-            int ox = VoxelOccupancyBuffer.originSx() * 16 - (16 * lado - 64);
-            int oy = VoxelOccupancyBuffer.originSy() * 16 + 32 - 4 * lado;
-            int oz = VoxelOccupancyBuffer.originSz() * 16 - (16 * lado - 64);
             for (int nivel = 0; nivel < LADDER_LEVELS; nivel++) {
                 // [DELTA] (2026-11-14) EL ORIGEN DE LA REJILLA ES POR NIVEL (ver `orgLadderSample`).
                 // La rejilla mide 32 x 8 x 32 celdas DEL LADO DE ESTE NIVEL: para centrarla en la caja
@@ -2835,6 +2849,8 @@ public final class OrganelliumField {
                         new ComputePipeline.BufferResource(LadderEmitters.buffer().getId(), 0,
                                 VK_WHOLE_SIZE),
                         new ComputePipeline.BufferResource(LadderHeights.buffer().getId(), 0,
+                                VK_WHOLE_SIZE),
+                        new ComputePipeline.BufferResource(LightClusters.buffer().getId(), 0,
                                 VK_WHOLE_SIZE));
                 ladderPipeline.dispatch(cb, LADDER_CELLS / 64, 1, 1);
                 ladderRuns++;
@@ -2882,7 +2898,8 @@ public final class OrganelliumField {
         return nivelParaRadio(chunks * 16);
     }
 
-    private static boolean ensureLadderPipeline() {        if (ladderPipeline != null) {
+    private static boolean ensureLadderPipeline() {
+        if (ladderPipeline != null) {
             return true;
         }
         if (pipelineFailed) {
@@ -2890,12 +2907,13 @@ public final class OrganelliumField {
         }
         try {
             ladderPipeline = new ComputePipeline("basic/field_ladder/field_ladder",
-                    // [DELTA] (2026-11-14) TRES descriptores: la imagen del atlas (0), la lista de
-                    // emisores (1) y el mapa de alturas (2). Si la lista no dice lo mismo que los
-                    // `layout(binding = N)` del kernel, el dispatch LANZA en cada frame (medido: "fallo
-                    // la escalera por profundidad" 85 veces en 20 s y `pasadas=0`).
+                    // [DELTA] (2026-11-16) CUATRO descriptores: la imagen del atlas (0), los buckets de
+                    // emisores (1), el mapa de alturas (2) y la piramide de luces clusterizadas (3). Si la
+                    // lista no dice lo mismo que los `layout(binding = N)` del kernel, el dispatch LANZA
+                    // en cada frame (medido: "fallo la escalera por profundidad" 85 veces en 20 s y
+                    // `pasadas=0`). Lo vigila `LadderOcclusionTest`.
                     new int[]{VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,
-                            VK_DESCRIPTOR_TYPE_STORAGE_BUFFER},
+                            VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER},
                     LADDER_PUSH_SIZE);
             return true;
         } catch (Throwable t) {
