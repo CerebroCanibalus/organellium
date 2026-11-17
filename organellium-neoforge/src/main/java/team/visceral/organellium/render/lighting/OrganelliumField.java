@@ -1071,12 +1071,14 @@ public final class OrganelliumField {
                 Initializer.LOGGER.info("[OrganelliumField] emisores={} seccionesConEmisores={} "
                                 + "seccionesViejas={} tilesValidos={} hornados={} pendientes={} "
                                 + "apagados={} huerfanos={} grillaRefrescos={} grillaCambios={} "
-                                + "splats={} dormidos={} splatSecciones={}/256 reboteRestante={} jugadorEnLaCaja=({},{},{})",
+                                + "splats={} dormidos={} splatSecciones={}/256 reboteRestante={} "
+                                + "atlasEntero={} jugadorEnLaCaja=({},{},{})",
                         SectionEmitters.totalInBox(), SectionEmitters.sectionsWithEmittersInBox(),
                         staleSections(), tilesValidos(), bakes, queueCount,
                         invalidosEnCaja(), huerfanos(),
                         VoxelOccupancyBuffer.refreshCalls(), VoxelOccupancyBuffer.solidityChanges(),
                         splats, splatsSaltados, splatBits, OrganelliumFarField.restantes(),
+                        campoListo(),
                         pxs - VoxelOccupancyBuffer.originSx(),
                         pys - VoxelOccupancyBuffer.originSy(),
                         pzs - VoxelOccupancyBuffer.originSz());
@@ -1679,7 +1681,14 @@ public final class OrganelliumField {
                 // [DELTA] P4-fix (2026-10-20): PUT RELATIVO (el absoluto no avanza la posicion => el
                 // flip dejaba remaining=0 => se subian 0 bytes => el cache no subia nada).
                 for (int s = 0; s < samples.length && s < SAMPLES_PER_SECTION; s++) {
-                    UPLOAD_STAGING.putInt(samples[s]);
+                    // [DELTA] (2026-11-17, noche 7) **EL CACHE SUBE CON ALFA 0: PUEDE TEÑIR, NO MANDAR.**
+                //
+                // El alfa es la COBERTURA (la autoridad de la muestra). Un tile del cache puede ser de
+                // otra sesion o de otro mundo -el "parche que solo sale en un primer iniciado"- y con su
+                // alfa intacto MANDABA: sustituia la luz de vanilla por la de otro sitio. Con alfa 0 el
+                // cache aporta el COLOR (que es para lo que existe: que la luz salga coloreada al
+                // instante) y la autoridad la sigue dando el horneado de este mundo. (x_x)
+                UPLOAD_STAGING.putInt(samples[s] & 0x00FFFFFF);
                 }
                 UPLOAD_STAGING.flip();
                 if (uploadBuffer == null) {
@@ -2178,18 +2187,17 @@ public final class OrganelliumField {
         // mob => las cajas del modelo estan mal colocadas).
         // OJO: es un INSTRUMENTO (default OFF) => avisa al General antes de usarlo en una corrida
         // de juego (no baja el FPS: solo cambia lo que se pinta).
-        // [DELTA] (2026-11-17, noche 2) **NADA DE CAMPO HASTA QUE EL ATLAS ESTE HORNEADO ENTERO**.
+        // [DELTA] (2026-11-17, noche 7) **FUERA EL GATE GLOBAL: LA AUTORIDAD ES POR MUESTRA, NO POR ATLAS.**
         //
-        // EL DEFECTO (reportado): "el parche solo aparece en un primer iniciado". El atlas es un ANILLO
-        // por seccion, y una seccion que TODAVIA NO se ha horneado conserva los texeles de lo que hubiera
-        // antes (o basura): el NEAR TIER no consulta la mascara de tiles validos (solo el far tier), asi
-        // que durante el primer barrido el jugador ve ese resto como un parche de luz. Con 8 secciones por
-        // frame, las SLOTS de la caja tardan ~1 s => el parche vive ese segundo y luego desaparece: por eso
-        // "solo en un primer iniciado". Mientras `campoListo()` sea false, el .w vale 0 y los shaders usan
-        // la luz de VANILLA (el kill-switch de siempre); al completarse el barrido el campo entra de golpe
-        // y sin basura. (x_x)
-        ORG.putFloat(12, shadowDebug ? 3.0f
-                : (debug ? 2.0f : (enabled && campoListo() ? 1.0f : 0.0f)));
+        // El defecto original ("el parche solo aparece en un primer iniciado") era real, pero la respuesta
+        // -esperar a tener las 256 secciones horneadas- metia un retardo de SEGUNDOS al color de la luz en
+        // cada carga de mundo ("al iniciar tardo en colorear las luces"). Y la causa del parche no era el
+        // horneado: era el CACHE DE DISCO, que subia tiles de otra sesion con su alfa (su autoridad)
+        // intacto. Arreglado en el origen (`uploadCached` ahora sube el cache con alfa 0: el cache puede
+        // TEÑIR, nunca mandar), el atlas vacio ya dice la verdad por si solo: una muestra sin hornear
+        // tiene alfa 0 => cobertura 0 => manda vanilla. Asi el campo entra SECCION A SECCION, empezando
+        // por la del jugador (el barrido va del centro hacia fuera), en el primer frame en que se hornea.
+        ORG.putFloat(12, shadowDebug ? 3.0f : (debug ? 2.0f : (enabled ? 1.0f : 0.0f)));
         // [DELTA] F0 (2026-10-19): la MISMA origen, en SECCIONES DE MUNDO (exacta). Es lo que usa el
         // shader para calcular el ANILLO del atlas. Los offsets van en BYTES (0, 4, 8, 12): el mismo
         // bug medido que arriba (el `putFloat` toma el offset en bytes, no el indice de float).
