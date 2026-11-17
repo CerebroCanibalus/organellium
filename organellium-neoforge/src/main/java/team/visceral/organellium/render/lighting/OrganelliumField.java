@@ -317,8 +317,16 @@ public final class OrganelliumField {
     //
     // POR QUE 32x8x32 POR NIVEL: la rejilla tiene que cubrir la PANTALLA en el borde de su banda de
     // profundidad (con celdas de `lado` cubre +-16*lado bloques, y la banda acaba en 128<<nivel).
-    public static final int LADDER_LEVELS = 4;
-    public static final int LADDER_GRID = 32;
+    //
+    // [DELTA] (2026-11-16) 64x8x64 (4x celdas) Y SEIS CAPAS, POR EL REPORTE DEL GENERAL: "a 18 chunks
+    // se ve ridiculo que apenas me muevo unos metros se degrada". La causa NO era el numero de capas
+    // (mas capas alargan el FONDO) sino el TAMANO DE LA REJILLA: con 32 celdas el nivel 0 (8 bloques)
+    // cubria +-128 bloques y a partir de ahi ya se saltaba a celdas de 16, 32 y 64 => casi todo lo que
+    // se ve a 18 chunks estaba en celdas gruesas. Doblando la rejilla, el nivel 0 cubre +-256 y el 1
+    // +-512: la degradacion se va al fondo de la vista. Coste: 4x celdas por capa y 4x memoria del
+    // atlas (128 KB -> 786 KB con 6 capas), que siguen siendo calderilla frente a los 4 MB del campo.
+    public static final int LADDER_LEVELS = 6;
+    public static final int LADDER_GRID = 64;
     public static final int LADDER_GRID_Y = 8;
     public static final int LADDER_CELLS = LADDER_GRID * LADDER_GRID_Y * LADDER_GRID;
     /** El primer texel de la escalera = justo debajo de los 256 tiles del campo. */
@@ -2795,9 +2803,12 @@ public final class OrganelliumField {
                 // escribia CERO en todas las celdas.
                 boolean usado = nivel < nivelesUsados;
                 int ladoN = 8 << nivel;
-                int oxN = VoxelOccupancyBuffer.originSx() * 16 - (16 * ladoN - 64);
-                int oyN = VoxelOccupancyBuffer.originSy() * 16 + 32 - 4 * ladoN;
-                int ozN = VoxelOccupancyBuffer.originSz() * 16 - (16 * ladoN - 64);
+                // [DELTA] (2026-11-16) EL ORIGEN SE CENTRA CON LA REJILLA (GRID/2 celdas), no con 16:
+                // con 32 celdas el numero era 16*lado, con 64 es 32*lado. Un literal aqui corria TODA la
+                // rejilla respecto de la caja (los tests de geometria lo cazan).
+                int oxN = VoxelOccupancyBuffer.originSx() * 16 - ((LADDER_GRID / 2) * ladoN - 64);
+                int oyN = VoxelOccupancyBuffer.originSy() * 16 + 32 - (LADDER_GRID_Y / 2) * ladoN;
+                int ozN = VoxelOccupancyBuffer.originSz() * 16 - ((LADDER_GRID / 2) * ladoN - 64);
                 LADDER_PUSH.clear();
                 LADDER_PUSH.putInt(nivel);
                 LADDER_PUSH.putInt(LADDER_BASE + nivel * LADDER_CELLS);
@@ -2837,18 +2848,24 @@ public final class OrganelliumField {
     }
 
     /**
-     * [DELTA] (2026-11-16) LA ULTIMA CAPA QUE SE CALCULA LO DECIDE LA DISTANCIA DE DIBUJADO.
+     * [DELTA] (2026-11-16) CUANTAS CAPAS SE CALCULAN LO DECIDE LA DISTANCIA DE DIBUJADO.
      *
-     * <p>La capa n cubre `+-128*2^n` bloques desde el centro de la caja, pero el muestreo empieza a
-     * mezclar con la siguiente a mitad de banda => se exige cubrir el DOBLE de lo que se dibuja, o el
-     * degradado a negro caeria DENTRO de la vista. Puro y testeable (no toca Minecraft). (o_-)</p>
+     * <p>Tabla del General: 8 chunks => 3 capas, 12 => 4, 16-24 => 5, 32+ => 6. Devuelve la ULTIMA capa
+     * (capas - 1). Con mas capas el alcance crece (cada capa cubre el doble que la anterior) y el aura
+     * de cada capa llega hasta el final de su banda. Puro y testeable. (o_-)</p>
      */
     public static int nivelParaRadio(int radioBloques) {
-        int n = 0;
-        while (n < LADDER_LEVELS - 1 && 128 * (1 << n) < 2 * radioBloques) {
-            n++;
+        int chunks = radioBloques / 16;
+        if (chunks <= 8) {
+            return 2;                   // 3 capas
         }
-        return n;
+        if (chunks <= 12) {
+            return 3;                   // 4 capas
+        }
+        if (chunks <= 24) {
+            return 4;                   // 5 capas
+        }
+        return Math.min(5, LADDER_LEVELS - 1);   // 6 capas
     }
 
     /** La ultima capa a calcular con el radio de dibujado ACTUAL. Sin cliente => 12 chunks. (o_-) */

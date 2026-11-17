@@ -64,11 +64,15 @@ const int TILES_PER_ROW = 16;
  */
 const int FIELD_ATLAS_W = TILES_PER_ROW * TILE_W;
 // [DELTA] (2026-11-14, tarde) 8 filas: 4 niveles x 8192 celdas (antes 6 filas para 3 niveles).
-const int LADDER_ROWS = 8;
+// [DELTA] (2026-11-16) 64x8x64 celdas por nivel (antes 32x8x32). ESPEJO de `OrganelliumField.LADDER_*`.
+// Con 32 celdas el nivel 0 cubria +-128 bloques y a 18 chunks de vista casi todo eran celdas gruesas.
+const int LADDER_ROWS = 48;
 const int LADDER_BASE = 256 * (TILES_PER_ROW * TILE_W);
-const int LADDER_GRID = 32;
+const int LADDER_GRID = 64;
 const int LADDER_GRID_Y = 8;
 const int LADDER_CELLS = LADDER_GRID * LADDER_GRID_Y * LADDER_GRID;
+/** La ultima capa que se puede muestrear (ESPEJO: OrganelliumField.LADDER_LEVELS - 1). */
+const int LADDER_NIVEL_TOPE = 5;
 
 /**
  * [DELTA] (2026-11-14) EL INDICE DE UNA CELDA DE LA ESCALERA: `x + 32*y + 256*z`.
@@ -141,7 +145,8 @@ vec3 orgLadderSample(vec3 local, int nivel) {
     // 16*lado de ancho y 4*lado de alto. Centrarla con un numero fijo (256/224) solo vale para celdas
     // de 64: con celdas de 16 la Y del jugador caia en la celda 16 de una rejilla de 8 =&gt; fuera
     // =&gt; 0 en TODAS las muestras (medido: `n=512, pasadas=21` y ni un pixel de luz lejos).
-    vec3 off = vec3(float(16 * lado - 64), float(4 * lado - 32), float(16 * lado - 64));
+    vec3 off = vec3(float((LADDER_GRID / 2) * lado - 64), float((LADDER_GRID_Y / 2) * lado - 32),
+            float((LADDER_GRID / 2) * lado - 64));
     vec3 q = (local + off) / float(lado);
     ivec3 c0 = ivec3(floor(q));
     vec3 f = q - vec3(c0);
@@ -150,7 +155,8 @@ vec3 orgLadderSample(vec3 local, int nivel) {
         for (int dy = 0; dy <= 1; dy++) {
             for (int dx = 0; dx <= 1; dx++) {
                 ivec3 c = c0 + ivec3(dx, dy, dz);
-                if (c.x < 0 || c.x >= 32 || c.y < 0 || c.y >= 8 || c.z < 0 || c.z >= 32) {
+                if (c.x < 0 || c.x >= LADDER_GRID || c.y < 0 || c.y >= LADDER_GRID_Y
+                        || c.z < 0 || c.z >= LADDER_GRID) {
                     continue;                       // fuera de la rejilla: sin dato (0)
                 }
                 float w = (dx == 0 ? 1.0 - f.x : f.x)
@@ -226,8 +232,8 @@ vec4 orgLadder(vec3 local) {
     if (u <= 0.0) {
         return vec4(orgLadderSample(local, 0), 1.0);
     }
-    int n0 = int(min(floor(u), 3.0));
-    float fr = (n0 >= 3) ? 0.0 : (u - float(n0));
+    int n0 = int(min(floor(u), float(LADDER_NIVEL_TOPE)));
+    float fr = (n0 >= LADDER_NIVEL_TOPE) ? 0.0 : (u - float(n0));
     vec3 a = orgLadderSample(local, n0);
     if (fr <= 0.001) {
         return vec4(a, 1.0);

@@ -40,7 +40,11 @@ class LadderChainTest {
      * muestreo (`off = 16*lado - 64`, `q = (local + off)/lado`). (o_-)</p>
      */
     private static int origen(int lado, int eje) {
-        return (eje == 1) ? (32 - 4 * lado) : (64 - 16 * lado);
+        // [DELTA] (2026-11-16) atado a la REJILLA, no a 32: el origen centra la rejilla (GRID/2 celdas)
+        // sobre la caja. Con 64 celdas son 32*lado, no 16*lado.
+        return (eje == 1)
+                ? (32 - (OrganelliumField.LADDER_GRID_Y / 2) * lado)
+                : (64 - (OrganelliumField.LADDER_GRID / 2) * lado);
     }
 
     private static int bloqueMin(int lado, int c, int eje) {
@@ -49,7 +53,7 @@ class LadderChainTest {
 
     /** La hija 0 de una celda gruesa: la formula del kernel. ESPEJO de `field_ladder.csh`. (o_-) */
     private static int hija0(int c, int eje) {
-        int centro = (eje == 1) ? 4 : 16;
+        int centro = (eje == 1) ? OrganelliumField.LADDER_GRID_Y / 2 : OrganelliumField.LADDER_GRID / 2;
         return 2 * (c - centro) + centro;
     }
 
@@ -60,12 +64,14 @@ class LadderChainTest {
      */
     @Test
     void laCeldaGruesaCubreExactamenteSusOchoHijas() {
+        int g4 = OrganelliumField.LADDER_GRID / 4;
+        int gy4 = OrganelliumField.LADDER_GRID_Y / 4;
         for (int nivel = 1; nivel < OrganelliumField.LADDER_LEVELS; nivel++) {
             int lado = lado(nivel);
             int fino = lado / 2;
-            for (int cz = 8; cz < 24; cz++) {
-                for (int cy = 2; cy < 6; cy++) {
-                    for (int cx = 8; cx < 24; cx++) {
+            for (int cz = g4; cz < 3 * g4; cz++) {
+                for (int cy = gy4; cy < 3 * gy4; cy++) {
+                    for (int cx = g4; cx < 3 * g4; cx++) {
                         int[] c = {cx, cy, cz};
                         for (int eje = 0; eje < 3; eje++) {
                             int h0 = hija0(c[eje], eje);
@@ -96,23 +102,25 @@ class LadderChainTest {
      */
     @Test
     void laRegionEncadenadaEsExactamenteLaDelNivelFino() {
+        int g = OrganelliumField.LADDER_GRID;
+        int gy = OrganelliumField.LADDER_GRID_Y;
         for (int nivel = 1; nivel < OrganelliumField.LADDER_LEVELS; nivel++) {
             int lado = lado(nivel);
             int fino = lado / 2;
-            assertEquals(bloqueMin(fino, 0, 0), bloqueMin(lado, 8, 0),
+            assertEquals(bloqueMin(fino, 0, 0), bloqueMin(lado, g / 4, 0),
                     "el borde bajo X de la region encadenada es el de la rejilla fina");
-            assertEquals(bloqueMin(fino, 32, 0), bloqueMin(lado, 24, 0),
+            assertEquals(bloqueMin(fino, g, 0), bloqueMin(lado, 3 * g / 4, 0),
                     "el borde alto X de la region encadenada es el de la rejilla fina");
-            assertEquals(bloqueMin(fino, 0, 1), bloqueMin(lado, 2, 1),
+            assertEquals(bloqueMin(fino, 0, 1), bloqueMin(lado, gy / 4, 1),
                     "el borde bajo Y de la region encadenada es el de la rejilla fina");
-            assertEquals(bloqueMin(fino, 8, 1), bloqueMin(lado, 6, 1),
+            assertEquals(bloqueMin(fino, gy, 1), bloqueMin(lado, 3 * gy / 4, 1),
                     "el borde alto Y de la region encadenada es el de la rejilla fina");
-            assertTrue(hija0(7, 0) < 0, "c=7 ya se sale por abajo (nivel " + nivel + ")");
-            assertTrue(hija0(24, 0) + 1 >= OrganelliumField.LADDER_GRID,
-                    "c=24 ya se sale por arriba (nivel " + nivel + ")");
-            assertTrue(hija0(1, 1) < 0, "c.y=1 ya se sale por abajo (nivel " + nivel + ")");
-            assertTrue(hija0(6, 1) + 1 >= OrganelliumField.LADDER_GRID_Y,
-                    "c.y=6 ya se sale por arriba (nivel " + nivel + ")");
+            assertTrue(hija0(g / 4 - 1, 0) < 0, "una celda antes ya se sale por abajo (nivel " + nivel + ")");
+            assertTrue(hija0(3 * g / 4, 0) + 1 >= g,
+                    "una celda despues ya se sale por arriba (nivel " + nivel + ")");
+            assertTrue(hija0(gy / 4 - 1, 1) < 0, "c.y una antes ya se sale por abajo (nivel " + nivel + ")");
+            assertTrue(hija0(3 * gy / 4, 1) + 1 >= gy,
+                    "c.y una despues ya se sale por arriba (nivel " + nivel + ")");
         }
     }
 
@@ -137,8 +145,8 @@ class LadderChainTest {
                 "el gather tiene que evaluar la ley en los 8 centros de octante de la celda");
         assertTrue(codigo.contains("uint iF = uint(clamp(wAcum * 0.125, 0.0, 1.0) * 255.0 + 0.5);"),
                 "y PROMEDIARLOS (1/8), no quedarse con uno");
-        assertTrue(codigo.contains("2 * (c - ivec3(16, 4, 16)) + ivec3(16, 4, 16)"),
-                "la hija 0 tiene que usar la misma formula que este test");
+        assertTrue(codigo.contains("2 * (c - ivec3(GRID / 2, GRID_Y / 2, GRID / 2))"),
+                "la hija 0 tiene que usar la mitad de la rejilla (no literales atados a 32)");
         assertTrue(codigo.contains("int prevBase = int(pc.base) - CELLS;"),
                 "el nivel anterior es el bloque contiguo de arriba en el atlas");
         assertTrue(codigo.contains("imageLoad(ladderImage"),
@@ -156,13 +164,17 @@ class LadderChainTest {
      * (o_O)</p>
      */
     @Test
-    void laRejillaDeCadaNivelAcabaDondeAcabaSuBanda() throws Exception {
+    void laRejillaDeCadaNivelCubreSuBanda() throws Exception {
         int medioAnchoCaja = VoxelOccupancyBuffer.BOX_X * 16 / 2;
         for (int nivel = 0; nivel < OrganelliumField.LADDER_LEVELS; nivel++) {
             int alcanzaFuera = (OrganelliumField.LADDER_GRID / 2) * lado(nivel) - medioAnchoCaja;
             int finDeBanda = (128 << nivel) - medioAnchoCaja;
-            assertEquals(finDeBanda, alcanzaFuera,
-                    "el nivel " + nivel + " tiene que acabar justo donde acaba su banda");
+            // [DELTA] (2026-11-16) AHORA SE PIDE CUBRIR, NO IGUALAR: la rejilla se doblo (64x8x64) para
+            // que la degradacion empiece MUY lejos, asi que cada nivel llega MAS alla de su banda. Lo
+            // que sigue siendo obligatorio es que NUNCA se quede corto (si no, apaga luz que se usa).
+            assertTrue(alcanzaFuera >= finDeBanda,
+                    "el nivel " + nivel + " llega a " + alcanzaFuera + " y su banda acaba en "
+                            + finDeBanda + ": devolveria cero dentro de su propia banda");
         }
         String include = leer("/assets/vulkanmod/shaders/include/organellium_field.glsl");
         assertTrue(include.contains("orgLadderDistancia(local) + " + medioAnchoCaja + ".0"),
@@ -306,28 +318,27 @@ class LadderChainTest {
      */
     @Test
     void laCapaLaEligeLaDistanciaDeDibujado() {
-        // (chunks de dibujado, capa esperada) -- la capa cubre 128*2^n bloques de radio.
+        // Tabla del General: capas de calculo segun los chunks de dibujado.
+        // (chunks, ultima capa = capas - 1)
         int[][] casos = {
-            {8, 1},     // 128 bloques => 2*128 = 256 => capa 1 (256)
-            {12, 2},    // 192 => 384 => capa 2 (512)
-            {16, 2},    // 256 => 512 => capa 2
-            {24, 3},    // 384 => 768 => capa 3 (1024)
-            {32, 3},    // 512 => 1024 => capa 3
+            {8, 2},     // 3 capas
+            {12, 3},    // 4 capas
+            {16, 4},    // 5 capas
+            {24, 4},    // 5 capas
+            {32, 5},    // 6 capas
+            {48, 5},    // 6 capas
         };
         for (int[] c : casos) {
-            int radio = c[0] * 16;
-            int capa = OrganelliumField.nivelParaRadio(radio);
-            assertEquals(c[1], capa, "con " + c[0] + " chunks tiene que elegirse la capa " + c[1]);
-            assertTrue(128 * (1 << capa) >= 2 * radio,
-                    "la capa " + capa + " tiene que cubrir el DOBLE del radio de dibujado (" + radio + ")");
-            assertTrue(capa < OrganelliumField.LADDER_LEVELS, "y existir");
+            int capa = OrganelliumField.nivelParaRadio(c[0] * 16);
+            assertEquals(c[1], capa, "con " + c[0] + " chunks tiene que elegirse la ultima capa " + c[1]);
+            assertTrue(capa < OrganelliumField.LADDER_LEVELS, "y esa capa tiene que existir");
         }
-        // La propiedad que importa: el radio de dibujado NUNCA supera lo que cubre la ultima capa.
+        // La propiedad que importa: lo que se dibuja SIEMPRE cabe en la ultima capa calculada.
         for (int chunks = 2; chunks <= 64; chunks++) {
-            int radio = chunks * 16;
-            int capa = OrganelliumField.nivelParaRadio(radio);
-            assertTrue(128 * (1 << capa) >= radio,
-                    "con " + chunks + " chunks la capa " + capa + " no cubre lo que se dibuja");
+            int capa = OrganelliumField.nivelParaRadio(chunks * 16);
+            int cubre = (OrganelliumField.LADDER_GRID / 2) * (8 << capa) - VoxelOccupancyBuffer.BOX_X * 8;
+            assertTrue(cubre >= chunks * 16 - VoxelOccupancyBuffer.BOX_X * 8,
+                    "con " + chunks + " chunks la capa " + capa + " cubre " + cubre + " bloques: no llega");
         }
         // Y el kernel tiene que respetar el modo apagado (si no, se queda luz vieja en ese hueco).
         String codigo;

@@ -259,9 +259,9 @@ layout(push_constant) uniform LadderPush {
     uint copiar;     // != 0 => NO calcular: copiar el nivel `copiar` a este hueco (espejo)
 } pc;
 
-const int GRID = 32;        // celdas por eje XZ
+const int GRID = 64;        // celdas por eje XZ (ESPEJO: OrganelliumField.LADDER_GRID)
 const int GRID_Y = 8;       // celdas en Y
-const int CELLS = GRID * GRID_Y * GRID;   // 8192
+const int CELLS = GRID * GRID_Y * GRID;   // 32768
 
 // La ley del emisor (la MISMA que el near tier y el far tier): `dist` es CHEBYSHEV, como vanilla.
 // [DELTA] (2026-11-14) se declara aqui (y no se incluye `organellium_occlusion.glsl`) para que este
@@ -372,7 +372,9 @@ void main() {
     ivec3 h0 = ivec3(0);
     bool encadenable = false;
     if (lvl > 0) {
-        h0 = 2 * (c - ivec3(16, 4, 16)) + ivec3(16, 4, 16);
+        // La mitad de la rejilla es el centro: la hija 0 de la celda central es ella misma. Se escribe
+        // con las constantes (antes eran los literales 16 y 4, atados a una rejilla de 32).
+        h0 = 2 * (c - ivec3(GRID / 2, GRID_Y / 2, GRID / 2)) + ivec3(GRID / 2, GRID_Y / 2, GRID / 2);
         encadenable = (h0.x >= 0 && h0.x + 1 < GRID && h0.y >= 0 && h0.y + 1 < GRID_Y
                 && h0.z >= 0 && h0.z + 1 < GRID);
     }
