@@ -94,10 +94,7 @@ void main() {
         vec3 cola = orgColaRgb(colaLuz);
         // [DELTA] P0 (2026-10-20): ESCALAR, NO RECORTAR (mismo cambio que terrain.vsh: el recorte por
         // canal corria el HUE). Ver `orgScaleToBudget` en organellium_field.glsl.
-        vec3 propio = orgScaleToBudget((fld.rgb * fld.a + cola) * mix(vec3(1.0), Color.rgb, 0.5), room);
-        // [DELTA] (2026-11-16, noche 3) SOLO EN EL HUECO: donde vanilla ya ilumina, manda vanilla. Sin esto
-        // el `max` de las dos formas de sombra deja manchas que no son ni de una ni de la otra.
-        propio *= orgHueco(blockTerm);
+        vec3 propio = orgScaleToBudget(fld.rgb * mix(vec3(1.0), Color.rgb, 0.5), room);
         // [DELTA] P8-bis (2026-10-21): la sombra de las entidades (solo a nuestro aporte, no al cielo).
         propio *= orgEntityShadow(preWavePos);
         // [DELTA] LUMINA (2026-10-21): EL TINTE DEL BLOQUE TAMBIEN SE APLICA AL CAMPO.
@@ -116,7 +113,14 @@ void main() {
 // tinte es 0,2/0,4/0,9) y la hierba con una antorcha quedaria verde sucio. Al 50% el agua COMBINA
 // el color de nuestras luces con su azulado (que es lo que pidio el General) sin perder brillo, y
 // la hierba recupera su verde. Los bloques SIN tinte (la piedra) no cambian: su tint es blanco.
-lightCol = Color.rgb * skyTerm + max(Color.rgb * blockTerm * tono, propio);
+        // [DELTA] (2026-11-17, noche 3) LA COMPOSICION ES UN `mix` POR COBERTURA (ver `terrain.vsh`):
+        // `max` no puede oscurecer, asi que la sombra del march de oclusion era invisible. Donde la
+        // cobertura vale 1 (hay un emisor que alcanza el bloque) manda `propio` CON su sombra; donde
+        // vale 0 manda la luz de bloque de vanilla. La cola se suma aparte (color a la distancia,
+        // acotada a 0,12 por el kernel). (⌒‿⌒)
+        vec3 cobertura = vec3(clamp(fld.a, 0.0, 1.0));
+        vec3 bloque = mix(Color.rgb * blockTerm * tono, propio, cobertura) + cola;
+        lightCol = Color.rgb * skyTerm + bloque;
         // [DELTA] F-SUN (2026-10-19): la parte de CIELO, suelta, para el fragment (ver terrain.vsh).
         vSkyPart = Color.rgb * skyTerm;
     } else {

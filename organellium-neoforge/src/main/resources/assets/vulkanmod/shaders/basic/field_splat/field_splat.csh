@@ -214,7 +214,15 @@ void main() {
 
         uvec4 outv = baked;
         if (best > bakedMax) {
-            outv = uvec4(best * bestR / 255u, best * bestG / 255u, best * bestB / 255u, 0u);
+            // [DELTA] (2026-11-17, noche 3) **EL ALFA ES 255, NO 0: LA LUZ DINAMICA ES UN EMISOR.**
+            //
+            // Aqui se escribia `0u` cuando la luz dinamica ganaba. Con el alfa como simple marca para
+            // el far tier no importaba (nadie mas lo leia). Desde que el alfa es la COBERTURA que el
+            // vertex usa para decidir quien manda (`mix(vanilla, propio, cobertura)`), un 0 significa
+            // "aqui manda vanilla" => la antorcha en la mano DESAPARECERIA del terreno. Su oclusion ya
+            // se aplico arriba con `orgTransmitencia255` (la misma del horneado), asi que donde manda
+            // es exactamente donde el near tier tiene la autoridad. (x_x)
+            outv = uvec4(best * bestR / 255u, best * bestG / 255u, best * bestB / 255u, 255u);
         }
 
         // [DELTA] P7 (2026-10-20): EL MAXIMO, NO LA SUMA (una sola luz).
@@ -276,6 +284,14 @@ void main() {
         outv.r = uint(clamp(total.r, 0.0, 1.0) * 255.0 + 0.5);
         outv.g = uint(clamp(total.g, 0.0, 1.0) * 255.0 + 0.5);
         outv.b = uint(clamp(total.b, 0.0, 1.0) * 255.0 + 0.5);
+        // [DELTA] (2026-11-17, noche 3) LA AUTORIDAD: si alguna pieza de nuestro campo HABLA en esta
+        // muestra (el horneado, la dinamica, el far tier o el rebote), la cobertura es 1 y el vertex
+        // usa `propio` en vez de la luz de bloque de vanilla. Si no habla ninguna, se queda la del
+        // horneado (0 => manda vanilla). Sin esto, la luz del far tier y el rebote -que solo entran
+        // donde el near tier calla- quedarian dibujadas en el atlas pero invisibles en pantalla. (o_-)
+        if (dot(total, LUMA) > (0.5 / 255.0)) {
+            outv.a = 255u;
+        }
 
         imageStore(fieldB, texel, outv);
     }

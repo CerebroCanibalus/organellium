@@ -131,6 +131,65 @@ public final class SectionEmitters {
 
     /** Cursor del refresco incremental + ultimo origen visto (si cambia, el mapeo slot->seccion es viejo). */
     private static int cursor;
+
+    /**
+     * [DELTA] (2026-11-17, noche 3) **EL ORDEN DEL BARRIDO: DEL CENTRO DE LA CAJA HACIA FUERA.**
+     *
+     * <p>EL SINTOMA (reportado): "al iniciar el mundo tarda un rato en obtener el color de las luces
+     * cercanas". El barrido era un round-robin sobre los 256 slots EN ORDEN DE INDICE (0,1,2,...), con
+     * 4 secciones por frame: la seccion de la antorcha que tienes al lado podia ser la 200 y llegaba
+     * en el frame 50 -o sea, un segundo y medio, y dependiendo de donde estuviera el cursor, una
+     * LOTERIA-. Con el orden por distancia al centro (el centro de la caja es donde esta el jugador,
+     * ver `VoxelOccupancyProbe.anchoredOrigin`), las secciones de alrededor entran en los PRIMEROS
+     * frames y, con {@link #BARRIDO_FRIO} en el primer barrido, en UNO. (⌒‿⌒)</p>
+     *
+     * <p>El peso por eje: un escalon VERTICAL cuesta como dos horizontales. Lo que ilumina al jugador
+     * esta a su altura; las secciones de arriba y abajo suelen ser aire o piedra sin emisores.</p>
+     */
+    private static final int[] ORDEN = new int[SECTIONS];
+
+    /**
+     * [DELTA] (2026-11-17, noche 3) Secciones por frame mientras NO se ha completado un barrido
+     * completo. El coste es una lectura de paleta por bloque: 32 secciones = 131.072 lecturas, el
+     * mismo pico que ya se paga al moverse la caja (128 secciones), y solo durante el primer barrido.
+     */
+    private static final int BARRIDO_FRIO =
+            Math.max(1, Integer.getInteger("organellium.light.emitters.coldSweep", 32));
+
+    /** Barridos completos desde el arranque: con 0 el presupuesto es {@link #BARRIDO_FRIO}. (o_-) */
+    private static int barridos;
+
+    static {
+        int cx = VoxelOccupancyBuffer.BOX_X / 2;
+        int cy = VoxelOccupancyBuffer.BOX_Y / 2;
+        int cz = VoxelOccupancyBuffer.BOX_Z / 2;
+        for (int pos = 0; pos < SECTIONS; pos++) {
+            ORDEN[pos] = pos;
+        }
+        // Ordenacion por insercion: 256 elementos, una sola vez al cargar la clase.
+        for (int i = 1; i < SECTIONS; i++) {
+            int v = ORDEN[i];
+            int d = distanciaAlCentro(v, cx, cy, cz);
+            int j = i - 1;
+            while (j >= 0 && distanciaAlCentro(ORDEN[j], cx, cy, cz) > d) {
+                ORDEN[j + 1] = ORDEN[j];
+                j--;
+            }
+            ORDEN[j + 1] = v;
+        }
+    }
+
+    /** Distancia (ponderada) de un slot de la caja al centro, en secciones. (o_-) */
+    private static int distanciaAlCentro(int pos, int cx, int cy, int cz) {
+        int x = pos % VoxelOccupancyBuffer.BOX_X;
+        int rest = pos / VoxelOccupancyBuffer.BOX_X;
+        int z = rest % VoxelOccupancyBuffer.BOX_Z;
+        int y = rest / VoxelOccupancyBuffer.BOX_Z;
+        int dx = x - cx;
+        int dy = y - cy;
+        int dz = z - cz;
+        return 4 * (dx * dx + dz * dz) + dy * dy;
+    }
     /**
      * [DELTA] P6 (2026-10-20): EL SELLO DE CADA SECCION EN SU SLOT DEL ANILLO.
      *
@@ -515,7 +574,11 @@ public final class SectionEmitters {
         if (retryCount <= 0) {
             return;
         }
-        int n = Math.min(2, retryCount);
+        // [DELTA] (2026-11-17, noche 3) 8 POR FRAME MIENTRAS NO SE HA COMPLETADO UN BARRIDO: al cargar
+        // un mundo, las secciones del borde de la caja suelen leerse ANTES de que su chunk este en FULL
+        // => se van a la cola de reintento y con 2 por frame el color de esas luces llegaba tarde. Ya
+        // esta pagado (es el mismo trabajo, repartido en menos frames). (o_-)
+        int n = Math.min(barridos == 0 ? 8 : 2, retryCount);
         for (int i = 0; i < n; i++) {
             int idx = (retryCursor + i) % retryCount;
             int sx = RETRY[idx * 3];
@@ -583,6 +646,9 @@ public final class SectionEmitters {
             // es el anillo) y las secciones VIEJAS (las que entraron en la caja) se refrescan PRIMERO
             // (ver `nextStaleSlot`), que es lo que hace falta para que la luz exista.
             staleCursor = 0;
+            // [DELTA] (2026-11-17, noche 3) y el barrido vuelve a ir con el presupuesto de arranque: las
+            // secciones que ENTRARON son las que rodean al jugador (ver {@link #ORDEN}).
+            barridos = 0;
             // [DELTA] P7-fix (2026-10-20): LA RAFAJA DE EMISORES (la capa que entra, ENTERA).
             //
             // POR QUE: la seccion que ENTRA en la caja necesita SUS emisores ANTES de que se
@@ -597,6 +663,11 @@ public final class SectionEmitters {
             refreshStaleNow(level, originSx, originSy, originSz);
         }
         int n = Math.max(1, Math.min(slotsPerFrame, SECTIONS));
+        if (barridos == 0) {
+            // [DELTA] (2026-11-17, noche 3) EL PRIMER BARRIDO VA RAPIDO: sin esto el color de las luces
+            // cercanas tardaba ~1 s (ver {@link #ORDEN}). (x_x)
+            n = Math.max(n, Math.min(BARRIDO_FRIO, SECTIONS));
+        }
         int done = 0;
         // (1) LAS VIEJAS PRIMERO: las secciones que ENTRARON en la caja (su slot del anillo tiene los
         // datos de la seccion que salio). Sin esto, su luz seria la de otro sitio (la "filtracion").
@@ -629,8 +700,12 @@ public final class SectionEmitters {
         // pistones, fluidos). Es el round-robin de siempre (y NO corre mientras hay secciones viejas:
         // esas tienen prioridad, su luz es la que falta).
         while (done < n) {
-            int slot = cursor;
+            // [DELTA] (2026-11-17, noche 3) POR EL ORDEN DEL CENTRO (ver {@link #ORDEN}).
+            int slot = ORDEN[cursor];
             cursor = (cursor + 1) % SECTIONS;
+            if (cursor == 0) {
+                barridos++;             // un barrido completo: el presupuesto vuelve al normal
+            }
             int x = slot % VoxelOccupancyBuffer.BOX_X;
             int rest = slot / VoxelOccupancyBuffer.BOX_X;
             int z = rest % VoxelOccupancyBuffer.BOX_Z;

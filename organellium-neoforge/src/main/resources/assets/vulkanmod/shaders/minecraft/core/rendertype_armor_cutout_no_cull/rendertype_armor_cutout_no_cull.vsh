@@ -42,13 +42,17 @@ vec4 orgLuzEntidad(vec3 camRelPos, ivec2 lightUV) {
     // [DELTA] (2026-11-14) EL FADE va a su propio varying (el alfa vuelve a 1.0, que es
     // el del modelo): lo usa el fragment para el GATE del sombreado por cara.
     v_OrgFade = fld.a;
-    // [DELTA] (2026-11-16) NUCLEO + COLA y `max` con vanilla (ver `terrain.vsh` y `PaseLuz`).
+    // [DELTA] (2026-11-17, noche 3) **LA COBERTURA ES LA AUTORIDAD** (ver `terrain.vsh` y
+    // `organellium_field.glsl`): donde hay un emisor que alcanza esta muestra manda nuestro campo -con
+    // su color y SU SOMBRA, que el march de oclusion ya calculaba y el `max` tapaba-, y donde no, manda
+    // la luz de bloque de vanilla. La cola se sigue sumando aparte: es la que mantiene el color a la
+    // distancia y esta acotada por el kernel (0,12). Sin `orgHueco`: la rampa sobre la luz de vanilla
+    // era la que dejaba el anillo mas brillante que la fuente. (⌒‿⌒)
     vec4 colaLuz = orgColaLuz(camRelPos);
     vec3 tono = orgTinte(orgTonoLuz(fld, colaLuz), LADDER_TONO_FUERZA);
-    vec3 propio = orgScaleToBudget(fld.rgb * fld.a + orgColaRgb(colaLuz), room);
-    // [DELTA] (2026-11-16, noche 3) solo en el hueco de vanilla (ver `terrain.vsh`).
-    propio *= orgHueco(block);
-    return vec4(sky + max(block * tono, propio), 1.0);
+    vec3 propio = orgScaleToBudget(fld.rgb, room);
+    vec3 bloque = mix(block * tono, propio, clamp(fld.a, 0.0, 1.0)) + orgColaRgb(colaLuz);
+    return vec4(sky + bloque, 1.0);
 }
 
 layout(location = 0) out vec4 vertexColor;

@@ -214,35 +214,39 @@ class PaseUnicoTest {
     }
 
     /**
-     * LA PUERTA DE LA COMPOSICION: **nunca menos luz que vanilla, y el COLOR no se pierde con la
+     * LA PUERTA DE LA COMPOSICION: **la AUTORIDAD es la COBERTURA, y el COLOR no se pierde con la
      * distancia**, en los caminos que CUENTAN.
      *
-     * <p>Es la que cierra los reportes del 16-11: "la luz se corta a muy poca distancia", "los mobs no se
-     * iluminan" y "la luz con color se debe mantener a la distancia, nada de luz blanca". El primero y el
-     * segundo eran el mismo bug: el terreno y las entidades hacian `mix(terminoDeBloqueDeVanilla, campo,
-     * fade)`, o sea **sustituian** la luz de bloque de vanilla (exacta, 1 bloque, sin degradacion por
-     * distancia) por una rejilla de 16 bloques. El tercero: el color viajaba premultiplicado en 8 bits, y
-     * a 1/255 el naranja se colapsa; ahora se guarda el TONO normalizado y se aplica a la luz de vanilla,
-     * que es blanca. (x_x)</p>
+     * <p>[DELTA] (2026-11-17, noche 3) Esta puerta cambio de sentido a proposito. Antes exigia
+     * `max(Color.rgb * blockTerm * tono, propio)` -"nunca menos luz que vanilla"- y eso es EXACTAMENTE
+     * lo que mataba las sombras: `max` no puede oscurecer, asi que la sombra que el march de oclusion
+     * del horneado ya calculaba era invisible ("las sombras se perdieron completamente", el General).
+     * Ahora la composicion es `mix(vanillaTENIDO, propio, COBERTURA) + cola`: donde la cobertura vale 1
+     * (hay un emisor que alcanza el bloque) manda nuestro campo CON su sombra; donde vale 0 manda la
+     * luz de bloque de vanilla. Y `orgHueco` queda PROHIBIDO: esa rampa era la que sumaba vanilla +
+     * campo en la penumbra y dejaba el anillo mas brillante que la fuente (medido: 0,612 pegado a la
+     * antorcha, 0,832 a 5 bloques). (x_x)</p>
      */
     @Test
-    void elTerrenoNuncaQuedaPorDebajoDeVanilla() throws Exception {
+    void elTerrenoUsaLaCoberturaParaDecidirQuienManda() throws Exception {
         for (String ruta : new String[]{
                 "src/main/resources/assets/vulkanmod/shaders/basic/terrain/terrain.vsh",
                 "src/main/resources/assets/vulkanmod/shaders/basic/terrain/terrain_fade.vsh"}) {
             String s = Files.readString(Path.of(ruta));
-            assertTrue(s.contains("max(Color.rgb * blockTerm * tono, propio);"),
-                    ruta + ": la luz de bloque de vanilla tiene que entrar con `max` Y TEÑIDA con el tono");
+            assertTrue(s.contains("mix(Color.rgb * blockTerm * tono, propio, cobertura)"),
+                    ruta + ": la autoridad tiene que ser la COBERTURA (`mix`), o la sombra de nuestro"
+                            + " campo es invisible");
+            assertTrue(s.contains("vec3 cobertura = vec3(clamp(fld.a, 0.0, 1.0));"),
+                    ruta + ": la cobertura sale del alfa del campo (1 muestra/bloque), con su fade de borde");
             assertTrue(s.contains("vec3 tono = orgTinte(orgTonoLuz(fld, colaLuz), LADDER_TONO_FUERZA);"),
                     ruta + ": el tono tiene que salir del campo de 1 muestra/bloque (la caja) y no de la rejilla de 16");
-            assertFalse(s.contains("mix(Color.rgb * blockTerm"),
-                    ruta + ": `mix` SUSTITUYE a vanilla (era el corte de luz y los mobs a oscuras)");
+            assertFalse(s.contains("max(Color.rgb * blockTerm"),
+                    ruta + ": `max` NO puede oscurecer => la sombra desaparece (era el bug de las sombras)");
             assertTrue(s.contains("orgColaLuz(preWavePos)"),
-                    ruta + ": y la cola tiene que sumarse aparte");
-            // [DELTA] (2026-11-16, noche 3) SOLO EN EL HUECO DE VANILLA: dos calculos distintos del mismo
-            // fenomeno metidos con `max` dan la UNION de las dos sombras, y eso son las manchas.
-            assertTrue(s.contains("propio *= orgHueco(blockTerm);"),
-                    ruta + ": nuestro campo solo rellena donde vanilla no ilumina (si no, manchas y bordes duros)");
+                    ruta + ": la cola (el color a la distancia) se sigue sumando aparte");
+            assertFalse(s.contains("orgHueco("),
+                    ruta + ": `orgHueco` sumaba vanilla + campo en la penumbra (el anillo mas brillante"
+                            + " que la fuente) y ya no existe");
         }
         // Las 11 variantes de entidad: el mismo criterio (si una se queda con el camino viejo, el mob de
         // esa capa se apaga o pierde el color aunque las demas esten bien).
@@ -258,8 +262,9 @@ class PaseUnicoTest {
                     continue;
                 }
                 entidades++;
-                assertFalse(s.contains("mix(orgBlock, orgOwn") || s.contains("mix(block, orgScaleToBudget"),
-                        p.getFileName() + ": la entidad no puede sustituir la luz de bloque de vanilla");
+                assertTrue(s.contains("mix(orgBlock * orgTono, orgOwn, clamp(orgFld.a")
+                                || s.contains("mix(block * tono, propio, clamp(fld.a"),
+                        p.getFileName() + ": la entidad tiene que decidir por COBERTURA, como el suelo");
                 assertTrue(s.contains("LADDER_TONO_FUERZA"),
                         p.getFileName() + ": y tiene que teñirla con el tono (o el mob sale blanco)");
                 // [DELTA] (2026-11-16, noche 2) LA ENTIDAD TIENE QUE LEER EL TONO DEL MISMO SITIO QUE EL
@@ -269,8 +274,8 @@ class PaseUnicoTest {
                 assertTrue(s.contains("orgTinte(orgTonoLuz("),
                         p.getFileName() + ": el tono de la entidad tiene que salir de SU campo (1 muestra/bloque),"
                                 + " no de la rejilla de 16 (si no, la entidad y el suelo que pisa no coinciden)");
-                assertTrue(s.contains("orgOwn *= orgHueco(orgBlock);") || s.contains("propio *= orgHueco(block);"),
-                        p.getFileName() + ": la entidad tambien rellena solo el hueco de vanilla");
+                assertFalse(s.contains("orgHueco("),
+                        p.getFileName() + ": `orgHueco` ya no existe (ver `terrain.vsh`)");
             }
         }
         assertTrue(entidades >= 10, "hay que revisar TODAS las variantes de entidad (se vieron "

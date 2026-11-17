@@ -67,19 +67,19 @@ void main() {
     vec3 orgBlock = max(vec3(0.0), orgFull - orgSky);
     vec3 orgRoom = max(vec3(0.0), vec3(1.0) - orgSky);
     vec4 orgFld = orgFieldMaskCerca(Position.xyz);
-    // [DELTA] (2026-11-16) NUCLEO + COLA y `max` con vanilla (ver `terrain.vsh` y `PaseLuz`): antes
-    // esto REEMPLAZABA el termino de bloque de vanilla, asi que una entidad con el campo a oscuras se
-    // quedaba negra aunque hubiera una antorcha al lado (reportado: "las entidades no se iluminan").
+    // [DELTA] (2026-11-17, noche 3) **LA COBERTURA ES LA AUTORIDAD** (ver `terrain.vsh`): donde hay un
+    // emisor que alcanza esta muestra manda nuestro campo (color + SU sombra de oclusion) y donde no,
+    // la luz de bloque de vanilla. Antes era `max`, que no puede oscurecer => la entidad se quedaba sin
+    // la sombra que el suelo si tenia. La cola se suma aparte (el color a la distancia, acotado a 0,12).
+    // (⌒‿⌒)
     vec4 orgColaLuz = orgColaLuz(Position.xyz);
     vec3 orgTono = orgTinte(orgTonoLuz(orgFld, orgColaLuz), LADDER_TONO_FUERZA);
-    vec3 orgOwn = orgScaleToBudget(orgFld.rgb * orgFld.a + orgColaRgb(orgColaLuz), orgRoom);
-    // [DELTA] (2026-11-16, noche 3) la entidad, igual que el suelo: nuestro campo rellena el hueco y no
-    // compite con la luz de bloque de vanilla (que ya le da la forma y la sombra).
-    orgOwn *= orgHueco(orgBlock);
+    vec3 orgOwn = orgScaleToBudget(orgFld.rgb, orgRoom);
     // [DELTA] (2026-11-14) EL FADE va a su propio varying: el alfa de este vec4 vuelve a
     // 1.0 (es el del modelo). Lo usa el fragment para el GATE del sombreado por cara.
     v_OrgFade = orgFld.a;
-    lightMapColor = vec4(orgSky + max(orgBlock * orgTono, orgOwn), 1.0);
+    lightMapColor = vec4(orgSky + mix(orgBlock * orgTono, orgOwn, clamp(orgFld.a, 0.0, 1.0))
+            + orgColaRgb(orgColaLuz), 1.0);
     overlayColor = texelFetch(Sampler1, UV1, 0);
     texCoord0 = UV0;
     v_FragViewPos = Position;

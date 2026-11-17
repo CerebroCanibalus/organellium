@@ -141,30 +141,21 @@ vec3 orgTonoLuz(vec4 fld, vec4 colaLuz) {
 }
 
 /**
- * [DELTA] (2026-11-16, noche 3) **EL HUECO QUE DEJA VANILLA**: 1 donde la luz de bloque de vanilla no
- * llega, 0 donde ya esta llena.
+ * [DELTA] (2026-11-17, noche 3) **EL HUECO SE FUE: LA AUTORIDAD ES LA COBERTURA.**
  *
- * <p>POR QUE EXISTE: nuestro campo y la luz de vanilla son DOS calculos distintos del MISMO fenomeno
- * (distinto muestreo, distinta oclusion). Meterlos con `max` significa quedarse con la UNION de las dos
- * formas de sombra: donde nuestro campo no ve el muro, ilumina; donde vanilla no llega, lo tapa. El
- * resultado son manchas y bordes duros que no son ni de uno ni del otro -"parches a lo random" y sombras
- * partidas, reportado con captura-. El campo de LUMINA ya no compite en el sitio donde vanilla ya tiene
- * luz: **rellena el hueco y punto**. Donde hay una antorcha de vanilla manda vanilla (que es exacta, 1
- * bloque, con su sombra suave); donde no hay nada, manda el nuestro (el resplandor). Y la dinamica sigue
- * entrando donde tiene que entrar (a oscuras). (⌒‿⌒)</p>
+ * <p>Aqui vivia `orgHueco`, una rampa sobre la luz de bloque de vanilla que decidia donde "cabia"
+ * nuestro campo. Nacio para un problema real (dos calculos del mismo fenomeno metidos con `max` dan la
+ * UNION de las dos sombras) pero la respuesta era mala en los dos sentidos: donde vanilla ya iluminaba
+ * el campo se apagaba, y en la penumbra se SUMABA a la luz teñida de vanilla -el anillo mas brillante
+ * que la fuente, medido en el arnes: 0,612 pegado a la antorcha y 0,832 a 5 bloques-. Y su peor efecto
+ * era conceptual: con `max` el campo NUNCA puede oscurecer, asi que la sombra que el march de oclusion
+ * ya calculaba era invisible -"las sombras se perdieron completamente", el General-. (x_x)</p>
+ *
+ * <p>La respuesta correcta estaba ya escrita en el alfa del atlas: la COBERTURA por muestra (ver
+ * `fieldSample` y `orgFieldMaskCaja`). Donde hay un emisor que alcanza la muestra, nuestro campo es la
+ * AUTORIDAD y su sombra es la verdad; donde no, la autoridad es vanilla. Sin rampas ni `max`: un
+ * `mix` por cobertura. (⌒‿⌒)</p>
  */
-float orgHueco(vec3 terminoDeBloque) {
-    float m = max(terminoDeBloque.r, max(terminoDeBloque.g, terminoDeBloque.b));
-    // [DELTA] (2026-11-17, noche 2) LA BANDA ERA 0,04..0,35 Y ESO CREABA UN ANILLO MAS BRILLANTE QUE
-    // LA FUENTE. MEDIDO (perfil radial en la captura del arnes): el suelo pegado a la antorcha estaba a
-    // 0,612 y a ~5 bloques SUbia a 0,832. Motivo: en el nucleo (bloque 0,9) el hueco vale 0 y manda la
-    // luz de vanilla teñida, pero en la penumbra (0,2-0,3) el hueco ya vale 0,3-0,6 y se SUMA nuestro
-    // campo => el anillo recibe vanilla + campo. El General lo dijo exacto: "los bordes son de mayor
-    // luminosidad que el source". El hueco tiene que abrirse SOLO donde vanilla ya no ilumina; con
-    // 0,02..0,12 el campo aparece cuando vanilla vale menos de un 12 %, y el perfil queda monotono.
-    // (x_x)
-    return 1.0 - smoothstep(0.02, 0.12, m);
-}
 
 /**
  * [DELTA] (2026-11-14) EL INDICE DE UNA CELDA DE LA COLA: `x + GRID*y + GRID*GRID_Y*z` (con GRID_Y = 1
@@ -197,13 +188,20 @@ int orgRingSlot(ivec3 worldSec) {
  * `unexpected SAMPLE, expecting RIGHT_PAREN` (medido, costo 1 corrida: yo mismo escribi la lista de
  * reservadas en el plan y despues use una).
  */
-vec3 fieldSample(ivec3 worldSec, ivec3 ls) {
+vec4 fieldSample(ivec3 worldSec, ivec3 ls) {
     int slot = orgRingSlot(worldSec);
     int tileX = slot % TILES_PER_ROW;
     int tileY = slot / TILES_PER_ROW;
     ivec2 texel = ivec2(tileX * TILE_W + ls.y * FIELD_LATTICE + ls.x, tileY * TILE_H + ls.z);
     uvec4 t = texelFetch(Sampler6, texel, 0);
-    return vec3(t.rgb) / 255.0;
+    // [DELTA] (2026-11-17, noche 3) **EL ALFA SALE DE AQUI: ES LA COBERTURA** y era el dato que
+    // faltaba para que las sombras existieran. Lo escribe el horneado desde el principio
+    // (`covered * 255` en `field_bake.csh`: 1 = hay un emisor dentro del alcance de ESTA muestra,
+    // 0 = aqui no hay emisor que mande) y hasta hoy se tiraba a la basura: la composicion era
+    // `max(vanilla, campo)`, que por definicion NUNCA puede oscurecer => las sombras que el march de
+    // oclusion sí calcula eran invisibles. La cobertura es la AUTORIDAD por muestra: donde vale 1
+    // manda nuestro campo (con su sombra), donde vale 0 manda la luz de vanilla. (⌒‿⌒)
+    return vec4(vec3(t.rgb) / 255.0, float(t.a) / 255.0);
 }
 
 /**
@@ -283,7 +281,10 @@ vec3 orgColaRgb(vec4 colaLuz) {
 /**
  * **EL CAMPO DE LA CAJA = EL NUCLEO**, y nada mas.
  *   rgb = la luz del campo (0 fuera de la caja)
- *   a   = 1 dentro, 0 fuera, y en el BORDE un fade de 8 bloques (0..1)
+ *   a   = COBERTURA * fade: 1 donde un emisor manda aqui (nuestro campo es la autoridad y su sombra
+ *         es la verdad), 0 donde no hay emisor que alcance (manda la luz de vanilla). El fade del
+ *         borde (8 bloques) se multiplica para que el cambio de autoridad en el borde de la caja sea
+ *         continuo.
  *
  * <p>[DELTA] (2026-11-16) **FUERA DE LA CAJA YA NO DEVUELVE LA REJILLA GRUESA COMO SUSTITUTA.** Ese era
  * el bug de fondo del dia: al reemplazar el termino de bloque de vanilla por una rejilla de 16 bloques se
@@ -370,6 +371,7 @@ vec4 orgFieldMaskCaja(vec3 blockWorld) {
     // La seccion de MUNDO de la caja (exacta: la CPU la pasa en secciones, no en bloques).
     ivec3 originSec = ivec3(u_OrgFieldSec.xyz);
     vec3 light = vec3(0.0);
+    float cobertura = 0.0;
     for (int dz = 0; dz <= 1; dz++) {
         for (int dy = 0; dy <= 1; dy++) {
             for (int dx = 0; dx <= 1; dx++) {
@@ -395,7 +397,12 @@ vec4 orgFieldMaskCaja(vec3 blockWorld) {
                 ivec3 smp = s0 + ivec3(dx, dy, dz);
                 ivec3 boxSec = smp >> FIELD_LATTICE_LOG;   // la seccion dentro de la caja (0..BOX-1)
                 ivec3 ls = smp & FIELD_LATTICE_MASK;
-                light += w * fieldSample(originSec + boxSec, ls);
+                vec4 m = fieldSample(originSec + boxSec, ls);
+                light += w * m.rgb;
+                // [DELTA] (2026-11-17, noche 3) LA COBERTURA, con el MISMO peso que la luz: es lo que
+                // convierte la caja en AUTORIDAD en vez de un aporte que se suma. Sin ella el `max`
+                // tapaba la sombra que el march de oclusion ya calculaba. (x_x)
+                cobertura += w * m.a;
             }
         }
     }
@@ -406,7 +413,10 @@ vec4 orgFieldMaskCaja(vec3 blockWorld) {
     // cubo y el velo. (⌒‿⌒)
     // [DELTA] (2026-11-14) EL ALFA ES `fade`: es la autoridad de NUESTRA caja contra el lightmap de
     // vanilla dentro del borde. (Era 1.0 por error y rompia la composicion en TODO el interior.)
-    return vec4(light, fade);
+    // [DELTA] (2026-11-17, noche 3) Y DESDE HOY ES `cobertura * fade`, no solo `fade`: la cobertura
+    // por muestra dice donde manda nuestro campo, y el fade del borde dice como se entrega esa
+    // autoridad a vanilla al llegar al limite de la caja. (⌒‿⌒)
+    return vec4(light, clamp(cobertura, 0.0, 1.0) * fade);
 }
 
 /**

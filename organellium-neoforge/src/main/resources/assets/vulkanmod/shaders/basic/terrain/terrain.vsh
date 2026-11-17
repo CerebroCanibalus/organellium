@@ -173,10 +173,9 @@ void main() {
         //   COLA:   lo que pasa de `nivel` bloques. Se SUMA (es aditiva por fisica) y el kernel la acota
         //           (`COLA_MAX`), asi que no puede pintar blanco.
         //
-        // EL `max` ES LA GARANTIA: **nunca menos luz que vanilla**. Antes habia un `mix(blockTerm, own,
-        // fld.a)` que REEMPLAZABA a vanilla fuera de la caja y en su borde: se tiraba a la basura el
-        // charco nitido de 15 bloques que vanilla ya tiene horneado en el vertice. Eso era "la luz se
-        // corta a muy poca distancia" y los mobs a oscuras en un mundo encendido. (x_x)
+        // LA COMPOSICION ES `mix(vanillaTENIDO, propio, COBERTURA) + cola` (ver el bloque de abajo).
+        // El `mix` respeta la autoridad por muestra; la cobertura es 0 donde no hay emisor que alcance
+        // (o fuera de la caja) y ahi manda vanilla, que es exacta a 1 bloque y no se degrada.
         vec4 colaLuz = orgColaLuz(preWavePos);
         vec3 cola = orgColaRgb(colaLuz);
         // [DELTA] (2026-11-16, tarde) EL TONO: la luz de bloque de vanilla tenida con el COLOR de las
@@ -186,16 +185,27 @@ void main() {
         vec3 tono = orgTinte(orgTonoLuz(fld, colaLuz), LADDER_TONO_FUERZA);
         // [DELTA] P0 (2026-10-20): ESCALAR, NO RECORTAR (`min` por canal corria el HUE). Solo a NUESTRO
         // aporte: el de vanilla ya respeta su propio presupuesto (lo trae el lightmap).
-        vec3 propio = orgScaleToBudget((fld.rgb * fld.a + cola) * mix(vec3(1.0), Color.rgb, 0.5), room);
-        // [DELTA] (2026-11-16, noche 3) SOLO EN EL HUECO: donde vanilla ya ilumina, manda vanilla. Sin esto
-        // el `max` de las dos formas de sombra deja manchas que no son ni de una ni de la otra.
-        propio *= orgHueco(blockTerm);
+        vec3 propio = orgScaleToBudget(fld.rgb * mix(vec3(1.0), Color.rgb, 0.5), room);
         // [DELTA] P8-bis (2026-10-21): LA SOMBRA DE LAS ENTIDADES, solo a nuestro aporte (el cielo no lo
         // tapa un mob, y el sol tiene su propia sombra).
         propio *= orgEntityShadow(preWavePos);
-        // Dentro de la caja nuestro campo sustituye al termino de bloque de vanilla (si se sumaran, la
-        // misma luz entraria dos veces): eso lo hace el `max` del final, porque las dos autoridades miden
-        // lo mismo (el nucleo de vanilla en las dos).
+        // [DELTA] (2026-11-17, noche 3) **LA COMPOSICION ES UN `mix` POR COBERTURA, NO UN `max`.**
+        //
+        // QUE CAMBIA Y POR QUE (el reporte: "las sombras se perdieron completamente, cosa que sí
+        // funciona con las luces dinamicas"): `max` NUNCA puede oscurecer, asi que la sombra que el
+        // march de oclusion del horneado ya calculaba era invisible: donde el muro tapa la antorcha,
+        // nuestro campo vale 0 y `max` devolvia la luz de vanilla de siempre. Con la cobertura por
+        // muestra (el alfa del atlas, que hasta hoy se tiraba) el campo pasa a ser AUTORIDAD donde hay
+        // un emisor que alcanza el bloque: ahi entra `propio` CON su sombra. Donde no hay emisor que
+        // alcance -o fuera de la caja- la autoridad sigue siendo vanilla, que es exacta a 1 bloque.
+        // Y adios a `orgHueco`: esa rampa era lo que sumaba vanilla + campo en la penumbra y dejaba el
+        // anillo mas brillante que la fuente. (⌒‿⌒)
+        //
+        // LA COLA SE SUMA APARTE: es la unica pieza que puede aportar algo donde no hay emisor cerca, y
+        // el kernel la tiene acotada (0,12) para que no pueda pintar blanco ni tapar una sombra. (o_-)
+        vec3 cobertura = vec3(clamp(fld.a, 0.0, 1.0));
+        vec3 bloque = mix(Color.rgb * blockTerm * tono, propio, cobertura) + cola;
+        lightCol = Color.rgb * skyTerm + bloque;
         // [DELTA] LUMINA (2026-10-21): EL TINTE DEL BLOQUE.
 //
 // EL BUG (reportado por el General): 'el agua, iluminada solo por nuestras luces, se pone GRIS; no
@@ -213,7 +223,10 @@ void main() {
 // nuestras luces con su azulado (que es lo que pidio el General) sin perder brillo, y la hierba
 // recupera su verde. Los bloques SIN tinte (la piedra) no cambian: su tint es blanco. La luz de
 // VANILLA va teñida al 100 %, que es como es vanilla.
-lightCol = Color.rgb * skyTerm + max(Color.rgb * blockTerm * tono, propio);
+        // [DELTA] (2026-11-17, noche 3) OJO: aqui habia `lightCol = ... + max(Color.rgb*blockTerm*tono,
+        // propio)` DESPUES de la composicion nueva. Se quito: la autoridad la decide la cobertura
+        // (arriba) y dos asignaciones seguidas dejaban la segunda mandando (y con `max`, que es
+        // justo lo que mata la sombra). (x_x)
         // [DELTA] F-SUN (2026-10-19): la parte de CIELO, suelta, para el fragment. Es la UNICA parte
         // de la luz que la sombra del sol puede apagar (el termino de bloque es de las antorchas y no
         // le importa el sol). Con el campo apagado (`u_FieldSky <= 0.5`) no hay separacion => 0 =>
