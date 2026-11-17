@@ -68,8 +68,10 @@ layout (push_constant) uniform SplatPush {
     // [DELTA] F15 (2026-11-17, noche 9): EL PESO DEL REBOTE FINO en punto fijo 0..255 (64 = 0,25).
     // 0 = apagado (la clave del jugador es `organellium.lumina.bounce`). ESPEJO de
     // `PaseLuz.REBOTE_FINO_K`: misma unidad, misma media sobre los 6 vecinos.
+    // OJO: ocupa el HUECO del viejo `pad2` a proposito -el struct son 16 uints y asi sigue-: si se
+    // anadiera uno mas, Java (SPLAT_PUSH_SIZE = 64 B) mandaria 4 bytes de menos y `mask[8]` leeria
+    // corrida (gate: ReboteFinoTest.elPushConstantDelSplatSonDieciseisUints). (x_x)
     uint reboteFinoK;
-    uint pad2;
     // [DELTA] (2026-11-15) LA MASCARA DE SECCIONES SUCIAS: 256 bits, uno por TILE del atlas (el
     // `slot` del anillo coincide con el indice del bit). La pone la CPU cada frame; ver el early-out
     // de `main`. 8 uints = 32 B (el push pasa de 32 a 64 B, sobra: el limite es 128).

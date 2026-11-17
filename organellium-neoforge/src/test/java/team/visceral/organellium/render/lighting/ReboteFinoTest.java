@@ -307,4 +307,39 @@ class ReboteFinoTest {
                 "la media del rebote fino es sobre los 6 vecinos (6*255*255 en punto fijo), como"
                         + " PaseLuz.reboteFino: si un lado cambia, el otro");
     }
+
+    /**
+     * **EL PUSH CONSTANT DEL SPLAT SON 16 UINTS, COMO LOS QUE MANDA JAVA.**
+     *
+     * <p>MEDIDO (al implementar F15): anadir un miembro al struct del GLSL y no al buffer de Java deja
+     * el `mask[8]` del shader leyendo 4 bytes corrida y el descriptor sin sentido. No hay error de
+     * compilacion y no hay excepcion: solo basura. Los dos lados se cuentan aqui. (x_x)</p>
+     */
+    @Test
+    void elPushConstantDelSplatSonDieciseisUints() throws IOException {
+        String glsl = new String(Files.readAllBytes(SPLAT), StandardCharsets.UTF_8).replace("\r\n", "\n");
+        int ini = glsl.indexOf("uniform SplatPush {");
+        int fin = glsl.indexOf("} pc;", ini);
+        assertTrue(ini > 0 && fin > ini, "no encuentro el struct SplatPush del splat");
+        int uints = 0;
+        for (String linea : glsl.substring(ini, fin).split("\n")) {
+            String l = linea.trim();
+            if (l.startsWith("//") || l.isEmpty() || l.startsWith("layout")) {
+                continue;
+            }
+            // `uint mask[8];` son OCHO uints, no uno
+            int corchete = l.indexOf('[');
+            if (corchete > 0) {
+                int cierra = l.indexOf(']', corchete);
+                uints += Integer.parseInt(l.substring(corchete + 1, cierra).trim());
+            } else if (l.endsWith(";") && (l.startsWith("uint ") || l.startsWith("float "))) {
+                uints++;
+            }
+        }
+        System.out.printf(Locale.ROOT, "[rebote] el push constant del splat: %d uints (%d bytes)%n",
+                uints, uints * 4);
+        assertEquals(16, uints, "el struct del push constant del splat tiene que ser de 16 uints (64 B):"
+                + " es lo que escribe Java en SPLAT_PUSH (org, org, org, count, kFar, reboteFar, strict,"
+                + " reboteFino, mask[8]). Un miembro de mas y la mascara se lee corrida, sin error");
+    }
 }
