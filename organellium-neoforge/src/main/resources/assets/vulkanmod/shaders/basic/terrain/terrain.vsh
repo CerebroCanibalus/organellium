@@ -177,7 +177,13 @@ void main() {
         // fld.a)` que REEMPLAZABA a vanilla fuera de la caja y en su borde: se tiraba a la basura el
         // charco nitido de 15 bloques que vanilla ya tiene horneado en el vertice. Eso era "la luz se
         // corta a muy poca distancia" y los mobs a oscuras en un mundo encendido. (x_x)
-        vec3 cola = orgColaLejana(preWavePos);
+        vec4 colaLuz = orgColaLuz(preWavePos);
+        vec3 cola = orgColaRgb(colaLuz);
+        // [DELTA] (2026-11-16, tarde) EL TONO: la luz de bloque de vanilla tenida con el COLOR de las
+        // fuentes que hay aqui. Es lo que mantiene el color a la distancia sin necesitar un campo fino
+        // hasta el horizonte: la FORMA y el detalle son de vanilla (1 bloque, exactos), el COLOR es
+        // nuestro. Y como el termino tenido es el mismo dentro y fuera de la caja, no hay costura.
+        vec3 tono = mix(vec3(1.0), colaLuz.rgb, LADDER_TONO_FUERZA);
         // [DELTA] P0 (2026-10-20): ESCALAR, NO RECORTAR (`min` por canal corria el HUE). Solo a NUESTRO
         // aporte: el de vanilla ya respeta su propio presupuesto (lo trae el lightmap).
         vec3 propio = orgScaleToBudget((fld.rgb * fld.a + cola) * mix(vec3(1.0), Color.rgb, 0.5), room);
@@ -204,7 +210,7 @@ void main() {
 // nuestras luces con su azulado (que es lo que pidio el General) sin perder brillo, y la hierba
 // recupera su verde. Los bloques SIN tinte (la piedra) no cambian: su tint es blanco. La luz de
 // VANILLA va teñida al 100 %, que es como es vanilla.
-lightCol = Color.rgb * skyTerm + max(Color.rgb * blockTerm, propio);
+lightCol = Color.rgb * skyTerm + max(Color.rgb * blockTerm * tono, propio);
         // [DELTA] F-SUN (2026-10-19): la parte de CIELO, suelta, para el fragment. Es la UNICA parte
         // de la luz que la sombra del sol puede apagar (el termino de bloque es de las antorchas y no
         // le importa el sol). Con el campo apagado (`u_FieldSky <= 0.5`) no hay separacion => 0 =>

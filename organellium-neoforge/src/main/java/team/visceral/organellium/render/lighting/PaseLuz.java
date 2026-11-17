@@ -333,6 +333,47 @@ public final class PaseLuz {
         return s;
     }
 
+    /**
+     * EL TONO de la luz en un punto: `rgb` 0..1 con el canal mas fuerte a 1. Es el color medio de las
+     * fuentes que iluminan ese punto, ponderado por lo que dan **ahi** (nucleo + cola).
+     *
+     * <p>[DELTA] (2026-11-16, tarde) ESTO ES LO QUE MANTIENE EL COLOR A LA DISTANCIA. El atlas guarda el
+     * tono normalizado y la magnitud aparte, asi que el color tiene 8 bits enteros a cualquier distancia
+     * (premultiplicado, una antorcha a 300 bloques se queda en 1/255 y su naranja se colapsa). Y el
+     * `max` del final NO lo toca: la luz de bloque de vanilla (blanca) se tiñe con este tono, asi que el
+     * pueblo se ve naranja a 300 bloques en vez de gris. (⌒‿⌒)</p>
+     *
+     * <p>Blanco = neutro (no tiñe) cuando no hay nada: es el mismo valor que da una fuente blanca, asi
+     * que no hace falta una bandera de "hay dato". (o_-)</p>
+     */
+    public float[] tono(int px, int py, int pz) {
+        double r = 0;
+        double g = 0;
+        double b = 0;
+        double w = 0;
+        for (Nodo hoja : porNivel.values()) {
+            if (hoja.emisores == null) {
+                continue;
+            }
+            for (int[] e : hoja.emisores) {
+                int d = cheb(px, py, pz, e[0], e[1], e[2]);
+                double p = nucleo(e[3], d) + cola(e[3], d);
+                if (p <= 0) {
+                    continue;
+                }
+                r += p * (e[4] & 255);
+                g += p * ((e[4] >> 8) & 255);
+                b += p * ((e[4] >> 16) & 255);
+                w += p;
+            }
+        }
+        double m = Math.max(r, Math.max(g, b));
+        if (w <= 0 || m <= 0) {
+            return new float[]{1f, 1f, 1f};
+        }
+        return new float[]{(float) (r / m), (float) (g / m), (float) (b / m)};
+    }
+
     public void reiniciarCoste() {
         visitas = 0;
     }

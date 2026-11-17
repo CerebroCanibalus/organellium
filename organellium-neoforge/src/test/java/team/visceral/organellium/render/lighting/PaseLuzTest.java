@@ -29,7 +29,7 @@ class PaseLuzTest {
     /** Una antorcha (nivel 14) en el origen. (o_-) */
     private static PaseLuz unaAntorcha() {
         PaseLuz p = new PaseLuz();
-        p.anadir(0, 70, 0, 14, 0xFFAA33);
+        p.anadir(0, 70, 0, 14, 0x33AAFF);      // naranja (255,170,51)
         return p;
     }
 
@@ -37,7 +37,7 @@ class PaseLuzTest {
     private static PaseLuz pueblo() {
         PaseLuz p = new PaseLuz();
         for (int i = 0; i < 40; i++) {
-            p.anadir((i % 8) - 4, 70, (i / 8) - 2, 14, 0xFFAA33);
+            p.anadir((i % 8) - 4, 70, (i / 8) - 2, 14, 0x33AAFF);
         }
         return p;
     }
@@ -46,7 +46,7 @@ class PaseLuzTest {
     private static PaseLuz lago() {
         PaseLuz p = new PaseLuz();
         for (int i = 0; i < 64; i++) {
-            p.anadir((i % 8) - 4, 70, (i / 8) - 4, 15, 0xFF8020);
+            p.anadir((i % 8) - 4, 70, (i / 8) - 4, 15, 0x2080FF);
         }
         return p;
     }
@@ -201,10 +201,10 @@ class PaseLuzTest {
     void elCostePorPuntoEsBajo() {
         PaseLuz p = new PaseLuz();
         for (int i = 0; i < 40; i++) {
-            p.anadir((i % 8) - 4 + 300, 70, (i / 8) - 2, 14, 0xFFAA33);
+            p.anadir((i % 8) - 4 + 300, 70, (i / 8) - 2, 14, 0x33AAFF);
         }
         for (int i = 0; i < 64; i++) {
-            p.anadir((i % 8) - 4 - 200, 70, (i / 8) - 4, 15, 0xFF8020);
+            p.anadir((i % 8) - 4 - 200, 70, (i / 8) - 4, 15, 0x2080FF);
         }
         for (int i = 0; i < 300; i++) {
             p.anadir(((i * 71) % 1000) - 500, 70, ((i * 37) % 1000) - 500, 14, 0xFFFFFF);
@@ -221,6 +221,61 @@ class PaseLuzTest {
         System.out.println("[ley] coste con " + p.hojasConLuz() + " hojas con luz: "
                 + String.format(java.util.Locale.ROOT, "%.1f", coste) + " visitas por punto");
         assertTrue(coste <= 64f, "la cola tiene que costar menos de 64 visitas por punto (da " + coste + ")");
+    }
+
+    /**
+     * **EL COLOR AGUANTA LA DISTANCIA** (lo que pidio el General: "nada de luz blanca a la distancia").
+     *
+     * <p>El tono es el color medio de las fuentes ponderado por lo que dan en el punto, y NO se degrada
+     * con la distancia: es el mismo a 3 bloques que a 300. Es lo que permite teñir la luz de bloque de
+     * vanilla (blanca) lejos sin que se ponga gris. (⌒‿⌒)</p>
+     */
+    @Test
+    void elTonoDeLaLuzAguantaLaDistancia() {
+        PaseLuz antorcha = unaAntorcha();
+        float[] cerca = antorcha.tono(3, 70, 0);
+        float[] lejos = antorcha.tono(300, 70, 0);
+        System.out.println("[ley] tono de la antorcha: cerca=("
+                + String.format(java.util.Locale.ROOT, "%.3f", cerca[0]) + ","
+                + String.format(java.util.Locale.ROOT, "%.3f", cerca[1]) + ","
+                + String.format(java.util.Locale.ROOT, "%.3f", cerca[2]) + ")  lejos=("
+                + String.format(java.util.Locale.ROOT, "%.3f", lejos[0]) + ","
+                + String.format(java.util.Locale.ROOT, "%.3f", lejos[1]) + ","
+                + String.format(java.util.Locale.ROOT, "%.3f", lejos[2]) + ")");
+        for (int c = 0; c < 3; c++) {
+            assertEquals(cerca[c], lejos[c], 0.02f,
+                    "el canal " + c + " del tono cambia con la distancia: el color se perderia lejos");
+        }
+        // Y es el color de la antorcha (255,170,51) normalizado al canal mas fuerte.
+        assertEquals(1f, lejos[0], 0.02f, "rojo a tope");
+        assertEquals(170f / 255f, lejos[1], 0.02f, "verde 170/255");
+        assertEquals(51f / 255f, lejos[2], 0.02f, "azul 51/255");
+    }
+
+    /**
+     * EL TONO LOCAL MANDA: una lava roja a 200 bloques NO puede teñir de rojo la luz de la antorcha que
+     * esta al lado. Es el fallo que tendria un tono "de lo mas brillante del mundo".
+     */
+    @Test
+    void elTonoLocalMandaSobreLaLavaLejana() {
+        PaseLuz p = new PaseLuz();
+        p.anadir(0, 70, 0, 14, 0x33AAFF);      // naranja (255,170,51)                       // antorcha naranja, al lado
+        for (int i = 0; i < 64; i++) {                          // lago de lava ROJO a 200 bloques
+            p.anadir(200 + (i % 8), 70, (i / 8) - 4, 15, 0x0000FF);
+        }
+        float[] t = p.tono(2, 70, 0);
+        assertTrue(t[2] > 0.15f, "el azul del tono local se perdio: el lago lejano tintio de rojo (azul="
+                + t[2] + ")");
+        assertTrue(t[1] > 0.5f, "y el verde tiene que seguir siendo el de la antorcha (verde=" + t[1] + ")");
+    }
+
+    /** Sin fuentes: el tono es NEUTRO (blanco), que no tiñe nada. (o_-) */
+    @Test
+    void sinFuentesElTonoEsNeutro() {
+        float[] t = new PaseLuz().tono(0, 70, 0);
+        assertEquals(1f, t[0], 1e-6f);
+        assertEquals(1f, t[1], 1e-6f);
+        assertEquals(1f, t[2], 1e-6f);
     }
 
     /** La ley del nodo y la de la cola del emisor tienen que coincidir. (o_-) */

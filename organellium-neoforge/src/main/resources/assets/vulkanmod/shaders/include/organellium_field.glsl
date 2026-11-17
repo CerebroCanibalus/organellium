@@ -71,6 +71,14 @@ const int LADDER_BASE = 256 * (TILES_PER_ROW * TILE_W);
 const int LADDER_GRID = 64;
 const int LADDER_GRID_Y = 1;
 const int LADDER_CELLS = LADDER_GRID * LADDER_GRID_Y * LADDER_GRID;
+/** El tope de la magnitud de la cola (ESPEJO de `PaseLuz.TAIL_MAX` y de `COLA_MAX` del kernel): 51/255.
+ *  Es lo que hace IMPOSIBLE que el campo lejano pinte blanco. (x_x) */
+const float LADDER_COLA_MAX = 0.2;
+/** Cuanto manda el TONO sobre la luz de bloque de vanilla (que es blanca). Al 100 % el color es el exacto
+ *  de la fuente -lo mismo que hace la caja dentro de sus 64 bloques-, pero cualquier error del tono se
+ *  ve; al 0 % se queda la luz blanca de vanilla, que es justo lo que el General no quiere. 0,85 mantiene
+ *  el color con continuidad en el borde de la caja y deja un 15 % de la luz original. (⌒‿⌒) */
+const float LADDER_TONO_FUERZA = 0.85;
 
 /**
  * [DELTA] (2026-11-14) EL INDICE DE UNA CELDA DE LA COLA: `x + GRID*y + GRID*GRID_Y*z` (con GRID_Y = 1
@@ -113,18 +121,18 @@ vec3 fieldSample(ivec3 worldSec, ivec3 ls) {
 }
 
 /**
- * [DELTA] (2026-11-16) LA REJILLA DEL PASE UNICO: UNA sola, celdas de 16 bloques.
+ * [DELTA] (2026-11-16, tarde) **LA CELDA ES TONO + MAGNITUD**, no color premultiplicado.
  *
- * <p>Antes habia un nivel por resolucion (8/16/32/64) y el muestreo mezclaba DOS de ellos segun la
- * distancia. Cada frontera entre niveles era una costura que habia que coser, y la cadena que la cosia
- * (interior = promedio de las 8 hijas, anillo con rampa) era la fuente de los parches. Ahora el kernel
- * escribe UNA rejilla de 16 bloques (que cubre los 1024 de la ventana) y aqui solo se interpola. Sin
- * niveles no hay nada que casar. (o_-)</p>
+ * <p>`rgb` = el TONO de la luz normalizado (el canal mas fuerte a 255) y `a` = la magnitud sobre
+ * `LADDER_COLA_MAX`. El por que esta en `orgTono` del kernel: premultiplicado, una antorcha a 300 bloques
+ * aporta 1/255 y su naranja se colapsa a un nivel por canal; con el tono aparte, el color tiene 8 bits
+ * enteros a cualquier distancia. (⌒‿⌒)</p>
  *
- * <p>La rejilla se centra en la caja: con GRID celdas de LADO el origen esta `(GRID/2)*LADO - 64` en X/Z
- * (la caja tiene 64 de medio ancho) y `(GRID_Y/2)*LADO - 32` en Y. Lo fija `PaseUnicoTest`.</p>
+ * <p>El TONO se interpola NORMALIZADO por el peso (asi en el borde de la rejilla se conserva el color y
+ * lo que se desvanece es la magnitud); la MAGNITUD se interpola SIN normalizar, a proposito, para que el
+ * borde de la ventana se apague en vez de acabar en una pared de luz.</p>
  */
-vec3 orgLadderSample(vec3 local) {
+vec4 orgLadderSample(vec3 local) {
     const int lado = 16;
     // [DELTA] (2026-11-16) SIN Y: la cola es un campo 2D sobre XZ (una celda en Y). Antes habia 8 celdas
     // en Y, o sea una BANDA de 128 bloques que ademas seguia al jugador: fuera de ella la cola
@@ -133,12 +141,14 @@ vec3 orgLadderSample(vec3 local) {
     vec2 q = vec2(local.x + off, local.z + off) / float(lado);
     ivec2 c0 = ivec2(floor(q));
     vec2 f = q - vec2(c0);
-    vec3 suma = vec3(0.0);
+    vec3 tono = vec3(0.0);
+    float mag = 0.0;
+    float peso = 0.0;
     for (int dz = 0; dz <= 1; dz++) {
         for (int dx = 0; dx <= 1; dx++) {
             ivec2 c = c0 + ivec2(dx, dz);
             if (c.x < 0 || c.x >= LADDER_GRID || c.y < 0 || c.y >= LADDER_GRID) {
-                continue;                       // fuera de la rejilla: sin dato (0)
+                continue;                       // fuera de la rejilla: sin dato
             }
             float w = (dx == 0 ? 1.0 - f.x : f.x) * (dz == 0 ? 1.0 - f.y : f.y);
             if (w <= 0.0) {
@@ -150,32 +160,38 @@ vec3 orgLadderSample(vec3 local) {
             int slot = LADDER_CELL_INDEX(ivec3(c.x, 0, c.y));
             int idx = LADDER_BASE + slot;
             uvec4 t = texelFetch(Sampler6, ivec2(idx % FIELD_ATLAS_W, idx / FIELD_ATLAS_W), 0);
-            suma += w * (vec3(t.rgb) / 255.0);
+            tono += w * (vec3(t.rgb) / 255.0);
+            mag += w * (float(t.a) / 255.0);
+            peso += w;
         }
     }
-    // SIN NORMALIZAR, A PROPOSITO: el borde de la rejilla tiene que desvanecerse a 0 (asi el paso al
-    // lightmap de vanilla fuera de la ventana no es un corte). Si se normalizara, el borde valdria lo de
-    // dentro y apareceria una pared de luz en el limite.
-    return suma;
+    if (peso <= 0.0) {
+        return vec4(1.0, 1.0, 1.0, 0.0);         // sin dato: negro y tono NEUTRO (no tiñe nada)
+    }
+    return vec4(tono / peso, mag);
 }
 
 /**
  * [DELTA] (2026-11-16) **LA COLA LEJANA**: la luz que no existe en ningun otro sitio.
  *
+ * <p>Devuelve `(tono, magnitud)`. El TONO es lo que mantiene el color de la luz a la distancia: se
+ * aplica tambien a la luz de bloque de vanilla (que es blanca), asi que un pueblo iluminado se ve naranja
+ * a 300 bloques y no gris. La MAGNITUD es el aporte que se SUMA (acotado por `LADDER_COLA_MAX`). (o_-)</p>
+ *
  * <p>Ya no es "la luz lejana" completa: es la parte de la ley que pasa de `nivel` bloques (ver
  * `PaseLuz`). Lo de dentro del circulo lo entrega el lightmap de vanilla en el vertice y, cerca del
- * jugador, la caja horneada (1 muestra por bloque). Por eso esta funcion NO puede ser la unica fuente
- * de luz del terreno: se SUMA a lo que ya hay, y el que manda es el maximo de las dos. (o_-)</p>
- *
- * <p>Se interpola en una sola rejilla de 16 bloques. No hay niveles que elegir ni dos que mezclar, asi
- * que no hay costura posible; y como la cola es de baja frecuencia (varia en decenas de bloques) la
- * rejilla no le quita nada. (⌒‿⌒)</p>
+ * jugador, la caja horneada (1 muestra por bloque). (o_-)</p>
  */
-vec3 orgColaLejana(vec3 blockWorld) {
+vec4 orgColaLuz(vec3 blockWorld) {
     if (u_OrgField.w <= 0.0) {
-        return vec3(0.0);
+        return vec4(1.0, 1.0, 1.0, 0.0);
     }
     return orgLadderSample(blockWorld - u_OrgField.xyz);
+}
+
+/** El aporte ADITIVO de la cola, ya con su color: `tono * magnitud * tope`. (o_-) */
+vec3 orgColaRgb(vec4 colaLuz) {
+    return colaLuz.rgb * (colaLuz.a * LADDER_COLA_MAX);
 }
 
 /**
@@ -188,7 +204,7 @@ vec3 orgColaLejana(vec3 blockWorld) {
  * tiraba a la basura el charco nitido de 15 bloques que vanilla ya tiene horneado en el vertice. De ahi
  * "la luz se corta a muy poca distancia" y los mobs como agujeros oscuros. Ahora fuera de la caja manda
  * el lightmap de vanilla (que es exacto a 1 bloque y NO se degrada con la distancia) y la rejilla entra
- * SOLO como {@link #orgColaLejana} (lo que no existe en ningun otro sitio), sumandose. (x_x)</p>
+ * SOLO como {@link #orgColaLuz} (lo que no existe en ningun otro sitio), sumandose. (x_x)</p>
  */
 vec4 orgFieldMaskCaja(vec3 blockWorld);
 
@@ -196,7 +212,7 @@ vec4 orgFieldMaskCaja(vec3 blockWorld);
  * [DELTA] (2026-11-14) EL CAMINO DE LA GEOMETRIA: la caja. Es el del TERRENO.
  *
  * <p>[DELTA] (2026-11-16) Ahora es EXACTAMENTE la caja: la cola lejana se pide aparte con
- * {@code orgColaLejana} y se SUMA. El nombre se mantiene para no romper los dos shaders de terreno, pero
+ * {@code orgColaLuz} y se SUMA. El nombre se mantiene para no romper los dos shaders de terreno, pero
  * ya no hay dos contratos distintos: la niebla y el terreno leen la misma caja, y la diferencia es que el
  * terreno ademas suma la cola. (o_-)</p>
  */

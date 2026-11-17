@@ -88,7 +88,10 @@ void main() {
         // [DELTA] (2026-11-16) LA LEY EN DOS PIEZAS (nucleo + cola). Ver `PaseLuz` y `terrain.vsh`.
         // La cola se SUMA (baja frecuencia, acotada por el kernel); el nucleo es la caja o, fuera de
         // ella, el lightmap de vanilla. El `max` del final garantiza no quedar por debajo de vanilla.
-        vec3 cola = orgColaLejana(preWavePos);
+        // [DELTA] (2026-11-16, tarde) EL TONO mantiene el COLOR a la distancia (ver `terrain.vsh`).
+        vec4 colaLuz = orgColaLuz(preWavePos);
+        vec3 tono = mix(vec3(1.0), colaLuz.rgb, LADDER_TONO_FUERZA);
+        vec3 cola = orgColaRgb(colaLuz);
         // [DELTA] P0 (2026-10-20): ESCALAR, NO RECORTAR (mismo cambio que terrain.vsh: el recorte por
         // canal corria el HUE). Ver `orgScaleToBudget` en organellium_field.glsl.
         vec3 propio = orgScaleToBudget((fld.rgb * fld.a + cola) * mix(vec3(1.0), Color.rgb, 0.5), room);
@@ -110,7 +113,7 @@ void main() {
 // tinte es 0,2/0,4/0,9) y la hierba con una antorcha quedaria verde sucio. Al 50% el agua COMBINA
 // el color de nuestras luces con su azulado (que es lo que pidio el General) sin perder brillo, y
 // la hierba recupera su verde. Los bloques SIN tinte (la piedra) no cambian: su tint es blanco.
-lightCol = Color.rgb * skyTerm + max(Color.rgb * blockTerm, propio);
+lightCol = Color.rgb * skyTerm + max(Color.rgb * blockTerm * tono, propio);
         // [DELTA] F-SUN (2026-10-19): la parte de CIELO, suelta, para el fragment (ver terrain.vsh).
         vSkyPart = Color.rgb * skyTerm;
     } else {

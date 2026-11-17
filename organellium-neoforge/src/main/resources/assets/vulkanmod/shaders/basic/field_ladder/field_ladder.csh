@@ -243,6 +243,13 @@ bool orgBloquea(ivec3 a, ivec3 b) {
  * vertice (1 bloque) y, dentro de la caja, el campo horneado (1 muestra por bloque). El pase lejano solo
  * tiene que poner lo que no existe en ningun otro sitio: la cola. (⌒‿⌒)</p>
  */
+float orgEmitterNucleo(int level, int dist) {
+    if (level <= 0) {
+        return 0.0;
+    }
+    return max(0.0, float(level + 1 - dist) / 16.0);
+}
+
 float orgEmitterCola(int level, int dist) {
     if (level <= 1 || dist <= level) {
         return 0.0;
@@ -262,9 +269,32 @@ float orgEmitterCola(int level, int dist) {
  * es la COLA, que es aditiva por fisica -la irradiancia de varias fuentes se suma- y esta acotada por
  * COLA_MAX, asi que sumar no puede volver a pintar blanco. (⌒‿⌒)</p>
  */
-void orgSuma(inout vec3 acc, float v, uint color) {
-    vec3 c = vec3(float(color & 255u), float((color >> 8u) & 255u), float((color >> 16u) & 255u)) / 255.0;
-    acc += v * c;
+/** El color empaquetado `r | g<<8 | b<<16` como vector 0..1. (o_-) */
+vec3 orgColor(uint color) {
+    return vec3(float(color & 255u), float((color >> 8u) & 255u), float((color >> 16u) & 255u)) / 255.0;
+}
+
+/**
+ * EL TONO DE LA CELDA (punto 2 del 16-11, tarde): **de que COLOR es la luz que hay aqui**.
+ *
+ * <p>POR QUE NO BASTA CON GUARDAR `intensidad * color`: el atlas es RGBA8 y el color premultiplicado
+ * pierde el TONO justo cuando mas falta hace. Una antorcha a 300 bloques aporta 1/255: al guardarla
+ * premultiplicada el tono se queda en UN nivel por canal y el naranja se colapsa a amarillo o a blanco.
+ * El General lo dijo sin rodeos: "la luz con color se debe mantener a la distancia, nada de luz blanca".
+ * Guardando el tono NORMALIZADO (el canal mas fuerte a 255) el color tiene los 8 bits enteros A CUALQUIER
+ * distancia, y la magnitud va aparte, en el alfa. Por eso el pase escribe `uvec4(tono, magnitud)`.
+ * (⌒‿⌒)</p>
+ *
+ * <p>El tono se vota con TODAS las fuentes que iluminan la celda -nucleo y cola-, ponderadas por lo que
+ * dan EN ELLA: asi, si hay una antorcha al lado, el tono es el de la antorcha y no el de la lava que hay
+ * a 200 bloques. (o_-)</p>
+ */
+vec3 orgTono(vec3 acumuladoTono, float peso) {
+    float m = max(acumuladoTono.r, max(acumuladoTono.g, acumuladoTono.b));
+    if (peso <= 1e-6 || m <= 1e-6) {
+        return vec3(1.0);                    // sin dato: blanco = neutro (no tiñe nada)
+    }
+    return acumuladoTono / m;
 }
 
 void main() {
@@ -295,7 +325,12 @@ void main() {
     // cualquier mogote y el borde del charco sale duro. (x_x)
     ivec3 hasta = objetivo + ivec3(0, RAYO_LEVANTE, 0);
 
-    vec3 acc = vec3(0.0);
+    // [DELTA] (2026-11-16, tarde) TRES ACUMULADORES Y NO UNO: la MAGNITUD de la cola (lo que se suma),
+    // el TONO ponderado por lo que cada fuente da aqui (nucleo + cola) y el peso de ese tono. El tono y
+    // la magnitud viajan SEPARADOS al atlas (ver `orgTono`).
+    float magAcc = 0.0;
+    vec3 tonoAcc = vec3(0.0);
+    float pesoAcc = 0.0;
     int pila[48];
     int sp = 0;
     int nRaices = int(nodos[0]);
@@ -334,13 +369,19 @@ void main() {
                 int nivel = int((q >> 24u) & 15u);
                 int de = max(abs(ex - centro.x), max(abs(ey - objetivo.y), abs(ez - centro.z)));
                 float v = orgEmitterCola(nivel, de);
-                if (v * 255.0 < 0.25) {
-                    continue;                       // no aporta (y no se marcha)
+                float nuc = orgEmitterNucleo(nivel, de);
+                if (v * 255.0 < 0.25 && nuc < 0.06) {
+                    // No aporta NI luz (la cola) NI color (el nucleo): ni se marcha.
+                    continue;
                 }
                 if (orgBloquea(ivec3(ex, ey, ez), hasta)) {
                     continue;
                 }
-                orgSuma(acc, v, buckets[baseB + 3 + i * 2]);
+                // El TONO vota con nucleo + cola: una antorcha al lado manda sobre la lava de 200 bloques.
+                float w = nuc + v;
+                tonoAcc += w * orgColor(buckets[baseB + 3 + i * 2]);
+                pesoAcc += w;
+                magAcc += v;
             }
             float resto = uintBitsToFloat(buckets[RESTO_I + col]);
             if (resto > 0.0) {
@@ -350,7 +391,9 @@ void main() {
                 int drm = max(dr, NODO_DIST_MIN);
                 float vr = resto / float(drm * drm);
                 if (vr * 255.0 >= 0.25 && !orgBloquea(rp, hasta)) {
-                    orgSuma(acc, vr, buckets[RESTO_RGB + col]);
+                    tonoAcc += vr * orgColor(buckets[RESTO_RGB + col]);
+                    pesoAcc += vr;
+                    magAcc += vr;
                 }
             }
             continue;
@@ -372,13 +415,21 @@ void main() {
         if (crudo * 255.0 >= 0.25 && orgBloquea(p, hasta)) {
             continue;
         }
-        orgSuma(acc, crudo, nodos[o + 3]);
+        tonoAcc += crudo * orgColor(nodos[o + 3]);
+        pesoAcc += crudo;
+        magAcc += crudo;
     }
 
     // EL TOPE: la cola no puede pintar blanco nunca. Es un limite DECLARADO (COLA_MAX = 51/255), no un
     // numero de gusto: con el, por mucha lava que haya, el campo lejano jamas satura. (x_x)
-    vec3 rgb = clamp(acc, 0.0, COLA_MAX);
+    //
+    // [DELTA] (2026-11-16, tarde) Y EL ATLAS GUARDA **TONO + MAGNITUD**, no el color premultiplicado: el
+    // tono va en RGB normalizado (8 bits enteros a cualquier distancia) y la magnitud en el ALFA (0..1 en
+    // pasos de COLA_MAX/255, o sea 0,4 niveles de 8 bits: mas precision que antes). (⌒‿⌒)
+    vec3 tono = orgTono(tonoAcc, pesoAcc);
+    float mag = clamp(magAcc, 0.0, COLA_MAX) / COLA_MAX;
     int idx = int(pc.base) + id;
     imageStore(ladderImage, ivec2(idx % int(pc.atlasW), idx / int(pc.atlasW)),
-            uvec4(uint(rgb.r * 255.0 + 0.5), uint(rgb.g * 255.0 + 0.5), uint(rgb.b * 255.0 + 0.5), 255u));
+            uvec4(uint(tono.r * 255.0 + 0.5), uint(tono.g * 255.0 + 0.5), uint(tono.b * 255.0 + 0.5),
+                    uint(mag * 255.0 + 0.5)));
 }

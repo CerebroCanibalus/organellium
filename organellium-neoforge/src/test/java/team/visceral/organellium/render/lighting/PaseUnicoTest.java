@@ -168,10 +168,18 @@ class PaseUnicoTest {
         assertTrue(k.contains("nodos[o + 8] == NODO_HOJA"), "y sumar EXACTO en la hoja");
         // Y la combinacion: la COLA se SUMA (es aditiva por fisica: la irradiancia de varias fuentes se
         // suma) y el resultado se ACOTA a COLA_MAX, que es lo que hace imposible el lienzo blanco.
-        assertTrue(k.contains("acc += v * c;"),
-                "la cola se suma: es lo que hace que un pueblo se lea y una antorcha sola no");
-        assertTrue(k.contains("vec3 rgb = clamp(acc, 0.0, COLA_MAX);"),
-                "y el resultado se acota: sin tope, una columna de lava pinta el terreno entero a 255");
+        assertTrue(k.contains("magAcc += v;"),
+                "la cola se suma en la magnitud: es lo que hace que un pueblo se lea y una antorcha sola no");
+        assertTrue(k.contains("float mag = clamp(magAcc, 0.0, COLA_MAX) / COLA_MAX;"),
+                "la magnitud va aparte y acotada: sin tope, una columna de lava pinta el terreno entero a 255");
+        // [DELTA] (2026-11-16, tarde) EL ATLAS GUARDA TONO + MAGNITUD. Sin esto, el color premultiplicado
+        // se colapsa a 1/255 y el General ve luz blanca a la distancia.
+        assertTrue(k.contains("vec3 tono = orgTono(tonoAcc, pesoAcc);"),
+                "el kernel tiene que votar el TONO aparte de la magnitud");
+        assertTrue(k.contains("uint(mag * 255.0 + 0.5)"),
+                "y escribir la magnitud en el ALFA (el RGB es el tono normalizado)");
+        assertTrue(k.contains("float orgEmitterNucleo("),
+                "el tono vota tambien con el NUCLEO: sin el, una antorcha sola no tendria tono");
         assertTrue(k.contains("float v = orgEmitterCola(nivel, de);"),
                 "la hoja tiene que evaluar la COLA, no la ley entera (la ley entera es el cubo enorme)");
         assertTrue(k.contains("uintBitsToFloat(buckets[RESTO_I + col])"),
@@ -192,14 +200,16 @@ class PaseUnicoTest {
     }
 
     /**
-     * LA PUERTA DE LA COMPOSICION: **nunca menos luz que vanilla**, en el camino que CUENTA.
+     * LA PUERTA DE LA COMPOSICION: **nunca menos luz que vanilla, y el COLOR no se pierde con la
+     * distancia**, en los caminos que CUENTAN.
      *
-     * <p>Es la que cierra los dos reportes del 16-11: "la luz se corta a muy poca distancia" y "los mobs
-     * no se iluminan". Las dos eran el mismo bug: el terreno y las entidades hacian
-     * `mix(terminoDeBloqueDeVanilla, campo, fade)`, o sea que **sustituian** la luz de bloque de vanilla
-     * (exacta, 1 bloque, sin degradacion por distancia) por una rejilla de 16 bloques. Fuera de la caja
-     * el `fade` es 1 y la rejilla lo tapaba TODO: una antorcha a 70 bloques no iluminaba ni sus 15
-     * bloques. Ahora es `max`, y la rejilla entra solo como cola sumada. (x_x)</p>
+     * <p>Es la que cierra los reportes del 16-11: "la luz se corta a muy poca distancia", "los mobs no se
+     * iluminan" y "la luz con color se debe mantener a la distancia, nada de luz blanca". El primero y el
+     * segundo eran el mismo bug: el terreno y las entidades hacian `mix(terminoDeBloqueDeVanilla, campo,
+     * fade)`, o sea **sustituian** la luz de bloque de vanilla (exacta, 1 bloque, sin degradacion por
+     * distancia) por una rejilla de 16 bloques. El tercero: el color viajaba premultiplicado en 8 bits, y
+     * a 1/255 el naranja se colapsa; ahora se guarda el TONO normalizado y se aplica a la luz de vanilla,
+     * que es blanca. (x_x)</p>
      */
     @Test
     void elTerrenoNuncaQuedaPorDebajoDeVanilla() throws Exception {
@@ -207,15 +217,17 @@ class PaseUnicoTest {
                 "src/main/resources/assets/vulkanmod/shaders/basic/terrain/terrain.vsh",
                 "src/main/resources/assets/vulkanmod/shaders/basic/terrain/terrain_fade.vsh"}) {
             String s = Files.readString(Path.of(ruta));
-            assertTrue(s.contains("max(Color.rgb * blockTerm, propio);"),
-                    ruta + ": el termino de bloque de vanilla tiene que entrar con `max`");
+            assertTrue(s.contains("max(Color.rgb * blockTerm * tono, propio);"),
+                    ruta + ": la luz de bloque de vanilla tiene que entrar con `max` Y TEÑIDA con el tono");
+            assertTrue(s.contains("vec3 tono = mix(vec3(1.0), colaLuz.rgb, LADDER_TONO_FUERZA);"),
+                    ruta + ": el tono de la cola tiene que aplicarse a la luz de vanilla");
             assertFalse(s.contains("mix(Color.rgb * blockTerm"),
                     ruta + ": `mix` SUSTITUYE a vanilla (era el corte de luz y los mobs a oscuras)");
-            assertTrue(s.contains("orgColaLejana(preWavePos)"),
+            assertTrue(s.contains("orgColaLuz(preWavePos)"),
                     ruta + ": y la cola tiene que sumarse aparte");
         }
         // Las 11 variantes de entidad: el mismo criterio (si una se queda con el camino viejo, el mob de
-        // esa capa se apaga aunque las demas esten bien).
+        // esa capa se apaga o pierde el color aunque las demas esten bien).
         Path dir = Path.of("src/main/resources/assets/vulkanmod/shaders");
         int entidades = 0;
         try (java.util.stream.Stream<Path> raiz = Files.walk(dir)) {
@@ -230,6 +242,8 @@ class PaseUnicoTest {
                 entidades++;
                 assertFalse(s.contains("mix(orgBlock, orgOwn") || s.contains("mix(block, orgScaleToBudget"),
                         p.getFileName() + ": la entidad no puede sustituir la luz de bloque de vanilla");
+                assertTrue(s.contains("LADDER_TONO_FUERZA"),
+                        p.getFileName() + ": y tiene que teñirla con el tono (o el mob sale blanco)");
             }
         }
         assertTrue(entidades >= 10, "hay que revisar TODAS las variantes de entidad (se vieron "
@@ -246,14 +260,20 @@ class PaseUnicoTest {
             sb.append(c >= 0 ? linea.substring(0, c) : linea).append('\n');
         }
         String g = sb.toString();
-        assertTrue(g.contains("vec3 orgLadderSample(vec3 local)"),
-                "el muestreo ya no recibe un nivel: hay UNA rejilla");
+        assertTrue(g.contains("vec4 orgLadderSample(vec3 local)"),
+                "el muestreo ya no recibe un nivel: hay UNA rejilla, y devuelve (tono, magnitud)");
         // [DELTA] (2026-11-16) la rejilla ya no es "la luz lejana": es la COLA, y se pide aparte para
         // que el shader la SUME a lo que ya hay (nunca para sustituirlo).
-        assertTrue(g.contains("vec3 orgColaLejana(vec3 blockWorld)"),
-                "la rejilla tiene que exponerse como COLA y por su cuenta");
+        assertTrue(g.contains("vec4 orgColaLuz(vec3 blockWorld)"),
+                "la rejilla tiene que exponerse como COLA (tono + magnitud) y por su cuenta");
         assertTrue(g.contains("return orgLadderSample(blockWorld - u_OrgField.xyz);"),
                 "y no mezcla: devuelve la rejilla tal cual");
+        assertTrue(g.contains("const float LADDER_COLA_MAX = " + (float) PaseLuz.TAIL_MAX + ";"),
+                "LADDER_COLA_MAX tiene que ser el espejo de `PaseLuz.TAIL_MAX`");
+        assertTrue(g.contains("const float LADDER_TONO_FUERZA = "),
+                "y la fuerza del tono sobre la luz de vanilla tiene que estar declarada, no incrustada");
+        assertTrue(g.contains("vec3 orgColaRgb(vec4 colaLuz)"),
+                "el aporte aditivo sale de tono * magnitud, en un solo sitio");
         assertFalse(g.contains("LADDER_NIVEL_TOPE"), "no queda el tope de niveles");
         assertFalse(g.contains("mix(a, b, fr)"), "no queda la mezcla de dos niveles");
         assertFalse(g.contains("escalera ?"), "fuera de la caja ya no se devuelve la rejilla en lugar de vanilla");
