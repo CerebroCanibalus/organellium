@@ -79,7 +79,7 @@ void main() {
     // 1.0 (es el del modelo). Lo usa el fragment para el GATE del sombreado por cara.
     v_OrgFade = orgFld.a;
     lightMapColor = vec4(orgSky + mix(orgBlock * orgTono, orgOwn, clamp(orgFld.a, 0.0, 1.0))
-            + orgColaRgb(orgColaLuz), 1.0);
+            + orgColaRgb(orgColaLuz) * (1.0 - clamp(orgFld.a, 0.0, 1.0)), 1.0);
     overlayColor = texelFetch(Sampler1, UV1, 0);
     texCoord0 = UV0;
     v_FragViewPos = Position;

@@ -243,7 +243,14 @@ class PaseUnicoTest {
             assertFalse(s.contains("max(Color.rgb * blockTerm"),
                     ruta + ": `max` NO puede oscurecer => la sombra desaparece (era el bug de las sombras)");
             assertTrue(s.contains("orgColaLuz(preWavePos)"),
-                    ruta + ": la cola (el color a la distancia) se sigue sumando aparte");
+                    ruta + ": la cola (el color a la distancia) se sigue calculando");
+            // [DELTA] (2026-11-17, noche 6) Y NO SE SUMA DENTRO DE NUESTRA AUTORIDAD: el reporte "despues
+            // de la sombra hay un ligero tono de la propia luz, ahi deberia ser oscuridad" era la cola
+            // (un velo calido que se sumaba tambien dentro del radio del emisor y que en la sombra era
+            // lo unico que se veia).
+            assertTrue(s.contains("+ cola * (1.0 - cobertura)"),
+                    ruta + ": la cola tiene que multiplicarse por (1 - cobertura): dentro de la caja manda"
+                            + " la luz exacta y el velo calido de la cola no pinta la sombra");
             assertFalse(s.contains("orgHueco("),
                     ruta + ": `orgHueco` sumaba vanilla + campo en la penumbra (el anillo mas brillante"
                             + " que la fuente) y ya no existe");
@@ -263,7 +270,7 @@ class PaseUnicoTest {
                 }
                 entidades++;
                 assertTrue(s.contains("mix(orgBlock * orgTono, orgOwn, clamp(orgFld.a")
-                                || s.contains("mix(block * tono, propio, clamp(fld.a"),
+                                || s.contains("mix(block * tono, propio, cobertura)"),
                         p.getFileName() + ": la entidad tiene que decidir por COBERTURA, como el suelo");
                 assertTrue(s.contains("LADDER_TONO_FUERZA"),
                         p.getFileName() + ": y tiene que teñirla con el tono (o el mob sale blanco)");

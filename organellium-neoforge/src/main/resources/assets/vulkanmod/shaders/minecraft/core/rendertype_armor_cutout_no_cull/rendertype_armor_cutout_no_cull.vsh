@@ -51,7 +51,8 @@ vec4 orgLuzEntidad(vec3 camRelPos, ivec2 lightUV) {
     vec4 colaLuz = orgColaLuz(camRelPos);
     vec3 tono = orgTinte(orgTonoLuz(fld, colaLuz), LADDER_TONO_FUERZA);
     vec3 propio = orgPropio(fld.rgb, room);
-    vec3 bloque = mix(block * tono, propio, clamp(fld.a, 0.0, 1.0)) + orgColaRgb(colaLuz);
+    float cobertura = clamp(fld.a, 0.0, 1.0);
+    vec3 bloque = mix(block * tono, propio, cobertura) + orgColaRgb(colaLuz) * (1.0 - cobertura);
     return vec4(sky + bloque, 1.0);
 }
 

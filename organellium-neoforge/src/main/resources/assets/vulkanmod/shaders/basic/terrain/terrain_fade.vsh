@@ -119,7 +119,8 @@ void main() {
         // vale 0 manda la luz de bloque de vanilla. La cola se suma aparte (color a la distancia,
         // acotada a 0,12 por el kernel). (⌒‿⌒)
         vec3 cobertura = vec3(clamp(fld.a, 0.0, 1.0));
-        vec3 bloque = mix(Color.rgb * blockTerm * tono, propio, cobertura) + cola;
+        vec3 bloque = mix(Color.rgb * blockTerm * tono, propio, cobertura)
+                + cola * (1.0 - cobertura);   // la cola NO dentro de la autoridad: ver el comentario de arriba
         lightCol = Color.rgb * skyTerm + bloque;
         // [DELTA] F-SUN (2026-10-19): la parte de CIELO, suelta, para el fragment (ver terrain.vsh).
         vSkyPart = Color.rgb * skyTerm;

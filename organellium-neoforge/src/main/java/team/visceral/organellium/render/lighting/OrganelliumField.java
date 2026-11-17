@@ -107,8 +107,22 @@ public final class OrganelliumField {
      * <p>COMO VIAJA AL GPU: por el push constant (el relleno del horneado y del splat) => los shaders
      * leen el flag y el include tiene las DOS reglas (`organellium_occlusion.glsl`).
      */
+    /**
+     * [DELTA] (2026-11-17, noche 6) **LA ESQUINA ESTRICTA ES EL DEFECTO POR DEFECTO, AHORA ON.**
+     *
+     * <p>Reporte del General sobre la captura: <i>"detras del bloque que da sombra se ve una linea de
+     * luz muy rara"</i>. Es exactamente esto: con la regla NO estricta hacen falta DOS celdas rozadas
+     * solidas para cortar un paso diagonal, asi que un bloque SOLO (una columna, la esquina de un muro)
+     * deja pasar la luz por su arista => un filo iluminado pegado a la silueta del que da sombra.</p>
+     *
+     * <p>En vanilla un bloque es solido y tapa: con `strict` una sola celda rozada de cubo lleno corta el
+     * paso, que es como se comporta el motor de luz de Minecraft. Y NO oscurece el suelo llano: las
+     * celdas rozadas del rayo sobre un suelo estan a la altura del rayo (aire original) -lo fija el test
+     * `laLuzSiTravelsEnDiagonalSobreElSuelo`-. (⌒‿⌒)</p>
+     */
     public static final boolean STRICT_OCCLUSION =
-            Boolean.getBoolean("organellium.light.field.strictOcclusion");
+            team.visceral.organellium.glue.config.OrganelliumFlags.getBoolean(
+                    "organellium.light.field.strictOcclusion", true);
 
     /**
      * [DELTA] (2026-11-14) EL DIFUMINADO DEL COMPOSITO (la sombra suave que se puede permitir). ON.

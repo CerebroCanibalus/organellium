@@ -203,8 +203,19 @@ void main() {
         //
         // LA COLA SE SUMA APARTE: es la unica pieza que puede aportar algo donde no hay emisor cerca, y
         // el kernel la tiene acotada (0,12) para que no pueda pintar blanco ni tapar una sombra. (o_-)
+        // LA COLA SE SUMA SOLO FUERA DE NUESTRA AUTORIDAD (`1 - cobertura`).
+        //
+        // [DELTA] (2026-11-17, noche 6) Reporte del General sobre la captura: "despues de la sombra hay
+        // como un ligero tono de la propia luz, lo cual se ve mal, ahi deberia ser oscuridad pues hasta
+        // ahi llega la luz". Era exactamente la cola: un campo 2D sobre XZ, con su tono de la fuente,
+        // que se sumaba TAMBIEN dentro del radio del emisor -donde ya tenemos la luz exacta de la caja-.
+        // En la sombra no hay nada nuestro que la tape, asi que el velo calido de la cola era lo unico
+        // que se veia: la sombra salia gris-marron en vez de negra.
+        // Donde la cobertura vale 1 (la caja manda) la cola calla; fuera de la caja o donde no alcanza
+        // ningun emisor, la cola sigue sumando su color a la distancia, que es para lo que existe.
         vec3 cobertura = vec3(clamp(fld.a, 0.0, 1.0));
-        vec3 bloque = mix(Color.rgb * blockTerm * tono, propio, cobertura) + cola;
+        vec3 bloque = mix(Color.rgb * blockTerm * tono, propio, cobertura)
+                + cola * (1.0 - cobertura);
         lightCol = Color.rgb * skyTerm + bloque;
         // [DELTA] LUMINA (2026-10-21): EL TINTE DEL BLOQUE.
 //
