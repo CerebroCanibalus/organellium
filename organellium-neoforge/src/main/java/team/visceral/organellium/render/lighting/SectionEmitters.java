@@ -357,6 +357,18 @@ public final class SectionEmitters {
                         int r = clamp255(Math.round(c[0] * 255.0f));
                         int g = clamp255(Math.round(c[1] * 255.0f));
                         int b = clamp255(Math.round(c[2] * 255.0f));
+                        // [DELTA] (2026-11-17, noche 8) **EL COLOR ENTRA CON LA LUMINANCIA COMPENSADA.**
+                        //
+                        // MEDIDO: el charco entregaba el 70 % de la luz de vanilla en todo su radio, y la
+                        // causa era el color -la antorcha tiene luma 0,70 y la luz de bloque de vanilla es
+                        // casi blanca (0,975)-. Compensar aqui, UNA vez y en el empaquetado, hace que el
+                        // kernel, el espejo de CPU (`referenceChecksum`) y el splat hereden el mismo
+                        // color SIN duplicar la cuenta (y sin poder divergir). `PaseLuz.tonoCompensado`
+                        // es el mismo calculo que la cola ya hace en `orgTinte`. (⌒‿⌒)
+                        int[] tn = PaseLuz.tonoCompensado255(r, g, b);
+                        r = tn[0];
+                        g = tn[1];
+                        b = tn[2];
                         int p0 = x | (y << 4) | (z << 8) | (emission << 12);
                         int p1 = r | (g << 8) | (b << 16);
                         // [DELTA] (2026-11-16) LA LAVA NO COMPITE CON LAS ANTORCHAS (ver `DENSOS`): los

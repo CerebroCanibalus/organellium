@@ -221,6 +221,49 @@ public final class PaseLuz {
     }
 
     /**
+     * [DELTA] (2026-11-17, noche 8) **EL TONO DE LA FUENTE CON LA LUMINANCIA COMPENSADA** (0..1).
+     *
+     * <p><b>EL DEFECTO QUE CIERRA</b>: la luz de bloque de vanilla es casi BLANCA -`LightTexture` la
+     * construye como `(f9, 0.97 f9, 0.92 f9)`, luma 0,975 del brillo-; la nuestra era el naranja real de
+     * la antorcha, `(1.0, 0.667, 0.2)`, luma 0,70. Resultado medido en el arnes: **el charco entregaba el
+     * 70 % de la luz de vanilla en todo su radio**, con el mismo nivel y la misma curva. El control lo
+     * demuestra sin ambiguedad: la misma escena con una antorcha y una linterna de mar da un cociente de
+     * 0,72-0,74 a 4-8 bloques, o sea que el color -no la energia- era lo que faltaba.</p>
+     *
+     * <p><b>LA FORMA</b>: dividir el color por su luminancia conserva la cromaticidad (es un escalar) y
+     * devuelve la energia; y se mezcla con blanco al 80 % para que el canal dominante no se dispare a
+     * infinito en una fuente muy saturada. Es la MISMA cuenta que la cola ya hace en `orgTinte` del
+     * include (y que `PaseLuzTest.elTinteConservaElTonoYElBrillo` fija): si se cambia una, hay que
+     * cambiar la otra.</p>
+     *
+     * <p><b>EL LIMITE, DECLARADO</b>: una fuente casi monocromatica no puede llegar a luma 1 sin
+     * volverse rosa (la lava se queda en 0,74, medido en ese mismo test). El canal dominante satura y
+     * ahi el color se aclara, igual que hace vanilla en el centro de un charco (que se quema a blanco).
+     * (⌒‿⌒)</p>
+     *
+     * @return el color compensado, en las mismas unidades (0..1); puede pasar de 1 (satura al aplicarse)
+     */
+    public static float[] tonoCompensado(float r, float g, float b) {
+        float lum = 0.2126f * r + 0.7152f * g + 0.0722f * b;
+        return new float[]{
+                compensa(r, lum), compensa(g, lum), compensa(b, lum)};
+    }
+
+    /** Un canal del tono compensado. `max(lum, 0.5)`: con un color oscuro no se amplifica sin freno. (o_-) */
+    private static float compensa(float canal, float lum) {
+        return 1.0f + 0.8f * (canal / Math.max(lum, 0.5f) - 1.0f);
+    }
+
+    /** El mismo tono, en 0..255 (el empaquetado de `SectionEmitters`). */
+    public static int[] tonoCompensado255(int r, int g, int b) {
+        float[] t = tonoCompensado(r / 255.0f, g / 255.0f, b / 255.0f);
+        return new int[]{
+                Math.max(0, Math.min(255, Math.round(t[0] * 255.0f))),
+                Math.max(0, Math.min(255, Math.round(t[1] * 255.0f))),
+                Math.max(0, Math.min(255, Math.round(t[2] * 255.0f)))};
+    }
+
+    /**
      * EL COEFICIENTE DE LA COLA de un emisor de nivel L: **su RADIANCIA**, en unidades de vanilla
      * (luz de brillo pleno = 1). Un bloque de nivel 15 emite 1,0; una antorcha (14), 0,87.
      *

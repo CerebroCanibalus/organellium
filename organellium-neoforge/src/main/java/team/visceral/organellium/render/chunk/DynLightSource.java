@@ -15,6 +15,7 @@ import org.joml.Vector3f;
 
 import team.visceral.organellium.render.lighting.DynLightCandidates;
 import team.visceral.organellium.render.lighting.OrganelliumField;
+import team.visceral.organellium.render.lighting.PaseLuz;
 import team.visceral.organellium.render.lighting.TransientLightSources;
 
 import java.util.Arrays;
@@ -230,6 +231,16 @@ public final class DynLightSource {
      */
     private static int addSourceRaw(int n, double srcX, double srcY, double srcZ, float intensity,
                                     float colR, float colG, float colB, Vec3 cam, Matrix4fc modelView) {
+        // [DELTA] (2026-11-17, noche 8) **LA MISMA COMPENSACION DE LUMINANCIA QUE LOS COLOCADOS.**
+        //
+        // Este es el UNICO punto de entrada de la luz dinamica (mano, colocados, entidades, llama) =>
+        // compensar aqui cubre los cuatro. Y tiene que ser la misma cuenta que `SectionEmitters` o la
+        // antorcha en la MANO se veria mas apagada que la colocada en el suelo, que es justo el reporte
+        // que ya costo una ronda ("la luz que sale de la mano se ve pesima comparada a la del mundo").
+        float[] tn = PaseLuz.tonoCompensado(colR, colG, colB);
+        colR = tn[0];
+        colG = tn[1];
+        colB = tn[2];
         int o = n * 4;
         POS[o] = (float) (srcX - cam.x);
         POS[o + 1] = (float) (srcY - cam.y);

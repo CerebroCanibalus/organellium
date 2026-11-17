@@ -23,6 +23,7 @@
 // ASCII puro. (o_-)
 package team.visceral.organellium.render.lighting;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.util.Locale;
@@ -33,8 +34,16 @@ class ComposicionCharcoTest {
 
     /** La luna de noche, en unidades de lightmap (`skyTerm`). Medido en el arnes: suelo sin antorcha. */
     private static final double CIELO = 0.40;
-    /** El color de una antorcha tal y como lo empaqueta `EmitterColor` (media de su sprite). */
-    private static final double[] ANTORCHA = {1.0, 0.667, 0.2};
+    /**
+     * El color de una antorcha **YA COMPENSADO** (`PaseLuz.tonoCompensado255(255, 170, 51)` = 255,244,109).
+     *
+     * <p>La compensacion es lo que cierra el "el charco se ve apagado": el naranja crudo tiene luma 0,70
+     * frente al 0,975 de la luz de bloque casi blanca de vanilla, asi que el charco entregaba el 70 %.
+     * El tercera prueba de esta clase fija que el crudo NO se puede volver a usar. (⌒‿⌒)</p>
+     */
+    private static final double[] ANTORCHA = {1.0, 244.0 / 255.0, 109.0 / 255.0};
+    /** El naranja CRUDO de la antorcha (sin compensar): el que daba el 70 %. */
+    private static final double[] ANTORCHA_CRUDA = {1.0, 170.0 / 255.0, 51.0 / 255.0};
     /** La nieve (el bloque de la escena de medida): casi blanca. */
     private static final double[] BLOQUE = {0.93, 0.95, 1.0};
     /** `ORG_GANANCIA`: la de vanilla (`f7 = 1.5` en `LightTexture`). */
@@ -104,10 +113,10 @@ class ComposicionCharcoTest {
                 peorD = d;
             }
         }
-        assertTrue(peor >= 0.85, String.format(Locale.ROOT,
-                "el charco entrega un %.0f %% de la luz de vanilla a %d bloques: el recorte"
-                        + " `orgPropio(..., room)` volvio (vanilla SUMA y satura, no recorta)"
-                        + " => el charco se ve apagado en todo su radio", peor * 100.0, peorD));
+        assertTrue(peor >= 0.93, String.format(Locale.ROOT,
+                "el charco entrega un %.0f %% de la luz de vanilla a %d bloques: o volvio el recorte"
+                        + " `orgPropio(..., room)` (vanilla SUMA y satura, no recorta) o se perdio la"
+                        + " compensacion de luminancia del color", peor * 100.0, peorD));
         System.out.printf(Locale.ROOT, "[charco] peor punto: %d bloques al %.1f %% de vanilla%n",
                 peorD, peor * 100.0);
     }
@@ -145,6 +154,31 @@ class ComposicionCharcoTest {
         double n = luma(Math.min(1.0, nb[0] + CIELO), Math.min(1.0, nb[1] + CIELO),
                 Math.min(1.0, nb[2] + CIELO));
         return n / v;
+    }
+
+    /**
+     * **EL COLOR ENTRA COMPENSADO, Y ESO ES LO QUE DEVUELVE EL BRILLO.** El naranja crudo de una
+     * antorcha tiene luma 0,70; compensado llega a 0,93 y el tono se conserva (la cromaticidad es la de
+     * la fuente porque dividir por la luminancia es un escalar). Si alguien vuelve a empaquetar el
+     * color crudo, el charco baja al 70 % y esta puerta lo dice.
+     */
+    @Test
+    void elColorDeLaAntorchaSeCompensaConservandoElTono() {
+        int[] t = PaseLuz.tonoCompensado255(255, 170, 51);
+        System.out.printf(Locale.ROOT, "[charco] antorcha (255,170,51) -> compensado (%d,%d,%d)%n",
+                t[0], t[1], t[2]);
+        assertEquals(255, t[0], "el rojo satura (una fuente casi monocromatica no llega a luma 1 "
+                + "sin volverse rosa: limite declarado, el mismo de la cola)");
+        assertEquals(244, t[1], "el verde compensado");
+        assertEquals(109, t[2], "el azul compensado");
+        double lumaCruda = luma(ANTORCHA_CRUDA[0], ANTORCHA_CRUDA[1], ANTORCHA_CRUDA[2]);
+        double lumaComp = luma(t[0] / 255.0, t[1] / 255.0, t[2] / 255.0);
+        System.out.printf(Locale.ROOT, "[charco] luma del color: crudo %.3f, compensado %.3f%n",
+                lumaCruda, lumaComp);
+        assertTrue(lumaComp > lumaCruda * 1.25, String.format(Locale.ROOT,
+                "la compensacion tiene que subir la luma un 25 %% como minimo (crudo %.3f, compensado"
+                        + " %.3f): si no, sigue siendo el color el que apaga el charco",
+                lumaCruda, lumaComp));
     }
 
     /**
