@@ -282,6 +282,21 @@ vec3 orgColor(uint color) {
 }
 
 /**
+ * [DELTA] (2026-11-17, noche 2) **EL TONO ES EL DE LA FUENTE DOMINANTE, NO LA MEDIA.**
+ *
+ * <p>Con la media ponderada, una celda con una antorcha y una lampara de redstone daba un color intermedio
+ * para las DOS: el General lo describio como "al alejarme las luces no mantienen su color, se van a naranja
+ * todas". Una celda no tiene un color: tiene el color de la fuente que manda en ella. Se queda el color de
+ * la fuente con mas peso `1/d^2` y punto. (⌒‿⌒)</p>
+ */
+void orgVotaTono(inout float mejorW, inout vec3 mejorColor, float w, uint color) {
+    if (w > mejorW) {
+        mejorW = w;
+        mejorColor = orgColor(color);
+    }
+}
+
+/**
  * EL TONO DE LA CELDA (punto 2 del 16-11, tarde): **de que COLOR es la luz que hay aqui**.
  *
  * <p>POR QUE NO BASTA CON GUARDAR `intensidad * color`: el atlas es RGBA8 y el color premultiplicado
@@ -336,8 +351,8 @@ void main() {
     // el TONO ponderado por lo que cada fuente da aqui (nucleo + cola) y el peso de ese tono. El tono y
     // la magnitud viajan SEPARADOS al atlas (ver `orgTono`).
     float magAcc = 0.0;
-    vec3 tonoAcc = vec3(0.0);
-    float pesoAcc = 0.0;
+    float mejorW = 0.0;
+    vec3 mejorColor = vec3(1.0);
     int pila[48];
     int sp = 0;
     int nRaices = int(nodos[0]);
@@ -387,8 +402,7 @@ void main() {
                     // de baja frecuencia no paga una marcha de alturas (el brillo, que si paga, ya va en
                     // `magAcc` y ese SI se marcha). (⌒‿⌒)
                     float wt = 1.0 / (float(max(de, NODO_DIST_MIN)) * float(max(de, NODO_DIST_MIN)));
-                    tonoAcc += wt * orgColor(buckets[baseB + 3 + i * 2]);
-                    pesoAcc += wt;
+                    orgVotaTono(mejorW, mejorColor, wt, buckets[baseB + 3 + i * 2]);
                     continue;
                 }
                 if (orgBloquea(ivec3(ex, ey, ez), hasta)) {
@@ -396,8 +410,7 @@ void main() {
                 }
                 // El TONO vota con nucleo + cola: una antorcha al lado manda sobre la lava de 200 bloques.
                 float w = nuc + v;
-                tonoAcc += w * orgColor(buckets[baseB + 3 + i * 2]);
-                pesoAcc += w;
+                orgVotaTono(mejorW, mejorColor, w, buckets[baseB + 3 + i * 2]);
                 magAcc += v;
             }
             float resto = uintBitsToFloat(buckets[RESTO_I + col]);
@@ -408,15 +421,13 @@ void main() {
                 int drm = max(dr, NODO_DIST_MIN);
                 float vr = resto / float(drm * drm);
                 if (vr * 255.0 >= 0.25 && !orgBloquea(rp, hasta)) {
-                    tonoAcc += vr * orgColor(buckets[RESTO_RGB + col]);
-                    pesoAcc += vr;
+                    orgVotaTono(mejorW, mejorColor, vr, buckets[RESTO_RGB + col]);
                     magAcc += vr;
                 } else if (vr * 255.0 < 0.25) {
                     // [DELTA] (2026-11-16, noche 2) el RESTO tambien vota el TONO cuando ya no aporta
                     // luz (mismo motivo que la hoja: el color tiene que llegar donde la luz no llega).
                     float wt = 1.0 / (float(drm) * float(drm));
-                    tonoAcc += wt * orgColor(buckets[RESTO_RGB + col]);
-                    pesoAcc += wt;
+                    orgVotaTono(mejorW, mejorColor, wt, buckets[RESTO_RGB + col]);
                 }
             }
             continue;
@@ -438,8 +449,7 @@ void main() {
         if (crudo * 255.0 >= 0.25 && orgBloquea(p, hasta)) {
             continue;
         }
-        tonoAcc += crudo * orgColor(nodos[o + 3]);
-        pesoAcc += crudo;
+        orgVotaTono(mejorW, mejorColor, crudo, nodos[o + 3]);
         magAcc += crudo;
     }
 
@@ -452,7 +462,7 @@ void main() {
     // tenia un velo uniforme que se leia como pintura. `x/(1+x)` es monotona, no tiene escalon y sigue
     // apuntando al tope: el mismo lago da 0,99·tope en su vera y 0,5·tope donde la fisica pide la mitad.
     // Lo que se ve es un GRADIENTE, que es lo que una fuente de luz tiene que parecer. (⌒‿⌒)
-    vec3 tono = orgTono(tonoAcc, pesoAcc);
+    vec3 tono = orgTono(mejorColor, mejorW);
     float x = magAcc / COLA_MAX;
     float mag = x / (1.0 + x);
     int idx = int(pc.base) + id;

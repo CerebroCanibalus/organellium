@@ -179,11 +179,16 @@ class PaseUnicoTest {
                 "no puede volver el recorte duro de la magnitud");
         // [DELTA] (2026-11-16, noche 2) Y EL COLOR VOTA DONDE YA NO HAY LUZ: si la rama que descarta un
         // emisor lejano se va sin votar el tono, el mundo sale BLANCO a partir de ~30 bloques.
-        assertTrue(k.contains("tonoAcc += wt * orgColor("),
+        assertTrue(k.contains("orgVotaTono(mejorW, mejorColor, wt,"),
                 "un emisor que no aporta luz SI tiene que votar el tono (si no, la luz lejana es blanca)");
+        // [DELTA] (2026-11-17) Y VOTA LA FUENTE DOMINANTE, NO LA MEDIA: con la media, una antorcha y una
+        // lampara de la misma celda se tenian las dos del color intermedio ("se van a naranja todas").
+        assertTrue(k.contains("void orgVotaTono(inout float mejorW, inout vec3 mejorColor"),
+                "el tono de la celda es el de la fuente que MAS aporta, no el promedio");
+        assertFalse(k.contains("tonoAcc +="), "no puede volver el promedio ponderado del tono");
         // [DELTA] (2026-11-16, tarde) EL ATLAS GUARDA TONO + MAGNITUD. Sin esto, el color premultiplicado
         // se colapsa a 1/255 y el General ve luz blanca a la distancia.
-        assertTrue(k.contains("vec3 tono = orgTono(tonoAcc, pesoAcc);"),
+        assertTrue(k.contains("vec3 tono = orgTono(mejorColor, mejorW);"),
                 "el kernel tiene que votar el TONO aparte de la magnitud");
         assertTrue(k.contains("uint(mag * 255.0 + 0.5)"),
                 "y escribir la magnitud en el ALFA (el RGB es el tono normalizado)");

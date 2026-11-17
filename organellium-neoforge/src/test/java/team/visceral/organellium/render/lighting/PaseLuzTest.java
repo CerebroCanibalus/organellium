@@ -315,6 +315,27 @@ class PaseLuzTest {
     }
 
     /**
+     * **EL TONO DE UNA CELDA ES EL DE LA FUENTE DOMINANTE, NO LA MEDIA** (2026-11-17, noche 2).
+     *
+     * <p>Con la media ponderada, una antorcha y una lampara de redstone en la misma celda daban un color
+     * intermedio para las DOS: "al alejarme las luces no mantienen su color, se van a naranja todas". Una
+     * celda no tiene un color: tiene el de la fuente que manda en ella. (⌒‿⌒)</p>
+     */
+    @Test
+    void elTonoEsElDeLaFuenteDominanteYNoLaMedia() {
+        PaseLuz p = new PaseLuz();
+        p.anadir(0, 70, 0, 14, 0x33AAFF);       // antorcha naranja (255,170,51), aqui al lado
+        p.anadir(12, 70, 6, 15, 0xFFFFFF);      // lampara blanca (255,255,255), a 13 bloques
+        float[] t = p.tono(1, 70, 0);
+        System.out.println("[ley] tono con dos fuentes: (" + String.format(java.util.Locale.ROOT, "%.3f, %.3f, %.3f",
+                t[0], t[1], t[2]) + ")");
+        // Mandan las de al lado (la media daria un naranja lavado, con el azul por las nubes).
+        assertEquals(1f, t[0], 0.02f, "rojo de la antorcha");
+        assertEquals(170f / 255f, t[1], 0.02f, "verde de la antorcha, sin diluir con la lampara");
+        assertEquals(51f / 255f, t[2], 0.02f, "azul de la antorcha, sin diluir con la lampara blanca");
+    }
+
+    /**
      * **EL TINTE CONSERVA LA CROMATICIDAD Y EL BRILLO** (espejo de `orgTinte` del include).
      *
      * <p>Es la puerta que cierra el "empieza a aparecer la luz tenue marron alrededor". Multiplicar por el

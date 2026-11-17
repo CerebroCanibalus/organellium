@@ -386,35 +386,35 @@ public final class PaseLuz {
      * que no hace falta una bandera de "hay dato". (o_-)</p>
      */
     public float[] tono(int px, int py, int pz) {
+        double mejorW = 0;
         double r = 0;
         double g = 0;
         double b = 0;
-        double w = 0;
         for (Nodo hoja : porNivel.values()) {
             if (hoja.emisores == null) {
                 continue;
             }
             for (int[] e : hoja.emisores) {
                 int d = cheb(px, py, pz, e[0], e[1], e[2]);
-                // [DELTA] (2026-11-16, noche 2) EL PESO ES `1/d^2` SIN UMBRAL, NO `nucleo + cola`.
+                // [DELTA] (2026-11-17, noche 2) EL PESO ES `1/d^2` SIN UMBRAL Y MANDAN LA FUENTE
+                // DOMINANTE, NO LA MEDIA.
                 //
-                // POR QUE: el nucleo vale CERO a partir de `nivel` bloques, asi que con `nucleo + cola`
-                // el unico voto que contaba era el de las fuentes a menos de ~15 bloques, y una celda
-                // cuyo emisor mas cercano estaba a 20 salia BLANCA. Eso es el "pierde todo el color,
-                // incluso a veces justo al lado": el tinte saltaba entre la celda con fuente y la blanca.
-                // Una cromaticidad no es energia: un emisor lejano aporta poco BRILLO pero su COLOR es el
-                // mismo, y por eso el peso tiene que ser puramente inverso al cuadrado, sin corte (el
-                // SPEED espejo en `field_ladder.csh`, ramas "no aporta luz pero si color"). (⌒‿⌒)
+                // POR QUE NO LA MEDIA: con el promedio ponderado, una celda con una antorcha y una lampara
+                // de redstone daba un color intermedio para las DOS, y el General lo describio como "al
+                // alejarme las luces no mantienen su color, se van a naranja todas". Una celda no TIENE un
+                // color: tiene el color de la fuente que manda en ella. ESPEJO de `orgVotaTono` del kernel.
                 double dm = Math.max(d, 1);
                 double p = 1.0 / (dm * dm);
-                r += p * (e[4] & 255);
-                g += p * ((e[4] >> 8) & 255);
-                b += p * ((e[4] >> 16) & 255);
-                w += p;
+                if (p > mejorW) {
+                    mejorW = p;
+                    r = e[4] & 255;
+                    g = (e[4] >> 8) & 255;
+                    b = (e[4] >> 16) & 255;
+                }
             }
         }
         double m = Math.max(r, Math.max(g, b));
-        if (w <= 0 || m <= 0) {
+        if (mejorW <= 0 || m <= 0) {
             return new float[]{1f, 1f, 1f};
         }
         return new float[]{(float) (r / m), (float) (g / m), (float) (b / m)};

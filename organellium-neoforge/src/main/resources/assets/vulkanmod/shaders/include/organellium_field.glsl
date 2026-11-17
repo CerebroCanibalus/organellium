@@ -124,18 +124,20 @@ vec3 orgTinte(vec3 hue, float fuerza) {
 }
 
 /**
- * [DELTA] (2026-11-17) **EL TINTE SOLO EXISTE DONDE TENEMOS EL COLOR DE ESA LUZ**.
+ * [DELTA] (2026-11-17) **EL TINTE A DISTANCIA VUELVE, PERO CON EL COLOR DE LA FUENTE DOMINANTE**.
  *
- * <p>Antes, fuera de la caja se usaba el tono de la REJILLA (16 bloques) y eso encendia el defecto que
- * reporto el General: "al alejarme, las luces no mantienen su color, se van a naranja todas". La rejilla
- * guarda UN tono por celda, asi que todas las fuentes de esa celda -una antorcha, una lampara de
- * redstone, un bloque de amatista- se tinen con el mismo color. Un tono equivocado es peor que ninguno:
- * fuera de la caja se queda **el blanco de vanilla** y el color lo pone solo el aporte aditivo de la cola
- * (que ya lleva su tono en `orgColaRgb`). Dentro de la caja, 1 muestra por bloque, el tono es el de la
- * fuente que ilumina ESE bloque. (x_x)</p>
+ * <p>La version anterior (fuera de la caja, tono de la REJILLA) tenia dos defectos a la vez: (a) se
+ * apagaba por completo fuera de la caja -"se pierde totalmente el encanto", el General- y (b) cuando
+ * estaba, era el PROMEDIO de las fuentes de la celda: una antorcha + una lampara de redstone daban una
+ * media anaranjada para las dos, y "al alejarme se van a naranja todas".</p>
+ *
+ * <p>Ahora la rejilla guarda el color de la fuente que MAS aporta a esa celda (ver `orgTono` del kernel),
+ * no la media: una celda con una lampara blanca se tiñe de blanco y una con una antorcha de naranja. El
+ * color se mantiene a la distancia (que es el encanto) sin volver naranja lo que no lo es. Dentro de la
+ * caja manda la muestra de 1 bloque, que es exacta. (⌒‿⌒)</p>
  */
 vec3 orgTonoLuz(vec4 fld, vec4 colaLuz) {
-    return mix(vec3(1.0), orgTonoDe(fld.rgb), clamp(fld.a, 0.0, 1.0));
+    return mix(orgTonoDe(colaLuz.rgb), orgTonoDe(fld.rgb), clamp(fld.a, 0.0, 1.0));
 }
 
 /**
@@ -153,7 +155,15 @@ vec3 orgTonoLuz(vec4 fld, vec4 colaLuz) {
  */
 float orgHueco(vec3 terminoDeBloque) {
     float m = max(terminoDeBloque.r, max(terminoDeBloque.g, terminoDeBloque.b));
-    return 1.0 - smoothstep(0.04, 0.35, m);
+    // [DELTA] (2026-11-17, noche 2) LA BANDA ERA 0,04..0,35 Y ESO CREABA UN ANILLO MAS BRILLANTE QUE
+    // LA FUENTE. MEDIDO (perfil radial en la captura del arnes): el suelo pegado a la antorcha estaba a
+    // 0,612 y a ~5 bloques SUbia a 0,832. Motivo: en el nucleo (bloque 0,9) el hueco vale 0 y manda la
+    // luz de vanilla teñida, pero en la penumbra (0,2-0,3) el hueco ya vale 0,3-0,6 y se SUMA nuestro
+    // campo => el anillo recibe vanilla + campo. El General lo dijo exacto: "los bordes son de mayor
+    // luminosidad que el source". El hueco tiene que abrirse SOLO donde vanilla ya no ilumina; con
+    // 0,02..0,12 el campo aparece cuando vanilla vale menos de un 12 %, y el perfil queda monotono.
+    // (x_x)
+    return 1.0 - smoothstep(0.02, 0.12, m);
 }
 
 /**
