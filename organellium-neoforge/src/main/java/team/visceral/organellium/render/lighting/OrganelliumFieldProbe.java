@@ -176,7 +176,13 @@ public final class OrganelliumFieldProbe {
         // Sin esto el primer disparo de una carga real compara CERO CONTRA CERO y se loguea como OK:
         // el atlas aun no tiene la luz de este mundo y la CPU, que recorre los emisores de la caja,
         // tampoco. Dos condiciones aqui y una tercera (la quietud) abajo.
-        if (!OrganelliumField.campoListo()) {
+        //
+        // QUE ES "EL ATLAS ENTERO" (`atlasCompleto`, NO `campoListo`): `campoListo` cuenta HORNEADOS
+        // (`bakesDesdeMundo >= SLOTS`) y se RESETEA cada vez que la caja se mueve, asi que en una carga
+        // real se queda estancado en 217 de 256 y el gate no se abre NUNCA (medido: la sonda no
+        // comparo en toda la corrida, o sea el gate no probaba nada). Lo que hace falta saber es que
+        // los 256 slots del anillo tengan dato y que ninguno sea de otra seccion.
+        if (!OrganelliumField.atlasCompleto()) {
             if (!tracedEsperaAsentar) {
                 tracedEsperaAsentar = true;
                 Initializer.LOGGER.info("[FieldProbe] esperando a que el atlas este ENTERO antes de"

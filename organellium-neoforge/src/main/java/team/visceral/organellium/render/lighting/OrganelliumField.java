@@ -2142,6 +2142,23 @@ public final class OrganelliumField {
         return bakesDesdeMundo >= SLOTS;
     }
 
+    /**
+     * [DELTA] (2026-11-17, noche 8) **"EL ATLAS TIENE DATO DE AQUI", QUE NO ES LO MISMO QUE "SE HORNEO
+     * 256 VECES".**
+     *
+     * <p>{@link #campoListo()} cuenta HORNEADOS y se resetea cada vez que la caja se mueve, asi que en
+     * una carga real se estanca (medido: 217 de 256) y un gate que lo espere no se abre NUNCA. Este
+     * predicado responde la pregunta que de verdad importa para verificar: los 256 slots del anillo
+     * tienen dato y NINGUNO es de otra seccion (`staleSections`).</p>
+     *
+     * <p>No promete que el dato sea el de este instante (una seccion puede llevar 3 s sin rehornearse
+     * y seguir siendo suya): promete que no es de otro sitio, que es lo que hunde una comparacion
+     * byte a byte. (-_-)</p>
+     */
+    public static boolean atlasCompleto() {
+        return tilesValidos() >= SLOTS && staleSections() <= 0;
+    }
+
     /** El MappedBuffer del origen. Lo resuelve `Uniforms` por NOMBRE al construir el pipeline. */
     public static MappedBuffer org() {
         return ORG;
