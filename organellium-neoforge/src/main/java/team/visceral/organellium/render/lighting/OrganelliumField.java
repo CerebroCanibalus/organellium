@@ -3344,7 +3344,12 @@ public final class OrganelliumField {
                         // near tier). La sonda (GPU) empaqueta `t.r | (t.g << 8) | (t.b << 16) |
                         // (t.a << 24)` => si aca no se mete el alfa, los dos lados dejan de coincidir
                         // y la sonda reporta DESAJUSTES que no son de transporte.
-                        int packed = r | (g << 8) | (b << 16) | (int) (covered << 24);
+                        //
+                        // [DELTA] (2026-11-17, noche 8) **Y EL ALFA ES UN BYTE LLENO (255), NO UN 1.**
+                        // Ver {@link #empaquetaMuestra}: aqui estaba `covered << 24`, que pone 0x01 en
+                        // el byte alto mientras la GPU escribe `covered * 255u` (0xFF). La sonda dio
+                        // DESAJUSTE en TODAS las corridas desde P8 por esa diferencia de escala.
+                        int packed = empaquetaMuestra(r, g, b, covered != 0);
                         sum32 += packed;
                         bits += Integer.bitCount(packed);
                         if (packed != 0) {
@@ -3355,6 +3360,30 @@ public final class OrganelliumField {
             }
         }
         return new long[]{Integer.toUnsignedLong(sum32), bits, nonZero};
+    }
+
+    /**
+     * [DELTA] (2026-11-17, noche 8) EL EMPAQUETADO DE UNA MUESTRA DEL ESPEJO, EN UN SOLO SITIO.
+     *
+     * <p><b>EL BUG QUE ESTO CIERRA (medido en {@code [FieldProbe]})</b>: la GPU escribe el alfa del
+     * texel como {@code covered * 255u}, o sea el BYTE vale 0xFF; el espejo empaquetaba
+     * {@code covered << 24}, o sea el byte valiendo 0x01. La sonda compara los dos empaquetados y
+     * llevaba <b>desde P8 (2026-10-21) dando DESAJUSTE en todas las corridas</b> — no porque el campo
+     * estuviera mal, sino porque comparaba 255 contra 1.</p>
+     *
+     * <p>La aritmetica del primer DESAJUSTE lo cierra al digito: con 250 muestras cubiertas y 42.112
+     * de suma de COLOR (identica en los dos lados), la GPU sumaba
+     * {@code 250*(255<<24) mod 2^32 + 42112 = 100.705.408} y la CPU
+     * {@code 250*(1<<24) + 42112 = 4.194.346.112}. Los dos numeros del log, exactos.</p>
+     *
+     * <p><b>POR QUE UN DESAJUSTE PERMANENTE ES PEOR QUE NO TENER SONDA</b>: se aprende a ignorarlo, y
+     * el dia que el transporte se rompe de verdad el aviso es indistinguible del ruido de fondo. Por
+     * eso el empaquetado vive aqui, en un metodo puro, con puerta propia
+     * ({@code FieldProbeEmpaquetadoTest}): el contrato con el shader queda fijado por los dos lados.
+     * (x_x)</p>
+     */
+    static int empaquetaMuestra(int r, int g, int b, boolean covered) {
+        return (r & 0xFF) | ((g & 0xFF) << 8) | ((b & 0xFF) << 16) | (covered ? 0xFF000000 : 0);
     }
 
     /** Grupos del dispatch de la sonda: un `uint` por cada uno de los 3 valores. */

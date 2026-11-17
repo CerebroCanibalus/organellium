@@ -68,6 +68,28 @@ public final class OrganelliumFieldProbe {
     private static boolean tracedWaiting;
     /** [DELTA] C3: traza one-shot de "esperando a que el horneado amortizado termine". */
     private static boolean tracedWaitingBake;
+    /**
+     * [DELTA] (2026-11-17, noche 8) **LA SONDA ESPERA A QUE LA ESCENA ESTE ASENTADA.**
+     *
+     * <p>POR QUE (medido): el primer disparo de una carga real dio `sum=0 bits=0 nonZero=0` y se
+     * logueo como <b>OK</b>, porque la CPU tambien calculaba cero (los emisores todavia no estaban en
+     * la caja). Un cero contra cero es un gate VACUO, y ese OK se cita como prueba de que el
+     * transporte funciona. Es la misma leccion del `settled()` que ya habia, un nivel mas arriba: no
+     * basta con que el dato exista, tiene que estar COMPLETO y QUIETO.</p>
+     *
+     * <p>Las tres condiciones: (1) el atlas entero horneado (`campoListo()`), (2) el recuento de
+     * emisores de la caja IGUAL en dos sondas consecutivas (la escena dejo de moverse) y (3)
+     * {@link #EMISORES_QUIETOS} frames de quietud. Si la caja se queda sin emisores para siempre, la
+     * sonda lo dice con esas palabras en vez de decir OK. (o_O)</p>
+     */
+    private static int emisoresVistos = -1;
+    private static int frameEmisoresQuietos;
+    private static int frames;
+    /** Frames de quietud del recuento de emisores antes de comparar. */
+    private static final int EMISORES_QUIETOS = 20;
+    private static boolean tracedEsperaAsentar;
+    /** El ultimo veredicto fue un gate vacuo (la caja sin emisores): no cuenta como OK. */
+    private static long vacuas;
     /** El estado de los datos EN EL DISPARO (no en la lectura: el staging cambia entre los dos). */
     private static String dispatchStats;
 
@@ -86,6 +108,7 @@ public final class OrganelliumFieldProbe {
         if (!PROBE || !OrganelliumField.ready()) {
             return;
         }
+        frames++;
         try {
             if (framesToReadback > 0) {
                 framesToReadback--;
@@ -147,6 +170,28 @@ public final class OrganelliumFieldProbe {
                         + "(pendientes={})", OrganelliumField.pending());
             }
             return;
+        }
+        // [DELTA] (2026-11-17, noche 8) Y ESPERAR A QUE LA ESCENA ESTE QUIETA (ver `emisoresVistos`).
+        //
+        // Sin esto el primer disparo de una carga real compara CERO CONTRA CERO y se loguea como OK:
+        // el atlas aun no tiene la luz de este mundo y la CPU, que recorre los emisores de la caja,
+        // tampoco. Dos condiciones aqui y una tercera (la quietud) abajo.
+        if (!OrganelliumField.campoListo()) {
+            if (!tracedEsperaAsentar) {
+                tracedEsperaAsentar = true;
+                Initializer.LOGGER.info("[FieldProbe] esperando a que el atlas este ENTERO antes de"
+                        + " comparar (un atlas a medias da un desajuste que no es de transporte)");
+            }
+            return;
+        }
+        int emisores = SectionEmitters.totalInBox();
+        if (emisores != emisoresVistos) {
+            emisoresVistos = emisores;
+            frameEmisoresQuietos = frames;
+            return;
+        }
+        if (frames - frameEmisoresQuietos < EMISORES_QUIETOS) {
+            return;                       // el recuento cambio hace nada: la escena se esta moviendo
         }
         // Traza del primer emisor empaquetado: la corrida anterior dio "conEmisores=3" y el campo TODO
         // EN CERO, y "el dato no llego" y "llego con otro empaquetado" se ven IDENTICO (cero).
@@ -211,6 +256,21 @@ public final class OrganelliumFieldProbe {
         }
         long gpuSum = Integer.toUnsignedLong(gpuSum32);
         long[] cpu = expected != null ? expected : OrganelliumField.referenceChecksum();
+        // [DELTA] (2026-11-17, noche 8) **EL GATE VACUO SE LLAMA POR SU NOMBRE.**
+        //
+        // `nonZero == 0` en la referencia significa que NINGUNA muestra de la caja tiene un emisor
+        // dentro de su alcance: comparar eso con la GPU es cero contra cero y, hiciera lo que hiciera
+        // el transporte, saldria "OK". Ese OK se cito como prueba. Ahora se cuenta aparte y se dice.
+        if (cpu[2] == 0L) {
+            vacuas++;
+            if (vacuas == 1 || vacuas % 600 == 0) {
+                Initializer.LOGGER.warn("[FieldProbe] VACUO: la caja no tiene ningun emisor al alcance"
+                        + " de ninguna muestra => cero contra cero NO verifica el transporte"
+                        + " ({} veces). Emisores en la caja: {}", vacuas,
+                        SectionEmitters.totalInBox());
+            }
+            return;
+        }
         probes++;
         if (cpu[0] != gpuSum || cpu[1] != gpuBits || cpu[2] != gpuNonZero) {
             mismatches++;
@@ -230,6 +290,7 @@ public final class OrganelliumFieldProbe {
 
     public static String stats() {
         return "sonda campo: disparos=" + probes + " desajustes=" + mismatches
+                + " vacuas=" + vacuas
                 + " framesParaLeer=" + framesToReadback + " pipeline=" + (pipeline != null);
     }
 }
