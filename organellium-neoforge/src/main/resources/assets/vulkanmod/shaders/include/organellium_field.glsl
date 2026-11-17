@@ -124,22 +124,18 @@ vec3 orgTinte(vec3 hue, float fuerza) {
 }
 
 /**
- * [DELTA] (2026-11-16, noche 2) **EL TONO DE LA LUZ EN UN PUNTO, EN DOS ESCALAS**.
+ * [DELTA] (2026-11-17) **EL TINTE SOLO EXISTE DONDE TENEMOS EL COLOR DE ESA LUZ**.
  *
- * <p>EL BUG QUE CIERRA: el tinte se tomaba de la rejilla de la COLA (celdas de 16 bloques) y esa rejilla
- * solo tiene dato donde hay una fuente DENTRO del circulo de vanilla. Consecuencia medida: una antorcha
- * ilumina 15 bloques de vanilla, pero su TONO solo existia en las celdas cuyo centro caia a menos de 15
- * bloques de ella; en cuanto el centro de la celda quedaba lejos, la celda era BLANCA y el charco perdia
- * el color "incluso justo al lado" (reportado, y el motivo de que apareciera y desapareciera al caminar:
- * el tinte saltaba entre la celda coloreada y la blanca).</p>
- *
- * <p>Ahora manda la CAJA, que es de **1 muestra por bloque** y esta exactamente donde esta la luz de
- * vanilla: el color es el mismo bloque a bloque, sin celdas, sin costuras y sin saltos. La rejilla de la
- * cola queda para lo que solo ella ve -el resplandor lejano, fuera de la caja-. `fld.a` es la autoridad
- * (el fade del borde), asi que la mezcla entre las dos escalas es continua. (⌒‿⌒)</p>
+ * <p>Antes, fuera de la caja se usaba el tono de la REJILLA (16 bloques) y eso encendia el defecto que
+ * reporto el General: "al alejarme, las luces no mantienen su color, se van a naranja todas". La rejilla
+ * guarda UN tono por celda, asi que todas las fuentes de esa celda -una antorcha, una lampara de
+ * redstone, un bloque de amatista- se tinen con el mismo color. Un tono equivocado es peor que ninguno:
+ * fuera de la caja se queda **el blanco de vanilla** y el color lo pone solo el aporte aditivo de la cola
+ * (que ya lleva su tono en `orgColaRgb`). Dentro de la caja, 1 muestra por bloque, el tono es el de la
+ * fuente que ilumina ESE bloque. (x_x)</p>
  */
 vec3 orgTonoLuz(vec4 fld, vec4 colaLuz) {
-    return mix(orgTonoDe(colaLuz.rgb), orgTonoDe(fld.rgb), clamp(fld.a, 0.0, 1.0));
+    return mix(vec3(1.0), orgTonoDe(fld.rgb), clamp(fld.a, 0.0, 1.0));
 }
 
 /**
