@@ -26,6 +26,7 @@ import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.nio.IntBuffer;
 
+import net.minecraft.core.BlockPos;
 import net.minecraft.world.level.LevelReader;
 import net.minecraft.world.level.block.BaseFireBlock;
 import net.minecraft.world.level.block.state.BlockState;
@@ -120,6 +121,9 @@ public final class SectionEmitters {
     private static final ByteBuffer STAGING =
             ByteBuffer.allocateDirect(BYTES).order(ByteOrder.LITTLE_ENDIAN);
     private static final IntBuffer STAGING_I = STAGING.asIntBuffer();
+
+    /** [DELTA] F15 (2026-11-17): la posicion REUTILIZADA del MapColor (4096 lecturas por seccion, sin alocar). */
+    private static final BlockPos.MutableBlockPos MAP_POS = new BlockPos.MutableBlockPos();
 
     /** [DELTA] P6 (2026-10-20): la posicion mutable REUSADA se fue con el barrido rapido (el bloque se
      * lee del `LevelChunkSection`, que ya sabe sus coordenadas locales). */
@@ -317,6 +321,16 @@ public final class SectionEmitters {
                     for (int x = 0; x < 16; x++) {
                         BlockState state = section.getBlockState(x, y, z);
                         int emission = state.getLightEmission();
+                        // [DELTA] F15 (2026-11-17, noche 9): EL ALBEDO DEL BLOQUE, en la MISMA pasada.
+                        //
+                        // El rebote fino necesita saber que color refleja cada superficie, y eso ya lo
+                        // resuelve vanilla para el MAPA: `getMapColor` (piedra gris, hierba verde del
+                        // bioma, redstone rojo puro). AQUI y no en otra pasada porque writeSlot ya lee
+                        // estos 4096 bloques: una lectura mas no abre una segunda vuelta por la seccion.
+                        // El indice de muestra es el del atlas: `lx | (lz << 4) | (ly << 8)`.
+                        MAP_POS.set(bx0 + x, by0 + y, bz0 + z);
+                        SectionAlbedo.pon(rslot, x | (z << 4) | (y << 8),
+                                state.getMapColor(level, MAP_POS).col);
                         // [DELTA] LUMINA (2026-10-21): LAS REGLAS DE LORE.
                         //
                         // Hay bloques que DEBERIAN iluminar y vanilla no les da luz porque su estado no
@@ -425,6 +439,9 @@ public final class SectionEmitters {
             }
         } else {
             missingSections++;
+            // [DELTA] F15 (2026-11-17, noche 9): SIN CHUNK NO HAY ALBEDO, y el del slot anterior NO
+            // sirve (es de OTRA seccion): se limpia => el splat lo descarta y no rebota basura.
+            SectionAlbedo.limpiar(rslot);
         }
         if (STAGING_I.get(base) != count) {
             changed = true;

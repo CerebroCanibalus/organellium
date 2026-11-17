@@ -1,0 +1,94 @@
+// [DELTA] (2026-11-17, noche 9) - Module: neoforge
+//
+// F15: EL ALBEDO DE CADA BLOQUE, POR SECCION (la materia prima del rebote fino).
+//
+// QUE ES: para cada muestra del atlas (1 bloque), el color de superficie que refleja la luz. Sale de
+// `BlockState.getMapColor` -lo que pinta el MAPA de vanilla- => cada bloque aporta SU color, sin
+// tablas y compatible con cualquier mod por construccion. La piedra devuelve gris, la hierba verde,
+// el redstone rojo puro.
+//
+// COMO VIAJA: la CPU lo llena EN LA MISMA PASADA que descubre los emisores (`SectionEmitters.writeSlot`
+// ya recorre los 4096 bloques de la seccion; añadir una lectura de MapColor por bloque no abre una
+// segunda pasada), queda en este array de host (4 MB) y sube POR SECCION con el MISMO compute de
+// subida del cache (`field_upload.csh`, que escribe donde le apunten el binding: aqui, la imagen de
+// albedo). Sin imagen nueva de por medio, sin pipeline nuevo, sin tocar el vertex.
+//
+// EL ALFA DEL ALBEDO ES LA MARCA DE "SUBIDO": la imagen nace sin limpiar, y el splat no puede leer
+// basura de una seccion que todavia no subio => `pon` escribe 0xFF000000 y el splat descarta los
+// albedos con alfa 0 (la landmine de siempre: una imagen nueva NO esta a cero porque si). (x_x)
+//
+// ASCII puro. (o_-)
+package team.visceral.organellium.render.lighting;
+
+/**
+ * El albedo por seccion (1 muestra por bloque), en el ANILLO de secciones de mundo.
+ *
+ * <p>Sin estado de Vulkan: solo el array de host y la cola de sucias. La subida la maneja
+ * {@link OrganelliumField#uploadAlbedo} con el pipeline de subida del cache.</p>
+ */
+public final class SectionAlbedo {
+
+    public static final int SECTIONS = OrganelliumField.SLOTS;
+    public static final int SAMPLES = OrganelliumField.SAMPLES_PER_SECTION;
+    public static final int BYTES = SECTIONS * SAMPLES * Integer.BYTES;
+
+    /** El albedo entero: ARGB con el alfa a 255 (la marca de "subido"). 4 MB de host. */
+    private static final int[] DATA = new int[SECTIONS * SAMPLES];
+
+    private static final boolean[] SUCIA = new boolean[SECTIONS];
+    private static final int[] QUEUE = new int[SECTIONS];
+    private static int colaHead;
+    private static int colaCount;
+    private static long escrituras;
+
+    private SectionAlbedo() {
+    }
+
+    /**
+     * Escribe el albedo de UNA muestra y marca su seccion sucia (para la subida).
+     *
+     * @param rslot el slot del ANILLO de la seccion (el mismo que los emisores)
+     * @param s     la muestra dentro de la seccion (0..4095, el orden (lx, ly, lz) del atlas)
+     * @param argb  el {@code MapColor.col} del bloque
+     */
+    public static void pon(int rslot, int s, int argb) {
+        DATA[rslot * SAMPLES + s] = (argb & 0x00FFFFFF) | 0xFF000000;
+        if (!SUCIA[rslot]) {
+            SUCIA[rslot] = true;
+            QUEUE[(colaHead + colaCount) % SECTIONS] = rslot;
+            colaCount++;
+        }
+        escrituras++;
+    }
+
+    /** Limpia el albedo de una seccion (la que no tiene chunk: sin datos => sin rebote, no el de otra). */
+    public static void limpiar(int rslot) {
+        java.util.Arrays.fill(DATA, rslot * SAMPLES, (rslot + 1) * SAMPLES, 0);
+        if (!SUCIA[rslot]) {
+            SUCIA[rslot] = true;
+            QUEUE[(colaHead + colaCount) % SECTIONS] = rslot;
+            colaCount++;
+        }
+    }
+
+    /** La siguiente seccion sucia (para la subida), o -1 si no hay. */
+    public static int tomarSucia() {
+        if (colaCount == 0) {
+            return -1;
+        }
+        int slot = QUEUE[colaHead];
+        colaHead = (colaHead + 1) % SECTIONS;
+        colaCount--;
+        SUCIA[slot] = false;
+        return slot;
+    }
+
+    /** Una muestra, para el staging de la subida. */
+    public static int muestra(int rslot, int s) {
+        return DATA[rslot * SAMPLES + s];
+    }
+
+    public static String stats() {
+        return "albedo[sucias=" + colaCount + " escrituras=" + escrituras + "]";
+    }
+}

@@ -73,6 +73,8 @@ public final class LuminaConfig {
     public static final String KEY_RESOLUTION = "organellium.lumina.resolution";
     public static final String KEY_ENTITY_SHADOWS = "organellium.lumina.entityShadows";
     public static final String KEY_BLOCK_SHADOWS = "organellium.lumina.blockShadows";
+    /** [DELTA] F15 (2026-11-17): la luz INDIRECTA (el rebote fino con color). */
+    public static final String KEY_BOUNCE = "organellium.lumina.bounce";
 
     /**
      * [DELTA] 2026-10-21: la resolucion por defecto. El General la subio a <b>2</b> (media) tras
@@ -107,6 +109,8 @@ public final class LuminaConfig {
     private static int resolution;
     private static boolean entityShadows;
     private static boolean blockShadows;
+    /** [DELTA] F15 (2026-11-17): la luz indirecta (rebote fino). */
+    private static boolean bounce;
 
     /** El motor entero (ON = nuestra iluminacion; OFF = la de vanilla). */
     public static boolean engineEnabled() {
@@ -139,6 +143,12 @@ public final class LuminaConfig {
         return blockShadows;
     }
 
+    /** [DELTA] F15 (2026-11-17): la luz INDIRECTA (el rebote fino con color). Default ON. */
+    public static boolean bounceEnabled() {
+        resolve();
+        return bounce;
+    }
+
     /**
      * [DELTA] LUMINA (2026-10-21): las claves que POSEE LUMINA (las nuevas y las viejas).
      *
@@ -152,7 +162,7 @@ public final class LuminaConfig {
      * debe inyectarlas.</p>
      */
     private static final java.util.Set<String> OWNED_KEYS = java.util.Set.of(
-            KEY_ENABLED, KEY_RESOLUTION, KEY_ENTITY_SHADOWS, KEY_BLOCK_SHADOWS,
+            KEY_ENABLED, KEY_RESOLUTION, KEY_ENTITY_SHADOWS, KEY_BLOCK_SHADOWS, KEY_BOUNCE,
             LEGACY_RESOLUTION, LEGACY_ENTITY_SHADOWS);
 
     /** Si LUMINA es la que lee (y posee) esta clave. */
@@ -192,6 +202,9 @@ public final class LuminaConfig {
         resolution = resolution();
         entityShadows = bool(new String[] { KEY_ENTITY_SHADOWS, LEGACY_ENTITY_SHADOWS }, false);
         blockShadows = bool(new String[] { KEY_BLOCK_SHADOWS }, true);
+        // [DELTA] F15 (2026-11-17): el rebote fino ON por defecto -es la luz indirecta que falta y el
+        // General la pidio-; el archivo del jugador la apaga con `organellium.lumina.bounce=false`.
+        bounce = bool(new String[] { KEY_BOUNCE }, true);
     }
 
     private static boolean resolved;
@@ -207,6 +220,7 @@ public final class LuminaConfig {
         resolution = DEFAULT_RESOLUTION;
         entityShadows = false;
         blockShadows = true;
+        bounce = true;
     }
 
     /**
@@ -386,6 +400,11 @@ public final class LuminaConfig {
         sb.append("#     luz (un muro hace sombra). OFF -> luz plana: la luz atraviesa los\n");
         sb.append("#     muros (default ON).\n");
         sb.append(KEY_BLOCK_SHADOWS).append("=true\n");
+        sb.append("\n");
+        sb.append("# ").append(KEY_BOUNCE).append(" = ON ->  la luz INDIRECTA (el rebote con\n");
+        sb.append("#     color de las superficies: una sala iluminada tiene las paredes tenidas\n");
+        sb.append("#     por lo que rebota en el suelo). OFF -> solo la luz directa. (default ON).\n");
+        sb.append(KEY_BOUNCE).append("=true\n");
         Path dir = path.getParent();
         if (dir != null) {
             Files.createDirectories(dir);

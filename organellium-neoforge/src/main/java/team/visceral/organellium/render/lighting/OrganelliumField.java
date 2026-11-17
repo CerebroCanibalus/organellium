@@ -125,6 +125,18 @@ public final class OrganelliumField {
                     "organellium.light.field.strictOcclusion", true);
 
     /**
+     * [DELTA] F15 (2026-11-17, noche 9): EL INTERRUPTOR DEL REBOTE FINO (la luz indirecta con color).
+     *
+     * <p>Vive en el archivo del jugador ({@code organellium-light.properties}, clave
+     * {@code organellium.lumina.bounce}, default ON) y NO en un {@code -D}: la lista blanca del kts es
+     * territorio de otro track y la config del jugador es la via correcta para una FEATURE (ademas ya
+     * la escriben las demas claves de LUMINA). Para el A/B se escribe el archivo antes de cada brazo,
+     * como se hace con {@code organellium.lumina.enabled}. (o_-)</p>
+     */
+    public static final boolean BOUNCE_FINE_ENABLED =
+            team.visceral.organellium.glue.config.LuminaConfig.bounceEnabled();
+
+    /**
      * [DELTA] (2026-11-14) EL DIFUMINADO DEL COMPOSITO (la sombra suave que se puede permitir). ON.
      *
      * <p><b>POR QUE ASI Y NO CON UNA PENUMBRA ANALITICA</b> (landmine 113): hacer SEMITRANSPARENTE al
@@ -492,6 +504,16 @@ public final class OrganelliumField {
     private static final ByteBuffer PUSH = ByteBuffer.allocateDirect(PUSH_SIZE).order(ByteOrder.nativeOrder());
 
     private static VulkanImage image;
+    /**
+     * [DELTA] F15 (2026-11-17, noche 9): EL ATLAS DEL ALBEDO (el color de superficie de cada bloque).
+     *
+     * <p>Mismo tamano y layout que el campo (1 muestra por bloque, 256 tiles del anillo). Lo llena
+     * {@link SectionAlbedo} desde el MapColor de vanilla y lo sube {@link #uploadAlbedo} con el MISMO
+     * compute de subida del cache (que escribe donde le apunten el binding). Lo lee el splat (binding 7)
+     * para el rebote fino. 4 MB.</p>
+     */
+    private static VulkanImage albedoImage;
+
     /**
      * [DELTA] P2 (2026-10-20): EL COMPOSITO (B) = el campo horneado (A) + la luz DINAMICA.
      *
@@ -887,6 +909,8 @@ public final class OrganelliumField {
             // hornear), y despues el horneado de las que no estan en el cache.
             int cachedBefore = cachedCount;
             uploadCached(cb);
+        // [DELTA] F15 (2026-11-17, noche 9): EL ALBEDO (las secciones sucias, hasta 8 por frame).
+        uploadAlbedo(cb);
             // [DELTA] (2026-11-15) LA MASCARA DEL SPLAT: se limpia AQUI (antes de hornear) y la llenan
             // el horneado y la subida del cache; `splat` la usa para saltarse lo que no cambio.
             java.util.Arrays.fill(SPLAT_MASK, 0);
@@ -1072,13 +1096,13 @@ public final class OrganelliumField {
                                 + "seccionesViejas={} tilesValidos={} hornados={} pendientes={} "
                                 + "apagados={} huerfanos={} grillaRefrescos={} grillaCambios={} "
                                 + "splats={} dormidos={} splatSecciones={}/256 reboteRestante={} "
-                                + "atlasEntero={} jugadorEnLaCaja=({},{},{})",
+                                + "atlasEntero={} albedo={} jugadorEnLaCaja=({},{},{})",
                         SectionEmitters.totalInBox(), SectionEmitters.sectionsWithEmittersInBox(),
                         staleSections(), tilesValidos(), bakes, queueCount,
                         invalidosEnCaja(), huerfanos(),
                         VoxelOccupancyBuffer.refreshCalls(), VoxelOccupancyBuffer.solidityChanges(),
                         splats, splatsSaltados, splatBits, OrganelliumFarField.restantes(),
-                        campoListo(),
+                        campoListo(), SectionAlbedo.stats(),
                         pxs - VoxelOccupancyBuffer.originSx(),
                         pys - VoxelOccupancyBuffer.originSy(),
                         pzs - VoxelOccupancyBuffer.originSz());
@@ -1745,6 +1769,85 @@ public final class OrganelliumField {
         }
     }
 
+    /** Cuantas secciones de albedo suben por frame (la cola se llena al ritmo del barrido de emisores). */
+    private static final int ALBEDO_UPLOADS_PER_FRAME = 8;
+    /** Telemetria: cuantas secciones de albedo se han subido. */
+    private static long albedoUploads;
+
+    /**
+     * [DELTA] F15 (2026-11-17, noche 9): LA SUBIDA DEL ALBEDO, por seccion.
+     *
+     * <p>MISMO PATRON que {@link #uploadCached} y el MISMO compute (`field_upload.csh` escribe donde le
+     * apunten el binding: aqui, {@code albedoImage}). La CPU llena los 4096 valores en el staging y el
+     * compute los coloca en su tile con las MISMAS constantes del atlas => no hay segunda formula de
+     * layout que pueda divergir.</p>
+     *
+     * <p>El alfa del albedo es la MARCA de "subido" ({@code SectionAlbedo.pon} lo pone a 255): una
+     * imagen nueva nace SIN limpiar, y el splat descarta lo que no este marcado (la landmine de
+     * siempre). (o_-)</p>
+     */
+    private static void uploadAlbedo(VkCommandBuffer cb) {
+        if (uploadPipeline == null || albedoImage == null) {
+            return;
+        }
+        int ox = VoxelOccupancyBuffer.originSx();
+        if (ox == Integer.MIN_VALUE) {
+            return;                     // sin caja no hay posicion de mundo que escribir al push
+        }
+        int subidas = 0;
+        try (MemoryStack stack = stackPush()) {
+            int slot = SectionAlbedo.tomarSucia();
+            while (slot >= 0 && subidas < ALBEDO_UPLOADS_PER_FRAME) {
+                // la posicion de MUNDO de ese slot (la seccion que lo ocupa AHORA)
+                int x = slot % VoxelOccupancyBuffer.BOX_X;
+                int rest = slot / VoxelOccupancyBuffer.BOX_X;
+                int z = rest % VoxelOccupancyBuffer.BOX_Z;
+                int y = rest / VoxelOccupancyBuffer.BOX_Z;
+                UPLOAD_STAGING.clear();
+                for (int s = 0; s < SectionAlbedo.SAMPLES; s++) {
+                    UPLOAD_STAGING.putInt(SectionAlbedo.muestra(slot, s));
+                }
+                UPLOAD_STAGING.flip();
+                if (uploadBuffer == null) {
+                    uploadBuffer = new StorageBuffer(SectionAlbedo.SAMPLES * Integer.BYTES,
+                            net.vulkanmod.vulkan.memory.MemoryTypes.HOST_MEM);
+                }
+                uploadBuffer.reset();
+                uploadBuffer.recordCopyCmd(UPLOAD_STAGING);
+                VkBufferMemoryBarrier.Buffer inBarrier = VkBufferMemoryBarrier.calloc(1, stack);
+                fillBarrier(inBarrier.get(0), uploadBuffer.getId(), 0L, VK_WHOLE_SIZE,
+                        VK_ACCESS_TRANSFER_WRITE_BIT, VK_ACCESS_SHADER_READ_BIT);
+                vkCmdPipelineBarrier(cb, VK_PIPELINE_STAGE_TRANSFER_BIT,
+                        VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, 0, null, inBarrier, null);
+
+                UPLOAD_PUSH.clear();
+                UPLOAD_PUSH.putInt(ox + x);
+                UPLOAD_PUSH.putInt(VoxelOccupancyBuffer.originSy() + y);
+                UPLOAD_PUSH.putInt(VoxelOccupancyBuffer.originSz() + z);
+                UPLOAD_PUSH.putInt(ox);
+                UPLOAD_PUSH.putInt(VoxelOccupancyBuffer.originSy());
+                UPLOAD_PUSH.putInt(VoxelOccupancyBuffer.originSz());
+                UPLOAD_PUSH.putInt(0);
+                UPLOAD_PUSH.putInt(0);
+                UPLOAD_PUSH.putInt(0);
+                // [DELTA] P4-fix: el shader declara 10 uints => hay que escribir 10 (con 9 reventaba).
+                UPLOAD_PUSH.putInt(0);
+                UPLOAD_PUSH.flip();
+                uploadPipeline.bind(cb);
+                uploadPipeline.pushConstants(cb, UPLOAD_PUSH);
+                uploadPipeline.bindResources(cb,
+                        new ComputePipeline.StorageImageResource(albedoImage.getImageView()),
+                        new ComputePipeline.BufferResource(uploadBuffer.getId(), 0, VK_WHOLE_SIZE));
+                uploadPipeline.dispatch(cb, SectionAlbedo.SAMPLES / 64, 1, 1);
+                subidas++;
+                slot = SectionAlbedo.tomarSucia();
+            }
+        } catch (Throwable t) {
+            Initializer.LOGGER.error("[OrganelliumField] fallo la subida del albedo", t);
+        }
+        albedoUploads += subidas;
+    }
+
     /**
      * [DELTA] P4 (2026-10-20): GUARDAR EL CACHE (el near tier ya horneado, en disco).
      *
@@ -2096,6 +2199,16 @@ public final class OrganelliumField {
                 .setLinearFiltering(false)
                 .setClamp(false)
                 .createVulkanImage();
+        // [DELTA] F15 (2026-11-17, noche 9): EL ATLAS DEL ALBEDO. Mismo layout que el campo; lo llena
+        // la CPU (el MapColor no vive en la GPU) con el compute de subida del cache. Nace SIN limpiar
+        // => el splat solo cuenta un albedo con su ALFA a 255 (la marca de "subido", ver
+        // SectionAlbedo.pon). 4 MB.
+        albedoImage = VulkanImage.builder(ATLAS_W, ATLAS_H_TOTAL)
+                .setFormat(VK_FORMAT_R8G8B8A8_UINT)
+                .setUsage(VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_STORAGE_BIT)
+                .setLinearFiltering(false)
+                .setClamp(false)
+                .createVulkanImage();
         // [DELTA] P8 (2026-10-21): EL ATLAS DE SOMBRA DE LAS ENTIDADES.
         // [DELTA] P8-bis (2026-10-21): A RESOLUCION DE BLOQUE (1 byte por bloque, NO por muestra de
         // 2x2x2): la silueta del mob se ve con el detalle real (era "lo que mas duele"). 1 MB.
@@ -2276,6 +2389,8 @@ public final class OrganelliumField {
                         // [DELTA] P5: la mascara de tiles validos (binding 5 del shader).
                         VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,
                         // [DELTA] P7.4 (2026-10-20): EL REBOTE (binding 6 del shader).
+                        VK_DESCRIPTOR_TYPE_STORAGE_IMAGE,
+                        // [DELTA] F15 (2026-11-17, noche 9): EL ALBEDO (binding 7 del shader).
                         VK_DESCRIPTOR_TYPE_STORAGE_IMAGE},
                 SPLAT_PUSH_SIZE);
         // [DELTA] (2026-11-14) EL DIFUMINADO DEL COMPOSITO: 2 imagenes (src y dst), 2 uints de push.
@@ -2994,7 +3109,10 @@ public final class OrganelliumField {
             SPLAT_PUSH.putFloat(OrganelliumFarField.BOUNCE_SCALE);
             // [DELTA] P7 (2026-10-20): el flag de oclusion ESTRICTA (pad1). Ver `STRICT_OCCLUSION`.
             SPLAT_PUSH.putInt(STRICT_OCCLUSION ? 1 : 0);
-            SPLAT_PUSH.putInt(0);
+            // [DELTA] F15 (2026-11-17, noche 9): EL PESO DEL REBOTE FINO (pad2, en punto fijo 0..255).
+            // ESPEJO de `PaseLuz.REBOTE_FINO_K` (64 = 0,25). 0 = apagado (la clave del jugador es
+            // `organellium.lumina.bounce`, ver `LuminaConfig`).
+            SPLAT_PUSH.putInt(BOUNCE_FINE_ENABLED ? PaseLuz.REBOTE_FINO_K : 0);
             // [DELTA] (2026-11-15) LA MASCARA: las secciones cuyo tile hay que recomponer (256 bits).
             // Sin esto el splat reescribia 131.072 muestras x2 imagenes para dejar 254 tiles iguales.
             for (int m : SPLAT_MASK) {
@@ -3021,7 +3139,10 @@ public final class OrganelliumField {
                     // [DELTA] P4-fix: la mascara de tiles validos (binding 5 del shader).
                     new ComputePipeline.BufferResource(bakedMaskBuffer.getId(), 0, VK_WHOLE_SIZE),
                     // [DELTA] P7.4 (2026-10-20): EL REBOTE (binding 6 del shader).
-                    new ComputePipeline.StorageImageResource(OrganelliumFarField.bounceImage().getImageView()));
+                    new ComputePipeline.StorageImageResource(OrganelliumFarField.bounceImage().getImageView()),
+                    // [DELTA] F15 (2026-11-17, noche 9): EL ALBEDO (binding 7 del shader): el color de
+                    // superficie de cada bloque, para el rebote fino.
+                    new ComputePipeline.StorageImageResource(albedoImage.getImageView()));
             // [DELTA] P8-bis (2026-10-21): el atlas de sombra (binding 7) YA NO se bindea aqui: la
             // sombra la aplica el VERTEX del terreno (a resolucion de bloque), no el splat.
             // Un workgroup por seccion de la caja: el compute deduce la seccion de MUNDO del

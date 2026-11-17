@@ -65,6 +65,10 @@ layout (push_constant) uniform SplatPush {
     // [DELTA] P7.4: el peso del REBOTE (float, no uint: el rebote es una fraccion).
     float pad0;
     uint pad1;
+    // [DELTA] F15 (2026-11-17, noche 9): EL PESO DEL REBOTE FINO en punto fijo 0..255 (64 = 0,25).
+    // 0 = apagado (la clave del jugador es `organellium.lumina.bounce`). ESPEJO de
+    // `PaseLuz.REBOTE_FINO_K`: misma unidad, misma media sobre los 6 vecinos.
+    uint reboteFinoK;
     uint pad2;
     // [DELTA] (2026-11-15) LA MASCARA DE SECCIONES SUCIAS: 256 bits, uno por TILE del atlas (el
     // `slot` del anillo coincide con el indice del bit). La pone la CPU cada frame; ver el early-out
@@ -90,6 +94,13 @@ layout (push_constant) uniform SplatPush {
 // elegido (es luz EXTRA, no una segunda luz: el rebote ES la misma luz, la que bounced).
 layout(binding = 6, rgba8) readonly uniform image2D farBounce;
 
+// [DELTA] F15 (2026-11-17, noche 9): EL ALBEDO (el color de superficie de cada bloque, 1 muestra por
+// bloque, mismo layout que el campo). Lo llena la CPU desde el MapColor de vanilla (SectionAlbedo) y
+// es la materia prima del REBOTE FINO: la luz que refleja cada superficie, con SU color.
+// OJO: el alfa del albedo es la MARCA de "subido": una imagen nueva nace sin limpiar y aqui solo
+// cuenta un albedo con su alfa a 255 (la landmine de siempre).
+layout(binding = 7, rgba8ui) readonly uniform uimage2D fieldAlbedo;
+
 // [DELTA] P8-bis (2026-10-21): LA SOMBRA DE LAS ENTIDADES YA NO SE APLICA AQUI.
 // Antes este compute multiplicaba el total por `1 - k * sh` (con `sh` = el atlas de sombra, que era
 // de 1 byte por MUESTRA de 2x2x2 => la silueta del mob salia quantizada a 2 bloques: "lo que mas
@@ -99,6 +110,13 @@ layout(binding = 6, rgba8) readonly uniform image2D farBounce;
 // OJO: la DECLARACION del atlas desaparece de este shader (no solo deja de usarse): los recursos del
 // compute se bindean por POSICION (la lista de `bindResources` = los bindings 0..N-1 del GLSL) => si
 // el shader declarara el binding 7 sin que nadie lo bindee, el descriptor set queda incompleto.
+
+// [DELTA] F15 (2026-11-17, noche 9): LOS 6 VECINOS DE CARA, en el MISMO orden que `PaseLuz.reboteFino`
+// y que el test de la sala de mentira (+x, -x, +y, -y, +z, -z). El orden no cambia la media, pero el
+// espejo es espejo. (o_-)
+const ivec3 REBOTE_VECINO[6] = ivec3[6](
+        ivec3(1, 0, 0), ivec3(-1, 0, 0), ivec3(0, 1, 0),
+        ivec3(0, -1, 0), ivec3(0, 0, 1), ivec3(0, 0, -1));
 
 void main() {
     // El workgroup ES una seccion de la caja: dispatch(BOX_X, BOX_Y, BOX_Z).
@@ -277,7 +295,56 @@ void main() {
         // cobertura; y (b) en el compute del rebote la semilla se multiplica por el alfa del vecino
         // => la luz DIRECTA no entra al pipeline del rebote (solo la cola).
         vec3 bounce = imageLoad(farBounce, farTexel(farSlot)).rgb * pc.pad0 * farAllowed;
-        vec3 total = chosen + bounce;
+        // [DELTA] F15 (2026-11-17, noche 9): **EL REBOTE FINO: muestra a muestra (1 bloque), con el
+        // COLOR de la superficie que refleja.**
+        //
+        // QUE ES: la luz indirecta de verdad. Cada muestra junta lo que reflejan sus vecinos SOLIDOS:
+        // `FACTOR * media de (luz recibida x albedo)` sobre los 6 vecinos (los de AIRE no reflejan, y
+        // el propio solido no TRANSMITE). Con la MEDIA (no la suma) el maximo es el factor: no puede
+        // pintar blanco ni encenderse solo.
+        //
+        // POR QUE AQUI (en el splat) Y NO EN UN COMPUTE APARTE: el splat YA reescribe B cada frame y
+        // YA lee A: sumarle 6 lecturas de A y 6 de albedo por muestra no abre ni un pipeline ni una
+        // imagen temporal. Y lee A (el horneado), no B => no se autoalimenta (el rebote NUNCA entra al
+        // atlas del horneado: una iteracion por recomposicion, la convergencia la mide la puerta).
+        //
+        // ESPEJO EXACTO de `PaseLuz.reboteFino` (enteros, media sobre 6, `6u*255u*255u`): si un lado
+        // cambia, el otro con el. Gate: `ReboteFinoTest`. (⌒‿⌒)
+        vec3 reboteFino = vec3(0.0);
+        if (pc.reboteFinoK > 0u) {
+            uvec3 sumaRebote = uvec3(0u);
+            for (int n = 0; n < 6; n++) {
+                ivec3 nv = blk + REBOTE_VECINO[n];
+                ivec3 nsec = ivec3(orgSectionOf(nv.x), orgSectionOf(nv.y), orgSectionOf(nv.z));
+                ivec3 nrel = nsec - org;
+                if (nrel.x < 0 || nrel.x >= BOX_X || nrel.y < 0 || nrel.y >= BOX_Y
+                        || nrel.z < 0 || nrel.z >= BOX_Z) {
+                    continue;               // el vecino cae fuera de la caja: no hay dato
+                }
+                if (opacidadRel(nv, org) == 0) {
+                    continue;               // vecino de AIRE: no refleja
+                }
+                uint nslot = uint(orgRingSlot(nsec));
+                if (nslot >= SLOTS) {
+                    continue;
+                }
+                // el texel del vecino: la FORMULA CANONICA del include (el vecino puede caer en OTRA
+                // seccion => su slot del anillo es otro). `* LATTICE`, jamas un literal.
+                ivec2 ntx = orgTileTexel(int(nslot),
+                        nv.x - nsec.x * LATTICE, nv.y - nsec.y * LATTICE, nv.z - nsec.z * LATTICE);
+                uvec4 alb = imageLoad(fieldAlbedo, ntx);
+                if (alb.a == 0u) {
+                    continue;               // albedo sin subir (imagen nueva sin limpiar): no cuenta
+                }
+                if (!tileValido(int(nslot))) {
+                    continue;               // luz del vecino sin hornear: nada que reflejar todavia
+                }
+                uvec4 luzVecino = imageLoad(fieldA, ntx);
+                sumaRebote += luzVecino.rgb * alb.rgb;
+            }
+            reboteFino = vec3(sumaRebote) * float(pc.reboteFinoK) / (6u * 255u * 255u);
+        }
+        vec3 total = chosen + bounce + reboteFino;
         // [DELTA] P8-bis (2026-10-21): aqui YA NO se recorta la luz con la sombra de las entidades: la
         // aplica el VERTEX del terreno, con el atlas de 1 byte por BLOQUE (aqui era por muestra de
         // 2x2x2 => la silueta del mob salia gruesa). Mismo termino y misma semantica.

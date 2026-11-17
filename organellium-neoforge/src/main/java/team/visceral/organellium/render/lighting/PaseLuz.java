@@ -263,6 +263,71 @@ public final class PaseLuz {
                 Math.max(0, Math.min(255, Math.round(t[2] * 255.0f)))};
     }
 
+    // ---- [DELTA] (2026-11-17, noche 9) F15: EL REBOTE FINO (luz indirecta con color) ----
+
+    /**
+     * [DELTA] (2026-11-17, noche 9) **EL PESO DEL REBOTE FINO, EN PUNTO FIJO 0..255.**
+     *
+     * <p>64 = 0,25. ESPEJO EXACTO del `pc.reboteFinoK` del splat (que viaja como entero 0..255 en el push
+     * constant; si un lado cambia, el otro con el). Con la MEDIA sobre los 6 vecinos (y no la suma), el
+     * rebote de una iteracion vale COMO MAXIMO el factor: no puede pintar blanco ni encenderse solo. (o_-)
+     */
+    public static final int REBOTE_FINO_K = 64;
+
+    /**
+     * EL ALBEDO DE UN BLOQUE a partir de su {@code MapColor.col} (lo que pinta el mapa de vanilla).
+     *
+     * <p>ESPEJO EXACTO del decode del SSBO de albedo en el splat: {@code (col>>16)&255, (col>>8)&255,
+     * col&255}. Puro y sin registro, para que la puerta corra en JUnit (landmine 46). (o_-)</p>
+     */
+    public static int[] albedoDe(int mapColorArgb) {
+        return new int[]{(mapColorArgb >> 16) & 255, (mapColorArgb >> 8) & 255, mapColorArgb & 255};
+    }
+
+    /**
+     * [DELTA] (2026-11-17, noche 9) **EL REBOTE FINO DE UNA MUESTRA DE AIRE (F15).**
+     *
+     * <p><b>QUE ES</b>: la luz indirecta de muestra a muestra (1 bloque). Cada muestra de AIRE junta lo
+     * que reflejan sus vecinos SOLIDOS: {@code FACTOR * media de (luz recibida x albedo)}. Es lo que le
+     * falta a una sala iluminada por una antorcha -el 90 % de la escena a negro-: sin rebote solo existe
+     * la luz directa, y las caras que no ven la fuente no existen.</p>
+     *
+     * <p><b>POR QUE SOLO LOS SOLIDOS</b>: un vecino de aire no refleja (no tiene albedo) y un vecino
+     * solido no TRANSMITE, solo recibe y devuelve una fraccion => la luz no atraviesa el muro: para
+     * llegar a la sala de al lado tiene que pasar por una muestra de aire que no ve nada de la primera.
+     * Es el defecto del rebote viejo (P8) resuelto por construccion.</p>
+     *
+     * <p><b>POR QUE LA MEDIA Y NO LA SUMA</b>: con la suma, una esquina con 6 vecinos solidos devolveria
+     * 6 veces el factor y la energia creceria por iteracion; con la media el maximo es el factor y una
+     * sala cerrada CONVERGE (la puerta (d) lo mide). ESPEJO EXACTO de la formula del splat.</p>
+     *
+     * @param luz    la luz (r,g,b en 0..255) que RECIBE cada uno de los 6 vecinos, o {@code null} si ese
+     *               vecino es AIRE (no refleja)
+     * @param albedo el albedo (r,g,b en 0..255) del vecino; importa solo donde {@code luz != null}
+     * @param k255   el factor en punto fijo (0..255; ver {@link #REBOTE_FINO_K})
+     * @return el rebote en 0..255 por canal (maximo {@code k255}: no puede pintar blanco)
+     */
+    public static int[] reboteFino(int[][] luz, int[][] albedo, int k255) {
+        long sr = 0L;
+        long sg = 0L;
+        long sb = 0L;
+        for (int i = 0; i < 6; i++) {
+            if (luz[i] == null) {
+                continue;                   // vecino de aire: no refleja
+            }
+            sr += (long) luz[i][0] * albedo[i][0];
+            sg += (long) luz[i][1] * albedo[i][1];
+            sb += (long) luz[i][2] * albedo[i][2];
+        }
+        // media sobre los 6 (los aires cuentan como cero): max = k255.
+        // REDONDEO, no truncado: con /255*255 un canal debil (33 de azul antorcha x 118 de piedra)
+        // vale 0,64 => truncado muere a CERO y el rebote pierde el canal. ESPEJO del splat.
+        return new int[]{
+                (int) Math.round(sr * k255 / (6.0 * 255.0 * 255.0)),
+                (int) Math.round(sg * k255 / (6.0 * 255.0 * 255.0)),
+                (int) Math.round(sb * k255 / (6.0 * 255.0 * 255.0))};
+    }
+
     /**
      * EL COEFICIENTE DE LA COLA de un emisor de nivel L: **su RADIANCIA**, en unidades de vanilla
      * (luz de brillo pleno = 1). Un bloque de nivel 15 emite 1,0; una antorcha (14), 0,87.

@@ -107,3 +107,21 @@ float orgEmitterWeight(int level, int dist) {
     float n = float(level - 1);
     return (1.0 / float(level)) * ((n / d) * (n / d));      // la cola (inversa del cuadrado normalizada)
 }
+
+/**
+ * [DELTA] F15 (2026-11-17, noche 9): EL TEXEL DEL TILE DE UNA SECCION, en su FORMULA CANONICA.
+ *
+ * <p>Hasta hoy la formula del tile vivia COPIADA en cada consumidor (el horneado, el splat, la subida,
+ * el vertex...) y el gate `FieldTileIndexTest` existia para pillar la copia que se quedara atras. Con el
+ * REBOTE FINO hace falta calcular el texel de un VECINO (que puede caer en OTRA seccion, con OTRO slot
+ * del anillo) y meter una copia mas era justo el defecto que ese gate prohi-be: aqui pasa a ser UNA
+ * funcion y los nuevos consumidores la llaman. Las lineas oficiales de los tres computes siguen tal
+ * cual (el gate las vigila); esta es la via canonica para todo lo que venga. (o_-)</p>
+ *
+ * @param lx ly lz el INDICE DE MUESTRA dentro de la seccion (0..LATTICE-1 por eje)
+ */
+ivec2 orgTileTexel(int slot, int lx, int ly, int lz) {
+    int tileX = slot % TILES_PER_ROW;
+    int tileY = slot / TILES_PER_ROW;
+    return ivec2(tileX * TILE_W + ly * LATTICE + lx, tileY * TILE_H + lz);
+}
