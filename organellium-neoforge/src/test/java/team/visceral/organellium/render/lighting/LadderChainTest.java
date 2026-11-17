@@ -296,6 +296,53 @@ class LadderChainTest {
                 "el mix caja/escalera dejaba un hueco de luz entre los 15 y los 64 bloques");
     }
 
+    /**
+     * LA CAPA LA ELIGE LA DISTANCIA DE DIBUJADO (no un numero hardcodeado).
+     *
+     * <p>La capa n cubre `+-128*2^n` bloques del centro de la caja, pero el muestreo empieza a mezclar
+     * con la siguiente a MITAD de banda: si la ultima capa calculada cubriera justo el radio de dibujado,
+     * el degradado a negro caeria dentro de la vista. Por eso se exige cubrir el DOBLE. Lo que no se
+     * calcula se APAGA (cero), no se deja con luz vieja. (o_-)</p>
+     */
+    @Test
+    void laCapaLaEligeLaDistanciaDeDibujado() {
+        // (chunks de dibujado, capa esperada) -- la capa cubre 128*2^n bloques de radio.
+        int[][] casos = {
+            {8, 1},     // 128 bloques => 2*128 = 256 => capa 1 (256)
+            {12, 2},    // 192 => 384 => capa 2 (512)
+            {16, 2},    // 256 => 512 => capa 2
+            {24, 3},    // 384 => 768 => capa 3 (1024)
+            {32, 3},    // 512 => 1024 => capa 3
+        };
+        for (int[] c : casos) {
+            int radio = c[0] * 16;
+            int capa = OrganelliumField.nivelParaRadio(radio);
+            assertEquals(c[1], capa, "con " + c[0] + " chunks tiene que elegirse la capa " + c[1]);
+            assertTrue(128 * (1 << capa) >= 2 * radio,
+                    "la capa " + capa + " tiene que cubrir el DOBLE del radio de dibujado (" + radio + ")");
+            assertTrue(capa < OrganelliumField.LADDER_LEVELS, "y existir");
+        }
+        // La propiedad que importa: el radio de dibujado NUNCA supera lo que cubre la ultima capa.
+        for (int chunks = 2; chunks <= 64; chunks++) {
+            int radio = chunks * 16;
+            int capa = OrganelliumField.nivelParaRadio(radio);
+            assertTrue(128 * (1 << capa) >= radio,
+                    "con " + chunks + " chunks la capa " + capa + " no cubre lo que se dibuja");
+        }
+        // Y el kernel tiene que respetar el modo apagado (si no, se queda luz vieja en ese hueco).
+        String codigo;
+        try {
+            codigo = sinComentarios(
+                    leer("/assets/vulkanmod/shaders/basic/field_ladder/field_ladder.csh"));
+        } catch (Exception e) {
+            throw new AssertionError(e);
+        }
+        assertTrue(codigo.contains("if (pc.copiar != 0u)"),
+                "el kernel tiene que tener el modo APAGADO para las capas que no se calculan");
+        assertTrue(codigo.contains("uvec4(0u, 0u, 0u, 255u)"),
+                "y escribir cero (alfa 255: sin autoridad de near tier, como el resto de la escalera)");
+    }
+
     /** Lee un recurso del classpath como ASCII. (o_-) */
     private static String leer(String path) throws Exception {
         try (java.io.InputStream in = LadderChainTest.class.getResourceAsStream(path)) {

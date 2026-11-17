@@ -537,11 +537,12 @@ public final class OrganelliumField {
     private static ComputePipeline ladderPipeline;
     private static boolean ladderDirty = true;
     private static long ladderRuns;
+    /** La ultima capa que se calculo (telemetria; -1 = todavia no). (o_-) */
+    private static int nivelEscalera = -1;
     private static long lastLadderPub = -1;
     private static long lastLadderLogNs;
-    /** 6 uints: nivel, base, originX/Y/Z, atlasW. El `count` de la lista plana se retiro con los
-     *  buckets por columna (el gather ya no recorre una lista). */
-    private static final int LADDER_PUSH_SIZE = 6 * Integer.BYTES;
+    /** 7 uints: nivel, base, originX/Y/Z, atlasW, copiar. */
+    private static final int LADDER_PUSH_SIZE = 7 * Integer.BYTES;
     private static final java.nio.ByteBuffer LADDER_PUSH =
             java.nio.ByteBuffer.allocateDirect(LADDER_PUSH_SIZE).order(java.nio.ByteOrder.LITTLE_ENDIAN);
     /** El buffer de la subida: los valores de UNA seccion (16 KB con lattice 16). */
@@ -962,8 +963,8 @@ public final class OrganelliumField {
             long ahora = System.nanoTime();
             if (LADDER_ENABLED && ahora - lastLadderLogNs > 3_000_000_000L) {
                 lastLadderLogNs = ahora;
-                Initializer.LOGGER.info("[escalera] n={} pasadas={} sucia={} {} {}", LadderEmitters.count(),
-                        ladderRuns, ladderDirty, LadderEmitters.stats(), LadderHeights.stats());
+                Initializer.LOGGER.info("[escalera] n={} pasadas={} sucia={} capa={} {} {}", LadderEmitters.count(),
+                        ladderRuns, ladderDirty, nivelEscalera, LadderEmitters.stats(), LadderHeights.stats());
             }
             // [DELTA] P4 (2026-10-20): GUARDAR EL CACHE. Solo con la cola de horneado VACIA (el juego
             // quieto): el readback del atlas es un STALL (la CPU espera a la GPU) y hacerlo mientras
@@ -2769,34 +2770,47 @@ public final class OrganelliumField {
             inBarrier.get(1).dstAccessMask(VK_ACCESS_SHADER_READ_BIT);
             vkCmdPipelineBarrier(cb, VK_PIPELINE_STAGE_TRANSFER_BIT,
                     VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, 0, null, inBarrier, null);
-            // [DELTA] (2026-11-16) LOS CUATRO NIVELES EN EL MISMO FRAME (la actualizacion ATOMICA).
+            // [DELTA] (2026-11-16) CUANTAS CAPAS SE CALCULAN LO DECIDE LA DISTANCIA DE DIBUJADO.
             //
-            // El motivo sigue en pie y es el que quito el parpadeo: si cada nivel se rehace en un
-            // frame distinto, durante la vuelta el atlas tiene niveles de EDADES distintas y el
-            // muestreo los mezcla. Ahora se escribe todo de una vez: el que mira ve una escalera
-            // CONSISTENTE. Cada nivel es independiente (una sola regla: el gather por buckets), asi
-            // que no hace falta barrera entre ellos: solo la de la imagen al entrar.
+            // Antes: siempre 4. Ahora: las que hacen falta para cubrir el doble de lo que se dibuja
+            // (`nivelParaRadio`), y las demas se APAGAN (se escriben a cero) en vez de gastar un gather.
+            // Por que el DOBLE: el muestreo empieza a mezclar con el nivel siguiente en la mitad de la
+            // banda de cada nivel, asi que apagar en R dejaria un degradado a negro DENTRO de la vista.
+            //
+            // LO QUE NO SE HACE, Y POR QUE: usar UNA sola capa con el lado elegido por la distancia de
+            // dibujado. El muestreo (`orgLadderSample`) calcula el origen de la rejilla A PARTIR DEL
+            // NIVEL, asi que necesitaria saber ese lado; el shader del terreno no tiene un uniform libre
+            // (los suyos son de otro track). Cuando haya un hueco en `Uniforms`, esa version es mejor.
+            int nivelCalculado = nivelParaRadioActual();
+            int nivelesUsados = nivelCalculado + 1;
+            int lado = 8 << nivelCalculado;
+            int ox = VoxelOccupancyBuffer.originSx() * 16 - (16 * lado - 64);
+            int oy = VoxelOccupancyBuffer.originSy() * 16 + 32 - 4 * lado;
+            int oz = VoxelOccupancyBuffer.originSz() * 16 - (16 * lado - 64);
             for (int nivel = 0; nivel < LADDER_LEVELS; nivel++) {
                 // [DELTA] (2026-11-14) EL ORIGEN DE LA REJILLA ES POR NIVEL (ver `orgLadderSample`).
                 // La rejilla mide 32 x 8 x 32 celdas DEL LADO DE ESTE NIVEL: para centrarla en la caja
                 // (que mide ORG_BOX*16) el origen esta `16*lado - 64` bloques por debajo en X/Z y
                 // `4*lado - 32` en Y. Con un numero fijo la Y caia fuera de la rejilla y la escalera
                 // escribia CERO en todas las celdas.
-                int lado = 8 << nivel;
-                int ox = VoxelOccupancyBuffer.originSx() * 16 - (16 * lado - 64);
-                int oy = VoxelOccupancyBuffer.originSy() * 16 + 32 - 4 * lado;
-                int oz = VoxelOccupancyBuffer.originSz() * 16 - (16 * lado - 64);
+                boolean usado = nivel < nivelesUsados;
+                int ladoN = 8 << nivel;
+                int oxN = VoxelOccupancyBuffer.originSx() * 16 - (16 * ladoN - 64);
+                int oyN = VoxelOccupancyBuffer.originSy() * 16 + 32 - 4 * ladoN;
+                int ozN = VoxelOccupancyBuffer.originSz() * 16 - (16 * ladoN - 64);
                 LADDER_PUSH.clear();
                 LADDER_PUSH.putInt(nivel);
                 LADDER_PUSH.putInt(LADDER_BASE + nivel * LADDER_CELLS);
-                LADDER_PUSH.putInt(ox);
-                LADDER_PUSH.putInt(oy);
-                LADDER_PUSH.putInt(oz);
+                LADDER_PUSH.putInt(oxN);
+                LADDER_PUSH.putInt(oyN);
+                LADDER_PUSH.putInt(ozN);
                 LADDER_PUSH.putInt(ATLAS_W);
+                // 0 = calcular; 1 = apagar (escribir cero).
+                LADDER_PUSH.putInt(usado ? 0 : 1);
                 LADDER_PUSH.flip();
                 if (nivel > 0) {
-                    // LA CADENA: lo que escribio el nivel anterior TIENE que verse antes de leerlo
-                    // (su interior hereda de el y su anillo se cose con su borde).
+                    // La CADENA: lo que escribio el nivel anterior TIENE que verse antes de leerlo (su
+                    // interior hereda de el y su anillo se cose con su borde).
                     VulkanImage.transitionLayout(stack, cb, composite, 0,
                             VK_IMAGE_LAYOUT_GENERAL, VK_IMAGE_LAYOUT_GENERAL,
                             VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_ACCESS_SHADER_WRITE_BIT,
@@ -2814,6 +2828,7 @@ public final class OrganelliumField {
                 ladderPipeline.dispatch(cb, LADDER_CELLS / 64, 1, 1);
                 ladderRuns++;
             }
+            nivelEscalera = nivelCalculado;
             ladderDirty = false;
         } catch (Throwable t) {
             pipelineFailed = true;
@@ -2821,8 +2836,36 @@ public final class OrganelliumField {
         }
     }
 
-    private static boolean ensureLadderPipeline() {
-        if (ladderPipeline != null) {
+    /**
+     * [DELTA] (2026-11-16) LA ULTIMA CAPA QUE SE CALCULA LO DECIDE LA DISTANCIA DE DIBUJADO.
+     *
+     * <p>La capa n cubre `+-128*2^n` bloques desde el centro de la caja, pero el muestreo empieza a
+     * mezclar con la siguiente a mitad de banda => se exige cubrir el DOBLE de lo que se dibuja, o el
+     * degradado a negro caeria DENTRO de la vista. Puro y testeable (no toca Minecraft). (o_-)</p>
+     */
+    public static int nivelParaRadio(int radioBloques) {
+        int n = 0;
+        while (n < LADDER_LEVELS - 1 && 128 * (1 << n) < 2 * radioBloques) {
+            n++;
+        }
+        return n;
+    }
+
+    /** La ultima capa a calcular con el radio de dibujado ACTUAL. Sin cliente => 12 chunks. (o_-) */
+    public static int nivelParaRadioActual() {
+        int chunks = 12;
+        try {
+            Minecraft mc = Minecraft.getInstance();
+            if (mc != null && mc.options != null) {
+                chunks = mc.options.renderDistance().get();
+            }
+        } catch (Throwable t) {
+            chunks = 12;
+        }
+        return nivelParaRadio(chunks * 16);
+    }
+
+    private static boolean ensureLadderPipeline() {        if (ladderPipeline != null) {
             return true;
         }
         if (pipelineFailed) {

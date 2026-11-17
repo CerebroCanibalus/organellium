@@ -256,6 +256,7 @@ layout(push_constant) uniform LadderPush {
     uint originY;
     uint originZ;
     uint atlasW;     // el ancho del atlas (para el texel)
+    uint copiar;     // != 0 => NO calcular: copiar el nivel `copiar` a este hueco (espejo)
 } pc;
 
 const int GRID = 32;        // celdas por eje XZ
@@ -354,6 +355,15 @@ void main() {
     ivec3 centro = minBlk + lado / 2;
 
     int idxSalida = int(pc.base) + id;
+
+    // [DELTA] (2026-11-16) MODO APAGADO: este nivel NO se calcula (queda fuera de la distancia de
+    // dibujado). Se escribe CERO para que no quede luz vieja de otra vuelta en un hueco que el muestreo
+    // pudiera mezclar. (o_-)
+    if (pc.copiar != 0u) {
+        imageStore(ladderImage, ivec2(idxSalida % int(pc.atlasW), idxSalida / int(pc.atlasW)),
+                uvec4(0u, 0u, 0u, 255u));
+        return;
+    }
 
     // ---- 1) EL INTERIOR: herencia del nivel anterior (mipmap). ----
     // La geometria cuadra EXACTA: los origenes son `-16*lado + 64` / `32 - 4*lado` y `lado` se DOBLA
