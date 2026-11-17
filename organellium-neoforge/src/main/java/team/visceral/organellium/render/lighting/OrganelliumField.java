@@ -591,6 +591,8 @@ public final class OrganelliumField {
     private static boolean pipelineFailed;
     private static boolean layoutReady;
     private static long bakes;
+    /** Horneados desde la ultima marca completa: el atlas esta entero al llegar a SLOTS. (o_-) */
+    private static int bakesDesdeMundo;
     /**
      * [DELTA] P2 (2026-10-20): CUANTOS SPLATS CORRIERON (telemetria) y cuantas fuentes dinamicas
      * habia en el ULTIMO. El ultimo numero se usa para decidir si hay que correr el splat con CERO
@@ -1304,6 +1306,8 @@ public final class OrganelliumField {
      * @return cuantas secciones quedaron marcadas
      */
     public static int markDirtyAllSections() {
+        // [DELTA] (2026-11-17) el atlas se rehace ENTERO: el campo no se muestrea hasta que acabe.
+        bakesDesdeMundo = 0;
         int ox = VoxelOccupancyBuffer.originSx();
         int oy = VoxelOccupancyBuffer.originSy();
         int oz = VoxelOccupancyBuffer.originSz();
@@ -2106,6 +2110,15 @@ public final class OrganelliumField {
         return composite;
     }
 
+    /**
+     * [DELTA] (2026-11-17) TRUE cuando se han horneado al menos SLOTS secciones desde la ultima marca
+     * completa: el atlas no tiene restos de otro sitio y el campo se puede muestrear. Mientras sea false,
+     * `u_OrgField.w = 0` y los shaders usan la luz de vanilla (ver `setOrigin`). (o_-)
+     */
+    public static boolean campoListo() {
+        return bakesDesdeMundo >= SLOTS;
+    }
+
     /** El MappedBuffer del origen. Lo resuelve `Uniforms` por NOMBRE al construir el pipeline. */
     public static MappedBuffer org() {
         return ORG;
@@ -2151,7 +2164,18 @@ public final class OrganelliumField {
         // mob => las cajas del modelo estan mal colocadas).
         // OJO: es un INSTRUMENTO (default OFF) => avisa al General antes de usarlo en una corrida
         // de juego (no baja el FPS: solo cambia lo que se pinta).
-        ORG.putFloat(12, shadowDebug ? 3.0f : (debug ? 2.0f : (enabled ? 1.0f : 0.0f)));
+        // [DELTA] (2026-11-17, noche 2) **NADA DE CAMPO HASTA QUE EL ATLAS ESTE HORNEADO ENTERO**.
+        //
+        // EL DEFECTO (reportado): "el parche solo aparece en un primer iniciado". El atlas es un ANILLO
+        // por seccion, y una seccion que TODAVIA NO se ha horneado conserva los texeles de lo que hubiera
+        // antes (o basura): el NEAR TIER no consulta la mascara de tiles validos (solo el far tier), asi
+        // que durante el primer barrido el jugador ve ese resto como un parche de luz. Con 8 secciones por
+        // frame, las SLOTS de la caja tardan ~1 s => el parche vive ese segundo y luego desaparece: por eso
+        // "solo en un primer iniciado". Mientras `campoListo()` sea false, el .w vale 0 y los shaders usan
+        // la luz de VANILLA (el kill-switch de siempre); al completarse el barrido el campo entra de golpe
+        // y sin basura. (x_x)
+        ORG.putFloat(12, shadowDebug ? 3.0f
+                : (debug ? 2.0f : (enabled && campoListo() ? 1.0f : 0.0f)));
         // [DELTA] F0 (2026-10-19): la MISMA origen, en SECCIONES DE MUNDO (exacta). Es lo que usa el
         // shader para calcular el ANILLO del atlas. Los offsets van en BYTES (0, 4, 8, 12): el mismo
         // bug medido que arriba (el `putFloat` toma el offset en bytes, no el indice de float).
@@ -2585,6 +2609,7 @@ public final class OrganelliumField {
             // corre DESPUES de la sonda del campo -- la sonda tambien es un compute y necesita la
             // imagen en GENERAL (su descriptor de storage image lo exige).
             bakes++;
+    bakesDesdeMundo++;   // [DELTA] (2026-11-17) para saber cuando el atlas esta entero (campoListo)
         }
     }
 
