@@ -76,7 +76,7 @@ public final class SectionEmitters {
      * "los 32 de mas emision", en una seccion con >=32 bloques de lava las antorchas (emision 14)
      * quedaban SIEMPRE por debajo y no entraban jamas en la lista. Y como el barrido se rehace cuando
      * la caja se mueve, cual antorcha sobrevivia (si alguna) cambiaba de posicion en posicion: "a veces
-     * si, a veces no". Subir {@link #DENSOS} no lo arreglaba porque el colapso tambien elige "el mas
+     * si, a veces no". Subir el umbral de densidad no lo arreglaba porque el colapso tambien elige "el mas
      * fuerte del octante" = lava.</p>
      *
      * <p>LA LEY: la lava (y el fuego) NO son un enjambre de luces puntuales, son UN MEDIO continuo. Se
@@ -86,10 +86,14 @@ public final class SectionEmitters {
      * lava SIEMPRE entra: la lava ocupa a lo sumo 8 huecos y la antorcha es la fuente mas fuerte de su
      * celda puntual.</p>
      *
-     * <p>{@link #DENSOS} sigue mandando solo sobre los PUNTUALES (un bosque de glow berries, que son
-     * puntos, se colapsa a octantes si pasa el umbral); los extendidos se colapsan SIEMPRE.</p>
+     * <p>[DELTA] (2026-11-17, noche 10) <b>EL COLAPSO A OCTANTES YA NO SE APLICA A LOS PUNTUALES</b>:
+     * ocho puntos en 8 bloques es demasiado grueso (dos antorchas a 2 bloques comparten octante y una
+     * desaparecia), y peor: el colapso por CELDA DE 4^3 se hacia en la RECOGIDA, asi que una columna de
+     * glowstone entraba como DOS emisores y su luz salia de dos puntos (los "parches" del reporte del
+     * General). Ahora los puntuales entran TODOS si caben en 32 y, si no, se reparten por celda de 4^3
+     * (un bosque de glow berries). Los EXTENDIDOS siguen colapsandose a octantes SIEMPRE: un lago de
+     * lava es un medio continuo.</p>
      */
-    public static final int DENSOS = Math.max(32, Integer.getInteger("organellium.light.field.densos", 96));
     private static final int MACRO_CELDAS = 8;
     private static final int[] MACRO_P0 = new int[MACRO_CELDAS];
     private static final int[] MACRO_P1 = new int[MACRO_CELDAS];
@@ -112,6 +116,25 @@ public final class SectionEmitters {
 
     /** 1 (count) + 2 (u0,u1) x MAX. El shader hardcodea este 17: los dos lados o ninguno. */
     public static final int UINTS_PER_SECTION = 1 + 2 * MAX_PER_SECTION;
+
+    /**
+     * [DELTA] (2026-11-17, noche 10) **LA LISTA CRUDA DE PUNTUALES: SIN COLAPSO EN LA RECOGIDA.**
+     *
+     * <p>MEDIDO (reporte del General: "cuando hay varias luces en un lugar se bugea terriblemente,
+     * salen muchos parches"): la recogida guardaba UN emisor por CELDA DE 4^3, asi que una columna de
+     * 8 bloques de glowstone entraba como <b>DOS</b> emisores (uno por celda vertical, medido en la
+     * traza: `slot=128 count=2` para una seccion con 6 bloques de glowstone). La luz salia de dos
+     * puntos en vez de una superficie => un charco con forma de dos bolas y parches en el terreno.</p>
+     *
+     * <p>AHORA: la recogida apunta TODOS los puntuales (hasta {@link #MAX_RAW}); el reparto por celda
+     * de 4^3 se aplica en la SELECCION y solo si no caben en los 32 huecos. Una torre, una pared o un
+     * techo de glowstone entran enteros; un bosque de glow berries se sigue repartiendo. (o_-)</p>
+     */
+    public static final int MAX_RAW = 256;
+    private static final int[] RAW_P0 = new int[MAX_RAW];
+    private static final int[] RAW_P1 = new int[MAX_RAW];
+    /** Telemetria: puntuales que no cupieron en la lista cruda (se pierden, pero se cuentan). */
+    private static long rawOverflow;
 
     public static final int SECTIONS = VoxelOccupancyBuffer.SLOTS;
     public static final int BYTES = SECTIONS * UINTS_PER_SECTION * Integer.BYTES;
@@ -254,6 +277,8 @@ public final class SectionEmitters {
         int rslot = VoxelOccupancyBuffer.ringSlot(sx, sy, sz);
         int base = rslot * UINTS_PER_SECTION;
         int count = 0;
+        // [DELTA] (2026-11-17, noche 10): los PUNTUALES de esta seccion, sin colapsar (ver MAX_RAW).
+        int rawCount = 0;
         boolean changed = false;
         if (level != null) {
             // [DELTA] P6 (2026-10-20): EL BARRIDO USA EL CAMINO RAPIDO (el chunk UNA vez por seccion).
@@ -313,7 +338,7 @@ public final class SectionEmitters {
             java.util.Arrays.fill(BUCKET_P0, 0);
             java.util.Arrays.fill(MEDIO_P0, 0);
             // [DELTA] (2026-11-16) cuantos bloques emisores HAY, SEPARADOS por tipo: los extendidos
-            // (lava/fuego) se colapsan siempre; los puntuales solo si pasan DENSOS.
+            // (lava/fuego) se colapsan siempre; los puntuales no se colapsan aqui (ver `MAX_RAW`).
             int emitPointTotal = 0;
             int emitMedioTotal = 0;
             for (int y = 0; y < 16; y++) {
@@ -385,31 +410,34 @@ public final class SectionEmitters {
                         b = tn[2];
                         int p0 = x | (y << 4) | (z << 8) | (emission << 12);
                         int p1 = r | (g << 8) | (b << 16);
-                        // [DELTA] (2026-11-16) LA LAVA NO COMPITE CON LAS ANTORCHAS (ver `DENSOS`): los
-                        // emisores extendidos (lava/fuego) van a su PROPIO cubo, y la seleccion los
+                        // [DELTA] (2026-11-16) LA LAVA NO COMPITE CON LAS ANTORCHAS: los emisores
+                        // extendidos (lava/fuego) van a su PROPIO cubo de 4^3 y la seleccion los
                         // colapsa a octantes sin gastar los 32 huecos de los puntuales.
-                        boolean medio = esMedio(state);
-                        int[] cubo0 = medio ? MEDIO_P0 : BUCKET_P0;
-                        int[] cubo1 = medio ? MEDIO_P1 : BUCKET_P1;
-                        if (medio) {
+                        // [DELTA] (2026-11-17, noche 10) **Y LOS PUNTUALES YA NO SE COLAPSAN AQUI.**
+                        //
+                        // Aqui estaba `cubo0[bucket] = p0` (UN emisor por celda de 4^3, el mas fuerte)
+                        // para LOS DOS: por eso una columna de 8 glowstone entraba como DOS emisores y
+                        // su luz salia de dos puntos (los "parches" del reporte del General, medidos en
+                        // la traza: `slot=128 count=2` con 6 bloques de glowstone en la seccion). El
+                        // reparto por celda de los puntuales se aplica ahora en `elegirEmisores`, y
+                        // solo si no caben en los 32 huecos: una torre o una pared entran enteras.
+                        if (esMedio(state)) {
                             emitMedioTotal++;
+                            int bucket = (x >> 2) | ((y >> 2) << 2) | ((z >> 2) << 4);
+                            if (MEDIO_P0[bucket] == 0 || (MEDIO_P0[bucket] >>> 12) < emission) {
+                                MEDIO_P0[bucket] = p0;
+                                MEDIO_P1[bucket] = p1;
+                            }
                         } else {
                             emitPointTotal++;
+                            if (rawCount < MAX_RAW) {
+                                RAW_P0[rawCount] = p0;
+                                RAW_P1[rawCount] = p1;
+                                rawCount++;
+                            } else {
+                                rawOverflow++;
+                            }
                         }
-                        // [DELTA] C3 (2026-10-19): DETECCION DE CAMBIO. Es lo que hace que el horneado
-                        // sea "por cambio" y no "por frame". Se compara ANTES de escribir: el staging ES
-                        // el estado anterior, asi que la comparacion es gratis (dos lecturas de int).
-                        // POR QUE ACA Y NO EN UN MIXIN DE setBlock: este barrido YA lee todos los
-                        // bloques de la seccion (no agrega ni una lectura) y cubre TODAS las causas de
-                        // cambio (colocacion, ruptura, explosion, piston, crecimiento), no solo las que
-                        // pasan por una funcion concreta.
-                        // [DELTA] (2026-11-15) A LA CELDA DE 4^3, no directo a la lista.
-                        int bucket = (x >> 2) | ((y >> 2) << 2) | ((z >> 2) << 4);
-                        if (cubo0[bucket] != 0 && (cubo0[bucket] >>> 12) >= emission) {
-                            continue;       // su celda ya tiene un emisor de su tipo igual o mas fuerte
-                        }
-                        cubo0[bucket] = p0;
-                        cubo1[bucket] = p1;
                     }
                 }
             }
@@ -420,13 +448,13 @@ public final class SectionEmitters {
             // medio es uniforme por definicion), asi que nunca gastan mas de 8 huecos; y como se escriben
             // PRIMERO, los puntuales conservan al menos MAX-8 = 24 huecos. Si una seccion es solo lava
             // (sin puntuales), quedan los 8 octantes que ya daba el modelo de volumen. Si una seccion es
-            // solo antorchas, venian y siguen viniendo los 32 mejores por emision (y si pasan DENSOS, se
-            // colapsan a 8 como antes).
+            // solo antorchas, venian y siguen viniendo los 32 mejores por emision (y si no caben, se
+            // reparten por celda de 4^3).
             //
             // LO QUE NO ES: no es una integral del volumen. Es "la fuente mas fuerte del octante
             // representa al octante", que para un medio continuo es exactamente lo que se ve.
-            count = elegirEmisores(BUCKET_P0, BUCKET_P1, emitPointTotal,
-                    MEDIO_P0, MEDIO_P1, emitMedioTotal, DENSOS, OUT_P0, OUT_P1);
+            count = elegirEmisores(RAW_P0, RAW_P1, rawCount,
+                    MEDIO_P0, MEDIO_P1, emitMedioTotal, OUT_P0, OUT_P1);
             for (int k = 0; k < count; k++) {
                 int p0 = OUT_P0[k];
                 int p1 = OUT_P1[k];
@@ -494,15 +522,16 @@ public final class SectionEmitters {
      * lee el mundo), para poder fijar en un gate que "una antorcha junto a la lava SI entra".
      *
      * <p>Orden: PRIMERO los extendidos ({@code medioP*}, colapsados siempre a {@link #MACRO_CELDAS}
-     * octantes, nunca mas de 8 huecos), DESPUES los puntuales ({@code pointP*}) con los huecos que
-     * sobran, y si el numero de puntuales pasa de {@code densos} tambien se colapsan a octantes (bosque
-     * de glow berries). Llena {@code outP0/outP1} con pares (p0,p1) y devuelve cuantos escribio.</p>
+     * octantes, nunca mas de 8 huecos), DESPUES los puntuales ({@code pointP*}): <b>entran TODOS si
+     * caben</b> en los huecos que sobran (una columna o una pared de glowstone es una SUPERFICIE) y,
+     * si no caben, el mas fuerte de cada celda de 4^3 (un bosque de glow berries). Llena
+     * {@code outP0/outP1} con pares (p0,p1) y devuelve cuantos escribio.</p>
      *
      * <p>NO MUTA LOS ARREGLOS DE ENTRADA (los copia a {@link #TMP_P0}/{@link #TMP_P1} antes de
      * consumirlos): el barrido limpia los cubos una vez por seccion, no por emisor.</p>
      */
     static int elegirEmisores(int[] pointP0, int[] pointP1, int puntos,
-                              int[] medioP0, int[] medioP1, int medios, int densos,
+                              int[] medioP0, int[] medioP1, int medios,
                               int[] outP0, int[] outP1) {
         int n = 0;
         // 1) EXTENDIDOS: colapsar SIEMPRE a octantes (<= 8 huecos).
@@ -520,33 +549,54 @@ public final class SectionEmitters {
             }
             n = mejores(MACRO_P0, MACRO_P1, MACRO_CELDAS, MACRO_CELDAS, outP0, outP1, n);
         }
-        // 2) PUNTUALES: colapsar solo si pasan `densos`; si no, los mejores de los 64 cubos.
+        // 2) PUNTUALES: [DELTA] (2026-11-17, noche 10) **ENTRAN TODOS SI CABEN; EL REPARTO POR
+        // CELDA ES SOLO PARA CUANDO NO CABEN.**
+        //
+        // EL DEFECTO (reporte del General, "varias luces en un lugar se bugea: salen parches"): el
+        // colapso a UN emisor por celda de 4^3 se hacia en la RECOGIDA, asi que una columna de 8
+        // glowstone se modelaba con DOS puntos y su luz salia de dos bolas en vez de una superficie.
+        // Con la lista cruda, una seccion con 8, 16 o 32 emisores los conserva TODOS (la mayoria de
+        // las secciones de un mundo real tienen menos de 32) y el reparto por celda solo aparece en
+        // un enjambre de verdad (un bosque de glow berries), donde lo que importa es que HAY luz
+        // repartida, no cual de las 200 la puso.
+        //
+        // EL COLAPSO A OCTANTES DE 8^3 DESAPARECE PARA LOS PUNTUALES: ocho puntos en 8 bloques es
+        // demasiado grueso (dos antorchas a 2 bloques comparten octante y una desaparecia). Los
+        // EXTENDIDOS lo siguen usando porque un lago de lava SI es un medio continuo.
         int huecos = MAX_PER_SECTION - n;
         if (huecos > 0 && puntos > 0) {
-            System.arraycopy(pointP0, 0, TMP_P0, 0, BUCKETS);
-            System.arraycopy(pointP1, 0, TMP_P1, 0, BUCKETS);
-            int[] s0 = TMP_P0;
-            int[] s1 = TMP_P1;
-            int celdas = BUCKETS;
-            if (puntos > densos) {
-                java.util.Arrays.fill(MACRO_P0, 0);
-                for (int b = 0; b < BUCKETS; b++) {
-                    if (TMP_P0[b] == 0) {
-                        continue;
+            if (puntos <= huecos) {
+                for (int k = 0; k < puntos && n < MAX_PER_SECTION; k++) {
+                    if ((pointP0[k] >>> 12) == 0) {
+                        continue;           // entrada vacia (nivel 0): no es un emisor
                     }
-                    int m = octanteDe(b);
-                    if (MACRO_P0[m] == 0 || (MACRO_P0[m] >>> 12) < (TMP_P0[b] >>> 12)) {
-                        MACRO_P0[m] = TMP_P0[b];
-                        MACRO_P1[m] = TMP_P1[b];
+                    outP0[n] = pointP0[k];
+                    outP1[n] = pointP1[k];
+                    n++;
+                }
+            } else {
+                java.util.Arrays.fill(TMP_P0, 0);
+                java.util.Arrays.fill(TMP_P1, 0);
+                for (int k = 0; k < puntos; k++) {
+                    int b = celdaDe(pointP0[k]);
+                    if (TMP_P0[b] == 0 || (TMP_P0[b] >>> 12) < (pointP0[k] >>> 12)) {
+                        TMP_P0[b] = pointP0[k];
+                        TMP_P1[b] = pointP1[k];
                     }
                 }
-                s0 = MACRO_P0;
-                s1 = MACRO_P1;
-                celdas = MACRO_CELDAS;
+                n = mejores(TMP_P0, TMP_P1, BUCKETS, Math.min(BUCKETS, huecos), outP0, outP1, n);
             }
-            n = mejores(s0, s1, celdas, Math.min(celdas, huecos), outP0, outP1, n);
         }
         return n;
+    }
+
+    /**
+     * [DELTA] (2026-11-17, noche 10): la CELDA DE 4^3 de un emisor empaquetado (`x | y<<4 | z<<8`),
+     * con el MISMO indice que usaba la recogida (`(x>>2) | ((y>>2) << 2) | ((z>>2) << 4)`).
+     * ESPEJO de `field_bake.csh`? NO: el shader no agrupa, solo recorre la lista. (o_-)
+     */
+    static int celdaDe(int p0) {
+        return ((p0 & 15) >> 2) | ((((p0 >> 4) & 15) >> 2) << 2) | ((((p0 >> 8) & 15) >> 2) << 4);
     }
 
     /** Los {@code max} cubos de mas emision; los consume (pone a 0) para no repetirlos. */
@@ -940,9 +990,10 @@ public final class SectionEmitters {
         traced = true;
         Initializer.LOGGER.info("[SectionEmitters] emisores por seccion: tope={} uints/seccion={} bytes={}",
                 MAX_PER_SECTION, UINTS_PER_SECTION, BYTES);
-        Initializer.LOGGER.info("[SectionEmitters] seleccion: tope={} densos={} "
-                + "(extendidos=lava/fuego -> 8 octantes SIEMPRE; puntuales -> {} o 8 si pasan densos)",
-                MAX_PER_SECTION, DENSOS, MAX_PER_SECTION);
+        Initializer.LOGGER.info("[SectionEmitters] seleccion: tope={} crudos={} "
+                + "(extendidos=lava/fuego -> 8 octantes SIEMPRE; puntuales -> todos si caben en {},"
+                + " y si no, el mas fuerte de cada celda de 4^3 hasta {}; octantes YA NO para puntuales)",
+                MAX_PER_SECTION, MAX_RAW, MAX_PER_SECTION, MAX_PER_SECTION);
     }
 
     /**

@@ -53,23 +53,25 @@ class SectionEmittersTest {
 
     @Test
     void laAntorchaJuntoALaLavaEntraSiempre() {
-        // 64 cubos LLENOS de lava (emision 15) + UNA antorcha (emision 14) en el cubo 27.
+        // 64 cubos LLENOS de lava (emision 15) + UNA antorcha (emision 14).
         int[] medio0 = new int[CUBOS];
         int[] medio1 = new int[CUBOS];
         for (int b = 0; b < CUBOS; b++) {
             medio0[b] = repDe(b);
             medio1[b] = p1(255, 120, 40);
         }
+        // [DELTA] (2026-11-17, noche 10) LOS PUNTUALES SON UNA LISTA COMPACTA (ver MAX_RAW): la
+        // antorcha va en la POSICION 0, no "en el cubo 27". Los extendidos siguen siendo cubos.
         int[] punto0 = new int[CUBOS];
         int[] punto1 = new int[CUBOS];
         int torcha = p0(4 * (27 & 3) + 1, 4 * ((27 >> 2) & 3) + 1, 4 * ((27 >> 4) & 3) + 1, 14);
-        punto0[27] = torcha;
-        punto1[27] = p1(255, 200, 120);
+        punto0[0] = torcha;
+        punto1[0] = p1(255, 200, 120);
 
         int[] out0 = new int[SectionEmitters.MAX_PER_SECTION];
         int[] out1 = new int[SectionEmitters.MAX_PER_SECTION];
         int n = SectionEmitters.elegirEmisores(punto0, punto1, 1,
-                medio0, medio1, CUBOS, SectionEmitters.DENSOS, out0, out1);
+                medio0, medio1, CUBOS, out0, out1);
 
         assertTrue(contiene(out0, n, torcha),
                 "LA ANTORCHA TIENE QUE ENTRAR aunque la lava llene la seccion (era el bug del 16-11)");
@@ -96,16 +98,25 @@ class SectionEmittersTest {
         int[] out0 = new int[SectionEmitters.MAX_PER_SECTION];
         int[] out1 = new int[SectionEmitters.MAX_PER_SECTION];
         int n = SectionEmitters.elegirEmisores(punto0, punto1, 40,
-                vacio, vacio, 0, SectionEmitters.DENSOS, out0, out1);
+                vacio, vacio, 0, out0, out1);
 
         assertEquals(SectionEmitters.MAX_PER_SECTION, n, "sin medios, los 32 mejores puntuales");
     }
 
+    /**
+     * **UN ENJAMBRE QUE NO CABE SE REPARTE POR CELDA DE 4^3 (YA NO SE COLAPSA A 8 OCTANTES).**
+     *
+     * <p>[DELTA] (2026-11-17, noche 10): ocho puntos en 8 bloques es demasiado grueso -dos antorchas a 2
+     * bloques comparten octante y una desaparecia-, y el octante era el techo que dejaba una torre de
+     * glowstone en dos puntos. Con la lista cruda, un enjambre de 200 se representa con 32 emisores de
+     * 32 celdas DISTINTAS: sigue siendo un reparto por volumen, pero con el doble de resolucion y sin
+     * perder las concentraciones que si caben.</p>
+     */
     @Test
-    void puntosDensosColapsanAOctantes() {
-        // Bosque de glow berries: 64 cubos con emission 14 y 200 bloques contados -> denso.
-        int[] punto0 = new int[CUBOS];
-        int[] punto1 = new int[CUBOS];
+    void unEnjambreQueNoCabeSeRepartePorCeldaYNoAOctantes() {
+        // Bosque de glow berries: 64 celdas con emision 14 y 200 bloques contados.
+        int[] punto0 = new int[SectionEmitters.MAX_RAW];
+        int[] punto1 = new int[SectionEmitters.MAX_RAW];
         for (int b = 0; b < CUBOS; b++) {
             punto0[b] = p0((b & 3) * 4, ((b >> 2) & 3) * 4, ((b >> 4) & 3) * 4, 14);
             punto1[b] = p1(120, 255, 120);
@@ -113,10 +124,41 @@ class SectionEmittersTest {
         int[] vacio = new int[CUBOS];
         int[] out0 = new int[SectionEmitters.MAX_PER_SECTION];
         int[] out1 = new int[SectionEmitters.MAX_PER_SECTION];
-        int n = SectionEmitters.elegirEmisores(punto0, punto1, 200,
-                vacio, vacio, 0, SectionEmitters.DENSOS, out0, out1);
+        int n = SectionEmitters.elegirEmisores(punto0, punto1, CUBOS,
+                vacio, vacio, 0, out0, out1);
 
-        assertEquals(8, n, "un enjambre puntual denso se colapsa a 8 octantes (el modelo de volumen viejo)");
+        assertEquals(SectionEmitters.MAX_PER_SECTION, n,
+                "el enjambre llena los 32 huecos (uno por celda de 4^3): " + n);
+        java.util.Set<Integer> celdas = new java.util.HashSet<>();
+        for (int k = 0; k < n; k++) {
+            celdas.add(SectionEmitters.celdaDe(out0[k]));
+        }
+        assertEquals(n, celdas.size(),
+                "y cada uno viene de una celda DISTINTA (el reparto es por volumen, no 32 veces la misma)");
+    }
+
+    /**
+     * **UNA COLUMNA DE GLOWSTONE ENTRA ENTERA.** Es el reporte del General: "cuando hay varias luces en
+     * un lugar se bugea, salen muchos parches".
+     *
+     * <p>MEDIDO en la traza: una seccion con 6 bloques de glowstone llevaba `count=2` (uno por celda de
+     * 4^3) y la luz de una superficie salia de dos puntos. Con la lista cruda son los 8. (⌒‿⌒)</p>
+     */
+    @Test
+    void unaColumnaDeGlowstoneEntraEnteraYNoEnDosPuntos() {
+        int[] punto0 = new int[SectionEmitters.MAX_RAW];
+        int[] punto1 = new int[SectionEmitters.MAX_RAW];
+        for (int y = 0; y < 8; y++) {                   // la torre: 8 bloques en la MISMA columna
+            punto0[y] = p0(0, y, 0, 15);
+            punto1[y] = p1(255, 230, 140);
+        }
+        int[] vacio = new int[CUBOS];
+        int[] out0 = new int[SectionEmitters.MAX_PER_SECTION];
+        int[] out1 = new int[SectionEmitters.MAX_PER_SECTION];
+        int n = SectionEmitters.elegirEmisores(punto0, punto1, 8, vacio, vacio, 0, out0, out1);
+
+        assertEquals(8, n, "los 8 bloques de la columna son 8 emisores (antes eran 2: uno por celda de"
+                + " 4^3 en la recogida, y eso hacia que la luz saliera de dos puntos)");
     }
 
     @Test
@@ -131,7 +173,7 @@ class SectionEmittersTest {
         int[] out0 = new int[SectionEmitters.MAX_PER_SECTION];
         int[] out1 = new int[SectionEmitters.MAX_PER_SECTION];
         int n = SectionEmitters.elegirEmisores(vacio, vacio, 0,
-                medio0, medio1, CUBOS, SectionEmitters.DENSOS, out0, out1);
+                medio0, medio1, CUBOS, out0, out1);
 
         assertEquals(8, n, "un lago de lava es 8 octantes, como ya hacia el modelo de volumen");
         for (int i = 0; i < n; i++) {
@@ -158,8 +200,7 @@ class SectionEmittersTest {
 
         int[] out0 = new int[SectionEmitters.MAX_PER_SECTION];
         int[] out1 = new int[SectionEmitters.MAX_PER_SECTION];
-        SectionEmitters.elegirEmisores(punto0, punto1, 40, medio0, medio1, CUBOS,
-                SectionEmitters.DENSOS, out0, out1);
+        SectionEmitters.elegirEmisores(punto0, punto1, 40, medio0, medio1, CUBOS, out0, out1);
 
         assertTrue(java.util.Arrays.equals(copiaP, punto0), "los cubos puntuales no se tocan");
         assertTrue(java.util.Arrays.equals(copiaM, medio0), "los cubos extendidos no se tocan");
