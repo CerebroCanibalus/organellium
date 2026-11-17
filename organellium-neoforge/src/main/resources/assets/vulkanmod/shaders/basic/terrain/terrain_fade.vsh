@@ -84,7 +84,6 @@ void main() {
         vec4 fld = orgFieldMaskTerreno(preWavePos);
         vec3 full = sample_lightmap2(Sampler2, Position.a).rgb;
         vec3 blockTerm = max(vec3(0.0), full - skyTerm);
-        vec3 room = max(vec3(0.0), vec3(1.0) - skyTerm);
         // [DELTA] (2026-11-16) LA LEY EN DOS PIEZAS (nucleo + cola). Ver `PaseLuz` y `terrain.vsh`.
         // La cola se SUMA (baja frecuencia, acotada por el kernel); el nucleo es la caja o, fuera de
         // ella, el lightmap de vanilla. El `max` del final garantiza no quedar por debajo de vanilla.
@@ -94,7 +93,7 @@ void main() {
         vec3 cola = orgColaRgb(colaLuz);
         // [DELTA] P0 (2026-10-20): ESCALAR, NO RECORTAR (mismo cambio que terrain.vsh: el recorte por
         // canal corria el HUE). Ver `orgScaleToBudget` en organellium_field.glsl.
-        vec3 propio = orgPropio(fld.rgb * mix(vec3(1.0), Color.rgb, 0.5), room);
+        vec3 propio = orgPropio(fld.rgb * mix(vec3(1.0), Color.rgb, 0.5));
         // [DELTA] P8-bis (2026-10-21): la sombra de las entidades (solo a nuestro aporte, no al cielo).
         propio *= orgEntityShadow(preWavePos);
         // [DELTA] LUMINA (2026-10-21): EL TINTE DEL BLOQUE TAMBIEN SE APLICA AL CAMPO.

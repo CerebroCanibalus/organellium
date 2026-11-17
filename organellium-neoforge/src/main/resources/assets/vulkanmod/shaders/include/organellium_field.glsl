@@ -422,6 +422,12 @@ vec4 orgFieldMaskCaja(vec3 blockWorld) {
 /**
  * [DELTA] P0 (2026-10-20): RECORTA LA LUZ AL PRESUPUESTO CONSERVANDO EL HUE.
  *
+ * <p>[DELTA] (2026-11-17, noche 8) <b>YA NO SE USA EN LA COMPOSICION</b>: `orgPropio` la llamaba con
+ * `room = 1 - cielo` y eso era el "el charco se ve apagado" (medido: 0,721 contra 0,976 de vanilla en
+ * el centro). Vanilla no recorta el bloque para que "quepa" antes del cielo: suma los dos y satura al
+ * final (`clampColor`). Se conserva porque es la unica forma probada de recortar SIN correr el hue, y
+ * puede volver si algun dia se quiere un modo "sin saturacion". (o_-)</p>
+ *
  * EL PROBLEMA que arregla: la composicion hacia `min(fld.rgb, room)`, con `room = 1 - cielo`. El
  * recorte es POR CANAL: con cielo de dia `room` es pequeno (~0,2) y el canal MAS FUERTE se recorta
  * antes que los otros => el color se CORRE (el rojo se vuelve naranja, el naranja se vuelve amarillo).
@@ -475,7 +481,7 @@ vec3 orgScaleToBudget(vec3 v, vec3 budget) {
  */
 const float ORG_GANANCIA = 1.5;
 
-/** Nuestro aporte de bloque, en las unidades de vanilla (curva + ganancia) y sin pasarse del techo. (o_-) */
-vec3 orgPropio(vec3 nucleo, vec3 room) {
-    return min(orgScaleToBudget(nucleo * ORG_GANANCIA, room), vec3(1.0));
+/** Nuestro aporte de bloque, en las unidades de vanilla (curva + ganancia) y sin pasarse de 1. (o_-) */
+vec3 orgPropio(vec3 nucleo) {
+    return min(nucleo * ORG_GANANCIA, vec3(1.0));
 }

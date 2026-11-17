@@ -37,7 +37,6 @@ vec4 orgLuzEntidad(vec3 camRelPos, ivec2 lightUV) {
     vec3 sky = texelFetch(Sampler2, ivec2(0, lightUV.y / 16), 0).rgb;
     vec3 full = texelFetch(Sampler2, lightUV / 16, 0).rgb;
     vec3 block = max(vec3(0.0), full - sky);
-    vec3 room = max(vec3(0.0), vec3(1.0) - sky);
     vec4 fld = orgFieldMaskCerca(camRelPos);
     // [DELTA] (2026-11-14) EL FADE va a su propio varying (el alfa vuelve a 1.0, que es
     // el del modelo): lo usa el fragment para el GATE del sombreado por cara.
@@ -50,7 +49,7 @@ vec4 orgLuzEntidad(vec3 camRelPos, ivec2 lightUV) {
     // era la que dejaba el anillo mas brillante que la fuente. (⌒‿⌒)
     vec4 colaLuz = orgColaLuz(camRelPos);
     vec3 tono = orgTinte(orgTonoLuz(fld, colaLuz), LADDER_TONO_FUERZA);
-    vec3 propio = orgPropio(fld.rgb, room);
+    vec3 propio = orgPropio(fld.rgb);
     float cobertura = clamp(fld.a, 0.0, 1.0);
     vec3 bloque = mix(block * tono, propio, cobertura) + orgColaRgb(colaLuz) * (1.0 - cobertura);
     return vec4(sky + bloque, 1.0);

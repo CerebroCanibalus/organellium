@@ -164,8 +164,16 @@ void main() {
         // parte de bloque (la tabla es max(bloque, cielo) + ambiente => la diferencia es la de bloque).
         vec3 full = sample_lightmap2(Sampler2, Position.a).rgb;
         vec3 blockTerm = max(vec3(0.0), full - skyTerm);
-        // El presupuesto que deja el CIELO (sin AO: el AO es por vertice y producia los parches).
-        vec3 room = max(vec3(0.0), vec3(1.0) - skyTerm);
+        // [DELTA] (2026-11-17, noche 8) **AQUI ESTABA `room = 1 - skyTerm` Y YA NO.**
+        //
+        // MEDIDO (arnes, ON contra OFF en la misma escena): nuestro charco daba 0,721 donde vanilla
+        // 0,976, un 26 % menos EN EL CENTRO, y por debajo en todo el radio. La causa eran dos cosas y
+        // esta era la grande: `orgPropio` recortaba nuestro aporte a "lo que cabe hasta blanco"
+        // (`room = 1 - cielo`) y **vanilla no recorta: SUMA el cielo y satura al final**
+        // (`LightTexture.updateLightTexture`: `vector3f1.add(cielo)` y despues `clampColor`). Con la
+        // luna a 0,40 el recorte se comia el 40 % del charco. El comentario anterior -"el presupuesto
+        // que deja el CIELO"- describia una regla que NO es la de vanilla.
+        // Gate: `ComposicionCharcoTest` (el charco no entrega menos luz que el de vanilla). (x_x)
         // [DELTA] (2026-11-16) LA LEY EN DOS PIEZAS (nucleo + cola). Ver `PaseLuz`.
         //
         //   NUCLEO: el circulo de vanilla. La caja (1 muestra por bloque) donde llega, y el lightmap de
@@ -183,9 +191,12 @@ void main() {
         // hasta el horizonte: la FORMA y el detalle son de vanilla (1 bloque, exactos), el COLOR es
         // nuestro. Y como el termino tenido es el mismo dentro y fuera de la caja, no hay costura.
         vec3 tono = orgTinte(orgTonoLuz(fld, colaLuz), LADDER_TONO_FUERZA);
-        // [DELTA] P0 (2026-10-20): ESCALAR, NO RECORTAR (`min` por canal corria el HUE). Solo a NUESTRO
-        // aporte: el de vanilla ya respeta su propio presupuesto (lo trae el lightmap).
-        vec3 propio = orgPropio(fld.rgb * mix(vec3(1.0), Color.rgb, 0.5), room);
+        // [DELTA] (2026-11-17, noche 8) **SIN RECORTE: VANILLA SUMA Y SATURA.** Aqui estaba
+        // `orgScaleToBudget(nucleo * ORG_GANANCIA, room)` y era el "el charco se ve apagado": recortaba
+        // el aporte a `1 - cielo` ANTES de sumarle el cielo, mientras vanilla suma los dos y deja que
+        // el `clampColor` del lightmap lo recorte al final. Medido en el arnes: de 0,721 a 0,976 el
+        // centro (vanilla), o sea que nos faltaba un 26 % SOLO por el recorte. (o_-)
+        vec3 propio = orgPropio(fld.rgb * mix(vec3(1.0), Color.rgb, 0.5));
         // [DELTA] P8-bis (2026-10-21): LA SOMBRA DE LAS ENTIDADES, solo a nuestro aporte (el cielo no lo
         // tapa un mob, y el sol tiene su propia sombra).
         propio *= orgEntityShadow(preWavePos);

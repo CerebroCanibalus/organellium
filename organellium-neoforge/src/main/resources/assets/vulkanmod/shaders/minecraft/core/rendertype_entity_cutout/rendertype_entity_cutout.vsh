@@ -65,7 +65,6 @@ void main() {
     vec3 orgSky = texelFetch(Sampler2, ivec2(0, UV2.y / 16), 0).rgb;
     vec3 orgFull = texelFetch(Sampler2, UV2 / 16, 0).rgb;
     vec3 orgBlock = max(vec3(0.0), orgFull - orgSky);
-    vec3 orgRoom = max(vec3(0.0), vec3(1.0) - orgSky);
     vec4 orgFld = orgFieldMaskCerca(Position.xyz);
     // [DELTA] (2026-11-17, noche 3) **LA COBERTURA ES LA AUTORIDAD** (ver `terrain.vsh`): donde hay un
     // emisor que alcanza esta muestra manda nuestro campo (color + SU sombra de oclusion) y donde no,
@@ -74,7 +73,7 @@ void main() {
     // (⌒‿⌒)
     vec4 orgColaLuz = orgColaLuz(Position.xyz);
     vec3 orgTono = orgTinte(orgTonoLuz(orgFld, orgColaLuz), LADDER_TONO_FUERZA);
-    vec3 orgOwn = orgPropio(orgFld.rgb, orgRoom);
+    vec3 orgOwn = orgPropio(orgFld.rgb);
     // [DELTA] (2026-11-14) EL FADE va a su propio varying: el alfa de este vec4 vuelve a
     // 1.0 (es el del modelo). Lo usa el fragment para el GATE del sombreado por cara.
     v_OrgFade = orgFld.a;
