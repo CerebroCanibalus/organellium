@@ -1,32 +1,41 @@
 // [DELTA] (2026-11-16) - Module: neoforge
 //
-// EL CONTRATO EN CPU DEL PASE UNICO DE LUZ LEJANA (docs/plans/luz-clusters.md, F5).
+// LA LEY DE LA LUZ DE LUMINA, EN DOS PIEZAS: **NUCLEO + COLA**.
 //
-// POR QUE EXISTE: la version anterior (piramide de 2 niveles elegida POR CAPA) fallo en los bordes, y el
-// motivo se puede escribir en una linea: el error de representar un grupo de fuentes por su centroide es
+// POR QUE DOS PIEZAS (esto es lo que costo cinco arquitecturas):
 //
-//     error_absoluto  ~  (I / d^2) * (s / d)^2
+//   El error de tratar la luz lejana con una rejilla gruesa es el error ESPACIAL de esa rejilla. Con una
+//   sola magnitud -la luz entera, de 0 a 1, con su charco de 80 bloques- ese error es enorme justo donde
+//   mas se nota: en el borde del charco. De ahi salieron el "cubo enorme", el velo, el lienzo blanco y
+//   los parches. No era un parametro: era pedirle a una rejilla de 16 bloques que dibujara un detalle de
+//   1 bloque.
 //
-// con `s` el lado del grupo. Para que no se VEA, ese error tiene que quedar por debajo de UN NIVEL de 8
-// bits (1/255) EN TODO PUNTO - y en los BORDES del charco es donde mas se nota, porque ahi el valor que
-// llega es justo el que el error puede tapar o inventar.
+//   La teoria que lo resuelve es la **hipotesis de la penumbra** (Radiance Cascades, Sannikov; el
+//   tutorial de `jason.today/rc` lo formula asi):
 //
-// Despejando: `s_deseado ~ d^2 * raiz(1/255 / I)`. O sea que la granularidad no crece con la distancia
-// sino con su CUADRADO: cerca de un conjunto brillante no se puede agrupar casi nada, y lejos se puede
-// agrupar mucho. Una piramide de niveles FIJOS no puede cumplir eso; un ARBOL con criterio de error si.
+//     1. la resolucion ESPACIAL necesaria para representar un objeto es INVERSAMENTE proporcional a su
+//        distancia;
+//     2. la resolucion ANGULAR (cuantas fuentes se distinguen) es PROPORCIONAL a su distancia.
 //
-// EL ALGORITMO (lo que se portara al kernel):
+//   O sea: cerca hay que tener detalle espacial de 1 bloque y basta UNA fuente; lejos no hace falta
+//   detalle espacial ninguno (todo es bajo frecuencia) y hay que SUMAR muchas fuentes. Son dos campos
+//   distintos y hay que separarlos:
 //
-//     suma(nodo, p):
-//         d = distancia Chebyshev de p al centroide
-//         irr = min(1, I / d^2)                     // la MISMA cola de la ley fisica, sumada
-//         if (nodo es hoja)  -> devolver la suma EXACTA de sus emisores
-//         if (irr * (s/d)^2 <= 1/255) -> devolver irr        // el error no se ve: no se baja
-//         else -> sumar los hijos                            // se baja solo donde hace falta
+//     NUCLEO = la luz de VANILLA, exacta: `(nivel + 1 - distancia) / 16`, que es un circulo con borde
+//              duro a `nivel` bloques. Es de ALTA frecuencia (1 bloque) y lo entrega quien ya lo tiene:
+//              el lightmap de vanilla en el vertice y, dentro de la caja, nuestro campo de 1 muestra por
+//              bloque. No se agrega NUNCA: agregarlo es lo que hacia el cubo.
 //
-// NO hay niveles por capa, ni cadena, ni anillo, ni aura, ni truncacion a 3x3: un solo arbol, un solo
-// criterio, y el error ACOTADO por construccion. El coste es adaptativo: una zona oscura cuesta 1 visita
-// por nodo raiz; solo se baja donde hay luz brillante cerca.
+//     COLA   = lo que vanilla NO tiene: la luz que pasa de `nivel` bloques, `(nivel-1)^2 / (nivel*d^2)`.
+//              Es de BAJA frecuencia (varia en decenas de bloques), asi que una rejilla gruesa la
+//              representa sin degradarla. Se SUMA entre fuentes (es lo que hace que un pueblo se lea de
+//              noche y una antorcha sola no) y esta ACOTADA por `TAIL_MAX`, asi que no puede saturar a
+//              blanco por mucha lava que haya.
+//
+//   Consecuencia, y es la que pedia el General: **la calidad de la luz no depende de la distancia**,
+//   porque lo unico que se abarata lejos (la cola) no tiene detalle que perder, y lo que tiene detalle
+//   (el nucleo) no se abarata nunca. La unica luz que se degrada a la distancia es la DINAMICA, que es
+//   transitoria por naturaleza.
 //
 // ASCII puro. (o_-)
 package team.visceral.organellium.render.lighting;
@@ -35,10 +44,10 @@ import java.util.ArrayList;
 import java.util.HashMap;
 
 /**
- * EL PASE UNICO de la luz lejana, en CPU: arbol de clusters con criterio de error.
+ * EL CONTRATO EN CPU de la luz lejana: la ley (nucleo + cola) y el arbol que agrega SOLO la cola.
  *
- * <p>Es el <b>contrato</b> del kernel siguiente: si este modelo no deja el error por debajo de un nivel
- * en los BORDES del charco, el kernel no puede arreglarlo. La puerta es {@code PaseLuzTest}. (o_-)</p>
+ * <p>Es el modelo del kernel {@code field_ladder.csh}: si aqui el error de agregar la cola no cabe en un
+ * nivel de 8 bits, el kernel no puede arreglarlo. La puerta es {@code PaseLuzTest}. (o_-)</p>
  */
 public final class PaseLuz {
 
@@ -46,20 +55,40 @@ public final class PaseLuz {
     public static final int HOJA = 16;
     /** Los lados de los niveles del arbol, del mas grueso al mas fino. */
     public static final int[] LADOS = {256, 128, 64, 32, HOJA};
-    /** El error maximo que se acepta POR NODO, en 8 bits. Se empezo en 1/255/16 (una fraccion del
-     *  nivel) y se relajo a 1/255 al MEDIR: el error total real sale 16 veces menor que la suma de los
-     *  presupuestos (los nodos donde se para el descenso apenas coinciden), asi que apretar el
-     *  presupuesto solo paga visitas. La puerta manda: con este valor el error medido es < 0,7 niveles. */
+    /** El error maximo que se acepta POR NODO, en 8 bits, y se mide sobre la COLA (es lo unico que se
+     *  agrega). Se relajo a 1/255 al medir: el error total real sale muy por debajo de la suma de los
+     *  presupuestos (los nodos donde se para el descenso apenas coinciden). */
     public static final float ERROR_MAX = 1f / 255f;
-    /** La distancia minima de la ley (la celda mas fina del muestreo). */
+    /** La distancia minima de la ley de la cola (la celda mas fina del muestreo). */
     public static final int DIST_MIN = 8;
+
+    /**
+     * EL NUCLEO ES LA LUZ DE VANILLA: `(nivel + 1 - d) / 16`.
+     *
+     * <p>El 16 no es un gusto: es el denominador de la tabla de luz de Minecraft (el nivel 15 da 1,0 y
+     * cada bloque que te alejas resta 1/16). Con esto el charco de una antorcha (nivel 14) acaba
+     * EXACTAMENTE donde acaba en vanilla, a 14 bloques, y su valor en el bloque de al lado es 15/16, el
+     * mismo que pinta el lightmap. Eso es lo que permite combinarlo con `max` sin que se note una
+     * costura: las dos autoridades miden lo mismo. (o_-)</p>
+     */
+    public static final float ESCALA_NUCLEO = 16f;
+
+    /**
+     * EL TOPE DE LA COLA (0,2 = 51/255).
+     *
+     * <p>La cola es la parte DEBIL de la luz: por definicion empieza donde el nucleo ya vale 0. Su tope
+     * no es un numero de gusto, es la garantia de que **el campo lejano no puede pintar blanco**: con
+     * la lava de una columna sumando ~31.000 de intensidad (medido en el log de la corrida del 16-11:
+     * `max=31882`), sin tope la cola valia 1,0 a 180 bloques y el terreno entero salia a 255. Con el
+     * tope, la cola aporta un velo suave y acotado, y el brillo cerca de la fuente lo pone el nucleo
+     * (que es el que tiene derecho a saturar, porque ahi si hay una lampara). (x_x)</p>
+     */
+    public static final float TAIL_MAX = 0.2f;
 
     /** Un nodo del arbol: un grupo de fuentes (o, en la hoja, las fuentes mismas). (o_-) */
     private static final class Nodo {
         final int lado;
-        final int gx;
-        final int gz;
-        float si;          // SUM I
+        float si;          // SUM de la intensidad de la COLA
         float sx;
         float sy;
         float sz;
@@ -70,10 +99,8 @@ public final class PaseLuz {
         Nodo[] hijos;      // null en la hoja
         ArrayList<int[]> emisores;   // solo en la hoja: {x, y, z, nivel, color}
 
-        Nodo(int lado, int gx, int gz) {
+        Nodo(int lado) {
             this.lado = lado;
-            this.gx = gx;
-            this.gz = gz;
         }
     }
 
@@ -90,20 +117,52 @@ public final class PaseLuz {
         return Math.floorDiv(a, b);
     }
 
-    /** La ley fisica del emisor (la misma que la escalera y el near tier). (o_-) */
-    public static float peso(int nivel, int dist) {
+    // ------------------------------------------------------------------------------------------
+    // LA LEY
+    // ------------------------------------------------------------------------------------------
+
+    /**
+     * EL NUCLEO: la luz de vanilla en un punto, con borde duro a `nivel` bloques.
+     *
+     * <p>No se agrega nunca (ver la cabecera del fichero). Lo entrega el lightmap de vanilla fuera de la
+     * caja y el campo horneado dentro, los dos a 1 muestra por bloque. (o_-)</p>
+     */
+    public static float nucleo(int nivel, int dist) {
         if (nivel <= 0) {
             return 0f;
         }
-        if (dist < nivel) {
-            return (nivel - dist) / (float) nivel;
-        }
-        float d = Math.max(dist, 1);
-        float n = nivel - 1;
-        return (1f / nivel) * ((n / d) * (n / d));
+        return Math.max(0f, (nivel + 1 - dist) / ESCALA_NUCLEO);
     }
 
-    /** El coeficiente de la cola de un emisor de nivel L: `(L-1)^2/L`. (o_-) */
+    /**
+     * LA COLA: lo que vanilla no tiene, `(nivel-1)^2 / (nivel * d^2)`, y CERO dentro del circulo.
+     *
+     * <p>Es la misma cola fisica de siempre -la que hace que un pueblo se lea a 100 bloques y una
+     * antorcha sola no-, pero ahora empieza donde termina el circulo de vanilla en vez de sustituirlo.
+     * En el cruce vale `(nivel-1)^2/nivel^3` (0,061 para una antorcha), que es menos que la pendiente de
+     * un bloque del nucleo (1/16 = 0,0625): el escalon es mas pequeño que el degradado que ya hay, o sea
+     * INVISIBLE. (⌒‿⌒)</p>
+     */
+    public static float cola(int nivel, int dist) {
+        if (nivel <= 1 || dist <= nivel) {
+            return 0f;
+        }
+        float n = nivel - 1;
+        float d = Math.max(dist, 1);
+        return (n * n) / (nivel * d * d);
+    }
+
+    /** La ley COMPLETA de un emisor (nucleo + cola), en 0..1. (o_-) */
+    public static float peso(int nivel, int dist) {
+        return nucleo(nivel, dist) + cola(nivel, dist);
+    }
+
+    /**
+     * El coeficiente de la cola de un emisor de nivel L: `(L-1)^2/L`.
+     *
+     * <p>Es lo que suma un nodo del arbol: la cola de `n` fuentes evaluada en un centroide es
+     * `(SUM I_i)/d^2 * (1 + O((s/d)^2))`, o sea la SUMA de estos coeficientes. (o_-)</p>
+     */
     public static float intensidadDeNivel(int nivel) {
         if (nivel <= 1) {
             return 0f;
@@ -115,6 +174,10 @@ public final class PaseLuz {
     private static int cheb(int ax, int ay, int az, int bx, int by, int bz) {
         return Math.max(Math.abs(ax - bx), Math.max(Math.abs(ay - by), Math.abs(az - bz)));
     }
+
+    // ------------------------------------------------------------------------------------------
+    // EL ARBOL (agrega SOLO la cola)
+    // ------------------------------------------------------------------------------------------
 
     public void vaciar() {
         raices.clear();
@@ -134,7 +197,7 @@ public final class PaseLuz {
             long k = clave(n, gx, gz);
             Nodo nodo = porNivel.get(k);
             if (nodo == null) {
-                nodo = new Nodo(lado, gx, gz);
+                nodo = new Nodo(lado);
                 // [DELTA] (2026-11-16) EL NIVEL 0 TAMBIEN VIVE EN `porNivel`: si solo estuviera en
                 // `raices`, el nivel 1 no encontraria a su padre al engancharse y el arbol se quedaria
                 // en RAICES SIN HIJOS. El sintoma era exactamente el que se mide: `visitas/punto = 1.0`
@@ -143,7 +206,6 @@ public final class PaseLuz {
                 if (n == 0) {
                     raices.put(k, nodo);
                 } else {
-                    // engancharlo a su padre (el nivel anterior, el doble de lado)
                     int ladoPadre = LADOS[n - 1];
                     Nodo padre = porNivel.get(clave(n - 1, floorDiv(x, ladoPadre), floorDiv(z, ladoPadre)));
                     if (padre != null) {
@@ -177,21 +239,66 @@ public final class PaseLuz {
         return new int[]{Math.round(n.sx / n.si), Math.round(n.sy / n.si), Math.round(n.sz / n.si)};
     }
 
-    /** La irradiancia de un nodo a distancia `d`: la cola `1/d^2` con la intensidad SUMADA. (o_-) */
+    /** La cola de un nodo a distancia `d`: `I/d^2`, acotada por {@link #TAIL_MAX}. (o_-) */
     public static float irradianciaNodo(float intensidad, int d) {
         float dd = Math.max(d, DIST_MIN);
-        return Math.min(1f, intensidad / (dd * dd));
+        return Math.min(TAIL_MAX, intensidad / (dd * dd));
     }
 
     /**
-     * EL ALGORITMO. Devuelve la luz que llega al punto (0..1) sumando el arbol con el criterio de error.
+     * LO QUE ENTREGA EL SISTEMA: el nucleo exacto (lo pinta vanilla / la caja) + la cola del arbol.
+     *
+     * <p>El nucleo es exacto aqui porque en el juego tambien lo es: no lo calculamos, lo heredamos del
+     * lightmap del vertice y del campo de 1 muestra por bloque. Lo unico que este modelo APROXIMA es la
+     * cola, y es lo que mide el gate. (o_-)</p>
      */
     public float irradiancia(int px, int py, int pz) {
+        return Math.min(1f, nucleoExacto(px, py, pz) + colaDelArbol(px, py, pz));
+    }
+
+    /** LA REFERENCIA: nucleo exacto + cola exacta (la suma de todas las fuentes). (o_-) */
+    public float exacta(int px, int py, int pz) {
+        return Math.min(1f, nucleoExacto(px, py, pz) + colaExacta(px, py, pz));
+    }
+
+    /** El nucleo en un punto: el MAXIMO de las fuentes (asi es el motor de luz de vanilla). (o_-) */
+    public float nucleoExacto(int px, int py, int pz) {
+        float m = 0f;
+        for (Nodo hoja : porNivel.values()) {
+            if (hoja.emisores == null) {
+                continue;
+            }
+            for (int[] e : hoja.emisores) {
+                float v = nucleo(e[3], cheb(px, py, pz, e[0], e[1], e[2]));
+                if (v > m) {
+                    m = v;
+                }
+            }
+        }
+        return m;
+    }
+
+    /** La cola EXACTA en un punto: la suma de todas las fuentes, acotada. (o_-) */
+    public float colaExacta(int px, int py, int pz) {
+        float s = 0f;
+        for (Nodo hoja : porNivel.values()) {
+            if (hoja.emisores == null) {
+                continue;
+            }
+            for (int[] e : hoja.emisores) {
+                s += cola(e[3], cheb(px, py, pz, e[0], e[1], e[2]));
+            }
+        }
+        return Math.min(TAIL_MAX, s);
+    }
+
+    /** La cola que devuelve el ARBOL (lo que se porta al kernel). (o_-) */
+    public float colaDelArbol(int px, int py, int pz) {
         float suma = 0f;
         for (Nodo raiz : raices.values()) {
             suma += suma(raiz, px, py, pz);
         }
-        return Math.min(1f, suma);
+        return Math.min(TAIL_MAX, suma);
     }
 
     private float suma(Nodo n, int px, int py, int pz) {
@@ -200,17 +307,17 @@ public final class PaseLuz {
             return 0f;
         }
         if (n.emisores != null) {
-            // HOJA: la suma EXACTA de sus fuentes. Aqui no hay aproximacion ninguna.
+            // HOJA: la cola EXACTA de sus fuentes. Aqui no hay aproximacion ninguna.
             float s = 0f;
             for (int[] e : n.emisores) {
                 visitas++;
-                int d = cheb(px, py, pz, e[0], e[1], e[2]);
-                s += peso(e[3], d);
+                s += cola(e[3], cheb(px, py, pz, e[0], e[1], e[2]));
             }
             return s;
-        }        int[] c = centroide(n);
+        }
+        int[] c = centroide(n);
         int d = Math.max(1, cheb(px, py, pz, c[0], c[1], c[2]));
-        // CRUDO (sin el min a 1): el criterio de error tiene que medirse sobre la luz REAL, no sobre la
+        // CRUDO (sin el tope): el criterio de error tiene que medirse sobre la luz REAL, no sobre la
         // recortada, o un grupo muy brillante pasaria el filtro con un error de bulto.
         float crudo = n.si / (float) (Math.max(d, DIST_MIN) * Math.max(d, DIST_MIN));
         float error = crudo * ((float) n.lado / d) * ((float) n.lado / d);
@@ -224,25 +331,6 @@ public final class PaseLuz {
             }
         }
         return s;
-    }
-
-    /**
-     * LA REFERENCIA: la suma EXACTA de todas las fuentes (lo que el ojo veria con luz fisica).
-     *
-     * <p>No es lo que se va a dibujar (cuesta O(fuentes) por punto); es contra lo que se MIDE el modelo.
-     * (o_-)</p>
-     */
-    public float exacta(int px, int py, int pz) {
-        float s = 0f;
-        for (Nodo hoja : porNivel.values()) {
-            if (hoja.emisores == null) {
-                continue;
-            }
-            for (int[] e : hoja.emisores) {
-                s += peso(e[3], cheb(px, py, pz, e[0], e[1], e[2]));
-            }
-        }
-        return Math.min(1f, s);
     }
 
     public void reiniciarCoste() {
@@ -264,7 +352,7 @@ public final class PaseLuz {
         return t;
     }
 
-    /** El nodo de un lado y una celda del mundo, para las puertas. Null si esta vacio. (o_-) */
+    /** La intensidad de cola de un lado y una celda del mundo, para las puertas. (o_-) */
     public float intensidadDe(int lado, int wx, int wz) {
         int n = -1;
         for (int k = 0; k < LADOS.length; k++) {

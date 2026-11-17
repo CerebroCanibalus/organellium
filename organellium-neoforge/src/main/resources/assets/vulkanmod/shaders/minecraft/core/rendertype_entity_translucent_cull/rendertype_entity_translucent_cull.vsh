@@ -43,7 +43,9 @@ vec4 orgLuzEntidad(vec3 camRelPos, ivec2 lightUV) {
     // [DELTA] (2026-11-14) EL FADE va a su propio varying (el alfa vuelve a 1.0, que es
     // el del modelo): lo usa el fragment para el GATE del sombreado por cara.
     v_OrgFade = fld.a;
-    return vec4(sky + mix(block, orgScaleToBudget(fld.rgb, room), fld.a), 1.0);
+    // [DELTA] (2026-11-16) NUCLEO + COLA y `max` con vanilla (ver `terrain.vsh` y `PaseLuz`).
+    vec3 propio = orgScaleToBudget(fld.rgb * fld.a + orgColaLejana(camRelPos), room);
+    return vec4(sky + max(block, propio), 1.0);
 }
 
 layout(location = 0) out vec4 vertexColor;

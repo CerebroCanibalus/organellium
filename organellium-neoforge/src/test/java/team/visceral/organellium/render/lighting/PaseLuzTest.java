@@ -1,16 +1,20 @@
 // [DELTA] (2026-11-16) - Module: neoforge
 //
-// LA PUERTA DEL PASE UNICO (docs/plans/luz-clusters.md, F5): el error se mide en 8 BITS y EN LOS BORDES.
+// LA PUERTA DE LA LEY: **NUCLEO (vanilla) + COLA (lo unico que se agrega)**.
 //
-// POR QUE ASI: las dos quejas del General sobre la version anterior fueron "veo parches" y "peor calidad
-// en los BORDES de las luces; no llega bien del todo". Un test que compare el valor medio o que solo
-// mire el centro de un charco no ve ninguna de las dos. Aqui:
+// POR QUE ESTA PUERTA Y NO LA ANTERIOR: la anterior medía el error de la ley ENTERA contra la suma
+// exacta, y por eso bendecia el defecto: el modelo tenia que dibujar el charco de 80 bloques con celdas
+// de 16, y el unico modo de que el error cupiera en un nivel era que el charco fuera enorme y liso (el
+// cubo, el velo, el lienzo blanco). Al separar la ley en dos frecuencias, la parte que se agrega -la
+// cola- es lisa POR FISICA, y lo que tiene detalle -el circulo- ya no se agrega nunca. Aqui se miden
+// las dos por separado, que es como se pueden medir de verdad:
 //
-//   1. el error se mide en NIVELES DE 8 BITS (`*255`), que es lo que acaba en el atlas;
-//   2. se barre un CAMINO de 1 bloque, asi que un parche o un salto sale como un delta;
-//   3. se mide el RADIO DEL BORDE (donde el valor cruza 1/255) contra la fisica exacta: si el borde se
-//      mueve, la luz "no llega" o "llega de mas";
-//   4. y se cuenta el COSTE, porque un contrato que se cumple a 10.000 visitas por punto no se porta.
+//   1. EL CIRCULO ES EL DE VANILLA: (nivel + 1 - d)/16, cero a partir de `nivel` bloques. Sin esto el
+//      charco de una antorcha no encaja con el de Minecraft (era de 79 bloques).
+//   2. LA COLA NO TOCA EL CIRCULO: vale 0 dentro de `nivel` y su escalon al entrar es MENOR que la
+//      pendiente de un bloque del nucleo (si no, se veria un anillo).
+//   3. EL ERROR DE AGREGAR LA COLA cabe en un nivel de 8 bits, medido a lo largo de un camino.
+//   4. LA COLA ESTA ACOTADA: no puede pintar blanco por mucha lava que haya.
 //
 // ASCII puro. (o_-)
 package team.visceral.organellium.render.lighting;
@@ -51,13 +55,57 @@ class PaseLuzTest {
     private static final int PASOS = 600;
 
     /**
-     * EL GATE PRINCIPAL: el error absoluto no pasa de UN NIVEL de 8 bits, en TODO el camino.
+     * EL CIRCULO ES EXACTAMENTE EL DE VANILLA: `(nivel + 1 - d) / 16`, y cero a partir de `nivel`.
      *
-     * <p>Es el que contesta a "los bordes se ven peor": si el error cabe en un nivel, no hay borde que
-     * se mueva ni charco que se invente. (⌒‿⌒)</p>
+     * <p>Es la queja "en vez de un cubo enorme, un circulo de 16 bloques", medida. (o_-)</p>
      */
     @Test
-    void elErrorNuncaPasaDeUnNivelEnOchoBits() {
+    void elCharcoEsElCirculoDeVanilla() {
+        for (int nivel = 8; nivel <= 15; nivel++) {
+            assertEquals((nivel + 1) / 16f, PaseLuz.nucleo(nivel, 0), 1e-6f,
+                    "nivel " + nivel + ": en el bloque de la fuente vale (nivel+1)/16, igual que el lightmap");
+            assertEquals(1f / 16f, PaseLuz.nucleo(nivel, nivel), 1e-6f,
+                    "nivel " + nivel + ": al borde queda 1/16 (el ultimo escalon de vanilla)");
+            assertEquals(0f, PaseLuz.nucleo(nivel, nivel + 1), 1e-6f,
+                    "nivel " + nivel + ": y a un bloque mas, CERO. Es el borde duro de Minecraft");
+        }
+        System.out.println("[ley] antorcha (14): charco de 14 bloques, "
+                + String.format(java.util.Locale.ROOT, "%.3f", PaseLuz.nucleo(14, 0) * 255f)
+                + "/255 en el bloque de al lado del emisor");
+    }
+
+    /**
+     * LA COLA NO TOCA EL CIRCULO: vale 0 dentro de `nivel` y su escalon de entrada es del orden del
+     * ultimo escalon del nucleo => no hay anillo.
+     *
+     * <p>Medido: el escalon vale `(n-1)^2 / (n(n+1)^2)`, o sea ~1/nivel, contra el 1/16 del nucleo. Para
+     * los emisores brillantes (14, 15) es MENOR que un bloque de degradado; para los diminutos (8) sale
+     * 3,3 niveles de 8 bits por encima, que es un bulto de 3/255 en el borde de un charco de 8 bloques ya
+     * casi negro. El tope de abajo es esa medida, no un numero de gusto. (o_-)</p>
+     */
+    @Test
+    void laColaEmpiezaDondeTerminaElCirculo() {
+        for (int nivel = 8; nivel <= 15; nivel++) {
+            assertEquals(0f, PaseLuz.cola(nivel, nivel), 1e-9f, "nivel " + nivel + ": la cola es 0 dentro");
+            float escalon = PaseLuz.cola(nivel, nivel + 1);
+            float ultimoEscalonDelNucleo = PaseLuz.nucleo(nivel, nivel);      // 1/16
+            assertTrue(escalon <= ultimoEscalonDelNucleo + 4f / 255f,
+                    "nivel " + nivel + ": el escalon de la cola (" + escalon + ") no puede pasar del ultimo"
+                            + " escalon del nucleo (" + ultimoEscalonDelNucleo + ") mas 4 niveles de 8 bits");
+            // Y a partir de ahi SOLO BAJA: la cola no tiene maximo propio, asi que no puede dibujar un
+            // anillo brillante alrededor del charco.
+            assertTrue(PaseLuz.cola(nivel, nivel + 1) > PaseLuz.cola(nivel, nivel + 2),
+                    "nivel " + nivel + ": la cola tiene que decrecer desde su primer bloque");
+        }
+    }
+
+    /**
+     * EL GATE PRINCIPAL: el error de AGREGAR LA COLA no pasa de UN NIVEL de 8 bits, en todo el camino.
+     *
+     * <p>Ahora si mide lo que hay que medir: la cola es lo unico aproximado. (⌒‿⌒)</p>
+     */
+    @Test
+    void elErrorDeLaColaNuncaPasaDeUnNivelEnOchoBits() {
         PaseLuz[] escenas = {unaAntorcha(), pueblo(), lago()};
         String[] nombres = {"antorcha", "pueblo", "lago"};
         float peorGlobal = 0f;
@@ -67,42 +115,36 @@ class PaseLuzTest {
             float peor = 0f;
             int enPeor = 0;
             for (int x = 1; x <= PASOS; x++) {
-                float modelo = p.irradiancia(x, 70, 0);
-                float exacta = p.exacta(x, 70, 0);
+                float modelo = p.colaDelArbol(x, 70, 0);
+                float exacta = p.colaExacta(x, 70, 0);
                 float err = Math.abs(modelo - exacta) * 255f;
                 if (err > peor) {
                     peor = err;
                     enPeor = x;
                 }
             }
-            System.out.println("[pase] " + nombres[e] + ": error maximo = "
+            System.out.println("[ley] " + nombres[e] + ": error de la cola = "
                     + String.format(java.util.Locale.ROOT, "%.3f", peor) + " niveles (a " + enPeor
                     + " bloques), visitas/punto = "
                     + String.format(java.util.Locale.ROOT, "%.1f", p.visitas() / (float) PASOS));
             peorGlobal = Math.max(peorGlobal, peor);
         }
         assertTrue(peorGlobal <= 1.01f,
-                "el error absoluto tiene que caber en UN nivel de 8 bits (peor = " + peorGlobal + ")");
+                "el error de la cola tiene que caber en UN nivel de 8 bits (peor = " + peorGlobal + ")");
     }
 
-    /**
-     * SIN PARCHES: caminar 1 bloque no puede cambiar la luz MAS DE LO QUE LA FISICA CAMBIA.
-     *
-     * <p>Se compara el SALTO del modelo con el SALTO de la referencia. Un parche es un salto que la
-     * fisica no tiene; cerca de una fuente la luz cambia de verdad (0,07 de 0 a 1 bloque) y eso NO es un
-     * parche. (x_x)</p>
-     */
+    /** SIN PARCHES: caminar 1 bloque no puede cambiar la cola mas de lo que la fisica cambia. (o_-) */
     @Test
     void caminarUnBloqueNoDaSaltosQueLaFisicaNoDe() {
         PaseLuz[] escenas = {unaAntorcha(), pueblo(), lago()};
         for (PaseLuz p : escenas) {
-            float mAnt = p.irradiancia(0, 70, 0);
-            float eAnt = p.exacta(0, 70, 0);
+            float mAnt = p.colaDelArbol(0, 70, 0);
+            float eAnt = p.colaExacta(0, 70, 0);
             float peor = 0f;
             int enPeor = 0;
             for (int x = 1; x <= PASOS; x++) {
-                float m = p.irradiancia(x, 70, 0);
-                float e = p.exacta(x, 70, 0);
+                float m = p.colaDelArbol(x, 70, 0);
+                float e = p.colaExacta(x, 70, 0);
                 float salto = Math.abs((m - mAnt) - (e - eAnt)) * 255f;
                 if (salto > peor) {
                     peor = salto;
@@ -111,64 +153,50 @@ class PaseLuzTest {
                 mAnt = m;
                 eAnt = e;
             }
-            assertTrue(peor <= 1.01f, "el modelo introduce un salto de " + peor
+            assertTrue(peor <= 1.01f, "la cola introduce un salto de " + peor
                     + " niveles que la fisica no tiene, al pasar de " + (enPeor - 1) + " a " + enPeor);
         }
     }
 
     /**
-     * EL BORDE DEL CHARCO ESTA DONDE DICE LA FISICA.
-     *
-     * <p>Se mide el radio donde la luz cruza medio nivel (0,5/255) con el modelo y con la suma exacta.
-     * Si el modelo lo mueve mas de 8 bloques, la luz "no llega" o "llega de mas": es la queja del
-     * General, medida. (o_-)</p>
-     */
-    @Test
-    void elBordeDelCharcoEstaDondeDiceLaFisica() {
-        PaseLuz[] escenas = {unaAntorcha(), pueblo(), lago()};
-        String[] nombres = {"antorcha", "pueblo", "lago"};
-        for (int e = 0; e < escenas.length; e++) {
-            PaseLuz p = escenas[e];
-            int bordeModelo = -1;
-            int bordeExacto = -1;
-            for (int x = 1; x <= 2000; x++) {
-                if (bordeModelo < 0 && p.irradiancia(x, 70, 0) * 255f < 0.5f) {
-                    bordeModelo = x;
-                }
-                if (bordeExacto < 0 && p.exacta(x, 70, 0) * 255f < 0.5f) {
-                    bordeExacto = x;
-                }
-                if (bordeModelo > 0 && bordeExacto > 0) {
-                    break;
-                }
-            }
-            System.out.println("[pase] borde del " + nombres[e] + ": modelo=" + bordeModelo
-                    + " exacto=" + bordeExacto + " bloques");
-            assertTrue(bordeModelo > 0 && bordeExacto > 0, "tiene que haber borde");
-            assertTrue(Math.abs(bordeModelo - bordeExacto) <= 8,
-                    "el borde del " + nombres[e] + " se mueve " + Math.abs(bordeModelo - bordeExacto)
-                            + " bloques (modelo=" + bordeModelo + " exacto=" + bordeExacto + ")");
-        }
-    }
-
-    /**
-     * LA PROPIEDAD VISUAL: una antorcha sola no se ve a 100 bloques y un pueblo si. En 8 bits.
+     * LA PROPIEDAD VISUAL: una antorcha sola no se ve a 100 bloques y un pueblo si. Y a 40 bloques se ve
+     * un lago (la cola llega, pero no pasa del tope). En 8 bits.
      */
     @Test
     void unaAntorchaSolaNoSeVeALaLejaniaYUnPuebloSi() {
         float sola = unaAntorcha().irradiancia(100, 70, 0) * 255f;
         float muchos = pueblo().irradiancia(100, 70, 0) * 255f;
-        System.out.println("[pase] a 100 bloques: antorcha=" + sola + "/255 pueblo=" + muchos + "/255");
+        float lagoCerca = lago().irradiancia(40, 70, 0) * 255f;
+        System.out.println("[ley] a 100 bloques: antorcha=" + String.format(java.util.Locale.ROOT, "%.2f", sola)
+                + "/255 pueblo=" + String.format(java.util.Locale.ROOT, "%.2f", muchos)
+                + "/255 | lago a 40: " + String.format(java.util.Locale.ROOT, "%.2f", lagoCerca) + "/255");
         assertTrue(sola < 1f, "una antorcha sola a 100 bloques no aporta (da " + sola + ")");
         assertTrue(muchos >= 6f, "un pueblo de 40 si (da " + muchos + ")");
+        assertTrue(lagoCerca <= PaseLuz.TAIL_MAX * 255f + 0.01f, "y la cola nunca pasa de su tope");
     }
 
     /**
-     * EL COSTE: si el contrato solo se cumple a 10.000 visitas por punto, no se puede portar.
+     * **LA COLA NO PUEDE PINTAR BLANCO**, por mucha lava que haya.
      *
-     * <p>Se mide en una escena REALISTA (pueblo + lago + 300 fuentes sueltas repartidas), que es lo que
-     * hace que un arbol se recorra de verdad. (o_-)</p>
+     * <p>Es la puerta contra el "lienzo blanco" del 16-11: en el log, un nodo con intensidad 31.882
+     * saturaba a 255 el terreno entero. Aqui se mide el tope desde el centro del lago hacia afuera. (x_x)</p>
      */
+    @Test
+    void laColaNuncaPintaBlanco() {
+        PaseLuz l = lago();
+        for (int d = 0; d <= 300; d += 5) {
+            float cola = l.colaDelArbol(d, 70, 0) * 255f;
+            assertTrue(cola <= PaseLuz.TAIL_MAX * 255f + 0.01f,
+                    "la cola a " + d + " bloques vale " + cola + "/255: el tope es "
+                            + PaseLuz.TAIL_MAX * 255f);
+            float total = l.irradiancia(d, 70, 0);
+            assertTrue(total <= 1f, "y la luz total nunca pasa de 1,0 (da " + total + ")");
+        }
+        // Y en el centro del lago el NUCLEO si puede saturar (ahi hay una lampara de verdad).
+        assertEquals(1f, PaseLuz.nucleo(15, 0), 1e-6f, "en el bloque de la lava el nucleo vale 1,0");
+    }
+
+    /** El coste: si el contrato solo se cumple a 10.000 visitas por punto, no se porta. (o_-) */
     @Test
     void elCostePorPuntoEsBajo() {
         PaseLuz p = new PaseLuz();
@@ -183,28 +211,26 @@ class PaseLuzTest {
         }
         p.reiniciarCoste();
         int puntos = 0;
-        float suma = 0f;
         for (int x = -500; x <= 500; x += 10) {
             for (int z = -500; z <= 500; z += 10) {
-                suma += p.irradiancia(x, 70, z);
+                p.colaDelArbol(x, 70, z);
                 puntos++;
             }
         }
         float coste = p.visitas() / (float) puntos;
-        System.out.println("[pase] coste con " + p.hojasConLuz() + " hojas con luz: "
-                + String.format(java.util.Locale.ROOT, "%.1f", coste) + " visitas por punto"
-                + " (luz media " + String.format(java.util.Locale.ROOT, "%.4f", suma / puntos) + ")");
-        assertTrue(coste <= 64f, "el pase unico tiene que costar menos de 64 visitas por punto (da "
-                + coste + "): por encima de eso no se porta a un kernel con 32.768 celdas");
+        System.out.println("[ley] coste con " + p.hojasConLuz() + " hojas con luz: "
+                + String.format(java.util.Locale.ROOT, "%.1f", coste) + " visitas por punto");
+        assertTrue(coste <= 64f, "la cola tiene que costar menos de 64 visitas por punto (da " + coste + ")");
     }
 
-    /** La ley del nodo y la del emisor tienen que coincidir fuera del alcance de este. (o_-) */
+    /** La ley del nodo y la de la cola del emisor tienen que coincidir. (o_-) */
     @Test
     void laLeyDelNodoEsLaDelEmisorSumada() {
-        // Desde 8 (DIST_MIN): por debajo, la ley del nodo usa la distancia minima y no es comparable.
+        // Desde `nivel + 1` (dentro del circulo la cola vale 0) y desde 8 (DIST_MIN): por debajo, la ley
+        // del nodo usa la distancia minima y no es comparable.
         for (int nivel = 8; nivel <= 15; nivel++) {
-            for (int d = nivel; d <= 400; d++) {
-                float emisor = PaseLuz.peso(nivel, d);
+            for (int d = Math.max(nivel + 1, 8); d <= 400; d++) {
+                float emisor = PaseLuz.cola(nivel, d);
                 float nodo = PaseLuz.irradianciaNodo(PaseLuz.intensidadDeNivel(nivel), d);
                 assertEquals(emisor, nodo, Math.max(1e-6f, emisor * 1e-4f),
                         "nivel " + nivel + " a " + d + " bloques: el nodo tiene que dar lo mismo");

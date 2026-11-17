@@ -1,33 +1,29 @@
 #version 450
 
-// [DELTA] (2026-11-16) EL PASE UNICO DE LA LUZ LEJANA (docs/plans/luz-clusters.md, F6).
+// [DELTA] (2026-11-16) EL PASE DE LA COLA: la unica luz que hay que CALCULAR.
 //
-// QUE SUSTITUYE: seis dispatches (una capa por resolucion) con una CADENA entre ellas: el interior de
-// cada capa era el promedio de sus 8 hijas y su anillo se cosia con el borde de la anterior. De ahi
-// salieron TODAS las costuras de la semana: la frontera caja/capa, cada frontera capa/capa, el cosido
-// del anillo, la mezcla de dos niveles en el muestreo y el aura que tapaba lo que no llegaba.
+// QUE ESCRIBE: la COLA de las fuentes (la luz que pasa de `nivel` bloques), y NADA MAS. Ver la cabecera
+// de `PaseLuz` para la ley completa; en corto:
 //
-// QUE ES AHORA: UN dispatch, UNA rejilla (celdas de 16 bloques) y UN arbol de clusters que se recorre
-// con un criterio de error:
+//     NUCLEO = (nivel + 1 - d) / 16      el circulo de vanilla. NO se calcula aqui: lo tiene el lightmap
+//                                        del vertice (1 bloque) y la caja horneada (1 muestra/bloque).
+//     COLA   = (nivel-1)^2 / (nivel*d^2) lo que vanilla no tiene. Es de BAJA FRECUENCIA, por eso una
+//                                        rejilla de 16 bloques la representa sin degradarla.
 //
-//     irr = I / d^2                                  (la MISMA cola de la ley fisica, sumada)
-//     if (irr * (s/d)^2 <= 1/255)  ->  parar         (el error de agrupar no se ve)
-//     else                         ->  bajar a los hijos
+// POR QUE ESA SEPARACION (hipotesis de la penumbra, Radiance Cascades): la resolucion ESPACIAL que hace
+// falta es inversa a la distancia, y la ANGULAR es proporcional. Cerca: 1 bloque de detalle y una fuente.
+// Lejos: ningun detalle y todas las fuentes sumadas. Intentar hacer las dos cosas con un solo campo y una
+// sola rejilla es lo que produjo, uno detras de otro, el aura, el cubo, el velo y el lienzo blanco.
 //
-// POR QUE ESE CRITERIO Y NO UN NIVEL POR CAPA: el error de representar un grupo por su centroide es
-// `(I/d^2)(s/d)^2`. Para que no se vea tiene que caber en UN nivel de 8 bits, y eso obliga a que la
-// granularidad crezca con el CUADRADO de la distancia. Ningun nivel fijo lo cumple en todo el rango; el
-// arbol si, y ademas solo paga el descenso donde hay luz brillante.
-//
-// LA HOJA es una columna de chunk: suma EXACTA sus fuentes (top-K del bucket) mas el RESTO de la columna
+// EL ARBOL: agrega la SUMA de la cola con un criterio de error de 1/255 por nodo, y el kernel suma lo
+// que devuelve. La HOJA es una columna de chunk: la cola exacta de sus top-K mas el RESTO de la columna
 // como un cluster (asi una columna con lava no se queda 16 veces mas apagada).
 //
-// LA OCLUSION: un rayo por nodo (no por emisor: son 10 veces menos) y va POR ENCIMA DEL HORIZONTE: se
-// levantan los dos extremos. Antes el rayo iba de suelo a suelo y a 200 bloques rozaba el terreno, asi
-// que un mogote de un bloque apagaba la celda entera => bordes duros e irregulares.
+// LA OCLUSION: un rayo por nodo (no por emisor) y va POR ENCIMA DEL HORIZONTE: se levantan los dos
+// extremos. Un rayo a ras de suelo lo apaga cualquier mogote.
 //
-// NO HAY `frac`, NI `AURA`, NI `pc.copiar`, NI CADENA. Lo que no tiene dato devuelve 0 y el muestreo
-// solo tiene UNA rejilla que leer.
+// NO HAY `frac`, NI `AURA`, NI `pc.copiar`, NI CADENA. Y la rejilla se ancla a la COLUMNA (el suelo), no
+// a la altura del centro de la celda: la cola es un campo 2D sobre XZ, sin rayado en Y.
 
 layout(local_size_x = 64) in;
 
@@ -49,6 +45,10 @@ const int NODO_POS_BIAS = 2048;  // la X/Z viajan relativas a la ventana, con bi
 const int NODO_DIST_MIN = 8;
 /** El error maximo por nodo, en 8 bits (ESPEJO: ArbolLuz.ERROR_MAX). */
 const float NODO_ERROR = 1.0 / 255.0;
+/** EL TOPE DE LA COLA (ESPEJO: `PaseLuz.TAIL_MAX`). Es la garantia de que el campo lejano no puede
+ *  pintar blanco: con la lava de una columna sumando ~31.000 de intensidad, sin tope el terreno entero
+ *  salia a 255 (el "lienzo blanco" del 16-11). (x_x) */
+const float COLA_MAX = 0.2;
 
 // La oclusion: el mapa de alturas (y la rejilla de secciones para las cuevas). Va en el MISMO buffer
 // que antes, asi que las constantes no cambian.
@@ -93,8 +93,8 @@ layout(push_constant) uniform PasePush {
 } pc;
 
 const int GRID = 64;
-const int GRID_Y = 8;
-const int CELLS = GRID * GRID_Y * GRID;   // 32768
+const int GRID_Y = 1;                     // la cola es 2D sobre XZ (ESPEJO: OrganelliumField.LADDER_GRID_Y)
+const int CELLS = GRID * GRID_Y * GRID;   // 4096
 /** Bloques por celda del pase unico. La rejilla cubre 64*16 = 1024 bloques = la ventana. */
 const int PASE_LADO = 16;
 /** Cuanto se levantan los dos extremos del rayo (la luz lejana viaja por el aire, no a ras de suelo). */
@@ -232,31 +232,39 @@ bool orgBloquea(ivec3 a, ivec3 b) {
     return false;
 }
 
-/** La ley FISICA del emisor: lineal dentro del nivel, cola 1/d^2 fuera. */
-float orgEmitterFisica(int level, int dist) {
-    if (level <= 0) {
+/**
+ * LA COLA de un emisor: lo que vanilla NO tiene, `(nivel-1)^2 / (nivel*d^2)`, y CERO dentro del
+ * circulo de vanilla.
+ *
+ * <p>[DELTA] (2026-11-16) ESTE ES EL CAMBIO DE FONDO DEL DIA. Antes esta funcion devolvia la ley
+ * completa (lineal dentro del nivel, cola fuera), asi que el pase lejano escribia tambien el NUCLEO de
+ * cada fuente en una rejilla de 16 bloques: un charco de 1 bloque de detalle dibujado con celdas de 16.
+ * Eso es el "cubo enorme", el borde duro y el velo. El nucleo NO se toca aqui: lo entrega vanilla en el
+ * vertice (1 bloque) y, dentro de la caja, el campo horneado (1 muestra por bloque). El pase lejano solo
+ * tiene que poner lo que no existe en ningun otro sitio: la cola. (⌒‿⌒)</p>
+ */
+float orgEmitterCola(int level, int dist) {
+    if (level <= 1 || dist <= level) {
         return 0.0;
-    }
-    if (dist < level) {
-        return float(level - dist) / float(level);
     }
     float d = float(max(dist, 1));
     float n = float(level - 1);
-    return (1.0 / float(level)) * ((n / d) * (n / d));
+    return (n * n) / (float(level) * d * d);
 }
 
 /**
- * COMBINA una contribucion con la que ya habia: **MAXIMO**, no suma.
+ * ACUMULA una contribucion de COLA (intensidad y color).
  *
- * <p>[DELTA] (2026-11-16) POR QUE MAX Y NO SUMA (el lienzo blanco): la SUMA se queda DENTRO del cluster
- * (un nodo ya suma sus fuentes: eso es lo que hace que un pueblo o un lago se lean a distancia). Pero
- * sumar ademas ENTRE nodos hace que dos focos cualesquiera se refuercen en todo el medio: con la lava
- * de una columna (intensidad ~31.000, medido en el log) el terreno entero se iba a 255. Un nodo ya
- * agregado es una fuente; dos fuentes no se suman en el ojo, se combinan. (x_x)</p>
+ * <p>[DELTA] (2026-11-16) **SE SUMA**. Los dos extremos que probamos estaban mal por el MISMO motivo:
+ * el pase estaba escribiendo tambien el NUCLEO. Sumando el nucleo de todos los emisores el terreno se
+ * iba a blanco (el velo); tomando el maximo, el resultado dejaba de depender de CUANTA luz hay alli (una
+ * antorcha y un pueblo daban lo mismo, que es el "degradado que no encaja"). Lo unico que se suma ahora
+ * es la COLA, que es aditiva por fisica -la irradiancia de varias fuentes se suma- y esta acotada por
+ * COLA_MAX, asi que sumar no puede volver a pintar blanco. (⌒‿⌒)</p>
  */
 void orgSuma(inout vec3 acc, float v, uint color) {
     vec3 c = vec3(float(color & 255u), float((color >> 8u) & 255u), float((color >> 16u) & 255u)) / 255.0;
-    acc = max(acc, min(v, 1.0) * c);
+    acc += v * c;
 }
 
 void main() {
@@ -268,10 +276,19 @@ void main() {
     ivec3 centro = ivec3(int(pc.originX), int(pc.originY), int(pc.originZ)) + c * PASE_LADO
             + PASE_LADO / 2;
 
-    // El objetivo del rayo es el SUELO de la celda (una celda de 16 tiene el centro en el aire).
+    // El objetivo del rayo es el SUELO de la celda: la cola se ve en la SUPERFICIE. Ojo, es el suelo de
+    // la columna, no "el suelo si esta mas bajo": [DELTA] (2026-11-16) SIEMPRE la altura de la columna.
+    //
+    // POR QUE SIEMPRE (y no solo cuando el centro queda por encima): la cola varia a escala de decenas de
+    // bloques, asi que lo que manda es DONDE esta el suelo, no a que altura cae el centro de la celda. Con
+    // el clamp a medias, las celdas por debajo del suelo se evaluaban bajo tierra (ocluidas => 0) y el
+    // vertice del terreno interpolaba entre una celda encendida y una apagada: un rayado horizontal que
+    // dependia de la altura del jugador (reportado: "la luz aparece solo si me levanto en el aire"). Con
+    // la columna entera al mismo valor la cola es un campo 2D sobre XZ: sin rayado y sin costuras. El
+    // precio declarado es una fuga de <= COLA_MAX hacia una cueva que tenga una aldea justo encima. (o_-)
     ivec3 objetivo = centro;
     int h = orgHeightAt(centro.x, centro.z);
-    if (h != H_SIN_DATO && h < objetivo.y) {
+    if (h != H_SIN_DATO) {
         objetivo.y = h;
     }
     // POR ENCIMA DEL HORIZONTE: la luz lejana viaja por el aire; un rayo a ras de suelo lo apaga
@@ -298,7 +315,7 @@ void main() {
         int wy = int(nodos[o + 1]) - NODO_Y_BIAS;
         int wz = int(nodos[o + 2]) + pc.ventanaZ - NODO_POS_BIAS;
         ivec3 p = ivec3(wx, wy, wz);
-        int d = max(abs(wx - centro.x), max(abs(wy - centro.y), abs(wz - centro.z)));
+        int d = max(abs(wx - centro.x), max(abs(objetivo.y - wy), abs(wz - centro.z)));
         int dm = max(d, NODO_DIST_MIN);
         float crudo = inten / float(dm * dm);
 
@@ -315,8 +332,8 @@ void main() {
                 int ez = wbz + int((q >> 4u) & 15u);
                 int ey = int((q >> 8u) & 0xFFFFu) - BUCK_YBIAS;
                 int nivel = int((q >> 24u) & 15u);
-                int de = max(abs(ex - centro.x), max(abs(ey - centro.y), abs(ez - centro.z)));
-                float v = orgEmitterFisica(nivel, de);
+                int de = max(abs(ex - centro.x), max(abs(ey - objetivo.y), abs(ez - centro.z)));
+                float v = orgEmitterCola(nivel, de);
                 if (v * 255.0 < 0.25) {
                     continue;                       // no aporta (y no se marcha)
                 }
@@ -329,7 +346,7 @@ void main() {
             if (resto > 0.0) {
                 int ry = int(buckets[RESTO_Y + col]) - BUCK_YBIAS;
                 ivec3 rp = ivec3(wbx + 8, ry, wbz + 8);
-                int dr = max(abs(rp.x - centro.x), max(abs(rp.y - centro.y), abs(rp.z - centro.z)));
+                int dr = max(abs(rp.x - centro.x), max(abs(rp.y - objetivo.y), abs(rp.z - centro.z)));
                 int drm = max(dr, NODO_DIST_MIN);
                 float vr = resto / float(drm * drm);
                 if (vr * 255.0 >= 0.25 && !orgBloquea(rp, hasta)) {
@@ -358,7 +375,9 @@ void main() {
         orgSuma(acc, crudo, nodos[o + 3]);
     }
 
-    vec3 rgb = clamp(acc, 0.0, 1.0);
+    // EL TOPE: la cola no puede pintar blanco nunca. Es un limite DECLARADO (COLA_MAX = 51/255), no un
+    // numero de gusto: con el, por mucha lava que haya, el campo lejano jamas satura. (x_x)
+    vec3 rgb = clamp(acc, 0.0, COLA_MAX);
     int idx = int(pc.base) + id;
     imageStore(ladderImage, ivec2(idx % int(pc.atlasW), idx / int(pc.atlasW)),
             uvec4(uint(rgb.r * 255.0 + 0.5), uint(rgb.g * 255.0 + 0.5), uint(rgb.b * 255.0 + 0.5), 255u));

@@ -56,28 +56,29 @@ const int TILE_H = FIELD_LATTICE;
 const int TILES_PER_ROW = 16;
 
 /**
- * [DELTA] (2026-11-14) LA ESCALERA POR PROFUNDIDAD (ver `orgLadder`).
+ * [DELTA] (2026-11-16) LA REJILLA DE LA COLA (ya no hay "escalera por profundidad").
  *
- * <p>El atlas del campo mide `FIELD_ATLAS_W x 256` (16x16 tiles) y debajo tiene `LADDER_ROWS` filas
- * mas: la ESCALERA. Son 3 niveles de 8192 celdas = 24.576 texeles = 6 filas de 4096. Mismo
- * `Sampler6`, mismo formato y CERO descriptores nuevos: es el mismo atlas, mas alto.</p>
+ * <p>El atlas del campo mide `FIELD_ATLAS_W x 256` (16x16 tiles) y debajo tiene `LADDER_ROWS` filas mas:
+ * la cola lejana. Con 64x1x64 celdas de 16 bloques son 4.096 texeles = **una sola fila** de 4.096
+ * (antes eran 48 filas: seis capas que ya no existen). Mismo `Sampler6`, mismo formato y CERO
+ * descriptores nuevos: es el mismo atlas, una fila mas alto. (⌒‿⌒)</p>
  */
 const int FIELD_ATLAS_W = TILES_PER_ROW * TILE_W;
-// [DELTA] (2026-11-14, tarde) 8 filas: 4 niveles x 8192 celdas (antes 6 filas para 3 niveles).
-// [DELTA] (2026-11-16) 64x8x64 celdas por nivel (antes 32x8x32). ESPEJO de `OrganelliumField.LADDER_*`.
-// Con 32 celdas el nivel 0 cubria +-128 bloques y a 18 chunks de vista casi todo eran celdas gruesas.
-const int LADDER_ROWS = 48;
+// [DELTA] (2026-11-16) 64x1x64 celdas: la cola es un campo 2D sobre XZ (una sola celda en Y), asi que
+// no hay banda vertical que seguir. ESPEJO de `OrganelliumField.LADDER_*`. El atlas BAJA de 48 filas a 1.
+const int LADDER_ROWS = 1;
 const int LADDER_BASE = 256 * (TILES_PER_ROW * TILE_W);
 const int LADDER_GRID = 64;
-const int LADDER_GRID_Y = 8;
+const int LADDER_GRID_Y = 1;
 const int LADDER_CELLS = LADDER_GRID * LADDER_GRID_Y * LADDER_GRID;
 
 /**
- * [DELTA] (2026-11-14) EL INDICE DE UNA CELDA DE LA ESCALERA: `x + 32*y + 256*z`.
+ * [DELTA] (2026-11-14) EL INDICE DE UNA CELDA DE LA COLA: `x + GRID*y + GRID*GRID_Y*z` (con GRID_Y = 1
+ * queda `x + 64*z`, porque no hay Y).
  *
  * <p>TIENE que ser el MISMO que usa `field_ladder.csh` (que escribe en `id` con el decode
- * `x = id % 32, y = (id/32) % 8, z = id/256`). Con dos permutaciones distintas el muestreo lee otra
- * celda y la escalera parece vacia aunque el kernel escriba bien. (x_x)</p>
+ * `x = id % GRID, y = (id/GRID) % GRID_Y, z = id/(GRID*GRID_Y)`). Con dos permutaciones distintas el
+ * muestreo lee otra celda y la cola parece vacia aunque el kernel escriba bien. (x_x)</p>
  */
 int LADDER_CELL_INDEX(ivec3 c) {
     return c.x + LADDER_GRID * c.y + LADDER_GRID * LADDER_GRID_Y * c.z;
@@ -125,34 +126,31 @@ vec3 fieldSample(ivec3 worldSec, ivec3 ls) {
  */
 vec3 orgLadderSample(vec3 local) {
     const int lado = 16;
-    vec3 off = vec3(float((LADDER_GRID / 2) * lado - 64), float((LADDER_GRID_Y / 2) * lado - 32),
-            float((LADDER_GRID / 2) * lado - 64));
-    vec3 q = (local + off) / float(lado);
-    ivec3 c0 = ivec3(floor(q));
-    vec3 f = q - vec3(c0);
+    // [DELTA] (2026-11-16) SIN Y: la cola es un campo 2D sobre XZ (una celda en Y). Antes habia 8 celdas
+    // en Y, o sea una BANDA de 128 bloques que ademas seguia al jugador: fuera de ella la cola
+    // desaparecia. Eso era "la luz aparece solo si me levanto mucho en el aire". (x_x)
+    const float off = float((LADDER_GRID / 2) * lado - 64);
+    vec2 q = vec2(local.x + off, local.z + off) / float(lado);
+    ivec2 c0 = ivec2(floor(q));
+    vec2 f = q - vec2(c0);
     vec3 suma = vec3(0.0);
     for (int dz = 0; dz <= 1; dz++) {
-        for (int dy = 0; dy <= 1; dy++) {
-            for (int dx = 0; dx <= 1; dx++) {
-                ivec3 c = c0 + ivec3(dx, dy, dz);
-                if (c.x < 0 || c.x >= LADDER_GRID || c.y < 0 || c.y >= LADDER_GRID_Y
-                        || c.z < 0 || c.z >= LADDER_GRID) {
-                    continue;                       // fuera de la rejilla: sin dato (0)
-                }
-                float w = (dx == 0 ? 1.0 - f.x : f.x)
-                        * (dy == 0 ? 1.0 - f.y : f.y)
-                        * (dz == 0 ? 1.0 - f.z : f.z);
-                if (w <= 0.0) {
-                    continue;
-                }
-                // [DELTA] (2026-11-14) EL INDICE ES `x + GRID*y + GRID*GRID_Y*z`, EL MISMO QUE EL
-                // KERNEL. Con otra permutacion el muestreo lee OTRA celda (paso el 2026-11-14: la
-                // escalera parecia vacia aunque el kernel escribiera bien).
-                int slot = LADDER_CELL_INDEX(c);
-                int idx = LADDER_BASE + slot;
-                uvec4 t = texelFetch(Sampler6, ivec2(idx % FIELD_ATLAS_W, idx / FIELD_ATLAS_W), 0);
-                suma += w * (vec3(t.rgb) / 255.0);
+        for (int dx = 0; dx <= 1; dx++) {
+            ivec2 c = c0 + ivec2(dx, dz);
+            if (c.x < 0 || c.x >= LADDER_GRID || c.y < 0 || c.y >= LADDER_GRID) {
+                continue;                       // fuera de la rejilla: sin dato (0)
             }
+            float w = (dx == 0 ? 1.0 - f.x : f.x) * (dz == 0 ? 1.0 - f.y : f.y);
+            if (w <= 0.0) {
+                continue;
+            }
+            // [DELTA] (2026-11-14) EL INDICE ES `x + GRID*y + GRID*GRID_Y*z`, EL MISMO QUE EL
+            // KERNEL. Con otra permutacion el muestreo lee OTRA celda (paso el 2026-11-14: la
+            // escalera parecia vacia aunque el kernel escribiera bien).
+            int slot = LADDER_CELL_INDEX(ivec3(c.x, 0, c.y));
+            int idx = LADDER_BASE + slot;
+            uvec4 t = texelFetch(Sampler6, ivec2(idx % FIELD_ATLAS_W, idx / FIELD_ATLAS_W), 0);
+            suma += w * (vec3(t.rgb) / 255.0);
         }
     }
     // SIN NORMALIZAR, A PROPOSITO: el borde de la rejilla tiene que desvanecerse a 0 (asi el paso al
@@ -162,55 +160,60 @@ vec3 orgLadderSample(vec3 local) {
 }
 
 /**
- * [DELTA] (2026-11-16) LA LUZ LEJANA EN UN PUNTO: UNA rejilla, una interpolacion.
+ * [DELTA] (2026-11-16) **LA COLA LEJANA**: la luz que no existe en ningun otro sitio.
  *
- * <p>Ya no hay nivel que elegir ni dos niveles que mezclar. La "calidad por distancia" la pone el
- * KERNEL con el criterio de error del arbol de clusters, no el muestreo: es el mismo dato a cualquier
- * distancia, asi que no puede haber degradacion por distancia ni costura entre bandas. (⌒‿⌒)</p>
+ * <p>Ya no es "la luz lejana" completa: es la parte de la ley que pasa de `nivel` bloques (ver
+ * `PaseLuz`). Lo de dentro del circulo lo entrega el lightmap de vanilla en el vertice y, cerca del
+ * jugador, la caja horneada (1 muestra por bloque). Por eso esta funcion NO puede ser la unica fuente
+ * de luz del terreno: se SUMA a lo que ya hay, y el que manda es el maximo de las dos. (o_-)</p>
+ *
+ * <p>Se interpola en una sola rejilla de 16 bloques. No hay niveles que elegir ni dos que mezclar, asi
+ * que no hay costura posible; y como la cola es de baja frecuencia (varia en decenas de bloques) la
+ * rejilla no le quita nada. (⌒‿⌒)</p>
  */
-vec4 orgLadder(vec3 local) {
-    return vec4(orgLadderSample(local), 1.0);
+vec3 orgColaLejana(vec3 blockWorld) {
+    if (u_OrgField.w <= 0.0) {
+        return vec3(0.0);
+    }
+    return orgLadderSample(blockWorld - u_OrgField.xyz);
 }
 
 /**
- * El campo en un punto del mundo.
- *   rgb = la luz del campo (0 si no hay dato)
- *   a   = 1 DENTRO de la caja, 0 fuera, y en el BORDE un fade suave (0..1) => el paso a la luz de
- *         vanilla (fuera de la caja) no es un corte, es una transicion.
+ * **EL CAMPO DE LA CAJA = EL NUCLEO**, y nada mas.
+ *   rgb = la luz del campo (0 fuera de la caja)
+ *   a   = 1 dentro, 0 fuera, y en el BORDE un fade de 8 bloques (0..1)
  *
- * POR QUE EL FADE: el campo tiene un borde duro (la caja) y el motor de luz de vanilla tiene otro (los
- * 15 bloques de la antorcha). Si se cambian de golpe, se ve un ANILLO. Con el fade, la zona se
- * equlibra entre las dos autoridades y el anillo no existe.
+ * <p>[DELTA] (2026-11-16) **FUERA DE LA CAJA YA NO DEVUELVE LA REJILLA GRUESA COMO SUSTITUTA.** Ese era
+ * el bug de fondo del dia: al reemplazar el termino de bloque de vanilla por una rejilla de 16 bloques se
+ * tiraba a la basura el charco nitido de 15 bloques que vanilla ya tiene horneado en el vertice. De ahi
+ * "la luz se corta a muy poca distancia" y los mobs como agujeros oscuros. Ahora fuera de la caja manda
+ * el lightmap de vanilla (que es exacto a 1 bloque y NO se degrada con la distancia) y la rejilla entra
+ * SOLO como {@link #orgColaLejana} (lo que no existe en ningun otro sitio), sumandose. (x_x)</p>
  */
-/** Declaracion adelantada: GLSL no tiene prototipos implicito (usa antes de definir = error). (o_-) */
-vec4 orgFieldMaskCore(vec3 blockWorld, bool escalera);
+vec4 orgFieldMaskCaja(vec3 blockWorld);
 
 /**
- * [DELTA] (2026-11-14) EL CAMINO DE LA GEOMETRIA: LA CAJA + LA ESCALERA. Es el del TERRENO.
+ * [DELTA] (2026-11-14) EL CAMINO DE LA GEOMETRIA: la caja. Es el del TERRENO.
  *
- * <p>[DELTA] (2026-11-16) SIN PROFUNDIDAD DE VISTA: el nivel de la escalera se ancla al MUNDO
- * (`orgLadder`), asi que la luz de un punto no cambia al girar la camara. El parametro `prof` se
- * retiro de toda la cadena (era lo unico que lo usaba).</p>
- *
- * <p><b>NO SE LLAMA `orgFieldMask`</b> a proposito: ese nombre es el camino de la NIEBLA y del debug
- * (solo la caja, sin escalera). Si el terreno usara ese, la niebla se tinta con la luz lejana y el
- * cielo cambia (medido: 84 % de los pixeles). Dos nombres = dos contratos. (o_-)</p>
+ * <p>[DELTA] (2026-11-16) Ahora es EXACTAMENTE la caja: la cola lejana se pide aparte con
+ * {@code orgColaLejana} y se SUMA. El nombre se mantiene para no romper los dos shaders de terreno, pero
+ * ya no hay dos contratos distintos: la niebla y el terreno leen la misma caja, y la diferencia es que el
+ * terreno ademas suma la cola. (o_-)</p>
  */
 vec4 orgFieldMaskTerreno(vec3 blockWorld) {
-    return orgFieldMaskCore(blockWorld, true);
+    return orgFieldMaskCaja(blockWorld);
 }
 
 /**
- * [DELTA] (2026-11-14) EL CAMINO SIN PROFUNDIDAD: **SOLO LA CAJA** (la niebla y el modo debug).
+ * [DELTA] (2026-11-14) EL CAMINO SIN PROFUNDIDAD: **SOLO LA CAJA** (la niebla, el debug y las entidades).
  *
- * <p><b>POR QUE LA NIEBLA NO USA LA ESCALERA</b> (medido el 2026-11-14): la niebla es un efecto de
- * PANTALLA y sus rayos cruzan medio mundo; con la escalera metida ahi, una lava a 110 bloques te
- * teñia el CIELO entero de naranja a medianoche (el A/B dio **84 % de los pixeles** cambiados y el
- * cielo pasando de gris oscuro a naranja). La niebla se queda con el near tier (el aire que rodea al
- * jugador) y la escalera habla SOLO en la geometria, que es donde la profundidad existe.</p>
+ * <p><b>POR QUE LA NIEBLA NO SUMA LA COLA</b> (medido el 2026-11-14): la niebla es un efecto de PANTALLA
+ * y sus rayos cruzan medio mundo; con la luz lejana metida ahi, una lava a 110 bloques teñia el CIELO
+ * entero de naranja a medianoche (el A/B dio **84 % de los pixeles** cambiados). La niebla se queda con el
+ * nucleo (el aire que rodea al jugador) y la cola habla SOLO en la geometria. (o_-)</p>
  */
 vec4 orgFieldMaskCerca(vec3 blockWorld) {
-    return orgFieldMaskCore(blockWorld, false);
+    return orgFieldMaskCaja(blockWorld);
 }
 
 /** El camino viejo de una sola llamada (lo usan la niebla y el debug): solo la caja. (o_-) */
@@ -218,8 +221,8 @@ vec4 orgFieldMask(vec3 blockWorld) {
     return orgFieldMaskCerca(blockWorld);
 }
 
-/** El cuerpo compartido. `escalera = false` = solo la caja (fuera de ella, 0 como siempre). (o_-) */
-vec4 orgFieldMaskCore(vec3 blockWorld, bool escalera) {
+/** El cuerpo. Devuelve SOLO la caja: fuera de ella, cero (ahi manda el lightmap de vanilla). (o_-) */
+vec4 orgFieldMaskCaja(vec3 blockWorld) {
     if (u_OrgField.w <= 0.0) {
         return vec4(0.0);
     }
@@ -244,16 +247,12 @@ vec4 orgFieldMaskCore(vec3 blockWorld, bool escalera) {
     // borde queda SIEMPRE del mismo lado.
     vec3 rel = blockWorld - u_OrgField.xyz;       // posicion del vertice relativa a la caja
     vec3 ext = vec3(float(ORG_BOX_X * 16), float(ORG_BOX_Y * 16), float(ORG_BOX_Z * 16));
-    // [DELTA] (2026-11-14) FUERA DE LA CAJA: LA ESCALERA, NO CERO. Antes esto devolvia 0 y el terreno
-    // caia al gris de vanilla; ahora la luz sigue hasta +-512 bloques con celdas que crecen con la
-    // PROFUNDIDAD DE VISTA. Fuera de la rejilla de la escalera tambien devuelve 0 (sin dato).
+    // [DELTA] (2026-11-16) FUERA DE LA CAJA: CERO. La luz de ahi la pone el lightmap de vanilla (exacto a
+    // 1 bloque y sin degradacion por distancia) mas la cola (`orgColaLejana`), que suma el shader.
+    // Devolver aqui la rejilla gruesa era SUSTITUIR a vanilla: el charco nitido de 15 bloques se perdia.
     if (rel.x < 0.0 || rel.y < 0.0 || rel.z < 0.0
             || rel.x >= ext.x || rel.y >= ext.y || rel.z >= ext.z) {
-        // [DELTA] (2026-11-14) fuera de la caja: la escalera SOLO en el camino que tiene profundidad.
-        // La niebla y el debug devuelven 0 (el comportamiento de siempre: ahi manda el lightmap).
-        // El alfa 1 = "aqui manda nuestro campo" (fuera de la caja no hay termino de vanilla que
-        // mezclar: el bloque de vanilla muere a 15 bloques del emisor y esto es la luz lejana).
-        return escalera ? vec4(orgLadder(rel).rgb, 1.0) : vec4(0.0);
+        return vec4(0.0);
     }
     // Fade del borde: 8 bloques. Es lo que hace que la transicion campo -> vanilla sea continua.
     float edge = min(min(min(rel.x, ext.x - rel.x), min(rel.y, ext.y - rel.y)),
@@ -298,25 +297,13 @@ vec4 orgFieldMaskCore(vec3 blockWorld, bool escalera) {
             }
         }
     }
-    // [DELTA] (2026-11-16) LA ESCALERA DEJA DE SER "OTRA CAPA": ES EL SUELO DE LA LUZ.
-    //
-    // Antes: `mix(escalera, caja, fade)` — dos autoridades que se relevan en el borde de la caja, y un
-    // HUECO de luz entre los 15 bloques de la caja (donde muere el emisor en vanilla) y los 64 donde
-    // empieza la escalera. Ahora: `max`. Donde la caja tiene luz, manda la caja (detalle de bloque);
-    // donde no, manda la escalera, que con el AURA llega a 256 bloques. El cruce entre las dos es
-    // continuo POR CONSTRUCCION (se comparan punto a punto), asi que no hay borde que coser.
-    //
-    // Coste: dentro de la caja el nivel es SIEMPRE el 0 (d = 64 exacto, u = 0), asi que es UNA muestra
-    // de 8 texeles, y solo se paga cuando la caja esta a oscuras (el resto del tiempo no aportaria).
-    if (escalera) {
-        float brilloCaja = max(light.r, max(light.g, light.b));
-        if (fade < 1.0 || brilloCaja < 0.08) {
-            light = max(light, orgLadder(rel).rgb);
-        }
-    }
-    // [DELTA] (2026-11-14) EL ALFA VUELVE A SER `fade` (era `1.0` por error y rompia la
-    // composicion DENTRO de la caja: el terreno dejaba de mezclar con el termino de bloque de
-    // vanilla en TODO el interior => cambiaba el 100 % del suelo cercano en el A/B).
+    // [DELTA] (2026-11-16) AQUI ESTABA `max(caja, orgLadder(rel))` y ya no: la cola NO es "el suelo de la
+    // luz" que tapa lo que la caja no llega. Ahora son dos piezas de la misma ley (nucleo + cola) y cada
+    // una la aplica quien la tiene: la caja aqui, la cola en el shader que la suma. Mezclarlas en esta
+    // funcion era lo que obligaba a que la cola fuera "casi la luz entera" para tapar huecos, y de ahi el
+    // cubo y el velo. (⌒‿⌒)
+    // [DELTA] (2026-11-14) EL ALFA ES `fade`: es la autoridad de NUESTRA caja contra el lightmap de
+    // vanilla dentro del borde. (Era 1.0 por error y rompia la composicion en TODO el interior.)
     return vec4(light, fade);
 }
 

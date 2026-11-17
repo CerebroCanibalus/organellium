@@ -166,18 +166,28 @@ void main() {
         vec3 blockTerm = max(vec3(0.0), full - skyTerm);
         // El presupuesto que deja el CIELO (sin AO: el AO es por vertice y producia los parches).
         vec3 room = max(vec3(0.0), vec3(1.0) - skyTerm);
-        // [DELTA] P0 (2026-10-20): ESCALAR, NO RECORTAR. `min(fld.rgb, room)` recortaba POR CANAL: con
-        // cielo de dia el canal mas fuerte se recortaba antes y el HUE se corria (el rojo se volvia
-        // naranja). Escalar el color entero conserva el tono y recorta solo la energia.
-        vec3 own = orgScaleToBudget(fld.rgb, room);
-        // [DELTA] P8-bis (2026-10-21): LA SOMBRA DE LAS ENTIDADES. Se aplica SOLO al termino del
-        // campo (`own`), NO al cielo: el cielo no lo tapa un mob (y el sol tiene su propia sombra).
-        // ES LO MISMO QUE HACIA EL SPLAT (que multiplicaba el total del composito por `1 - k*sh`),
-        // pero a RESOLUCION DE BLOQUE (el splat era a 2x2x2 => la silueta del mob salia gruesa).
-        own *= orgEntityShadow(preWavePos);
-        // Dentro de la caja el campo REEMPLAZA al termino de bloque de vanilla (si se sumaran, la misma
-        // luz entraria dos veces); fuera entra el de vanilla; en el borde, el fade del campo mezcla.
-        // [DELTA] LUMINA (2026-10-21): EL TINTE DEL BLOQUE TAMBIEN SE APLICA AL CAMPO.
+        // [DELTA] (2026-11-16) LA LEY EN DOS PIEZAS (nucleo + cola). Ver `PaseLuz`.
+        //
+        //   NUCLEO: el circulo de vanilla. La caja (1 muestra por bloque) donde llega, y el lightmap de
+        //           vanilla en el resto. La cola NO entra aqui: es de otra frecuencia.
+        //   COLA:   lo que pasa de `nivel` bloques. Se SUMA (es aditiva por fisica) y el kernel la acota
+        //           (`COLA_MAX`), asi que no puede pintar blanco.
+        //
+        // EL `max` ES LA GARANTIA: **nunca menos luz que vanilla**. Antes habia un `mix(blockTerm, own,
+        // fld.a)` que REEMPLAZABA a vanilla fuera de la caja y en su borde: se tiraba a la basura el
+        // charco nitido de 15 bloques que vanilla ya tiene horneado en el vertice. Eso era "la luz se
+        // corta a muy poca distancia" y los mobs a oscuras en un mundo encendido. (x_x)
+        vec3 cola = orgColaLejana(preWavePos);
+        // [DELTA] P0 (2026-10-20): ESCALAR, NO RECORTAR (`min` por canal corria el HUE). Solo a NUESTRO
+        // aporte: el de vanilla ya respeta su propio presupuesto (lo trae el lightmap).
+        vec3 propio = orgScaleToBudget((fld.rgb * fld.a + cola) * mix(vec3(1.0), Color.rgb, 0.5), room);
+        // [DELTA] P8-bis (2026-10-21): LA SOMBRA DE LAS ENTIDADES, solo a nuestro aporte (el cielo no lo
+        // tapa un mob, y el sol tiene su propia sombra).
+        propio *= orgEntityShadow(preWavePos);
+        // Dentro de la caja nuestro campo sustituye al termino de bloque de vanilla (si se sumaran, la
+        // misma luz entraria dos veces): eso lo hace el `max` del final, porque las dos autoridades miden
+        // lo mismo (el nucleo de vanilla en las dos).
+        // [DELTA] LUMINA (2026-10-21): EL TINTE DEL BLOQUE.
 //
 // EL BUG (reportado por el General): 'el agua, iluminada solo por nuestras luces, se pone GRIS; no
 // adquiere el color de nuestras luces ni lo combina con su color azulado'.
@@ -185,15 +195,16 @@ void main() {
 // LA CAUSA (una linea): el sprite del AGUA es GRIS a proposito (en vanilla el tinte del bioma lo
 // colorea: la luz de vanilla es BLANCA, asi que el agua sale azul). En nuestro camino, cuando manda
 // el CAMPO, el termino de bloque de vanilla (que lleva el tinte: Color.rgb * blockTerm) se
-// REEMPLAZA por own (la irradiancia del campo) SIN el tinte => el agua se queda con su sprite
-// gris => GRIS. Y el mismo bug afecta a cualquier bloque con tinte (la hierba, las hojas).
+// REEMPLAZA por nuestra irradiancia SIN el tinte => el agua se queda con su sprite gris => GRIS. Y el
+// mismo bug afecta a cualquier bloque con tinte (la hierba, las hojas).
 //
 // EL ARREGLO: la irradiancia del campo se tiñe con el color del bloque, A MEDIA FUERZA
-// (mix(1, tint, 0.5)). Al 100% (el producto puro de vanilla) el agua se apagaria muchisimo (su
-// tinte es 0,2/0,4/0,9) y la hierba con una antorcha quedaria verde sucio. Al 50% el agua COMBINA
-// el color de nuestras luces con su azulado (que es lo que pidio el General) sin perder brillo, y
-// la hierba recupera su verde. Los bloques SIN tinte (la piedra) no cambian: su tint es blanco.
-lightCol = Color.rgb * skyTerm + mix(Color.rgb * blockTerm, own * mix(vec3(1.0), Color.rgb, 0.5), fld.a);
+// (mix(1, tint, 0.5)). Al 100% (el producto puro) el agua se apagaria muchisimo (su tinte es
+// 0,2/0,4/0,9) y la hierba con una antorcha quedaria verde sucio. Al 50% el agua COMBINA el color de
+// nuestras luces con su azulado (que es lo que pidio el General) sin perder brillo, y la hierba
+// recupera su verde. Los bloques SIN tinte (la piedra) no cambian: su tint es blanco. La luz de
+// VANILLA va teñida al 100 %, que es como es vanilla.
+lightCol = Color.rgb * skyTerm + max(Color.rgb * blockTerm, propio);
         // [DELTA] F-SUN (2026-10-19): la parte de CIELO, suelta, para el fragment. Es la UNICA parte
         // de la luz que la sombra del sol puede apagar (el termino de bloque es de las antorchas y no
         // le importa el sol). Con el campo apagado (`u_FieldSky <= 0.5`) no hay separacion => 0 =>

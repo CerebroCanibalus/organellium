@@ -330,7 +330,17 @@ public final class OrganelliumField {
     // distancia la pone el kernel con el criterio de error del arbol, no el numero de capas. (o_-)
     public static final int LADDER_LEVELS = 1;
     public static final int LADDER_GRID = 64;
-    public static final int LADDER_GRID_Y = 8;
+    /**
+     * [DELTA] (2026-11-16) **LA COLA ES UN CAMPO 2D SOBRE XZ: UNA sola celda en Y.**
+     *
+     * <p>La cola es la luz que llega a la SUPERFICIE (varia en decenas de bloques en horizontal y nada en
+     * vertical, porque el emisor y el suelo estan a la misma altura). Tener 8 celdas en Y era pedirle al
+     * campo que dibujara una banda de 128 bloques que ademas seguia al jugador: por encima o por debajo de
+     * esa banda la cola desaparecia, y eso es literalmente el reporte "la luz aparece solo si me levanto
+     * mucho en el aire". Con UNA celda en Y no hay banda, no hay interpolacion en Y y el pase cuesta 8
+     * veces menos (4.096 celdas contra 32.768). (⌒‿⌒)</p>
+     */
+    public static final int LADDER_GRID_Y = 1;
     public static final int LADDER_CELLS = LADDER_GRID * LADDER_GRID_Y * LADDER_GRID;
     /** El primer texel de la escalera = justo debajo de los 256 tiles del campo. */
     public static final int LADDER_BASE = ATLAS_H * ATLAS_W;
@@ -2803,9 +2813,11 @@ public final class OrganelliumField {
             // con el borde de la capa anterior). De ahi salieron todas las costuras de la semana. Ahora
             // una sola rejilla de celdas de 16 bloques (64x8x64 = 1024x128x1024 bloques, la ventana
             // entera) y el kernel recorre el arbol de clusters con un criterio de error acotado.
+            // [DELTA] (2026-11-16) LA BANDA EN Y DESAPARECE: la cola es un campo 2D sobre XZ (ver
+            // `LADDER_GRID_Y`), asi que el origen vertical es el de la caja y no hay 8 celdas que recorrer.
             int lado = 16;
             int ox = VoxelOccupancyBuffer.originSx() * 16 - ((LADDER_GRID / 2) * lado - 64);
-            int oy = VoxelOccupancyBuffer.originSy() * 16 + 32 - (LADDER_GRID_Y / 2) * lado;
+            int oy = VoxelOccupancyBuffer.originSy() * 16;
             int oz = VoxelOccupancyBuffer.originSz() * 16 - ((LADDER_GRID / 2) * lado - 64);
             LADDER_PUSH.clear();
             // Las X/Z del arbol viajan RELATIVAS al centro de la ventana (y con bias, para que sean

@@ -85,12 +85,15 @@ void main() {
         vec3 full = sample_lightmap2(Sampler2, Position.a).rgb;
         vec3 blockTerm = max(vec3(0.0), full - skyTerm);
         vec3 room = max(vec3(0.0), vec3(1.0) - skyTerm);
+        // [DELTA] (2026-11-16) LA LEY EN DOS PIEZAS (nucleo + cola). Ver `PaseLuz` y `terrain.vsh`.
+        // La cola se SUMA (baja frecuencia, acotada por el kernel); el nucleo es la caja o, fuera de
+        // ella, el lightmap de vanilla. El `max` del final garantiza no quedar por debajo de vanilla.
+        vec3 cola = orgColaLejana(preWavePos);
         // [DELTA] P0 (2026-10-20): ESCALAR, NO RECORTAR (mismo cambio que terrain.vsh: el recorte por
         // canal corria el HUE). Ver `orgScaleToBudget` en organellium_field.glsl.
-        vec3 own = orgScaleToBudget(fld.rgb, room);
-        // [DELTA] P8-bis (2026-10-21): la sombra de las entidades (solo al termino del campo, no al
-        // cielo). Mismo cambio que en terrain.vsh.
-        own *= orgEntityShadow(preWavePos);
+        vec3 propio = orgScaleToBudget((fld.rgb * fld.a + cola) * mix(vec3(1.0), Color.rgb, 0.5), room);
+        // [DELTA] P8-bis (2026-10-21): la sombra de las entidades (solo a nuestro aporte, no al cielo).
+        propio *= orgEntityShadow(preWavePos);
         // [DELTA] LUMINA (2026-10-21): EL TINTE DEL BLOQUE TAMBIEN SE APLICA AL CAMPO.
 //
 // EL BUG (reportado por el General): 'el agua, iluminada solo por nuestras luces, se pone GRIS; no
@@ -107,7 +110,7 @@ void main() {
 // tinte es 0,2/0,4/0,9) y la hierba con una antorcha quedaria verde sucio. Al 50% el agua COMBINA
 // el color de nuestras luces con su azulado (que es lo que pidio el General) sin perder brillo, y
 // la hierba recupera su verde. Los bloques SIN tinte (la piedra) no cambian: su tint es blanco.
-lightCol = Color.rgb * skyTerm + mix(Color.rgb * blockTerm, own * mix(vec3(1.0), Color.rgb, 0.5), fld.a);
+lightCol = Color.rgb * skyTerm + max(Color.rgb * blockTerm, propio);
         // [DELTA] F-SUN (2026-10-19): la parte de CIELO, suelta, para el fragment (ver terrain.vsh).
         vSkyPart = Color.rgb * skyTerm;
     } else {

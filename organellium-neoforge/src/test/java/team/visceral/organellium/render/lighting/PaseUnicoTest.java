@@ -131,6 +131,7 @@ class PaseUnicoTest {
         assertTrue(k.contains("const int NODO_STRIDE = " + ArbolLuz.STRIDE + ";"), "NODO_STRIDE");
         assertTrue(k.contains("const int NODO_DIST_MIN = " + ArbolLuz.DIST_MIN + ";"), "NODO_DIST_MIN");
         assertTrue(k.contains("const float NODO_ERROR = 1.0 / 255.0;"), "NODO_ERROR");
+        assertTrue(k.contains("const float COLA_MAX = " + (float) PaseLuz.TAIL_MAX + ";"), "COLA_MAX");
         assertTrue(k.contains("const int BUCK_K = " + LadderEmitters.BUCK_K + ";"), "BUCK_K");
         assertTrue(k.contains("const int BUCK_STRIDE = " + LadderEmitters.BUCK_STRIDE + ";"), "BUCK_STRIDE");
         assertTrue(k.contains("const int BUCK_PASO = " + LadderEmitters.PASO + ";"), "BUCK_PASO");
@@ -165,10 +166,14 @@ class PaseUnicoTest {
         assertTrue(k.contains("crudo * rel * rel > NODO_ERROR"),
                 "el kernel tiene que DESCENDER con el criterio de error");
         assertTrue(k.contains("nodos[o + 8] == NODO_HOJA"), "y sumar EXACTO en la hoja");
-        // Y la combinacion entre nodos: MAXIMO. Sumarlos era el lienzo blanco (un nodo de lava con
-        // intensidad ~31.000 inundaba el terreno entero).
-        assertTrue(k.contains("acc = max(acc, min(v, 1.0) * c);"),
-                "la combinacion entre nodos tiene que ser MAXIMO; sumar entre nodos es el velo");
+        // Y la combinacion: la COLA se SUMA (es aditiva por fisica: la irradiancia de varias fuentes se
+        // suma) y el resultado se ACOTA a COLA_MAX, que es lo que hace imposible el lienzo blanco.
+        assertTrue(k.contains("acc += v * c;"),
+                "la cola se suma: es lo que hace que un pueblo se lea y una antorcha sola no");
+        assertTrue(k.contains("vec3 rgb = clamp(acc, 0.0, COLA_MAX);"),
+                "y el resultado se acota: sin tope, una columna de lava pinta el terreno entero a 255");
+        assertTrue(k.contains("float v = orgEmitterCola(nivel, de);"),
+                "la hoja tiene que evaluar la COLA, no la ley entera (la ley entera es el cubo enorme)");
         assertTrue(k.contains("uintBitsToFloat(buckets[RESTO_I + col])"),
                 "la hoja tiene que sumar el RESTO de la columna (o la lava se queda apagada)");
         assertTrue(k.contains("buckets[RESTO_RGB + col]"),
@@ -186,6 +191,51 @@ class PaseUnicoTest {
         assertTrue(k.contains("VISITAS_TOPE"), "el recorrido tiene que tener tope de visitas");
     }
 
+    /**
+     * LA PUERTA DE LA COMPOSICION: **nunca menos luz que vanilla**, en el camino que CUENTA.
+     *
+     * <p>Es la que cierra los dos reportes del 16-11: "la luz se corta a muy poca distancia" y "los mobs
+     * no se iluminan". Las dos eran el mismo bug: el terreno y las entidades hacian
+     * `mix(terminoDeBloqueDeVanilla, campo, fade)`, o sea que **sustituian** la luz de bloque de vanilla
+     * (exacta, 1 bloque, sin degradacion por distancia) por una rejilla de 16 bloques. Fuera de la caja
+     * el `fade` es 1 y la rejilla lo tapaba TODO: una antorcha a 70 bloques no iluminaba ni sus 15
+     * bloques. Ahora es `max`, y la rejilla entra solo como cola sumada. (x_x)</p>
+     */
+    @Test
+    void elTerrenoNuncaQuedaPorDebajoDeVanilla() throws Exception {
+        for (String ruta : new String[]{
+                "src/main/resources/assets/vulkanmod/shaders/basic/terrain/terrain.vsh",
+                "src/main/resources/assets/vulkanmod/shaders/basic/terrain/terrain_fade.vsh"}) {
+            String s = Files.readString(Path.of(ruta));
+            assertTrue(s.contains("max(Color.rgb * blockTerm, propio);"),
+                    ruta + ": el termino de bloque de vanilla tiene que entrar con `max`");
+            assertFalse(s.contains("mix(Color.rgb * blockTerm"),
+                    ruta + ": `mix` SUSTITUYE a vanilla (era el corte de luz y los mobs a oscuras)");
+            assertTrue(s.contains("orgColaLejana(preWavePos)"),
+                    ruta + ": y la cola tiene que sumarse aparte");
+        }
+        // Las 11 variantes de entidad: el mismo criterio (si una se queda con el camino viejo, el mob de
+        // esa capa se apaga aunque las demas esten bien).
+        Path dir = Path.of("src/main/resources/assets/vulkanmod/shaders");
+        int entidades = 0;
+        try (java.util.stream.Stream<Path> raiz = Files.walk(dir)) {
+            for (Path p : (Iterable<Path>) raiz.filter(x -> x.toString().endsWith(".vsh"))::iterator) {
+                String s = Files.readString(p);
+                if (!s.contains("orgLuzEntidad") && !s.contains("orgFieldMaskCerca")) {
+                    continue;
+                }
+                if (!s.contains("lightMapColor") && !s.contains("return vec4(sky")) {
+                    continue;
+                }
+                entidades++;
+                assertFalse(s.contains("mix(orgBlock, orgOwn") || s.contains("mix(block, orgScaleToBudget"),
+                        p.getFileName() + ": la entidad no puede sustituir la luz de bloque de vanilla");
+            }
+        }
+        assertTrue(entidades >= 10, "hay que revisar TODAS las variantes de entidad (se vieron "
+                + entidades + ")");
+    }
+
     /** El muestreo lee UNA rejilla y no mezcla niveles. (o_-) */
     @Test
     void elMuestreoNoMezclaNiveles() throws Exception {
@@ -198,10 +248,15 @@ class PaseUnicoTest {
         String g = sb.toString();
         assertTrue(g.contains("vec3 orgLadderSample(vec3 local)"),
                 "el muestreo ya no recibe un nivel: hay UNA rejilla");
-        assertTrue(g.contains("vec4 orgLadder(vec3 local) {\n    return vec4(orgLadderSample(local), 1.0);"),
+        // [DELTA] (2026-11-16) la rejilla ya no es "la luz lejana": es la COLA, y se pide aparte para
+        // que el shader la SUME a lo que ya hay (nunca para sustituirlo).
+        assertTrue(g.contains("vec3 orgColaLejana(vec3 blockWorld)"),
+                "la rejilla tiene que exponerse como COLA y por su cuenta");
+        assertTrue(g.contains("return orgLadderSample(blockWorld - u_OrgField.xyz);"),
                 "y no mezcla: devuelve la rejilla tal cual");
         assertFalse(g.contains("LADDER_NIVEL_TOPE"), "no queda el tope de niveles");
         assertFalse(g.contains("mix(a, b, fr)"), "no queda la mezcla de dos niveles");
+        assertFalse(g.contains("escalera ?"), "fuera de la caja ya no se devuelve la rejilla en lugar de vanilla");
         assertTrue(g.contains("int idx = LADDER_BASE + slot;"),
                 "el indice no lleva `nivel * LADDER_CELLS`");
     }
