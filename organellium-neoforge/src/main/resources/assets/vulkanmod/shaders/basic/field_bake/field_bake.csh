@@ -259,7 +259,22 @@ void main() {
                         // el suelo de abajo pero las paredes de al lado quedan a oscuras => el
                         // reporte del General "la lava ilumina parcialmente".
                         // ESPEJO EN JAVA: `OrganelliumField.referenceChecksum` (mismo max).
-                        int dist = max(abs(blk.x - ep.x), max(abs(blk.y - ep.y), abs(blk.z - ep.z)));                        if (dist >= reach) {
+                        // [DELTA] (2026-11-17, noche) **L1, EL DIAMANTE DE VANILLA, NO CHEBYSHEV.**
+                        //
+                        // Aqui estaba `max(|dx|,|dy|,|dz|)` (Chebyshev) y el charco salia un **CUADRADO
+                        // de borde recto**: medido en el arnes, dos antorchas sobre nieve producian una
+                        // banda rectangular de luz de 8-10 bloques de ancho con esquinas de 90 grados, que
+                        // es el "parche" que se ve en el juego. La afirmacion del comentario anterior -"en
+                        // vanilla la luz es un CUBO"- es FALSA: el motor de luz de Minecraft propaga a los
+                        // **6 vecinos de cara**, un paso = un nivel, luego la iso-superficie es un
+                        // OCTAEDRO: en un suelo llano, un DIAMANTE (|dx|+|dy|+|dz|). Con Chebyshev la luz
+                        // llegaba 14 bloques en diagonal cuando vanilla llega 7 => cuadrados.
+                        // Vanilla suaviza el resultado porque INTERPOLA el lightmap entre vertices; el
+                        // diamante duro no se ve, el cuadrado si. (x_x)
+                        //
+                        // ESPEJO EN JAVA: `OrganelliumField.referenceChecksum` (misma suma).
+                        int dist = abs(blk.x - ep.x) + abs(blk.y - ep.y) + abs(blk.z - ep.z);
+                        if (dist >= reach) {
                             continue;
                         }
                         // [DELTA] P8 (2026-10-21): la cobertura se marca aqui (el emisor esta en

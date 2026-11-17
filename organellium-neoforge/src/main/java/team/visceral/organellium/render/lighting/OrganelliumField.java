@@ -3203,13 +3203,17 @@ public final class OrganelliumField {
                                         }
                                         // [DELTA] P1-fix (2026-10-20): LA DISTANCIA ES CHEBYSHEV
                                         // (el maximo de los ejes), NO Manhattan. ESPEJO EXACTO de
-                                        // `field_bake.csh`: con Manhattan la luz era un DIAMANTE (la
-                                        // lava no iluminaba las paredes de al lado) => el reporte del
-                                        // General "la lava ilumina parcialmente". En vanilla el nivel
-                                        // baja 1 por bloque en cualquier direccion => la luz es un
-                                        // cubo.
-                                        int dist = Math.max(Math.abs(blkX - ex),
-                                                Math.max(Math.abs(blkY - ey), Math.abs(blkZ - ez)));
+                                        // [DELTA] (2026-11-17, noche) **L1, EL DIAMANTE DE VANILLA.**
+                                        //
+                                        // Aqui estaba Chebyshev con un comentario que afirmaba "en vanilla
+                                        // la luz es un cubo". Es FALSO: el motor de luz de Minecraft
+                                        // propaga a los 6 vecinos de cara, un paso = un nivel => la
+                                        // iso-superficie es un OCTAEDRO (en un suelo llano, un diamante
+                                        // |dx|+|dy|+|dz|). Con Chebyshev la luz llegaba 14 bloques en
+                                        // diagonal cuando vanilla llega 7, y el charco salia CUADRADO con
+                                        // esquinas de 90 grados: el "parche" medido en el arnes. ESPEJO
+                                        // EXACTO de `field_bake.csh`.
+                                        int dist = Math.abs(blkX - ex) + Math.abs(blkY - ey) + Math.abs(blkZ - ez);
                                         if (dist >= reach) {
                                             continue;
                                         }
