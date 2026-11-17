@@ -45,17 +45,32 @@ class FieldBlurRadioTest {
                 "el tile tiene que salir de las coordenadas del texel: el bit del splat es el MISMO slot");
     }
 
+    /**
+     * **EL RADIO ES FIJO Y CONTIGUO** (y por que cambio).
+     *
+     * <p>[DELTA] (2026-11-17, noche 5) Esta puerta exigia el "contact hardening": radio 1 pegado a la
+     * luz y hasta 3 en la penumbra. Estaba BENDICIENDO un defecto (landmine 85): con radio 2 o 3 los
+     * taps caian en +-2/+-3, o sea que el kernel **se saltaba las muestras contiguas** -no era un
+     * filtro, era "el promedio de un punto a 3 bloques en cada direccion"- y eso deja dientes y moteado
+     * en la penumbra. Ademas el radio cambiaba A SALTOS por bandas de energia, y un radio que salta se
+     * ve como anillos. Reporte del General: "es muy caotico, en los bordes tiene mas intensidad de
+     * forma desorganizada".</p>
+     *
+     * <p>La puerta ahora exige lo contrario: radio 1 (todos los vecinos inmediatos, sin huecos) y NADA
+     * de bandas de energia. (x_x)</p>
+     */
     @Test
-    void elRadioSaleDeLaEnergiaYNoEsFijo() throws Exception {
+    void elRadioEsFijoYContiguo() throws Exception {
         String k = kernel();
-        assertTrue(k.contains("uint energia = max(centro.r, max(centro.g, centro.b))"),
-                "el radio tiene que depender de la energia de la muestra (contact hardening)");
-        assertTrue(k.contains("int radio = (energia >= 200u) ? 1 : ((energia >= 96u) ? 2 : 3)"),
-                "la politica del radio: 1 pegado a la luz, hasta 3 en la penumbra");
+        assertTrue(k.contains("int radio = 1;"),
+                "el radio del difuminado tiene que ser FIJO: los taps a +-2/+-3 se saltan las muestras"
+                        + " contiguas y dejan dientes en la penumbra");
+        assertTrue(!k.contains("energia >= 200u"),
+                "nada de bandas de energia: un radio que salta se ve como anillos");
         assertTrue(k.contains("max(lx - radio, 0)") && k.contains("min(lx + radio, LATTICE - 1)"),
-                "la pasada horizontal tiene que usar el RADIO (recortado a la fila), no un 1 fijo");
+                "la pasada horizontal usa el radio, recortado a la fila");
         assertTrue(k.contains("max(remY - radio, 0)") && k.contains("min(remY + radio, TILE_H - 1)"),
-                "la pasada vertical tiene que usar el RADIO (recortado al tile), no un 1 fijo");
+                "la pasada vertical usa el radio, recortado al tile");
     }
 
     @Test

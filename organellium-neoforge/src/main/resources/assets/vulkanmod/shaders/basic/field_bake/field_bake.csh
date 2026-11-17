@@ -273,7 +273,16 @@ void main() {
                         // diamante duro no se ve, el cuadrado si. (x_x)
                         //
                         // ESPEJO EN JAVA: `OrganelliumField.referenceChecksum` (misma suma).
-                        int dist = abs(blk.x - ep.x) + abs(blk.y - ep.y) + abs(blk.z - ep.z);
+                        // [DELTA] (2026-11-17, noche 5) **EUCLIDIANA, NO L1: EL CHARCO ES UN CIRCULO.**
+                        // Reporte: "en los bordes tiene mas intensidad de forma desorganizada y la
+                        // intensidad no es uniforme desde el centro... lo mas circular posible". Con L1
+                        // el brillo a la MISMA distancia real cambia hasta un 30 % segun la direccion.
+                        // La raiz es ENTERA (floor) para que el kernel y el espejo de CPU sigan
+                        // comparandose byte a byte en `[FieldProbe]`; `sqrt` de un entero <= 588 es
+                        // exacto en float. ESPEJO: `OrganelliumField.referenceChecksum`.
+                        ivec3 d3 = blk - ep;
+                        int d2 = d3.x * d3.x + d3.y * d3.y + d3.z * d3.z;   // `dot` entero no existe en GLSL 4.5
+                        int dist = int(sqrt(float(d2)));
                         if (dist >= reach) {
                             continue;
                         }

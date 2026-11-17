@@ -94,8 +94,18 @@ void main() {
     //
     // NOTA DE ORDEN: `centro` ya esta leido arriba y es el MISMO texel que se va a componer, asi que
     // el radio no cuesta ni una lectura.
-    uint energia = max(centro.r, max(centro.g, centro.b));
-    int radio = (energia >= 200u) ? 1 : ((energia >= 96u) ? 2 : 3);
+    // [DELTA] (2026-11-17, noche 5) **RADIO FIJO 1: FUERA EL "CONTACT HARDENING" POR BANDAS.**
+    //
+    // Aqui el radio del kernel SALTABA por bandas de energia (1 si >= 200, 2 si >= 96, 3 si no) y con
+    // radio 2 o 3 los taps caian en +-2 o +-3, o sea que el kernel **se saltaba las muestras contiguas**
+    // (no era un kernel continuo: era "el promedio de un punto a 3 bloques en cada direccion"). Eso deja
+    // dientes y moteado en la penumbra -el "es muy caotico, en los bordes tiene mas intensidad de forma
+    // desorganizada" del General- y ademas el radio cambiaba a saltos, que se ve como anillos.
+    //
+    // Ahora: radio 1 CONTIGUO (taps en +-1, todos los vecinos inmediatos) y los mismos pesos 4/1/1. La
+    // penumbra queda de 1 bloque por muestra, que con 1 muestra/bloque y la interpolacion del vertex es
+    // lo mas suave que se puede pedir sin inventar datos. (x_x)
+    int radio = 1;
 
     if (pc.axis == 0u) {
         // HORIZONTAL: los vecinos son lx +- radio DENTRO DE LA MISMA FILA (ly fijo).

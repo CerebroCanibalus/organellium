@@ -158,6 +158,68 @@ public final class PaseLuz {
         return nucleo(nivel, dist) + cola(nivel, dist);
     }
 
+    // ------------------------------------------------------------------------------------------
+    // LA FORMA DEL CHARCO (F14): el instrumento
+    // ------------------------------------------------------------------------------------------
+    //
+    // [DELTA] (2026-11-17, noche 5) ESTAS FUNCIONES SON EL INSTRUMENTO, no el horneado.
+    //
+    // POR QUE EXISTEN: el reporte del General -"es muy caotico, en los bordes tiene mas intensidad de
+    // forma desorganizada y la intensidad no es uniforme desde el centro", "quiero que sea lo mas
+    // circular posible"- es un problema de FORMA, y una forma no se juzga con una captura (landmine
+    // 74). Con estas funciones un test mide el charco en NUMEROS: perfil axial, perfil diagonal y
+    // circularidad (min/max del anillo a radio euclidiano constante).
+    //
+    // OJO: el horneado NO las llama (el kernel y su espejo de CPU usan enteros a proposito, porque la
+    // sonda [FieldProbe] compara bytes exactos). `CharcoFormaTest` comprueba que las tres cuentas dicen
+    // lo mismo; si divergen, la puerta se pone roja. (o_O)
+
+    /**
+     * LA DISTANCIA QUE DEFINE LA FORMA DEL CHARCO, en bloques.
+     *
+     * <p>[DELTA] (2026-11-17, noche 5) **EUCLIDIANA, NO L1.** Era `|dx|+|dy|+|dz|` (el rombo de
+     * vanilla: isosuperficies octaedricas). En un suelo llano el charco salia un DIAMANTE y la
+     * intensidad a la misma distancia REAL cambiaba hasta un 30 % segun la direccion -"no es
+     * uniforme", "los bordes desorganizados"-. Euclidiana da CIRCULO. Coste declarado: con el mismo
+     * alcance el area pasa de `2*L^2` (rombo) a `pi*L^2` (circulo) => 1,57x; la palanca para
+     * contenerlo es {@link #ALCANCE_K}.</p>
+     */
+    public static double distanciaDelCharco(int dx, int dy, int dz) {
+        // La raiz ENTERA (floor), no el double: el horneado trabaja en enteros y la forma que ve el
+        // jugador es ESTA (el redondeo de la rejilla de 1 muestra/bloque se interpola en el vertex).
+        return Math.floor(Math.sqrt((double) dx * dx + (double) dy * dy + (double) dz * dz));
+    }
+
+    /**
+     * EL BRILLO DE UNA MUESTRA CON **UNA** FUENTE, en 0..1 y en las unidades del horneado (SIN la
+     * ganancia 1,5 del lightmap, que se aplica en la composicion).
+     *
+     * <p>La curva es la de vanilla: `x = (alcance - d)/15`, `brillo = x/(4-3x)` (ESPEJO de
+     * `getBrightness` de `LightTexture`, ver `luz-clusters.md` §7-decies). Lo unico que cambia con F14
+     * es la `d`.</p>
+     */
+    public static double brilloDeUnaFuente(double alcance, double distancia) {
+        double x = (alcance - distancia) / 15.0;
+        if (x <= 0.0) {
+            return 0.0;                     // fuera del alcance: cero (la curva llega a 0, no hay corte)
+        }
+        if (x > 1.0) {
+            x = 1.0;
+        }
+        return x / (4.0 - 3.0 * x);
+    }
+
+    /** El alcance EFECTIVO de un emisor: su nivel (el tope entero es `organellium.light.field.range`). */
+    public static double alcanceDe(int nivel) {
+        return Math.min(nivel, 15);
+    }
+
+    /** El AREA de un charco, en bloques de suelo (para publicar el coste de pasar de rombo a circulo). */
+    public static double areaDe(int nivel) {
+        double r = alcanceDe(nivel);
+        return Math.PI * r * r;
+    }
+
     /**
      * EL COEFICIENTE DE LA COLA de un emisor de nivel L: **su RADIANCIA**, en unidades de vanilla
      * (luz de brillo pleno = 1). Un bloque de nivel 15 emite 1,0; una antorcha (14), 0,87.

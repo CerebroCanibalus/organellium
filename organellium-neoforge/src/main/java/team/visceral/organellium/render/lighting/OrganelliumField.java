@@ -3238,7 +3238,15 @@ public final class OrganelliumField {
                                         // diagonal cuando vanilla llega 7, y el charco salia CUADRADO con
                                         // esquinas de 90 grados: el "parche" medido en el arnes. ESPEJO
                                         // EXACTO de `field_bake.csh`.
-                                        int dist = Math.abs(blkX - ex) + Math.abs(blkY - ey) + Math.abs(blkZ - ez);
+                                        // [DELTA] (2026-11-17, noche 5) **EUCLIDIANA, NO L1: EL CHARCO
+                                        // ES UN CIRCULO** (ver `field_bake.csh`). La raiz entera (floor)
+                                        // mantiene la paridad byte a byte con el kernel: `sqrt` de un
+                                        // entero <= 588 es exacto en double y en el float del shader.
+                                        int ddx = blkX - ex;
+                                        int ddy = blkY - ey;
+                                        int ddz = blkZ - ez;
+                                        int d2 = ddx * ddx + ddy * ddy + ddz * ddz;
+                                        int dist = (int) Math.sqrt(d2);
                                         if (dist >= reach) {
                                             continue;
                                         }
