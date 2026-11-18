@@ -180,8 +180,7 @@ class LeyTest {
                 "rendertype_entity_cutout_no_cull_z_offset", "rendertype_entity_smooth_cutout",
                 "rendertype_entity_solid", "rendertype_entity_translucent",
                 "rendertype_armor_cutout_no_cull", "rendertype_entity_decal",
-                "rendertype_entity_no_outline", "rendertype_entity_translucent_cull",
-                "rendertype_item_entity_translucent_cull"};
+                "rendertype_entity_no_outline", "rendertype_entity_translucent_cull"};
         int n = 0;
         for (String c : carpetas) {
             String ruta = "src/main/resources/assets/vulkanmod/shaders/minecraft/core/" + c + "/" + c + ".vsh";
@@ -196,6 +195,11 @@ class LeyTest {
             n++;
         }
         System.out.printf(Locale.ROOT, "[p5] %d shaders de entidad con el difuso en el termino propio%n", n);
-        assertEquals(11, n, "son 11 las shaders de entidad con el campo (la emisiva y la alpha no lo leen)");
+        // 10 y no 11: `rendertype_item_entity_translucent_cull` (el OBJETO EN LA MANO) queda FUERA a
+        // proposito. Medido en el A/B de P5: el difuso apagaba el item de la mano un 39,6 % (0,4964 ->
+        // 0,2998) porque su `Normal` vive en el marco de la camara y su luz es la del jugador, no el
+        // gradiente del campo en el cuerpo. Sombreado por un dato que no le corresponde.
+        assertEquals(10, n, "son 10 las shaders de entidad que aplican el difuso (la emisiva, la alpha"
+                + " y el objeto de la mano no)");
     }
 }

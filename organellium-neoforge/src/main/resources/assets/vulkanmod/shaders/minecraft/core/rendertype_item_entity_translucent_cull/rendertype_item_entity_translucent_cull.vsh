@@ -52,19 +52,18 @@ vec4 orgLuzEntidad(vec3 camRelPos, ivec2 lightUV) {
     // era la que dejaba el anillo mas brillante que la fuente. (⌒‿⌒)
     vec4 colaLuz = plena ? vec4(1.0, 1.0, 1.0, 0.0) : orgColaLuz(camRelPos);
     vec3 tono = orgTinte(orgTonoLuz(fld, colaLuz), LADDER_TONO_FUERZA);
-    // [DELTA] LUMINA 2.0 P5 (2026-11-18): **EL DIFUSO POR CARA CONTRA EL EMISOR DOMINANTE.**
+    // [DELTA] LUMINA 2.0 P5 (2026-11-18): **AQUI NO VA EL DIFUSO, Y ESTA MEDIDO.**
     //
-    // El campo es la IRRADIANCIA de la entidad, y la irradiancia es plana: la cara que mira a la
-    // antorcha y la que le da la espalda recibian el mismo numero, y por eso un mob parecia de
-    // plastico. La direccion sale del GRADIENTE del campo (`orgDireccionEmisor`, exacto y sin un
-    // fetch de mas) y el `Normal` YA llega a este backend (el formato de entidad tiene 6 elementos =>
-    // location 5 = NORMAL), asi que el `N.L` es un dot.
+    // Esta shader dibuja el OBJETO EN LA MANO (y los items del suelo). Con el difuso del emisor
+    // dominante el item de la mano se apagaba un **39,6 %** (medido en el A/B de P5: 0,4964 -> 0,2998
+    // de luma en la region del item). El motivo es estructural: el objeto de la mano no esta "en el
+    // mundo" -su `Normal` vive en el marco de la camara y su luz es la del jugador-, asi que el
+    // gradiente del campo en el cuerpo del jugador no es la direccion de SU luz. Sombreado por un
+    // dato que no le corresponde = un defecto de 40 % en el centro de la pantalla.
     //
-    // Solo se toca NUESTRO termino: el cielo y la luz de bloque de vanilla no se multiplican (su
-    // sombreado ya lo hace `minecraft_mix_light`, y multiplicarlo dos veces fue el bug de "las
-    // entidades estan bugeadas de luz"). Y solo puede REDUCIR: el sesgo es 0,55 de ambiente, asi que
-    // la cara que no ve la fuente se queda al 10 % y ninguna cara supera el 100 % (G8 intacta).
-    vec3 propio = orgPropio(fld.rgb) * orgDifusoEntidad(camRelPos, Normal);
+    // Los items del suelo pierden el efecto; se acepta: un item es un objeto pequeno y su lectura no
+    // mejora como la de un mob. (o_-)
+    vec3 propio = orgPropio(fld.rgb);
     float cobertura = clamp(fld.a, 0.0, 1.0);
     vec3 bloque = mix(block * tono, propio, cobertura) + orgColaRgb(colaLuz) * (1.0 - cobertura);
     return vec4(sky + bloque, 1.0);
