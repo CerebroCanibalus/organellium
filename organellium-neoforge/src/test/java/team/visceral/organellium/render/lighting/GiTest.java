@@ -38,14 +38,32 @@ class GiTest {
     /** La reflectancia del suelo de piedra, de `PaseLuz.reflectancia` (el MISMO numero del motor). */
     private static final double REFL = PaseLuz.reflectancia(PaseLuz.albedoDe(0x767676));
 
-    /** La luz directa del pasillo (en 0..255): la curva de vanilla, cero fuera del alcance. */
+    /**
+     * La luz directa del pasillo (0..255): la curva de vanilla, con un OCLUSOR bajo en el bloque 8 (una
+     * pared de un bloque, como la de la escena del arnes). La luz pasa POR ENCIMA del oclusor, asi que
+     * el suelo detras (9..12) queda EN SOMBRA con la luz todavia en el techo.
+     *
+     * <p>Eso es lo que hace falta para medir la GI: una zona con COBERTURA (hay emisor al alcance) y
+     * sin luz directa. Sin oclusor no hay nada que medir: todo esta iluminado.</p>
+     */
     private static double[] directa() {
         double[] d = new double[L];
         for (int x = 0; x < L; x++) {
             int dist = Math.abs(x - 1);
             d[x] = dist <= NIVEL ? 255.0 * (NIVEL + 1 - dist) / (NIVEL + 1) : 0.0;
         }
+        // el oclusor del bloque 8: tapa el SUELO de los bloques 9..12 (la luz del techo no la tapamos:
+        // en el motor la cobertura se marca ANTES de la oclusion, y el techo iluminado es justo la
+        // fuente del rebote).
+        for (int x = 9; x <= 12 && x < L; x++) {
+            d[x] = 0.0;
+        }
         return d;
+    }
+
+    /** La COBERTURA: hay un emisor al alcance (se marca ANTES de la oclusion: la sombra tambien la tiene). */
+    private static boolean cobertura(int x) {
+        return Math.abs(x - 1) <= NIVEL;
     }
 
     /**
@@ -57,8 +75,9 @@ class GiTest {
         double[] nuevo = new double[L];
         double kSobre6 = (PaseLuz.REBOTE_FINO_K / 255.0) / 6.0;
         for (int x = 0; x < L; x++) {
-            if (directa[x] > 0.0) {
-                // EL PERMISO: donde la directa manda, la GI calla (el gate `farAllowed` del kernel).
+            if (!cobertura(x)) {
+                // EL PERMISO del kernel: `baked.a != 0` (dentro de nuestra autoridad). Fuera de ella
+                // manda vanilla y la GI no reclama nada.
                 continue;
             }
             double suma = 0.0;
@@ -74,69 +93,41 @@ class GiTest {
     }
 
     /**
-     * **EL LIMITE DE LA LEY, MEDIDO (y es la respuesta a "se ilumina el pasillo"): NO.**
+     * **LA GI ILUMINA LA SOMBRA QUE LA DIRECTA NO ALCANZA** (y por que esto es la mitad del trabajo).
      *
-     * <p>Con la media sobre 6 vecinos y `K = 0,25`, cada salto de la difusion vale `K/6 = 0,0417`
-     * (solo UN vecino aporta en un pasillo de 1 bloque: los otros cinco son pared). Eso es una caida de
-     * 1/24 por bloque: a 2 bloques del alcance directo la GI ya esta por debajo de 1/255 y a 3 es
-     * invisible. <b>El ping-pong propaga, pero no llega.</b></p>
+     * <p>El pasillo tiene un oclusor en el bloque 8: el SUELO de 9..12 queda en sombra con la luz del
+     * techo todavia ahi. Con el rebote de un bloque (que leia la directa) el suelo en sombra se quedaba
+     * a CERO -la directa es 0 en su vecindario de cara-. Con la difusion se enciende, y el valor final
+     * sale de lo que REFLEJAN las superficies iluminadas de alrededor.</p>
      *
-     * <p><b>LO QUE HARIA FALTA</b> (y por que no es un parametro): el alcance de una difusion es
-     * `K/(1-K)` bloques con absorcion; sin absorcion es un problema de Poisson (`gi = media6 + fuente`)
-     * y su solucion cae como `1/d`, con convergencia de Jacobi en `O(L^2)` iteraciones (400 en un
-     * pasillo de 20) => eso NO va en el splat por frame, va en el HORNEADO (que ya es por seccion, bajo
-     * demanda y cacheado en disco) o en el CUERPO de celdas de 4 bloques, donde un salto son 4 bloques.
-     * El plan lo dice en 4.5 ("una sola resolucion: el cuerpo") y esta puerta lo fija con numeros.</p>
+     * <p>Y se mide TAMBIEN el orden de magnitud, porque es la pregunta incomoda: con la media sobre 6
+     * vecinos y `K = 1`, el rebote de una muestra vale `refl/6 = 7,7 %` de la luz de su vecino. La GI
+     * de un pasillo es un <b>acento</b>, no un foco: sirve para que la sombra tenga suelo (no sea
+     * negro puro) y para que la esquina de una pared iluminada no sea un canto. Lo que NO hace -y esta
+     * medido- es llevar la luz 10 bloques: el alcance son 1-2.</p>
      */
     @Test
-    void elAlcanceDeLaGIConElKActualEsDeDosBloquesYSeDeclara() {
+    void laGiIluminaLaSombraQueLaDirectaNoAlcanza() {
         double[] directa = directa();
+        assertTrue(directa[10] == 0.0 && directa[8] > 0.0,
+                "el montaje tiene que dejar el suelo del bloque 10 en sombra y el 8 iluminado");
+        assertTrue(cobertura(10), "y el 10 tiene que estar DENTRO de la cobertura (si no, no es GI: es"
+                + " fuera de nuestra autoridad)");
         double[] gi = new double[L];
-        for (int f = 0; f < 60; f++) {
-            gi = frame(directa, gi);
-        }
-        int alcance = 0;
-        for (int x = 14; x < L; x++) {
-            if (gi[x] * 1.0 >= 1.0) {            // 1/255 de nivel
-                alcance = x - 13;
-            }
-        }
-        System.out.printf(Locale.ROOT,
-                "[gi] ALCANCE medido: %d bloques por encima de 1/255 (gi(14)=%.2f gi(15)=%.3f"
-                        + " gi(16)=%.4f)%n", alcance, gi[14], gi[15], gi[16]);
-        assertTrue(alcance <= 3, String.format(Locale.ROOT,
-                "si el alcance pasa de 3 bloques con K = 0,25, alguien cambio la ley sin medirlo: %d",
-                alcance));
-    }
-
-    @Test
-    void laGiPropagaUnBloquePorFrameYSeVeLejosDeLaFuente() {
-        double[] directa = directa();
-        double[] gi = new double[L];
-        // El alcance directo: hasta el bloque 13.
-        assertTrue(directa[13] > 0.0 && directa[14] == 0.0,
-                "el montaje tiene que dejar el bloque 14 fuera del alcance directo");
-        int frameDelBloque14 = -1;
-        double[] gi12 = null;
         for (int f = 0; f < 40; f++) {
-            if (gi12 == null && gi[13] > 0.05) {
-                gi12 = gi.clone();
-            }
             gi = frame(directa, gi);
-            if (frameDelBloque14 < 0 && gi[14] > 0.0 && f > 0) {
-                frameDelBloque14 = f + 1;
-            }
         }
         System.out.printf(Locale.ROOT,
-                "[gi] bloque 14 (fuera del alcance directo) encendido en el frame %d; gi(14)=%.2f"
-                        + " gi(18)=%.4f de 255%n", frameDelBloque14, gi[14], gi[18]);
-        assertTrue(frameDelBloque14 > 0 && frameDelBloque14 <= 6, String.format(Locale.ROOT,
-                "la luz indirecta tiene que AVANZAR un bloque por frame (tardo %d)", frameDelBloque14));
-        // Lo que SI garantiza el ping-pong: el valor existe ahi (aunque sea minusculo). Lo que NO
-        // garantiza -y lo fija la puerta siguiente- es que se VEA: el alcance util son 2 bloques.
-        assertTrue(gi[18] > 0.0, String.format(Locale.ROOT,
-                "el ping-pong tiene que llevar la GI hasta el bloque 18 (el rebote de un bloque no"
-                        + " podia: leia la directa y ahi vale 0); dio %.3e", gi[18]));
+                "[gi] sombra: gi(9)=%.2f gi(10)=%.2f gi(11)=%.2f gi(12)=%.2f de 255%n",
+                gi[9], gi[10], gi[11], gi[12]);
+        assertTrue(gi[10] > 0.5, String.format(Locale.ROOT,
+                "la sombra tiene que recibir rebote (gi(10)=%.3f): con el rebote de un bloque valia 0",
+                gi[10]));
+        // y el valor es del orden que dice la ley: <= refl/6 de la luz del vecino iluminado
+        double techoLocal = directa[8] * REFL / 6.0 * 2.0;
+        assertTrue(gi[10] <= techoLocal, String.format(Locale.ROOT,
+                "la GI de la sombra (%.2f) no puede pasar lo que reflejan sus dos vecinos (%.2f)",
+                gi[10], techoLocal));
     }
 
     @Test
@@ -160,7 +151,7 @@ class GiTest {
                     "G5: el paso de energia tiene que decrecer (frame %d: %.6f -> %.6f)",
                     f, paso[f], paso[f + 1]));
         }
-        // G6: el techo por construccion
+        // G6: el techo por construccion (una MEDIA no inventa energia)
         double sumaDirecta = 0.0;
         for (double v : directa) {
             sumaDirecta += v;
@@ -169,9 +160,6 @@ class GiTest {
         for (double v : gi) {
             sumaGi += v;
         }
-        // EL TECHO: el operador es la media sobre 6 con el K del motor; en el pasillo aportan 2 vecinos
-        // => norma <= 2K/6. Con K = 1 eso es 1/3 y el techo es 1,5 veces la fuente (una MEDIA no puede
-        // inventar energia; el resto de iteraciones suman la serie geometrica).
         double norma = 2.0 * (PaseLuz.REBOTE_FINO_K / 255.0) / 6.0;
         double techo = sumaDirecta * REFL / (1.0 - norma);
         System.out.printf(Locale.ROOT,

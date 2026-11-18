@@ -17,9 +17,15 @@
 // geometrica esta acotada por `directa * (1 + K/(1-K))` = +33 % como MAXIMO en una sala cerrada. La
 // puerta `ReboteFinoTest.laGiPropagaYConverge` lo mide (G5 y G6).
 //
-// POR QUE EL PERMISO (`farAllowed`): solo habla donde el horneado NO tiene autoridad (la misma marca
-// por muestra que el far tier y el rebote fino). Donde la luz directa manda, sumar GI encima es el
-// "+25 % sobre la directa" que se midio el 17 y que se ve como un velo.
+// DONDE SE RECIBE (el PERMISO) Y POR QUE ES `baked.a != 0`: la GI es el rebote de NUESTRA luz, asi que
+// vive dentro de NUESTRA autoridad. La cobertura dice "hay un emisor al alcance de esta muestra" y se
+// marca ANTES de la oclusion, o sea que incluye las esquinas EN SOMBRA: ahi esta el valor (la pared
+// iluminada rebota a la esquina que la luz no alcanza).
+//
+// MEDIDO (18-11, y es un defecto que costo una corrida): con el permiso INVERTIDO (`baked.a == 0`) la
+// GI escribia el ALFA de la muestra -la autoridad de la composicion- en sitios donde antes mandaba la
+// LUZ DE BLOQUE DE VANILLA, y como la GI vale un 7 % de un nivel, el pasillo se OSCURECIO un 20 % con
+// el rebote encendido. La GI no puede reclamar autoridad: se suma a lo que ya es nuestro.
 //
 // LA REFLECTANCIA ES ESCALAR (P6): luma del `MapColor`. El material decide CUANTO devuelve; el TONO
 // lo pone la luz. Un vecino de AIRE tiene albedo 0 => no aporta (no hace falta preguntar por la
@@ -80,9 +86,11 @@ void main() {
         ivec3 blk = sec * 16 + ivec3(lx, ly, lz) * SAMPLE_STEP;
         ivec2 texel = ivec2(tileX * TILE_W + ly * LATTICE + lx, tileY * TILE_H + lz);
 
-        // EL PERMISO: si el horneado tiene cobertura en esta muestra, la directa manda y la GI calla.
+        // EL PERMISO: la GI se RECIBE donde nuestro campo tiene la autoridad (cobertura), incluidas
+        // las muestras EN SOMBRA (la cobertura se marca antes de la oclusion). Fuera de la cobertura
+        // manda vanilla y la GI no debe reclamar nada.
         uvec4 baked = tileValido(slot) ? imageLoad(campoA, texel) : uvec4(0u);
-        float permiso = (baked.a == 0u) ? 1.0 : 0.0;
+        float permiso = (baked.a != 0u) ? 1.0 : 0.0;
         if (permiso <= 0.0) {
             imageStore(giOut, texel, uvec4(0u));
             continue;

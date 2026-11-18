@@ -120,6 +120,10 @@ if ($Escena -eq 'sala') {
         'fill -1 204 0 1 204 16 minecraft:smooth_stone;wait 5;' +
         'fill -1 199 16 1 204 16 minecraft:smooth_stone;wait 5;' +
         'fill -1 199 -1 1 204 -1 minecraft:smooth_stone;wait 5;' +
+        # EL OCLUSOR: una pared de UN bloque en z=8. La luz pasa POR ENCIMA y el suelo de 9..12 queda
+        # en sombra CON cobertura (que es donde la GI tiene que hablar). Sin oclusor no hay nada que
+        # medir: un pasillo de 17 bloques con una antorcha de nivel 14 esta iluminado entero.
+        'fill -1 200 8 1 200 8 minecraft:smooth_stone;wait 5;' +
         'setblock 0 200 2 minecraft:torch;wait 140')
     if (-not $PSBoundParameters.ContainsKey('Altura')) { $Altura = 2 }
     if (-not $PSBoundParameters.ContainsKey('Pitch')) { $Pitch = 12 }
