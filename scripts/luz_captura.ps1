@@ -106,13 +106,13 @@ if (Test-Path $saves) {
 
 # 6) LA CORRIDA.
 $log = Join-Path $Wt ('build/' + $Tag + '.log')
-$args = '--offline --no-configuration-cache -Dorganellium.benchmark.expected=true ' +
+$gargs = '--offline --no-daemon --no-configuration-cache -Dorganellium.benchmark.expected=true ' +
     ('-Dorganellium.shot.altura=' + $Altura + ' ') +
     ('-Dorganellium.shot.pitch=' + $Pitch + ' ') +
     '-Dorganellium.shot.sinNubes=true '
-if (-not [string]::IsNullOrWhiteSpace($ExtraD)) { $args += ($ExtraD + ' ') }
-$args += ':organellium-neoforge:runClient'
-cmd /c ("gradlew.bat " + $args + ' > "' + $log + '" 2>&1')
+if (-not [string]::IsNullOrWhiteSpace($ExtraD)) { $gargs += ($ExtraD + ' ') }
+$gargs += ':organellium-neoforge:runClient'
+cmd /c ("gradlew.bat " + $gargs + ' > "' + $log + '" 2>&1')
 
 Remove-Item $req -Force -ErrorAction SilentlyContinue
 if ($puestas.Count -gt 0) {
