@@ -374,7 +374,20 @@ void main() {
         ivec3 p = ivec3(wx, wy, wz);
         int d = max(abs(wx - centro.x), max(abs(objetivo.y - wy), abs(wz - centro.z)));
         int dm = max(d, NODO_DIST_MIN);
-        float crudo = inten / float(dm * dm);
+        // [DELTA] LUMINA 2.0 P8 (2026-11-18): **EL NODO ES UN AREA LIGHT, NO UN PUNTO.**
+        //
+        // Un nodo de este arbol no es una fuente: es un GRUPO de fuentes de lado `ladoN`. Tratarlo como
+        // un punto con `1/d^2` tiene los dos defectos de siempre: de cerca EXPLOTA (d -> 0) y de lejos
+        // se apaga como si fuera una cerilla. La irradiancia de una superficie emisiva de radio `r` es
+        // `E / (d^2 + r^2)`:
+        //   - con `d >> r` es el `1/d^2` de siempre (no cambia NADA en el campo lejano: G1 intacta);
+        //   - con `d ~ r` vale la mitad y no crece sin freno al acercarse;
+        //   - y una lava de 30x30 conserva su TAMANO ANGULAR a cientos de bloques (lo que pide el
+        //     General: "a cientos de bloques se ve casi intacta").
+        // En la HOJA el radio es 0 (sus fuentes se suman EXACTAS, una a una, mas abajo).
+        int ladoNodo = int(nodos[o + 5]);
+        float radio = 0.5 * float(ladoNodo);
+        float crudo = inten / float(dm * dm + int(radio * radio));
 
         if (nodos[o + 8] == NODO_HOJA) {
             // ---- LA HOJA: sus fuentes EXACTAS + el RESTO de la columna ----
@@ -419,7 +432,11 @@ void main() {
                 ivec3 rp = ivec3(wbx + 8, ry, wbz + 8);
                 int dr = max(abs(rp.x - centro.x), max(abs(rp.y - objetivo.y), abs(rp.z - centro.z)));
                 int drm = max(dr, NODO_DIST_MIN);
-                float vr = resto / float(drm * drm);
+                // [DELTA] LUMINA 2.0 P8 (2026-11-18): EL RESTO ES UN AREA (la columna entera: radio 8).
+                // Es el caso donde la ley de area MAS cambia: a 16 bloques de una columna de lava el
+                // modelo de punto daba `resto/256` y la superficie real da la mitad.
+                const int RESTO_R2 = (BUCK_PASO / 2) * (BUCK_PASO / 2);
+                float vr = resto / float(drm * drm + RESTO_R2);
                 if (vr * 255.0 >= 0.25 && !orgBloquea(rp, hasta)) {
                     orgVotaTono(mejorW, mejorColor, vr, buckets[RESTO_RGB + col]);
                     magAcc += vr;
@@ -434,8 +451,7 @@ void main() {
         }
 
         // ---- UN NODO INTERIOR: ¿se ve el error de agruparlo? ----
-        int ladoN = int(nodos[o + 5]);
-        float rel = float(ladoN) / float(max(d, 1));
+        float rel = float(ladoNodo) / float(max(d, 1));
         if (crudo * rel * rel > NODO_ERROR) {
             for (int k = 0; k < 4; k++) {
                 if (sp < 48) {

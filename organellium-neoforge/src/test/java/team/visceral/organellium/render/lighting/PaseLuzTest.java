@@ -22,6 +22,8 @@ package team.visceral.organellium.render.lighting;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import java.util.Locale;
+
 import org.junit.jupiter.api.Test;
 
 class PaseLuzTest {
@@ -387,6 +389,50 @@ class PaseLuzTest {
                 assertEquals(emisor, nodo, Math.max(1e-6f, emisor * 1e-4f),
                         "nivel " + nivel + " a " + d + " bloques: el nodo tiene que dar lo mismo");
             }
+        }
+    }
+
+    /**
+     * [DELTA] LUMINA 2.0 P8 (2026-11-18): **G4/G10 - EL NODO ES UN AREA, Y A LO LEJOS NO SE PIERDE.**
+     *
+     * <p>Cuatro propiedades, que son la ley entera:</p>
+     * <ol>
+     *   <li>{@code lado = 0} devuelve EXACTAMENTE la ley de punto (la hoja no cambia);</li>
+     *   <li>de lejos ({@code d >> r}) el area y el punto coinciden al 1 % (el campo lejano no cambia);</li>
+     *   <li>de cerca NO explota: con {@code d -> 0} el tope es {@code E/r^2}, no infinito;</li>
+     *   <li>y un lago de 30x30 a 300 bloques conserva &gt;= 60 % de la energia del modelo exacto
+     *       (G10: la magnitud no se cae con la distancia).</li>
+     * </ol>
+     */
+    @Test
+    void laColaDelNodoEsLaDeUnAreaYNoLaDeUnPunto() {
+        // (1) lado = 0: la ley de punto, bit a bit
+        assertEquals(1.0f / 400f, PaseLuz.colaDeArea(1f, 20, 0), 1e-7f,
+                "con lado 0 el area ES la ley de punto (la hoja suma exacta)");
+        // (2) d >> r: al 1 %
+        float punto = PaseLuz.colaDeArea(900f, 300, 0);
+        float area = PaseLuz.colaDeArea(900f, 300, 32);
+        assertEquals(punto, area, punto * 0.01f,
+                "a 300 bloques un nodo de 32 y un punto dan lo mismo: la ley de area no toca el campo lejano");
+        // (3) d -> 0 acotado por E/r^2 (no explota)
+        float cerca = PaseLuz.colaDeArea(900f, 0, 32);
+        float tope = 900f / (16f * 16f);
+        assertTrue(cerca <= tope * 1.0001f, String.format(Locale.ROOT,
+                "de cerca el tope es E/r^2 = %.4f y dio %.4f (un punto daria 900)", tope, cerca));
+        // (4) G10: la lava de 30x30 a 300 bloques
+        float exacto = 900f / (300f * 300f);          // 900 bloques de lava, cada uno a ~300
+        assertTrue(area >= exacto * 0.6f, String.format(Locale.ROOT,
+                "G10: el area tiene que conservar >= 60 %% de la magnitud exacta (%.6f contra %.6f)",
+                area, exacto));
+        System.out.printf(Locale.ROOT,
+                "[p8] area: punto(900,300)=%.6f area(900,300,lado32)=%.6f cerca(900,0,lado32)=%.4f%n",
+                punto, area, cerca);
+        // y es MONOTONA en el lado (una superficie mas grande tapa mas, nunca suma mas)
+        float anterior = Float.MAX_VALUE;
+        for (int lado = 0; lado <= 256; lado += 32) {
+            float v = PaseLuz.colaDeArea(900f, 64, lado);
+            assertTrue(v <= anterior + 1e-7f, "la ley de area tiene que bajar con el lado");
+            anterior = v;
         }
     }
 }
