@@ -6,7 +6,10 @@
 package team.visceral.organellium.render.lighting.lib;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+
+import java.util.Locale;
 
 import org.junit.jupiter.api.Test;
 
@@ -130,5 +133,69 @@ class LeyTest {
     void elRayoSubeElCieloAlMaximo() {
         assertEquals(1.0f, Ley.factorDeSol(0.2f, true), EPS);
         assertEquals(0.2f * 0.95f + 0.05f, Ley.factorDeSol(0.2f, false), EPS);
+    }
+
+    /**
+     * [DELTA] LUMINA 2.0 P5 (2026-11-18): **EL DIFUSO DE UNA ENTIDAD SOLO PUEDE REDUCIR (G8).**
+     *
+     * <p>Tres propiedades, y la tercera es la que protege la puerta del charco:</p>
+     * <ol>
+     *   <li>con {@code N.L = 1} devuelve EXACTAMENTE 1,0 => la cara que mira a la fuente no se toca;</li>
+     *   <li>con {@code N.L = -1} la cara de espaldas se queda al 10 % (deja de parecer plastico);</li>
+     *   <li>y NUNCA pasa de 1,0: el difuso no puede SUMAR luz, asi que el charco de una entidad no
+     *       puede superar al de la fuente que lo alumbra.</li>
+     * </ol>
+     */
+    @Test
+    void elDifusoDeLaEntidadSoloPuedeReducir() {
+        assertEquals(1.0f, Ley.difusoEntidad(1.0f), 1.0e-6f,
+                "la cara que mira a la fuente queda intacta (si se tocara, el mob perderia brillo sin motivo)");
+        assertEquals(0.10f, Ley.difusoEntidad(-1.0f), 1.0e-6f,
+                "la cara de espaldas se queda al 10 %: es lo que deja de parecer plastico");
+        assertEquals(0.55f, Ley.difusoEntidad(0.0f), 1.0e-6f,
+                "de canto, el ambiente (0,55)");
+        for (int i = -20; i <= 20; i++) {
+            float ndl = i / 10f;
+            float v = Ley.difusoEntidad(ndl);
+            assertTrue(v <= 1.0f + 1.0e-6f && v >= 0.0f,
+                    "el difuso tiene que quedar en 0..1 (no puede sumar luz: G8)");
+        }
+        assertTrue(Ley.DIFUSO_AMBIENTE + Ley.DIFUSO_DIRECTO <= 1.0f + 1.0e-6f,
+                "ambiente + directo = 1,00: el maximo del difuso es el 100 % del aporte, no mas");
+        System.out.printf(Locale.ROOT, "[p5] difuso: N.L=-1 => %.2f ; N.L=0 => %.2f ; N.L=1 => %.2f%n",
+                Ley.difusoEntidad(-1f), Ley.difusoEntidad(0f), Ley.difusoEntidad(1f));
+    }
+
+    /**
+     * Y la otra mitad: **LAS 11 SHADERS DE ENTIDAD LO USAN, Y SOLO SOBRE EL TERMINO PROPIO.**
+     *
+     * <p>El defecto de P5 no es el `N.L`: es aplicarlo al total (el cielo y la luz de bloque de
+     * vanilla ya los sombrea `minecraft_mix_light`, y multiplicarlos otra vez fue el bug de "las
+     * entidades estan bugeadas de luz"). Esta puerta lee los ficheros: si alguien aplica el difuso a
+     * `lightMapColor` en vez de a `orgPropio`, se pone roja.</p>
+     */
+    @Test
+    void lasShadersDeEntidadAplicanElDifusoSoloAlTerminoPropio() throws Exception {
+        String[] carpetas = {"rendertype_entity_cutout", "rendertype_entity_cutout_no_cull",
+                "rendertype_entity_cutout_no_cull_z_offset", "rendertype_entity_smooth_cutout",
+                "rendertype_entity_solid", "rendertype_entity_translucent",
+                "rendertype_armor_cutout_no_cull", "rendertype_entity_decal",
+                "rendertype_entity_no_outline", "rendertype_entity_translucent_cull",
+                "rendertype_item_entity_translucent_cull"};
+        int n = 0;
+        for (String c : carpetas) {
+            String ruta = "src/main/resources/assets/vulkanmod/shaders/minecraft/core/" + c + "/" + c + ".vsh";
+            String src = new String(java.nio.file.Files.readAllBytes(java.nio.file.Path.of(ruta)),
+                    java.nio.charset.StandardCharsets.UTF_8);
+            assertTrue(src.contains("orgDifusoEntidad("),
+                    c + ": tiene que aplicar el difuso del emisor dominante (P5)");
+            assertTrue(src.contains("orgPropio(") && src.indexOf("orgDifusoEntidad(") > src.indexOf("orgPropio("),
+                    c + ": el difuso se aplica AL TERMINO PROPIO (`orgPropio(...) * orgDifusoEntidad(...)`)");
+            assertFalse(src.contains("lightMapColor = vec4(orgSky * orgDifusoEntidad"),
+                    c + ": el difuso NO se aplica al cielo (su sombreado ya lo hace vanilla)");
+            n++;
+        }
+        System.out.printf(Locale.ROOT, "[p5] %d shaders de entidad con el difuso en el termino propio%n", n);
+        assertEquals(11, n, "son 11 las shaders de entidad con el campo (la emisiva y la alpha no lo leen)");
     }
 }

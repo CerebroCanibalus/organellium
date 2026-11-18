@@ -155,6 +155,29 @@ public final class Ley {
     }
 
     /** El radio (en bloques) donde el nivel de un emisor llega a cero: es su alcance. (o_-) */
+    /**
+     * [DELTA] LUMINA 2.0 P5 (2026-11-18): **EL DIFUSO POR CARA DE UNA ENTIDAD CONTRA SU EMISOR.**
+     *
+     * <p>El campo es la IRRADIANCIA de la entidad y la irradiancia es plana: la cara que mira a la
+     * antorcha y la que le da la espalda recibian el mismo numero (el mob parecia de plastico). La
+     * direccion sale del GRADIENTE del campo (exacto, sin un fetch de mas) y esto es el `N.L`.</p>
+     *
+     * <p>ESPEJO de `orgDifusoEntidad` en `organellium_field.glsl` (0,55 de ambiente + 0,45
+     * direccional). <b>Solo puede REDUCIR</b>: con `ndl = 1` devuelve exactamente 1,0, asi que la cara
+     * que mira a la fuente no se toca y ninguna cara supera el 100 % (G8: el charco no supera a la
+     * fuente). Con `ndl = -1` la cara de espaldas se queda al 10 %.</p>
+     */
+    public static final float DIFUSO_AMBIENTE = 0.55f;
+
+    /** El peso de la parte direccional del difuso (0,45: el resto es ambiente). (o_-) */
+    public static final float DIFUSO_DIRECTO = 0.45f;
+
+    /** El difuso de una cara: `clamp(ambiente + directo * N.L, 0, 1)`. (o_-) */
+    public static float difusoEntidad(float nDotL) {
+        float v = DIFUSO_AMBIENTE + DIFUSO_DIRECTO * nDotL;
+        return v < 0f ? 0f : (v > 1f ? 1f : v);
+    }
+
     public static float radioDeNivel(float nivelEmisor) {
         return nivelEmisor < 0.0f ? 0.0f : nivelEmisor;
     }
