@@ -331,7 +331,19 @@ void main() {
     //   VERDE PURO = el vertice leyo el BRICK.
     //   AZUL PURO  = cayo al ATLAS de secciones.
     if (u_OrgField.w > 5.5) {
-        lightCol = brickUsado ? vec3(0.0, 1.0, 0.0) : vec3(0.0, 0.0, 1.0);
+        // [DELTA] LUMINA 2.0 P2 (2026-11-18): EL INSTRUMENTO QUE DISTINGUE LOS DOS FALLOS.
+        //
+        // "Todo azul" (no hay cobertura) tiene DOS causas posibles y se ven identicas:
+        //   (a) la franja de etiquetas esta VACIA (las escrituras del compute no llegan) => R = 0;
+        //   (b) las etiquetas estan escritas y NO casan (la clave esta mal)            => R = 1, G = 0;
+        //   (c) todo bien                                                              => R = 1, G = 1.
+        // Sin separarlas se persigue el bug equivocado (ya paso dos veces).
+        ivec3 bp = ivec3(floor((preWavePos + CameraWorldPos) / 8.0));
+        uint clave = orgBrickClave(bp);
+        uint bslot = orgBrickSlotDe(clave);
+        uint leido = orgBrickTagDe(texelFetch(Sampler11, orgBrickTagTexel(bslot), 0));
+        uint esperado = orgBrickEtiqueta(clave);
+        lightCol = vec3(leido != 0u ? 1.0 : 0.0, leido == esperado ? 1.0 : 0.0, 0.0);
     }
     vertexColor = vec4(lightCol, Color.a);
     texCoord0 = UV0 * UV_INV;
