@@ -384,7 +384,23 @@ vec4 orgCampoGrad(vec3 blockWorld, out vec3 grad, bool conGradiente) {
                       min(rel.z, ext.z - rel.z));
     float fade = clamp(edge / 8.0, 0.0, 1.0);
 
-    ivec3 l = ivec3(floor(rel + (1.0 / 4096.0)));  // el bloque DENTRO de la caja
+    // [DELTA] LUMINA 2.0 P5-bis (2026-11-18): **LAS MUESTRAS ESTAN EN EL CENTRO DEL BLOQUE.**
+    //
+    // Sin este medio bloque, la interpolacion trilineal NO INTERPOLA NADA en el terreno: los vertices
+    // del terreno caen en posiciones ENTERAS (las esquinas de los bloques) y `fract(rel)` vale 0, asi
+    // que el vertice lee UN texel y el campo sigue siendo NEAREST. Medido en el A/B de P5: el terreno
+    // no se movio (-0,5 % en las regiones sin entidades) porque `fr` era exactamente 0.
+    //
+    // Corrigiendo el origen de la rejilla (la muestra describe el bloque, o sea su CENTRO) el vertice
+    // de una esquina cae entre las 4 muestras de alrededor con fraccion 0,5 y ahi si interpola: el
+    // borde del charco y el escalon de la penumbra pasan de 1 bloque a una rampa.
+    //
+    // LIMITE CONOCIDO (medido): donde el BRICK manda (P2, 62,5 % de la superficie) el vertice lee UN
+    // texel del brick => ahi sigue siendo nearest. Para que el suavizado llegue a todo, el brick tiene
+    // que interpolarse DENTRO de si mismo (8 taps de su propio tile, con el borde 7->0 que es otro
+    // brick): esta anotado y no hecho.
+    vec3 relMuestra = rel - vec3(0.5);
+    ivec3 l = ivec3(floor(relMuestra + (1.0 / 4096.0)));  // el bloque DENTRO de la caja
     // [DELTA] (2026-11-14) EL PASO ENTRE MUESTRAS ES `FIELD_SAMPLE_STEP` BLOQUES (1 con lattice 16,
     // 2 con lattice 8). El indice de la muestra y la fraccion dentro de la celda salen de el.
     ivec3 s0 = l / FIELD_SAMPLE_STEP;              // indice de la muestra
@@ -392,7 +408,7 @@ vec4 orgCampoGrad(vec3 blockWorld, out vec3 grad, bool conGradiente) {
     // `vec3(l - s0 * FIELD_SAMPLE_STEP) / STEP`, que con STEP = 1 es exactamente 0 => 7 de los 8
     // pesos valian 0 y el campo se leia NEAREST (escalones de un bloque). `rel - l` es `fract(rel)`
     // (la `l` ya salio de un floor) y con STEP = 2 sigue dando la fraccion dentro de la celda.
-    vec3 fr = clamp((rel - vec3(s0 * FIELD_SAMPLE_STEP)) / float(FIELD_SAMPLE_STEP), 0.0, 1.0);
+    vec3 fr = clamp((relMuestra - vec3(s0 * FIELD_SAMPLE_STEP)) / float(FIELD_SAMPLE_STEP), 0.0, 1.0);
     // La seccion de MUNDO de la caja (exacta: la CPU la pasa en secciones, no en bloques).
     ivec3 originSec = ivec3(u_OrgFieldSec.xyz);
     vec3 light = vec3(0.0);
@@ -423,7 +439,15 @@ vec4 orgCampoGrad(vec3 blockWorld, out vec3 grad, bool conGradiente) {
                 }
                 // La muestra vecina puede caer en OTRA seccion (y con el anillo, en otro tile del
                 // atlas) => su seccion de mundo se recalcula aqui, no se hereda.
-                ivec3 smp = s0 + ivec3(dx, dy, dz);
+                // [DELTA] LUMINA 2.0 P5-bis (2026-11-18): EL CORNER SE QUEDA DENTRO DE LA CAJA.
+                //
+                // Con la rejilla centrada (medio bloque) un vertice de la PRIMERA esquina de la caja da
+                // `l = -1` y uno de la ultima da `l = ultimo`, y el corner +1 se sale. Sin este clamp
+                // se leeria la seccion VECINA DEL ANILLO -que en el atlas es OTRA seccion del mundo-:
+                // luz ajena en el borde de la caja. Con el clamp, el borde EXTIENDE su propia muestra
+                // (el valor se mantiene) y el `fade` de 8 bloques lo entrega a vanilla de todos modos.
+                ivec3 tope = ivec3(ORG_BOX_X, ORG_BOX_Y, ORG_BOX_Z) * FIELD_LATTICE - 1;
+                ivec3 smp = clamp(s0 + ivec3(dx, dy, dz), ivec3(0), tope);
                 ivec3 boxSec = smp >> FIELD_LATTICE_LOG;   // la seccion dentro de la caja (0..BOX-1)
                 ivec3 ls = smp & FIELD_LATTICE_MASK;
                 vec4 m = fieldSample(originSec + boxSec, ls);
