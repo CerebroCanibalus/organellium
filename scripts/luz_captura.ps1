@@ -151,7 +151,8 @@ if ($Escena -eq 'sala') {
     # 11x6x11 con un pilar de 1x4 en el centro. La camara mira desde la esquina alta: el charco de la
     # antorcha (3,3) a la derecha, el pilar en el centro con su sombra hacia la esquina opuesta, el
     # charco azul del alma (-3,3) a la izquierda, el agua delante y la linterna marina en la pared.
-    $Cmds = ('gamemode spectator;wait 20;' +
+    $Cmds = ('gamerule sendCommandFeedback false;gamerule doDaylightCycle false;' +
+        'gamemode spectator;wait 20;' +
         'fill -16 196 -16 16 207 16 minecraft:air;wait 6;' +
         'fill -6 199 -6 6 199 6 minecraft:smooth_stone;wait 4;' +
         'fill -6 200 -6 6 204 6 minecraft:air;wait 4;' +
@@ -167,14 +168,15 @@ if ($Escena -eq 'sala') {
         'setblock 3 200 3 minecraft:torch;wait 2;' +
         'setblock -3 200 3 minecraft:soul_torch;wait 2;' +
         'setblock 6 201 -3 minecraft:sea_lantern;wait 2;' +
-        'tp @s -4 203 -4 -45 26;wait 120')
+        'tp @s -3 202 -3 -42 24;wait 120')
     Write-Host '[captura] escena=sala (11x6x11 con pilar, 3 colores, losa, agua)'
 }
 elseif ($Escena -eq 'pasillo') {
     # El pasillo de siempre (3x5x17) con el oclusor en z=8 y una LINTERNA MARINA en el fondo: la pared
     # del final esta a 15 bloques de la antorcha, asi que su TONO dice si la cola conserva el color a
     # distancia (blanco de la linterna, no ambar del promedio).
-    $Cmds = ('gamemode spectator;wait 20;' +
+    $Cmds = ('gamerule sendCommandFeedback false;gamerule doDaylightCycle false;' +
+        'gamemode spectator;wait 20;' +
         'fill -8 196 -8 8 207 20 minecraft:air;wait 6;' +
         'fill -1 199 0 1 199 16 minecraft:smooth_stone;wait 4;' +
         'fill -2 199 0 -2 204 16 minecraft:smooth_stone;wait 3;' +
@@ -182,22 +184,26 @@ elseif ($Escena -eq 'pasillo') {
         'fill -1 204 0 1 204 16 minecraft:smooth_stone;wait 3;' +
         'fill -1 199 16 1 204 16 minecraft:smooth_stone;wait 3;' +
         'fill -1 199 -1 1 204 -1 minecraft:smooth_stone;wait 3;' +
-        'fill -1 200 8 1 200 8 minecraft:smooth_stone;wait 3;' +
+        # EL OCLUSOR: DOS bloques de alto y de pared a pared. Con UNO la luz pasaba por encima y la
+        # sombra era un matiz; con dos el pasillo queda CORTADO y el hueco de 9..11 solo lo puede
+        # rellenar la GI (que es lo que se viene a ver aqui).
+        'fill -1 200 8 1 201 8 minecraft:smooth_stone;wait 3;' +
         'setblock 0 201 10 minecraft:smooth_stone_slab;wait 2;' +
         'setblock 0 201 15 minecraft:sea_lantern;wait 2;' +
         'setblock 0 200 2 minecraft:torch;wait 2;' +
-        'tp @s 0 202 -1 0 14;wait 140')
+        'tp @s 0 202 0 0 12;wait 140')
     Write-Host '[captura] escena=pasillo (3x5x17, oclusor en z=8, linterna marina al fondo)'
 }
 elseif ($Escena -eq 'dinamica') {
     # Sala oscura (9x5x9) sin una sola fuente: la foto 1 es el CONTROL del negro. Luego entra un lago de
     # lava de 5x5 y se mira CUANTO TARDA (4 ticks = 0,2 s es el criterio de "rapido"). Despues se quita.
-    $Cmds = ('gamemode spectator;wait 20;' +
+    $Cmds = ('gamerule sendCommandFeedback false;gamerule doDaylightCycle false;' +
+        'gamemode spectator;wait 20;' +
         'fill -10 196 -10 10 207 10 minecraft:air;wait 6;' +
         'fill -4 199 -4 4 199 4 minecraft:smooth_stone;wait 4;' +
         'fill -5 200 -5 5 204 5 minecraft:smooth_stone;wait 3;' +
         'fill -4 200 -4 4 203 4 minecraft:air;wait 3;' +
-        'tp @s 0 202 -3 0 22;wait 60;organellium shot din1-oscuro;' +
+        'tp @s 0 203 -4 0 28;wait 60;organellium shot din1-oscuro;' +
         'fill -2 200 -2 2 200 2 minecraft:lava;wait 4;organellium shot din2-lava-4t;' +
         'wait 40;organellium shot din3-lava;' +
         'fill -2 200 -2 2 200 2 minecraft:smooth_stone;wait 10;organellium shot din4-fuera')
@@ -206,7 +212,8 @@ elseif ($Escena -eq 'dinamica') {
 elseif ($Escena -eq 'noche') {
     # Meseta de 25x25 a medianoche. Cuatro antorchas (union de charcos), alma azul y linterna blanca,
     # agua y hierba (tintes), un muro para la penumbra y dos bichos (sombra de entidad y N.L).
-    $Cmds = ('gamemode creative;wait 20;' +
+    $Cmds = ('gamerule sendCommandFeedback false;gamerule doDaylightCycle false;' +
+        'gamemode creative;wait 20;' +
         'fill -16 196 -16 16 207 16 minecraft:air;wait 6;' +
         'fill -12 199 -12 12 199 12 minecraft:smooth_stone;wait 5;' +
         'fill -3 199 8 3 199 10 minecraft:water;wait 3;' +
@@ -218,10 +225,12 @@ elseif ($Escena -eq 'noche') {
         'setblock 5 200 5 minecraft:torch;wait 2;' +
         'setblock 0 200 -8 minecraft:soul_torch;wait 2;' +
         'setblock 0 200 8 minecraft:sea_lantern;wait 2;' +
-        'summon minecraft:sheep 2.5 200 2.5 {NoAI:1b,Silent:1b};wait 3;' +
-        'summon minecraft:zombie -2.5 200 3.5 {NoAI:1b,Silent:1b,PersistenceRequired:1b};wait 3;' +
+        # LOS BICHOS, CERCA de una antorcha: el que se juzga es la SOMBRA que proyectan y el N.L de su
+        # cara iluminada. Lejos de toda fuente salen negros y no dicen nada.
+        'summon minecraft:sheep 2.5 200 -4.5 {NoAI:1b,Silent:1b};wait 3;' +
+        'summon minecraft:zombie -2.5 200 -3.5 {NoAI:1b,Silent:1b,PersistenceRequired:1b};wait 3;' +
         'gamemode spectator;wait 5;' +
-        'tp @s 0 205 -11 0 16;wait 140')
+        'tp @s 0 203 -9 0 13;wait 140')
     Write-Host '[captura] escena=noche (meseta 25x25 a medianoche: entidades, tintes, horizonte)'
 }
 elseif ($Escena -ne 'ninguna') {
