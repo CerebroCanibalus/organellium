@@ -433,8 +433,25 @@ void main() {
         // -esos pixeles ya estaban al maximo- y conserva el tono. Es la misma idea que el `room` que se
         // quito en P1, pero aplicada al termino NUEVO (la GI) y no a la luz entera: el nucleo de vanilla
         // no se toca. (o_-)
-        float hueco = clamp(1.0 - dot(chosen, LUMA), 0.0, 1.0);
-        vec3 total = chosen + bounce + reboteFino + giVal * hueco;
+        // PRIMER INTENTO (medido, INSUFICIENTE): `hueco = 1 - luma(chosen)`. Bajo el +52 % a +60 % pero
+        // las paredes SEGUIAN con r == g (0,65/0,65/0,57 contra 0,35/0,31/0,15 en off): el atlas seguia
+        // saturando por canal y el TONO se calcula DEL VALOR DEL ATLAS (`orgTonoDe`), asi que un valor
+        // recortado da tono BLANCO y la piedra gris se ilumina de blanco. Con la luma no se protege el
+        // canal que menos margen tiene (el rojo de una antorcha).
+        //
+        // LA REGLA, con el MARGEN DEL CANAL MAS ALTO (un ESCALAR, no un vector): sumar una copia del
+        // mismo tono escalada por `1 - max(canal)` deja las PROPORCIONES intactas (el tono del atlas no
+        // cambia) y no puede pasar de 1 en NINGUN canal:
+        //     chosen + gi * (1 - max(chosen)) * escala   <=   max + (1 - max) * escala   <=   1
+        // Un presupuesto POR CANAL tambien evita el recorte, pero tine el aporte (da mas margen al azul
+        // y desatura): por eso es un escalar.
+        //
+        // Y `GI_ESCALA` (0,6): el equilibrio de la difusion en una sala cerrada es `directa/(1-ganancia)`
+        // = 1,85x con reflectancia 0,46. Sumado entero eso es una sala lavada. 0,6 deja el aporte en el
+        // orden del +40 % en las zonas dim, que es "el rebote se ve" sin dejar de ser un rebote.
+        const float GI_ESCALA = 0.6;
+        float hueco = clamp(1.0 - max(chosen.r, max(chosen.g, chosen.b)), 0.0, 1.0);
+        vec3 total = chosen + bounce + reboteFino + giVal * (hueco * GI_ESCALA);
         // [DELTA] P8-bis (2026-10-21): aqui YA NO se recorta la luz con la sombra de las entidades: la
         // aplica el VERTEX del terreno, con el atlas de 1 byte por BLOQUE (aqui era por muestra de
         // 2x2x2 => la silueta del mob salia gruesa). Mismo termino y misma semantica.

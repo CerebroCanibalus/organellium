@@ -310,6 +310,20 @@ public final class PaseLuz {
     public static final int REBOTE_FINO_K = 255;
 
     /**
+     * [DELTA] P6-quater (2026-11-18): **EL APORTE DE LA GI EN LA COMPOSICION, EN PORCENTAJE (60).**
+     *
+     * <p>El equilibrio de la difusion en una sala CERRADA es `directa / (1 - ganancia)`, con ganancia =
+     * reflectancia media (~0,46 en piedra) => <b>1,85x</b> la luz directa. Eso es fisicamente correcto
+     * (una sala cerrada acumula rebotes) pero nuestra composicion no tiene tonemapping: recorta. Sumado
+     * entero, la sala se lava. 0,6 deja el aporte en el orden del <b>+40 %</b> en las zonas dim, que es
+     * "el rebote se ve" sin dejar de ser un rebote.</p>
+     *
+     * <p>ESPEJO de `const float GI_ESCALA` del splat (la puerta
+     * `GiPresupuestoTest.laEscalaDelShaderEsLaDeJava` compara el numero).</p>
+     */
+    public static final int GI_ESCALA_PCT = 60;
+
+    /**
      * EL ALBEDO DE UN BLOQUE a partir de su {@code MapColor.col} (lo que pinta el mapa de vanilla).
      *
      * <p>ESPEJO EXACTO del decode del SSBO de albedo en el splat: {@code (col>>16)&255, (col>>8)&255,
