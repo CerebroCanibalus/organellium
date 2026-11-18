@@ -219,7 +219,14 @@ public final class LuminaConfig {
         blockShadows = bool(new String[] { KEY_BLOCK_SHADOWS }, true);
         // [DELTA] F15 (2026-11-17): el rebote fino ON por defecto -es la luz indirecta que falta y el
         // General la pidio-; el archivo del jugador la apaga con `organellium.lumina.bounce=false`.
-        bounce = bool(new String[] { KEY_BOUNCE }, true);
+        // [DELTA] (2026-11-18) **OFF POR DEFECTO, Y MEDIDO.** El General, al probarlo en el juego:
+        // "los bloques colocados se ven horripilantes, incluso peor que LUMINA de antes". A/B con la
+        // MISMA escena (6 antorchas, suelo natural, mundo limpio): con la fina ON la luma media es
+        // 0,3212 y con la fina OFF 0,1212 sobre 0,1606 de vanilla => **la fina aporta +125 %**. La
+        // gruesa (BOUNCE_SCALE, de octubre) estaba ON en los DOS brazos, asi que la regresion es
+        // exclusivamente esta feature de ayer. Queda como experimento hasta que P3 la unifique en la
+        // piramide con conservacion de energia (docs/plans/luz-piramide.md).
+        bounce = bool(new String[] { KEY_BOUNCE }, false);
         // [DELTA] P1 LUMINA-P (2026-11-17, noche 12): OFF por defecto. En P1 la piramide se
         // construye para MEDIR su coste; nadie la lee todavia. Con esto apagado, el frame es
         // exactamente el de antes de P1 (la fase no puede cambiar lo que se ve).
