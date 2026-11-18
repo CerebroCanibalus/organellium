@@ -752,6 +752,16 @@ public final class OrganelliumField {
     /** Las secciones que se suben desde el cache (no se hornean). */
     private static final int[] CACHED_QUEUE = new int[SLOTS * 3];
     private static int cachedCount;
+
+    /**
+     * [DELTA] LUMINA 2.0 P2b (2026-11-18): LAS SECCIONES SERVIDAS POR EL CACHE, ACUMULADO.
+     *
+     * <p>`cachedCount` se pone a 0 en cuanto `uploadCached` lo consume, asi que en la telemetria vale
+     * siempre 0 y **no dice nada**. Medir el cache con el era medir el humo: el "762 -> 215 horneados"
+     * de dos corridas sobre el mismo mundo parecia un 72 % de ahorro y era, sobre todo, el mundo ya
+     * generado (la carpeta del cache estaba ahi, pero NADIE habia comprobado que se leyera).</p>
+     */
+    private static long cachedTotal;
     /** Las secciones horneadas (con su hash de contenido), para guardarlas en el cache. */
     private static final int[] SAVE_QUEUE = new int[SLOTS * 3];
     private static final long[] SAVE_HASH = new long[SLOTS * 3];
@@ -1272,7 +1282,7 @@ public final class OrganelliumField {
                         // [DELTA] LUMINA 2.0 P2b (2026-11-18): LAS SECCIONES QUE VINIERON DEL CACHE.
                         // Sin este numero, "el cache no se nota" no distingue "no hay cache" de "hay
                         // cache y no aporta" -que es exactamente lo que paso desde P1 con el alfa-.
-                        cachedCount,
+                        cachedTotal,
                         // [DELTA] LUMINA 2.0 P2 (2026-11-18): EL ESTADO DE LOS BRICKS, EN EL LOG.
                         // Un camino que no dice si esta encendido ni cuanto trabaja es un camino que
                         // miente (landmine 131). `off` = el vertice lee el atlas de secciones; `on
@@ -1946,7 +1956,8 @@ public final class OrganelliumField {
                 // no encontraria nada. `wx/wy/wz` son SECCIONES (misma convencion que el horneado).
                 BrickPool.altaSeccion(wx, wy, wz);
             }
-            cachedCount = 0;
+            cachedTotal += cachedCount;
+        cachedCount = 0;
         } catch (Throwable t) {
             cachedCount = 0;
             Initializer.LOGGER.error("[OrganelliumField] fallo la subida del cache", t);
