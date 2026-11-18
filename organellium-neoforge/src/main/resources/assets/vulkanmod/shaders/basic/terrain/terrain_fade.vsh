@@ -110,7 +110,7 @@ void main() {
         float esperado = orgCurvaNivel(nivN * (1.0 / 15.0)) * ORG_LEY_GANANCIA;
         float oclu = (caja > 0.5 && esperado > 1.0e-4) ? clamp(mag / esperado, 0.0, 1.0) : 1.0;
         oclu *= orgEntityShadow(preWavePos);
-        float f9v = orgCurvaNivel(float(bitfieldExtract(Position.a, 4, 4)) / 15.0) * ORG_LEY_GANANCIA;
+        float f9v = orgCurvaNivel(float(bitfieldExtract(uint(Position.a), 4, 4)) / 15.0) * ORG_LEY_GANANCIA;
         float f9n = esperado * oclu;
         float f9 = mix(f9v, f9n, caja);
         vec3 bloque = orgBloqueAmbar(f9) * tono * Color.rgb;
