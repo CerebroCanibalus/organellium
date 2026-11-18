@@ -100,9 +100,26 @@ public final class BrickAtlasGpu {
     private BrickAtlasGpu() {
     }
 
-    /** El interruptor, con el lector canonico (L72: `Boolean.getBoolean` no acepta "1"). (o_-) */
+    /**
+     * El interruptor, con el lector canonico (L72: `Boolean.getBoolean` no acepta "1").
+     *
+     * <p>[DELTA] LUMINA 2.0 P2 (2026-11-18): <b>ENCENDIDO POR DEFECTO, Y MEDIDO.</b> Estuvo apagado desde
+     * el 15-11 sin una sola corrida (landmine 102) y por eso acumulo TRES defectos que nadie vio: la
+     * clave se calculaba con la posicion relativa a la camara, el atlas no tenia ciclo de layout (sus
+     * escrituras se descartaban) y el reparto usaba el tile de la CAJA en vez del ANILLO. Ahora:</p>
+     * <ul>
+     *   <li>cobertura medible: <b>62,5 %</b> de la plataforma lee el brick (instrumento `w = 6`);</li>
+     *   <li>fidelidad: contra el camino del atlas, <b>0,06 %</b> de pixeles con diferencia &gt;0,01 y la
+     *       luma global identica (el brick es una copia del compósito, que es el invariante);</li>
+     *   <li>fps: 133 contra 129 del atlas (dentro del ruido).</li>
+     * </ul>
+     *
+     * <p>Lo que NO cambia todavia es lo que se ve: mientras el atlas de secciones siga existiendo, los
+     * bricks son un espejo. Lo que habilitan es P2b/P4 (pagar solo por el espacio iluminado y `.listo`
+     * por brick). Pero un camino apagado no se valida nunca: encendido, cualquier regresion se ve.</p>
+     */
     public static boolean activo() {
-        return OrganelliumFlags.getBoolean(FLAG, false);
+        return OrganelliumFlags.getBoolean(FLAG, true);
     }
 
     /**

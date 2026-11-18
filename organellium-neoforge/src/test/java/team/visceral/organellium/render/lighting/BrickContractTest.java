@@ -165,16 +165,27 @@ class BrickContractTest {
      * INEQUIVOCOS: los modos 4 y 5 tambien dan rojo con el verde a cero, y dos mediciones se leyeron mal.
      */
     @Test
-    void elInstrumentoDeCoberturaSePintaAlFinalYConColoresInequivocos() throws Exception {
+    void elInstrumentoDeCoberturaSeCalculaElTagElMismoYVaAlFinal() throws Exception {
         String src = leer(TERRAIN_VSH);
-        int instrumento = src.indexOf("lightCol = brickUsado ? vec3(0.0, 1.0, 0.0) : vec3(0.0, 0.0, 1.0);");
         int asignacion = src.indexOf("vertexColor = vec4(lightCol, Color.a);");
-        assertTrue(instrumento > 0 && asignacion > 0, "las dos piezas tienen que existir");
+        int instrumento = src.indexOf("uint leido = orgBrickTagDe(texelFetch(Sampler11, orgBrickTagTexel(bslot), 0));");
+        assertTrue(asignacion > 0 && instrumento > 0,
+                "el instrumento tiene que calcular el TAG por su cuenta y pintarse antes de `vertexColor`");
         assertTrue(instrumento < asignacion,
-                "el instrumento va ANTES de `vertexColor` pero DESPUES de la composicion: si se pinta"
-                        + " dentro de la composicion, `min(total, 1)` lo sobrescribe y parece que no hace nada");
-        assertTrue(src.contains("bool brickUsado = false;") && src.contains("brickUsado = true;"),
-                "y la marca del brick tiene que vivir en `main`, no dentro de la rama del cielo");
+                "si se pinta dentro de la composicion, `min(total, 1)` lo sobrescribe y parece que no"
+                        + " hace nada (costo una corrida)");
+        // [DELTA] P2 (2026-11-18): Y NO PUEDE DEPENDER DE `brickUsado`, que solo se asigna dentro de
+        // `else if (u_FieldSky > 0.5)`: con `w = 6` el vertice entra en la PRIMERA rama de debug
+        // (`w > 4.5`), nunca llega alli, y el instrumento pintaba "0 % de cobertura" con el camino
+        // funcionando. Es la tercera vez que una medicion se lee mal por esto.
+        int bloque = src.indexOf("uint leido = orgBrickTagDe");
+        String cola = src.substring(bloque, Math.min(src.length(), bloque + 400));
+        assertFalse(cola.contains("brickUsado"),
+                "el instrumento no puede depender de `brickUsado`: con w=6 esa variable nunca se asigna"
+                        + " (el vertice esta en la rama de debug) y la cobertura sale 0 % SIEMPRE");
+        // Y las dos causas tienen que seguir separadas: R = hay etiqueta, G = coincide.
+        assertTrue(cola.contains("leido != 0u ? 1.0 : 0.0") && cola.contains("leido == esperado ? 1.0 : 0.0"),
+                "R = hay etiqueta, G = coincide: sin eso 'todo azul' no distingue franja vacia de clave mal");
     }
 
     private static String leer(String path) throws Exception {
