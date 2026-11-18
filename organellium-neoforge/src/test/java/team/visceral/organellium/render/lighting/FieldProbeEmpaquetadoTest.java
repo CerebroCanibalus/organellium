@@ -47,33 +47,34 @@ class FieldProbeEmpaquetadoTest {
      */
     @Test
     void elAlfaEsUnByteLlenoYNoUnUno() {
-        // [DELTA] LUMINA 2.0 P1: el alfa es el NIVEL (0..15 a 0..255), no la cobertura.
-        assertEquals(0xFF000000, OrganelliumField.empaquetaMuestra(0, 0, 0, 15),
-                "el nivel 15 tiene que dar 255 en el byte alto (lo que escribe `(maxNivel*255u)/15u`)");
-        assertEquals(136, (OrganelliumField.empaquetaMuestra(0, 0, 0, 8) >> 24) & 0xFF,
-                "el nivel 8 son 136: la escala del alfa es 255/15 y no un booleano");
-        assertEquals(0, OrganelliumField.empaquetaMuestra(0, 0, 0, 0),
-                "sin nivel el paquete es cero (la muestra no la manda la caja)");
+        assertEquals(0xFF000000, OrganelliumField.empaquetaMuestra(0, 0, 0, true),
+                "la cobertura tiene que valer 255 en el byte alto (lo que escribe `covered * 255u`);"
+                        + " con 1 la sonda compara 255 contra 1 y da DESAJUSTE para siempre");
+        assertEquals(8, Integer.bitCount(OrganelliumField.empaquetaMuestra(0, 0, 0, true)),
+                "un alfa cubierto pone OCHO bits (los del byte 0xFF), no uno");
+        assertEquals(0, OrganelliumField.empaquetaMuestra(0, 0, 0, false),
+                "sin cobertura el paquete es cero (y la sonda puede decir 'esta muestra no la manda"
+                        + " la caja')");
     }
 
     /** El orden de los canales es el del lector (`field_probe.csh`) y no se puede mezclar. */
     @Test
     void elOrdenDeLosCanalesEsElDelLector() {
         // un texel de antorcha tipico: (239, 159, 47) cubierto
-        int p = OrganelliumField.empaquetaMuestra(239, 159, 47, 15);
+        int p = OrganelliumField.empaquetaMuestra(239, 159, 47, true);
         assertEquals(239, p & 0xFF, "rojo en el byte bajo");
         assertEquals(159, (p >> 8) & 0xFF, "verde en el segundo");
         assertEquals(47, (p >> 16) & 0xFF, "azul en el tercero");
-        assertEquals(255, (p >> 24) & 0xFF, "alfa (el nivel 15) en el alto");
+        assertEquals(255, (p >> 24) & 0xFF, "alfa (la cobertura) en el alto");
     }
 
     /** El kernel escribe el alfa como byte, y el lector lo lee del byte alto: el contrato, textual. */
     @Test
     void elKernelYElLectorDicenLoMismo() throws IOException {
         String kernel = leer(BAKE);
-        assertTrue(kernel.contains("(maxNivel * 255u) / 15u"),
-                "field_bake.csh tiene que escribir el alfa como el NIVEL escalado: si escribe la"
-                        + " cobertura, la composicion lee un nivel falso y el espejo deja de coincidir");
+        assertTrue(kernel.contains("covered * 255u"),
+                "field_bake.csh tiene que escribir el alfa como `covered * 255u`: si escribe un 1,"
+                        + " el espejo de CPU (que pone 0xFF) deja de coincidir");
         String lector = leer(PROBE);
         assertTrue(lector.contains("t.r | (t.g << 8) | (t.b << 16) | (t.a << 24)"),
                 "field_probe.csh tiene que empaquetar en el orden r | g<<8 | b<<16 | a<<24");
