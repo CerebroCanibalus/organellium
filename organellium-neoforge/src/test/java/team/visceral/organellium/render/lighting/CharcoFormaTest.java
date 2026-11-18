@@ -3,9 +3,12 @@ package team.visceral.organellium.render.lighting;
 
 import org.junit.jupiter.api.Test;
 
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.Locale;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
@@ -158,5 +161,76 @@ class CharcoFormaTest {
         assertTrue(peor <= 1,
                 "el horneado y esta ley tienen que decir lo mismo (diferencia " + peor + "/255): si no,"
                         + " la forma que se mide aqui no es la que se ve en el juego");
+    }
+
+    /**
+     * **LA LUZ DINAMICA (EL SPLAT) USA LA MISMA FORMA Y LA MISMA CURVA.**
+     *
+     * <p>[DELTA] (2026-11-17, noche 11) El reporte del General -"cuando hay varias luces en un lugar
+     * salen muchos parches"- tenia una causa de diseno: la antorcha COLOCADA iba por `field_bake.csh`
+     * (euclidiana + `notGamma`) y la misma antorcha en la MANO por `field_splat.csh` (Chebyshev +
+     * rampa LINEAL). Dos formas y dos curvas en el mismo campo: donde las dos se cruzaban, el borde
+     * caia en sitios distintos y el brillo no coincidia. Con varias luces, el cruce se multiplica.</p>
+     *
+     * <p>La cuenta del splat va en 1/16 de bloque, asi que NO es identica bloque a bloque: es la
+     * version CONTINUA (mide desde la posicion real de la fuente y desde el centro de la muestra).
+     * Aqui se comprueban las dos cosas: (a) donde `d2` es un cuadrado perfecto -o sea, la fuente en un
+     * bloque entero- las dos cuentas dan EXACTAMENTE el mismo byte, y (b) el corte es una ESFERA
+     * (la diagonal a 14,14 esta fuera; con Chebyshev entraba). (⌒‿⌒)</p>
+     */
+    @Test
+    void elSplatUsaLaMismaFormaYLaMismaCurva() {
+        int reach = NIVEL;
+        int reach16 = reach * 16;
+
+        // (a) Mismos bytes donde la distancia es entera: la columna, un eje y dos ternas pitagoricas.
+        int peor = 0;
+        int[][] puntos = {{0, 0, 0}, {5, 0, 0}, {0, 7, 0}, {3, 4, 0}, {2, 3, 6}, {0, 0, 13}};
+        for (int[] p : puntos) {
+            int d2 = p[0] * p[0] + p[1] * p[1] + p[2] * p[2];
+            int dist = (int) Math.floor(Math.sqrt(d2));
+            if (dist >= reach) {
+                continue;
+            }
+            int w = reach - dist;
+            int horneado = w * 255 / (60 - 3 * w);                       // field_bake.csh
+            int splat = splat255(p[0] * 16, p[1] * 16, p[2] * 16, reach16);  // field_splat.csh
+            peor = Math.max(peor, Math.abs(horneado - splat));
+        }
+        System.out.println("[charco] splat contra horneado en bloques enteros: " + peor + "/255");
+        assertEquals(0, peor, "en un bloque entero las dos cuentas tienen que dar el MISMO byte");
+
+        // (b) El corte es la esfera: (10,10) esta a 14,14 => FUERA de una antorcha de nivel 14.
+        // Con Chebyshev (10 bloques) entraba, y de ahi el charco CUADRADO.
+        assertEquals(0, splat255(10 * 16, 10 * 16, 0, reach16), "la diagonal a 14,14 tiene que estar FUERA");
+        assertTrue(splat255(9 * 16, 9 * 16, 0, reach16) > 0, "y a 12,7 tiene que estar DENTRO (esfera)");
+        System.out.printf(Locale.ROOT, "[charco] diagonal 14,14 = %d ; 12,7 = %d (Chebyshev habria dado luz en las dos)%n",
+                splat255(10 * 16, 10 * 16, 0, reach16), splat255(9 * 16, 9 * 16, 0, reach16));
+
+        // (c) Y la puerta de TEXTO: el kernel no puede volver a Chebyshev ni a la rampa lineal.
+        try {
+            String csh = Files.readString(Path.of(
+                    "src/main/resources/assets/vulkanmod/shaders/basic/field_splat/field_splat.csh"));
+            assertFalse(csh.contains("dist16 = max(abs"),
+                    "el splat volvio a Chebyshev: la luz dinamica seria un CUBO y la colocada un circulo");
+            assertTrue(csh.contains("int(sqrt(float(d2)))"),
+                    "el splat tiene que usar la raiz, como el horneado");
+            assertTrue(csh.contains("960u - 3u * w16"),
+                    "el splat tiene que usar la curva de vanilla (notGamma), no la rampa lineal");
+        } catch (java.io.IOException e) {
+            throw new AssertionError("no se pudo leer el kernel del splat: " + e.getMessage(), e);
+        }
+    }
+
+    /** La cuenta del splat, en 1/16 de bloque, tal cual (`field_splat.csh`). (o_-) */
+    private static int splat255(int dx16, int dy16, int dz16, int reach16) {
+        int d2 = dx16 * dx16 + dy16 * dy16 + dz16 * dz16;
+        if (d2 >= reach16 * reach16) {
+            return 0;
+        }
+        int dist16 = (int) Math.floor(Math.sqrt(d2));
+        int w16 = reach16 - dist16;
+        int den16 = 960 - 3 * w16;
+        return w16 * 255 / den16;
     }
 }

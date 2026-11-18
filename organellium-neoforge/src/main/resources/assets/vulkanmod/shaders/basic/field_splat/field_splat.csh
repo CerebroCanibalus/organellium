@@ -184,9 +184,11 @@ void main() {
             // [DELTA] P1: el alcance es el NIVEL de la fuente (el de vanilla) y el brillo cae
             // linealmente: `i255 = (nivel - d) * 255 / nivel`. El `factor` es la intensidad (la
             // ganancia de la luz dinamica) escalada a 0..255.
-            // [DELTA] P1-fix (2026-10-20): CHEBYSHEV, igual que el horneado. Con Manhattan la luz
-            // dinamica (la antorcha en la mano) era un DIAMANTE y la del mundo tambien => si uno
-            // de los dos cambia, la luz de la mano se ve distinta de la de la antorcha colocada.
+            // [DELTA] P1-fix (2026-10-20): AQUI ESTABA CHEBYSHEV ("igual que el horneado"). Era
+            // mentira desde F14: el horneado paso a EUCLIDIANA y este camino se quedo con
+            // `max(|dx|,|dy|,|dz|)` => la antorcha COLOCADA pintaba un circulo y la misma antorcha
+            // en la MANO un cubo, y con varias luces se veian las dos geometrias superpuestas.
+            // [DELTA] (2026-11-17, noche 11) **EUCLIDIANA, COMO EL HORNEADO.** Una sola forma.
             // [DELTA] (2026-11-14) LA POSICION REAL DE LA FUENTE, EN 1/16 DE BLOQUE.
             //
             // ANTES: `Math.floor` en la CPU (el bloque truncado) y una distancia de centro de bloque a
@@ -198,14 +200,33 @@ void main() {
             ivec3 pos16 = ep * 16 + ivec3(8)
                     + ivec3(int(dyn[base + 5]), int(dyn[base + 6]), int(dyn[base + 7]));
             ivec3 centro16 = blk * 16 + ivec3(8);
-            int dist16 = max(abs(centro16.x - pos16.x),
-                             max(abs(centro16.y - pos16.y), abs(centro16.z - pos16.z)));
+            // [DELTA] (2026-11-17, noche 11) **EUCLIDIANA CON EL CORTE EN ENTEROS, Y LA CURVA DE
+            // VANILLA.** Dos defectos del mismo camino, los dos medibles:
+            //
+            // (1) LA DISTANCIA era `max(|dx|,|dy|,|dz|)` (Chebyshev = un CUBO) mientras el horneado
+            //     usa `sqrt` (esfera). La luz dinamica y la colocada tenian FORMAS distintas.
+            // (2) EL BRILLO era la rampa LINEAL `(reach-d)/reach`, y el horneado usa `notGamma`
+            //     `255*w/(60-3w)`. Dos luces del mismo nivel daban intensidades distintas segun
+            //     estuvieran en la mano o puestas. La ley canonica es `PaseLuz.brilloDeUnaFuente`.
+            //
+            // EL CORTE VA EN `d2` ENTERO, no en `sqrt`: `sqrt` en GPU tiene 2 ulp y en la frontera
+            // exacta de la esfera daria 13 donde toca 14 (1 nivel de salto en una muestra suelta).
+            // `d2` es exacto; `sqrt` solo se usa para el PESO, igual que `field_bake.csh:285`.
+            // ESPEJO DE UNIDADES: aqui todo va en 1/16 de bloque, asi que la curva es
+            // `255*w16/(960 - 3*w16)` = `255*w/(60 - 3*w)` cuando `dist16` es multiplo de 16. (o_O)
+            ivec3 d16 = centro16 - pos16;
+            int d2 = d16.x * d16.x + d16.y * d16.y + d16.z * d16.z;
             int reach16 = level * 16;
-            if (dist16 >= reach16) {
+            if (d2 >= reach16 * reach16) {
+                continue;                       // fuera de la esfera: corte EXACTO, sin float
+            }
+            int dist16 = int(sqrt(float(d2)));  // floor de la raiz: la MISMA cuenta que el horneado
+            uint w16 = uint(reach16 - dist16);
+            uint den16 = 960u - 3u * w16;       // 4*15*16 - 3*w16; w16 <= 240 => den >= 240
+            if (den16 == 0u) {
                 continue;
             }
-            // El brillo cae lineal, en 1/16: `(reach16 - dist16) * 255 / reach16` (la misma curva).
-            uint i255 = uint(reach16 - dist16) * 255u / uint(reach16);
+            uint i255 = w16 * 255u / den16;
             i255 = i255 * uint(factor) / 255u;
             if (i255 == 0u) {
                 continue;
