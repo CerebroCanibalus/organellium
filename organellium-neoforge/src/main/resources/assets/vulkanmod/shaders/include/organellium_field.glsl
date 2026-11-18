@@ -346,7 +346,7 @@ vec4 orgFieldMask(vec3 blockWorld) {
  * por vertice en vez de 1; es el precio de que el campo sea continuo y tiene su propia medida (fps en
  * el A/B de P5). (o_O)</p>
  */
-vec4 orgCampoGrad(vec3 blockWorld, out vec3 grad) {
+vec4 orgCampoGrad(vec3 blockWorld, out vec3 grad, bool conGradiente) {
     grad = vec3(0.0);
     if (u_OrgField.w <= 0.0) {
         return vec4(0.0);
@@ -409,6 +409,18 @@ vec4 orgCampoGrad(vec3 blockWorld, out vec3 grad) {
                 float wy = (dy == 0) ? wy0 : fr.y;
                 float wz = (dz == 0) ? wz0 : fr.z;
                 float w = wx * wy * wz;
+                // [DELTA] LUMINA 2.0 P5-bis (2026-11-18): **EL TERRENO VUELVE A LEER 1 TEXEL.**
+                //
+                // El gradiente obliga a leer los 8 corners (la derivada derecha vive en los de peso
+                // cero), pero SOLO LAS ENTIDADES lo usan. `conGradiente` es un LITERAL en cada sitio
+                // de llamada (`false` en el terreno y la niebla, `true` en `orgDireccionEmisor`), asi
+                // que el compilador lo pliega y el terreno se salta los corners de peso nulo como
+                // antes: con `fr ~ 0` (los vertices del terreno caen en posiciones enteras) eso es 1
+                // fetch de 8. Medido: el terreno queda IDENTICO (el A/B de P5 dio -0,5 % en las
+                // regiones sin entidades).
+                if (!conGradiente && w <= 0.0) {
+                    continue;
+                }
                 // La muestra vecina puede caer en OTRA seccion (y con el anillo, en otro tile del
                 // atlas) => su seccion de mundo se recalcula aqui, no se hereda.
                 ivec3 smp = s0 + ivec3(dx, dy, dz);
@@ -423,13 +435,15 @@ vec4 orgCampoGrad(vec3 blockWorld, out vec3 grad) {
                     cobertura += w * m.a;
                 }
                 // [DELTA] LUMINA 2.0 P5 (2026-11-18): LA DERIVADA. El peso de este corner en `d/dx` es
-                // `(dx == 1 ? +1 : -1) * wy * wz`; idem en Y y Z. Se calcula SIEMPRE (tambien con
-                // `w == 0`: en un vertice justo en la muestra, la derivada derecha vive en esos
-                // corners, y antes el `continue` los tiraba). (o_-)
-                float lum = dot(m.rgb, LADDER_LUM);
-                sumaGrad.x += ((dx == 0) ? -1.0 : 1.0) * wy * wz * lum;
-                sumaGrad.y += ((dy == 0) ? -1.0 : 1.0) * wx * wz * lum;
-                sumaGrad.z += ((dz == 0) ? -1.0 : 1.0) * wx * wy * lum;
+                // `(dx == 1 ? +1 : -1) * wy * wz`; idem en Y y Z. Se calcula SIEMPRE que se pida (con
+                // `w == 0` tambien: en un vertice justo en la muestra, la derivada derecha vive en esos
+                // corners). (o_-)
+                if (conGradiente) {
+                    float lum = dot(m.rgb, LADDER_LUM);
+                    sumaGrad.x += ((dx == 0) ? -1.0 : 1.0) * wy * wz * lum;
+                    sumaGrad.y += ((dy == 0) ? -1.0 : 1.0) * wx * wz * lum;
+                    sumaGrad.z += ((dz == 0) ? -1.0 : 1.0) * wx * wy * lum;
+                }
             }
         }
     }
@@ -453,7 +467,8 @@ vec4 orgCampoGrad(vec3 blockWorld, out vec3 grad) {
 /** El cuerpo de siempre: la caja, sin pedir el gradiente. (o_-) */
 vec4 orgFieldMaskCaja(vec3 blockWorld) {
     vec3 ignorado;
-    return orgCampoGrad(blockWorld, ignorado);
+    // LITERAL `false`: el terreno y la niebla NO usan el gradiente => no pagan sus 8 texeles.
+    return orgCampoGrad(blockWorld, ignorado, false);
 }
 
 /**
@@ -468,7 +483,7 @@ vec4 orgFieldMaskCaja(vec3 blockWorld) {
  */
 vec3 orgDireccionEmisor(vec3 camRelBlock) {
     vec3 g = vec3(0.0);
-    vec4 c = orgCampoGrad(camRelBlock, g);
+    vec4 c = orgCampoGrad(camRelBlock, g, true);
     if (c.a <= 0.02) {
         return vec3(0.0);
     }
