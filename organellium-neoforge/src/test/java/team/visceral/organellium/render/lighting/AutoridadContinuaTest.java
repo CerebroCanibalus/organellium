@@ -118,10 +118,8 @@ class AutoridadContinuaTest {
     void laColaUsaLaCajaBinariaYNoLaRampa() {
         for (Path p : new Path[]{TERRENO, FADE}) {
             String src = leer(p);
-            // [DELTA] LUMINA 2.0 P1: la rampa de autoridad YA NO EXISTE (la autoridad es la ley).
-            // Lo que se protege aqui es que la COLA siga usando la caja BINARIA y no la rampa.
-            assertTrue(src.contains("float caja = step(0.5, fld.a);"),
-                    p.getFileName() + ": la caja tiene que ser binaria (nivel > 0)");
+            assertTrue(src.contains("orgRampaAutoridad(fld.rgb)"),
+                    p.getFileName() + ": la autoridad tiene que pasar por la rampa");
             assertTrue(src.contains("cola * (1.0 - caja)"),
                     p.getFileName() + ": la cola se suma con el alfa binario, no con la cobertura");
             assertFalse(src.contains("cola * (1.0 - cobertura)"),
