@@ -386,8 +386,7 @@ vec4 orgCampoGrad(vec3 blockWorld, out vec3 grad) {
 
     ivec3 l = ivec3(floor(rel + (1.0 / 4096.0)));  // el bloque DENTRO de la caja
     // [DELTA] (2026-11-14) EL PASO ENTRE MUESTRAS ES `FIELD_SAMPLE_STEP` BLOQUES (1 con lattice 16,
-    // 2 con lattice 8). El indice de la muestra y la fraccion dentro de la celda salen de el, y con
-    // paso 1 la fraccion es 0 (cada bloque TIENE su muestra: no se interpola, se lee).
+    // 2 con lattice 8). El indice de la muestra y la fraccion dentro de la celda salen de el.
     ivec3 s0 = l / FIELD_SAMPLE_STEP;              // indice de la muestra
     // [DELTA] LUMINA 2.0 P5 (2026-11-18): **LA FRACCION CONTINUA.** Era
     // `vec3(l - s0 * FIELD_SAMPLE_STEP) / STEP`, que con STEP = 1 es exactamente 0 => 7 de los 8
