@@ -416,7 +416,7 @@ void main() {
         //
         // MEDIDO el 18-11 con el A/B en caliente (misma sesion, `-Escena sala-ab`): la GI tal cual daba
         // **+52 % de luma** pero las paredes pasaban de OLIVA (0,39/0,35/0,16) a **GRIS**
-        // (0,61/0,61/0,61), o sea que la saturación media se caia de 0,176 a 0,073. No era el color de
+        // (0,61/0,61/0,61), o sea que la saturacion media se caia de 0,176 a 0,073. No era el color de
         // la luz: era el RECORTE POR CANAL. La GI se sumaba encima de una superficie YA saturada
         // (0,9/0,55/0,25 + 0,3/0,18/0,08), el rojo llegaba a 1 y el resto no, y al recortar el canal
         // dominante la cromaticidad se va al blanco. Es exactamente lo que el comentario de `orgTinte`
