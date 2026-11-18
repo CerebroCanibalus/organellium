@@ -128,7 +128,11 @@ if ($Escena -eq 'sala-ab') {
     # La escena es la misma que `sala` (pasillo 3x5x17 con oclusor en z=8): la sombra tras el oclusor
     # es donde la GI tiene que hablar.
     $Cmds = ('gamemode creative;wait 20;' +
-        'tp @s 0 200 0 0 0;wait 20;' +
+        # LA CAMARA MIRA DESDE ARRIBA: el oclusor es una pared de UN bloque en el SUELO, asi que
+        # desde el nivel del suelo la sombra que proyecta queda DETRAS de la pared y NO SE VE (medido
+        # en la primera corrida de esta escena: el pasillo salia iluminado y sin sombra visible). A
+        # y=203 (1 bloque bajo el techo) con pitch 45 se ve el suelo de 3 a 14, que es donde esta.
+        'tp @s 0 203 1 0 45;wait 20;' +
         'fill -1 199 0 1 199 16 minecraft:smooth_stone;wait 5;' +
         'fill -2 199 0 -2 204 16 minecraft:smooth_stone;wait 5;' +
         'fill 2 199 0 2 204 16 minecraft:smooth_stone;wait 5;' +
