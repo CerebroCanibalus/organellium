@@ -109,6 +109,22 @@ def forma(x, ppb, umbral=0.14, direcciones=36, r_max=18.0, centro=None):
     return radios
 
 
+def estructura(mask):
+    """Erosiona 1 pixel (vecindad de 4) una mascara booleana.
+
+    POR QUE: en una escena con lava o fuego las PARTICULAS (humo, chispas) cambian muchos pixeles
+    AISLADOS entre dos corridas, y una diferencia de LUZ es una region CONEXA. Sin separar las dos
+    cosas, un A/B de iluminacion sobre lava mide el humo: medido el 18-11, la diferencia entre dos
+    brazos era 1.336 pixeles sueltos con valores 0,045 contra 0,292 (chispas), no luz.
+    """
+    m = mask.copy()
+    m[1:, :] &= mask[:-1, :]
+    m[:-1, :] &= mask[1:, :]
+    m[:, 1:] &= mask[:, :-1]
+    m[:, :-1] &= mask[:, 1:]
+    return m
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument('png')
@@ -171,6 +187,12 @@ def main():
         d = np.abs(a - ref)
         print('\ndiff: media=%.4f  p99=%.4f  pixeles>0.05=%.2f%%'
               % (d.mean(), np.percentile(d, 99), 100 * (d > 0.05).mean()))
+        # [DELTA] LUMINA 2.0 (2026-11-18): LO CONEXO ES LUZ, LO SUELTO ES PARTICULA.
+        for u in (0.02, 0.05):
+            m = d > u
+            e = estructura(m)
+            print('  >%.2f: %6d px  |  tras erosionar (region CONEXA, o sea LUZ): %5d px (%.1f %%)'
+                  % (u, int(m.sum()), int(e.sum()), 100.0 * e.sum() / max(1, m.sum())))
 
 
 if __name__ == '__main__':
