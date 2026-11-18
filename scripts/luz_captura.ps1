@@ -23,6 +23,12 @@ param(
     [string]$Daytime = '18000',
     [string]$ExtraD = '',
     [string]$ExtraCfg = '',
+    # [DELTA] LUMINA 2.0 P2b (2026-11-18): CONSERVAR EL MUNDO entre dos capturas.
+    #
+    # Hace falta para medir el CACHE DE DISCO, que por definicion necesita DOS corridas sobre el MISMO
+    # mundo: la primera escribe el cache, la segunda lo lee. Por defecto se APARTA el mundo (como
+    # siempre: evita que el arnes "recuerde" la plataforma de la corrida anterior).
+    [switch]$KeepSaves,
     [string]$Pri = '<neoforge-workspace>/organellium',
     [string]$Wt = '<neoforge-workspace>/organellium-luz'
 )
@@ -111,8 +117,11 @@ Set-Content -Path $req -Value $lineas -Encoding ASCII
 
 # 5) LOS SAVES: se APARTAN (nunca se borran): el mundo de la escena se regenera de la seed y mover el
 #    viejo evita que el arnes "recuerde" la plataforma de la corrida anterior.
-if (Test-Path $saves) {
+if ((Test-Path $saves) -and -not $KeepSaves) {
     Move-Item $saves ($saves + '.bak-' + (Get-Date -Format 'HHmmss')) -Force
+}
+if ($KeepSaves) {
+    Write-Host '[captura] mundo CONSERVADO (para medir el cache entre dos corridas)'
 }
 
 # 6) LA CORRIDA.
