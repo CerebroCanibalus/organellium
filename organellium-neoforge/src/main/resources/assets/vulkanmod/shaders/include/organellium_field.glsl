@@ -324,8 +324,30 @@ vec4 orgFieldMask(vec3 blockWorld) {
     return orgFieldMaskCerca(blockWorld);
 }
 
-/** El cuerpo. Devuelve SOLO la caja: fuera de ella, cero (ahi manda el lightmap de vanilla). (o_-) */
-vec4 orgFieldMaskCaja(vec3 blockWorld) {
+/**
+ * [DELTA] LUMINA 2.0 P5 (2026-11-18) **EL CAMPO Y SU GRADIENTE EN LA MISMA PASADA, Y LA FRACCION
+ * CONTINUA.**
+ *
+ * <p><b>QUE CAMBIA RESPECTO DE AYER</b>: la fraccion dentro de la celda era `l - s0 * STEP`, que con
+ * `FIELD_SAMPLE_STEP == 1` es SIEMPRE 0 => de los 8 vecinos, 7 pesaban 0 y el campo se leia NEAREST:
+ * cada bloque era un escalon. Eso no era solo estetico: (a) el charco y el borde de la sombra salian
+ * escalonados aunque la penumbra del cono (P3) ya tuviera 5 niveles, y (b) un GRADIENTE de un campo
+ * escalonado no tiene direccion, asi que el `N.L` de las entidades (P5) no se podia calcular. Con
+ * `fract(rel)` los 8 taps son los de la interpolacion trilineal de verdad.</p>
+ *
+ * <p><b>EL GRADIENTE ES EXACTO, NO UNA DIFERENCIA FINITA</b>: la derivada de la interpolacion
+ * trilineal sale de los MISMOS 8 texeles que ya se leen -el peso de un corner para `d/dx` es
+ * `(dx==1 ? +1 : -1) * wy * wz`-, asi que la direccion no cuesta ni un fetch. Es lo que necesita P5:
+ * `N.L` contra el emisor dominante sin saber donde esta el emisor.</p>
+ *
+ * <p><b>OJO</b>: el `continue` por peso cero SIGUE valiendo para la LUZ (no leer 7 texeles), pero la
+ * DERIVADA necesita los 8 (en un vertice exactamente en la muestra, la derivada derecha es la de los
+ * corners con `dx == 1`). Ahora se leen los 8 siempre y se omite solo la suma nula. Coste: 8 fetches
+ * por vertice en vez de 1; es el precio de que el campo sea continuo y tiene su propia medida (fps en
+ * el A/B de P5). (o_O)</p>
+ */
+vec4 orgCampoGrad(vec3 blockWorld, out vec3 grad) {
+    grad = vec3(0.0);
     if (u_OrgField.w <= 0.0) {
         return vec4(0.0);
     }
@@ -367,42 +389,48 @@ vec4 orgFieldMaskCaja(vec3 blockWorld) {
     // 2 con lattice 8). El indice de la muestra y la fraccion dentro de la celda salen de el, y con
     // paso 1 la fraccion es 0 (cada bloque TIENE su muestra: no se interpola, se lee).
     ivec3 s0 = l / FIELD_SAMPLE_STEP;              // indice de la muestra
-    vec3 fr = vec3(l - s0 * FIELD_SAMPLE_STEP) / float(FIELD_SAMPLE_STEP);
+    // [DELTA] LUMINA 2.0 P5 (2026-11-18): **LA FRACCION CONTINUA.** Era
+    // `vec3(l - s0 * FIELD_SAMPLE_STEP) / STEP`, que con STEP = 1 es exactamente 0 => 7 de los 8
+    // pesos valian 0 y el campo se leia NEAREST (escalones de un bloque). `rel - l` es `fract(rel)`
+    // (la `l` ya salio de un floor) y con STEP = 2 sigue dando la fraccion dentro de la celda.
+    vec3 fr = clamp((rel - vec3(s0 * FIELD_SAMPLE_STEP)) / float(FIELD_SAMPLE_STEP), 0.0, 1.0);
     // La seccion de MUNDO de la caja (exacta: la CPU la pasa en secciones, no en bloques).
     ivec3 originSec = ivec3(u_OrgFieldSec.xyz);
     vec3 light = vec3(0.0);
     float cobertura = 0.0;
+    // Los acumuladores del GRADIENTE (la derivada de la interpolacion, ver la cabecera).
+    vec3 sumaGrad = vec3(0.0);
+    float wx0 = 1.0 - fr.x;
+    float wy0 = 1.0 - fr.y;
+    float wz0 = 1.0 - fr.z;
     for (int dz = 0; dz <= 1; dz++) {
         for (int dy = 0; dy <= 1; dy++) {
             for (int dx = 0; dx <= 1; dx++) {
-                float w = (dx == 0 ? 1.0 - fr.x : fr.x)
-                        * (dy == 0 ? 1.0 - fr.y : fr.y)
-                        * (dz == 0 ? 1.0 - fr.z : fr.z);
-                // [DELTA] (2026-11-14) EL PESO CERO NO SE LEE (8x menos texeles en el camino CALIENTE).
-                //
-                // POR QUE: desde que el campo es de 1 muestra por bloque (`FIELD_SAMPLE_STEP == 1`)
-                // la fraccion `fr` es SIEMPRE exactamente 0 => de los 8 vecinos, 7 tienen peso 0.0 y
-                // se leian IGUAL: 8 `texelFetch` por vertice para multiplicar 7 de ellos por cero.
-                // Esto corre en el VERTICE de todo el terreno y de todas las entidades.
-                //
-                // ES BIT A BIT EL MISMO RESULTADO: `0.0 * x` vale 0.0 y sumar 0.0 no cambia la suma
-                // (los valores son >= 0, no hay -0.0 ni NaN), asi que omitir los terminos nulos deja
-                // el mismo float. Con paso 2 (lattice 8) sigue valiendo: los 8 pesos son > 0 y se
-                // leen los 8. (o_O)
-                if (w <= 0.0) {
-                    continue;
-                }
+                float wx = (dx == 0) ? wx0 : fr.x;
+                float wy = (dy == 0) ? wy0 : fr.y;
+                float wz = (dz == 0) ? wz0 : fr.z;
+                float w = wx * wy * wz;
                 // La muestra vecina puede caer en OTRA seccion (y con el anillo, en otro tile del
                 // atlas) => su seccion de mundo se recalcula aqui, no se hereda.
                 ivec3 smp = s0 + ivec3(dx, dy, dz);
                 ivec3 boxSec = smp >> FIELD_LATTICE_LOG;   // la seccion dentro de la caja (0..BOX-1)
                 ivec3 ls = smp & FIELD_LATTICE_MASK;
                 vec4 m = fieldSample(originSec + boxSec, ls);
-                light += w * m.rgb;
-                // [DELTA] (2026-11-17, noche 3) LA COBERTURA, con el MISMO peso que la luz: es lo que
-                // convierte la caja en AUTORIDAD en vez de un aporte que se suma. Sin ella el `max`
-                // tapaba la sombra que el march de oclusion ya calculaba. (x_x)
-                cobertura += w * m.a;
+                if (w > 0.0) {
+                    light += w * m.rgb;
+                    // [DELTA] (2026-11-17, noche 3) LA COBERTURA, con el MISMO peso que la luz: es lo
+                    // que convierte la caja en AUTORIDAD en vez de un aporte que se suma. Sin ella el
+                    // `max` tapaba la sombra que el march de oclusion ya calculaba. (x_x)
+                    cobertura += w * m.a;
+                }
+                // [DELTA] LUMINA 2.0 P5 (2026-11-18): LA DERIVADA. El peso de este corner en `d/dx` es
+                // `(dx == 1 ? +1 : -1) * wy * wz`; idem en Y y Z. Se calcula SIEMPRE (tambien con
+                // `w == 0`: en un vertice justo en la muestra, la derivada derecha vive en esos
+                // corners, y antes el `continue` los tiraba). (o_-)
+                float lum = dot(m.rgb, LADDER_LUM);
+                sumaGrad.x += ((dx == 0) ? -1.0 : 1.0) * wy * wz * lum;
+                sumaGrad.y += ((dy == 0) ? -1.0 : 1.0) * wx * wz * lum;
+                sumaGrad.z += ((dz == 0) ? -1.0 : 1.0) * wx * wy * lum;
             }
         }
     }
@@ -416,7 +444,68 @@ vec4 orgFieldMaskCaja(vec3 blockWorld) {
     // [DELTA] (2026-11-17, noche 3) Y DESDE HOY ES `cobertura * fade`, no solo `fade`: la cobertura
     // por muestra dice donde manda nuestro campo, y el fade del borde dice como se entrega esa
     // autoridad a vanilla al llegar al limite de la caja. (⌒‿⌒)
+    // [DELTA] LUMINA 2.0 P5 (2026-11-18): el gradiente se ESCALA por el fade para que en el borde de
+    // la caja la direccion se apague a la vez que la autoridad (si no, un mob en el limite recibiria
+    // un `N.L` de un campo que ya casi no manda).
+    grad = sumaGrad * fade;
     return vec4(light, clamp(cobertura, 0.0, 1.0) * fade);
+}
+
+/** El cuerpo de siempre: la caja, sin pedir el gradiente. (o_-) */
+vec4 orgFieldMaskCaja(vec3 blockWorld) {
+    vec3 ignorado;
+    return orgCampoGrad(blockWorld, ignorado);
+}
+
+/**
+ * [DELTA] LUMINA 2.0 P5 (2026-11-18): **LA DIRECCION DEL EMISOR DOMINANTE, SIN SABER DONDE ESTA.**
+ *
+ * <p>El campo es la irradiancia; su GRADIENTE apunta hacia donde la luz viene (la irradiancia sube
+ * al acercarse a la fuente). Es exacto para la interpolacion trilineal y no cuesta ni un fetch: sale
+ * de los 8 texeles que ya se leen. Devuelve el vector unitario en el MISMO espacio que la posicion
+ * que se le pasa (relativa a la camara = mundo sin rotar, que es el espacio del atributo `Normal` de
+ * los modelos). Devuelve (0,0,0) cuando no hay direccion fiable: fuera de la caja, sin autoridad, o
+ * en el pico del charco (gradiente nulo) - ahi manda el ambiente y el llamante no toca nada.</p>
+ */
+vec3 orgDireccionEmisor(vec3 camRelBlock) {
+    vec3 g = vec3(0.0);
+    vec4 c = orgCampoGrad(camRelBlock, g);
+    if (c.a <= 0.02) {
+        return vec3(0.0);
+    }
+    float len2 = dot(g, g);
+    if (len2 < 1.0e-12) {
+        return vec3(0.0);
+    }
+    return g * inversesqrt(len2);
+}
+
+/**
+ * [DELTA] LUMINA 2.0 P5 (2026-11-18): EL DIFUSO POR CARA CONTRA EL EMISOR DOMINANTE (G7).
+ *
+ * <p>Antes la entidad recibia el campo PLANO: la cara que mira a la antorcha y la que le da la
+ * espalda tenian el mismo brillo, y por eso un mob parecia de plastico. Ahora la cara que NO ve la
+ * fuente se queda al 10 % de nuestro aporte y la que la ve al 100 %. Solo se aplica a NUESTRO termino
+ * (`orgPropio`): el del cielo y el de la luz de bloque de vanilla no se tocan, porque su sombreado ya
+ * lo hace vanilla (y multiplicarlo dos veces fue el bug de "las entidades estan bugeadas de luz").</p>
+ *
+ * <p>DEVUELVE 1.0 (inerte) cuando no hay direccion fiable o el modelo no trae normal: el kill-switch
+ * es la geometria, no un flag - si el `Normal` no llega, esto no hace NADA y el shader queda como
+ * ayer.</p>
+ */
+float orgDifusoEntidad(vec3 camRelBlock, vec3 normal) {
+    float n2 = dot(normal, normal);
+    if (n2 < 1.0e-8) {
+        return 1.0;                       // modelo sin normal: inerte
+    }
+    vec3 dir = orgDireccionEmisor(camRelBlock);
+    if (dot(dir, dir) < 0.5) {
+        return 1.0;                       // sin direccion (fuera de la caja / charco plano): inerte
+    }
+    float ndl = dot(normal * inversesqrt(n2), dir);
+    // 0,55 de ambiente + 0,45 direccional: la cara opuesta queda al 10 % y la que mira a la fuente
+    // al 100 % (no se SUMA nada: esto solo puede reducir, nunca superar a la fuente -> G8 intacta).
+    return clamp(0.55 + 0.45 * ndl, 0.0, 1.0);
 }
 
 /**

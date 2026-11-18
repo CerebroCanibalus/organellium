@@ -76,7 +76,19 @@ void main() {
     // (⌒‿⌒)
     vec4 orgColaLuz = orgPlena ? vec4(1.0, 1.0, 1.0, 0.0) : orgColaLuz(Position.xyz);
     vec3 orgTono = orgTinte(orgTonoLuz(orgFld, orgColaLuz), LADDER_TONO_FUERZA);
-    vec3 orgOwn = orgPropio(orgFld.rgb);
+    // [DELTA] LUMINA 2.0 P5 (2026-11-18): **EL DIFUSO POR CARA CONTRA EL EMISOR DOMINANTE.**
+    //
+    // El campo es la IRRADIANCIA de la entidad, y la irradiancia es plana: la cara que mira a la
+    // antorcha y la que le da la espalda recibian el mismo numero, y por eso un mob parecia de
+    // plastico. La direccion sale del GRADIENTE del campo (`orgDireccionEmisor`, exacto y sin un
+    // fetch de mas) y el `Normal` YA llega a este backend (el formato de entidad tiene 6 elementos =>
+    // location 5 = NORMAL), asi que el `N.L` es un dot.
+    //
+    // Solo se toca NUESTRO termino: el cielo y la luz de bloque de vanilla no se multiplican (su
+    // sombreado ya lo hace `minecraft_mix_light`, y multiplicarlo dos veces fue el bug de "las
+    // entidades estan bugeadas de luz"). Y solo puede REDUCIR: el sesgo es 0,55 de ambiente, asi que
+    // la cara que no ve la fuente se queda al 10 % y ninguna cara supera el 100 % (G8 intacta).
+    vec3 orgOwn = orgPropio(orgFld.rgb) * orgDifusoEntidad(Position.xyz, Normal);
     // [DELTA] (2026-11-14) EL FADE va a su propio varying: el alfa de este vec4 vuelve a
     // 1.0 (es el del modelo). Lo usa el fragment para el GATE del sombreado por cara.
     v_OrgFade = orgFld.a;
