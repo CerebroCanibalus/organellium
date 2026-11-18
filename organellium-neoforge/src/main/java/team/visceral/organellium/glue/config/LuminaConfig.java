@@ -428,9 +428,15 @@ public final class LuminaConfig {
         sb.append(KEY_BLOCK_SHADOWS).append("=true\n");
         sb.append("\n");
         sb.append("# ").append(KEY_BOUNCE).append(" = ON ->  la luz INDIRECTA (el rebote con\n");
-        sb.append("#     color de las superficies: una sala iluminada tiene las paredes tenidas\n");
-        sb.append("#     por lo que rebota en el suelo). OFF -> solo la luz directa. (default ON).\n");
-        sb.append(KEY_BOUNCE).append("=true\n");
+        sb.append("#     color de las superficies). EXPERIMENTO, default OFF: medido el 18-11 en el\n");
+        sb.append("#     arnes, con el ON la luma media de la escena es 0,3212 contra 0,1212 con el OFF\n");
+        sb.append("#     sobre 0,1606 de vanilla => aporta +125 % de luz. Se queda como experimento hasta\n");
+        sb.append("#     que P3 lo unifique en la piramide con conservacion de energia.\n");
+        // [DELTA] (2026-11-18): AQUI SE ESCRIBIA `true`. El default del codigo es `false` desde el
+        // 18-11 (medido, ver arriba) y el archivo PISA al codigo => toda instalacion nueva arrancaba
+        // con el rebote encendido y el mundo un 125 % mas claro, sin que nadie lo pidiera.
+        // Un default se escribe UNA vez: si no coincide con el del codigo, el del codigo no existe.
+        sb.append(KEY_BOUNCE).append("=false\n");
         Path dir = path.getParent();
         if (dir != null) {
             Files.createDirectories(dir);
@@ -463,8 +469,12 @@ public final class LuminaConfig {
         try {
             ensureFile();
             resolve();
-            LOGGER.info("[LUMINA] motor={} resolucion={} sombras_entidades={} sombras_bloques={}",
-                    enabled ? "ON" : "OFF (vanilla)", resolution, entityShadows, blockShadows);
+            // [DELTA] (2026-11-18): `rebote` TAMBIEN en la linea. Faltaba, y por eso una corrida entera
+            // de la madrugada se midio con el rebote fino ENCENDIDO creyendo que estaba apagado (el
+            // default del codigo es false, pero el archivo del jugador mandaba `true`: L110). Un flag
+            // que cambia lo que se ve y no sale en el log es un flag que miente.
+            LOGGER.info("[LUMINA] motor={} resolucion={} sombras_entidades={} sombras_bloques={} rebote={}",
+                    enabled ? "ON" : "OFF (vanilla)", resolution, entityShadows, blockShadows, bounce);
             // OJO: la linea "sombra: lattice=N" la escribe `OrganelliumField` (que corre DESPUES, con
             // el atlas ya creado) => el instrumento de medicion lee esa, no esta. Si se duplicase aqui,
             // las dos dirian lo mismo, pero es ruido.

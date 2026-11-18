@@ -104,7 +104,19 @@ void main() {
                 orgCurvaNivel(float(bitfieldExtract(uint(Position.a), 4, 4)) / 15.0) * ORG_LEY_GANANCIA);
         vec3 brillo = mix(leyVanilla, vec3(propio), autoridad);
         vec3 tinte = mix(vec3(1.0), Color.rgb, mix(1.0, 0.5, autoridad));
-        lightCol = Color.rgb * skyTerm + brillo * tono * tinte + cola * (1.0 - autoridad);
+        // [DELTA] LUMINA 2.0 P1-fix (2026-11-18): **EL RECORTE VA AQUI, NO EN EL FRAMEBUFFER.**
+        //
+        // Vanilla recorta el LIGHTMAP a 1 (`clampColor` en `LightTexture.updateLightTexture`) y
+        // despues el fragment multiplica por la textura. Nosotros devolviamos `lightCol` sin recortar,
+        // asi que la textura multiplicaba un 1,4 y el resultado salia un 40 % mas claro. MEDIDO en la
+        // escena de 49 antorchas: luma media 0,717 contra 0,499 de vanilla (1,44x), y 24 % de la
+        // plataforma saturada. El factor es exactamente el exceso, y por eso el defecto solo aparecia
+        // con MUCHAS luces: con una, `lightCol` pasa de 1 en un charco pequeno.
+        vec3 total = Color.rgb * skyTerm + brillo * tono * tinte + cola * (1.0 - autoridad);
+        // `min` canal a canal es el MISMO `clampColor` de vanilla (que tambien recorta por canal y
+        // despues pasa a gris al 4 %, cosa que `orgAcabado` haria y aqui no hace falta: `leyVanilla`
+        // YA viene del lightmap con su acabado hecho).
+        lightCol = min(total, vec3(1.0));
 
         // [DELTA] F-SUN (2026-10-19): la parte de CIELO, suelta, para el fragment (ver terrain.vsh).
         vSkyPart = Color.rgb * skyTerm;

@@ -261,6 +261,13 @@ class PaseUnicoTest {
                     ruta + ": el tono sale del campo de 1 muestra/bloque (la caja) y no de la rejilla de 16");
             assertTrue(s.contains("orgColaLuz(preWavePos)"),
                     ruta + ": la cola (el color a la distancia) se sigue calculando");
+            // [DELTA] LUMINA 2.0 P1-fix (2026-11-18) **EL RECORTE A 1 ES DE VANILLA Y VA AQUI.**
+            // `LightTexture` termina en `clampColor` y el fragment multiplica DESPUES por la textura.
+            // Sin el recorte, `texel * 1,4` da 0,7 donde vanilla da 0,5: MEDIDO en la escena de 49
+            // antorchas, 0,717 contra 0,499 de luma media (1,44x) y 24 % de la plataforma saturada.
+            assertTrue(s.contains("lightCol = min(total, vec3(1.0));"),
+                    ruta + ": la luz tiene que recortarse a 1 ANTES de multiplicar por la textura,"
+                            + " como el `clampColor` del lightmap de vanilla");
             assertTrue(s.contains("+ cola * (1.0 - autoridad)"),
                     ruta + ": la cola tiene que callar donde manda la caja (si no, pinta la sombra"
                             + " de gris-marron: era el reporte de la noche 6)");
