@@ -3355,6 +3355,21 @@ public final class OrganelliumField {
                     new ComputePipeline.StorageImageResource(blurImage.getImageView()),
                     new ComputePipeline.StorageImageResource(composite.getImageView()));
             blurPipeline.dispatch(cb, ATLAS_W / 64, BLUR_FILAS, 1);
+
+            // [DELTA] P1 LUMINA-P (2026-11-17, noche 12): LA PIRAMIDE, DESPUES DEL BLUR.
+            //
+            // POR QUE AL FINAL: la piramide tiene que reducir lo que de verdad se ve -con la penumbra
+            // ya aplicada-, no el composito a medias. Y por que es OPCIONAL: en P1 nadie lee L1, asi
+            // que con la clave apagada el frame es exactamente el de antes (y eso es lo que permite
+            // medir el coste con y sin ella en la misma sesion).
+            //
+            // OJO (esto costo una corrida): esta llamada NO existia cuando se midio la primera vez, y
+            // los dos brazos del A/B salieron identicos porque ninguno construia la piramide. Si se
+            // anade un pase nuevo, la linea de log de su telemetria es la prueba de que corre. (x_x)
+            if (team.visceral.organellium.glue.config.LuminaConfig.piramideEnabled()) {
+                reducirPiramide(cb);
+                trazaPiramideUnaVez();
+            }
             // B se queda en GENERAL: lo publica `publishToShaders` al final del frame.
         }
     }
