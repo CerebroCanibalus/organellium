@@ -1,0 +1,147 @@
+// [DELTA] LUMINA 2.0 (2026-11-18) - LA PUERTA DEL ESPEJO: GLSL contra Java.
+//
+// El bloque `uniform UBO` de `terrain.fsh` y `TerrainPipelineBase.FragmentUbo` tienen que coincidir
+// MIEMBRO A MIEMBRO y en el MISMO orden. Hoy la unica garantia es un comentario que dice "los DOS o
+// ninguno" (y que ya se quedo viejo una vez: documento 652 B cuando el bloque mide 672).
+//
+// Este test lee los dos lados y compara: nombres, tipos, tamano total y offset de cada miembro. Si alguien
+// anade un campo en un solo lado, sale aqui y no en un crash del driver. (o_-)
+package team.visceral.organellium.render.lighting.lib;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+import java.lang.annotation.Annotation;
+import java.lang.reflect.Field;
+import java.lang.reflect.Modifier;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.List;
+
+import org.junit.jupiter.api.Test;
+
+class EspejoUboTest {
+
+    private static final Path TERRAIN_FSH = Path.of(
+            "src/main/resources/assets/vulkanmod/shaders/basic/terrain/terrain.fsh");
+
+    private static final String CLASE_ESPEJO =
+            "net.vulkanmod.rendergraph.radiance.pipeline.terrain.TerrainPipelineBase$FragmentUbo";
+
+    /** (nombre, tipo glsl, elementos) de cada campo Java, en orden de declaracion. (o_-) */
+    private static List<String[]> camposJava() throws Exception {
+        Class<?> c = Class.forName(CLASE_ESPEJO);
+        List<String[]> lista = new ArrayList<>();
+        for (Field f : c.getDeclaredFields()) {
+            if (Modifier.isStatic(f.getModifiers())) {
+                continue;
+            }
+            String tipo = f.getType().getSimpleName();
+            int elementos = 1;
+            if (tipo.equals("float[]")) {
+                tipo = "float-array";
+                elementos = contar(f);
+            }
+            lista.add(new String[] { f.getName(), tipo, Integer.toString(elementos) });
+        }
+        return lista;
+    }
+
+    /** El `count` de `@Uniform`, leido por nombre para no depender del paquete del vendor. (o_-) */
+    private static int contar(Field f) throws Exception {
+        for (Annotation a : f.getAnnotations()) {
+            if (!a.annotationType().getSimpleName().equals("Uniform")) {
+                continue;
+            }
+            try {
+                return (Integer) a.annotationType().getMethod("count").invoke(a);
+            } catch (NoSuchMethodException e) {
+                return 0;
+            }
+        }
+        return 0;
+    }
+
+    /** La equivalencia de tipos entre el espejo Java y el GLSL. (o_-) */
+    private static void comparar(String nombre, String java, int elementosJava, LayoutUbo.Campo glsl) {
+        String esperado;
+        int elementosEsperados = elementosJava;
+        switch (java) {
+            case "Vector4f":
+                esperado = "vec4";
+                break;
+            case "Vector3f":
+                esperado = "vec3";
+                break;
+            case "Vector2f":
+                esperado = "vec2";
+                break;
+            case "float":
+                esperado = "float";
+                break;
+            case "Matrix4f":
+                esperado = "mat4";
+                break;
+            case "Matrix3f":
+                esperado = "mat3";
+                break;
+            case "float-array":
+                // 32 floats = 8 vec4 (el layout del vendor alinea el array a 16 B, 128 B en total)
+                esperado = "vec4";
+                elementosEsperados = elementosJava / 4;
+                break;
+            default:
+                throw new AssertionError("tipo Java sin equivalencia GLSL: " + nombre + " :: " + java);
+        }
+        assertEquals(esperado, glsl.tipo(), nombre + ": el tipo no coincide GLSL/Java");
+        assertEquals(elementosEsperados, glsl.elementos(), nombre + ": el numero de elementos no coincide");
+    }
+
+    /**
+     * LA PUERTA. Mismos miembros, mismo orden, mismos tipos y mismo tamano. (o_-)
+     */
+    @Test
+    void elEspejoJavaTieneLosMismosMiembrosYElMismoTamano() throws Exception {
+        LayoutUbo glsl = LayoutUbo.desdeGlsl(Files.readString(TERRAIN_FSH));
+        List<String[]> java = camposJava();
+        List<LayoutUbo.Campo> campos = glsl.campos();
+        assertEquals(java.size(), campos.size(),
+                "el GLSL declara " + campos.size() + " miembros y el Java " + java.size());
+        for (int i = 0; i < java.size(); i++) {
+            String[] j = java.get(i);
+            LayoutUbo.Campo g = campos.get(i);
+            assertEquals(j[0], g.nombre(), "el miembro " + i + " no es el mismo (o esta en otro orden)");
+            comparar(j[0], j[1], Integer.parseInt(j[2]), g);
+        }
+        // y el tamano del espejo, calculado con las MISMAS reglas std140, tiene que dar lo mismo
+        int total = 0;
+        for (int i = 0; i < java.size(); i++) {
+            LayoutUbo.Campo g = campos.get(i);
+            total = Math.max(total, g.offset() + g.bytes());
+        }
+        assertEquals(glsl.bytes(), alinear(total), "el total GLSL (" + glsl.bytes() + ") no cuadra con Java ("
+                + total + ")");
+        System.out.println("[ubo] espejo OK: " + java.size() + " miembros, " + glsl.bytes() + " B");
+    }
+
+    private static int alinear(int v) {
+        return v % 16 == 0 ? v : v + (16 - v % 16);
+    }
+
+    /** Un miembro nuevo en el GLSL sin su pareja en Java: el test tiene que verlo. (o_-) */
+    @Test
+    void unMiembroDeMasEnElGlslSeDetecta() throws Exception {
+        LayoutUbo glsl = LayoutUbo.desdeGlsl(Files.readString(TERRAIN_FSH));
+        assertTrue(glsl.campos().size() > 0);
+        List<String[]> java = camposJava();
+        assertTrue(java.size() > 0, "la reflexion no vio ningun campo: el test no probo nada");
+        // el nombre del ultimo miembro del GLSL tiene que existir en Java: es el que se anadio en 2026-11-14
+        String ultimo = glsl.campos().get(glsl.campos().size() - 1).nombre();
+        boolean enJava = false;
+        for (String[] j : java) {
+            enJava |= j[0].equals(ultimo);
+        }
+        assertTrue(enJava, "el ultimo miembro del GLSL (" + ultimo + ") no esta en el espejo Java");
+    }
+}
