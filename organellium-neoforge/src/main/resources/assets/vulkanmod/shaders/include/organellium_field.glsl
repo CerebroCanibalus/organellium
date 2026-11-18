@@ -524,3 +524,16 @@ float orgRampaAutoridad(vec3 fldRgb) {
     float luma = dot(fldRgb, vec3(0.299, 0.587, 0.114));
     return luma / (luma + ORG_AUTORIDAD_EPS);
 }
+
+
+/**
+ * [DELTA] (2026-11-17) **PLENA LUZ: LA GUI, EL ITEM EN LA MANO Y TODO LO FULL-BRIGHT NO LLEVAN CAMPO.**
+ *
+ * <p>El lightmap de vanilla vale (1,1,1) EXACTO ahi (255/255, <code>LightTexture.FULL_BRIGHT</code>),
+ * asi que la comparacion no necesita umbral que calibrar. En la GUI el termino de bloque es cero y el
+ * campo solo metia su color encima: los objetos del inventario salian anaranjados y brillosos, y el
+ * sintoma crecia al acercarse a una luz (era la cola y la caja leidas en la posicion de la camara). (o_-)</p>
+ */
+bool orgPlenaLuz(vec3 full, vec3 sky) {
+    return min(full.r, min(full.g, full.b)) >= 1.0 && min(sky.r, min(sky.g, sky.b)) >= 1.0;
+}

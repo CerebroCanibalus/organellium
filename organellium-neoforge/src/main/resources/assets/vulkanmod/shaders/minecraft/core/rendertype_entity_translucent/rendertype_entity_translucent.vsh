@@ -65,13 +65,16 @@ void main() {
     vec3 orgSky = texelFetch(Sampler2, ivec2(0, UV2.y / 16), 0).rgb;
     vec3 orgFull = texelFetch(Sampler2, UV2 / 16, 0).rgb;
     vec3 orgBlock = max(vec3(0.0), orgFull - orgSky);
-    vec4 orgFld = orgFieldMaskCerca(Position.xyz);
+    // [DELTA] (2026-11-17) PLENA LUZ (la GUI y lo que se dibuja full-bright): el campo se APAGA
+    // aqui; manda el lightmap de vanilla tal cual (ver `orgPlenaLuz`). (o_-)
+    bool orgPlena = orgPlenaLuz(orgFull, orgSky);
+    vec4 orgFld = orgPlena ? vec4(0.0) : orgFieldMaskCerca(Position.xyz);
     // [DELTA] (2026-11-17, noche 3) **LA COBERTURA ES LA AUTORIDAD** (ver `terrain.vsh`): donde hay un
     // emisor que alcanza esta muestra manda nuestro campo (color + SU sombra de oclusion) y donde no,
     // la luz de bloque de vanilla. Antes era `max`, que no puede oscurecer => la entidad se quedaba sin
     // la sombra que el suelo si tenia. La cola se suma aparte (el color a la distancia, acotado a 0,12).
     // (⌒‿⌒)
-    vec4 orgColaLuz = orgColaLuz(Position.xyz);
+    vec4 orgColaLuz = orgPlena ? vec4(1.0, 1.0, 1.0, 0.0) : orgColaLuz(Position.xyz);
     vec3 orgTono = orgTinte(orgTonoLuz(orgFld, orgColaLuz), LADDER_TONO_FUERZA);
     vec3 orgOwn = orgPropio(orgFld.rgb);
     // [DELTA] (2026-11-14) EL FADE va a su propio varying: el alfa de este vec4 vuelve a

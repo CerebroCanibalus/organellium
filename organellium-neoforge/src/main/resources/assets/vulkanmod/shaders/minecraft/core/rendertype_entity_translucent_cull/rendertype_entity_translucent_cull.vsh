@@ -38,7 +38,10 @@ vec4 orgLuzEntidad(vec3 camRelPos, ivec2 lightUV) {
     vec3 sky = texelFetch(Sampler2, ivec2(0, lightUV.y / 16), 0).rgb;
     vec3 full = texelFetch(Sampler2, lightUV / 16, 0).rgb;
     vec3 block = max(vec3(0.0), full - sky);
-    vec4 fld = orgFieldMaskCerca(camRelPos);
+    // [DELTA] (2026-11-17) PLENA LUZ (la GUI y lo que se dibuja full-bright): el campo se APAGA
+    // aqui; manda el lightmap de vanilla tal cual (ver `orgPlenaLuz`). (o_-)
+    bool plena = orgPlenaLuz(full, sky);
+    vec4 fld = plena ? vec4(0.0) : orgFieldMaskCerca(camRelPos);
     // [DELTA] (2026-11-14) EL FADE va a su propio varying (el alfa vuelve a 1.0, que es
     // el del modelo): lo usa el fragment para el GATE del sombreado por cara.
     v_OrgFade = fld.a;
@@ -48,7 +51,7 @@ vec4 orgLuzEntidad(vec3 camRelPos, ivec2 lightUV) {
     // la luz de bloque de vanilla. La cola se sigue sumando aparte: es la que mantiene el color a la
     // distancia y esta acotada por el kernel (0,12). Sin `orgHueco`: la rampa sobre la luz de vanilla
     // era la que dejaba el anillo mas brillante que la fuente. (⌒‿⌒)
-    vec4 colaLuz = orgColaLuz(camRelPos);
+    vec4 colaLuz = plena ? vec4(1.0, 1.0, 1.0, 0.0) : orgColaLuz(camRelPos);
     vec3 tono = orgTinte(orgTonoLuz(fld, colaLuz), LADDER_TONO_FUERZA);
     vec3 propio = orgPropio(fld.rgb);
     float cobertura = clamp(fld.a, 0.0, 1.0);
