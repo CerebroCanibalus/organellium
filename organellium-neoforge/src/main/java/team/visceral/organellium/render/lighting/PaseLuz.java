@@ -158,6 +158,30 @@ public final class PaseLuz {
         return nucleo(nivel, dist) + cola(nivel, dist);
     }
 
+    /**
+     * [DELTA] LUMINA 2.0 P8 (2026-11-18): **LA COLA DE UN GRUPO ES LA DE UN AREA LIGHT, NO LA DE UN
+     * PUNTO.**
+     *
+     * <p>Un nodo del arbol no es una fuente: es un grupo de fuentes de lado {@code lado}. Tratarlo
+     * como un punto con {@code 1/d^2} tiene los dos defectos de siempre: de cerca explota y de lejos
+     * se apaga como una cerilla. La irradiancia de una superficie emisiva de radio {@code r = lado/2}
+     * vista desde una distancia {@code d} es {@code E / (d^2 + r^2)}:</p>
+     * <ul>
+     *   <li>con {@code d >> r} es el {@code 1/d^2} de siempre (el campo lejano no cambia: G1);</li>
+     *   <li>con {@code d ~ r} vale la mitad y no crece sin freno al acercarse;</li>
+     *   <li>y una lava de 30x30 conserva su TAMANO ANGULAR a cientos de bloques.</li>
+     * </ul>
+     *
+     * <p>ESPEJO de {@code field_ladder.csh} (allí: {@code inten / float(dm*dm + int(radio*radio))}).
+     * Con {@code lado = 0} devuelve EXACTAMENTE la ley de punto, que es el contrato de la hoja (sus
+     * fuentes se suman una a una).</p>
+     */
+    public static float colaDeArea(float energia, int dist, int lado) {
+        float d = Math.max(dist, 1);
+        float r = Math.max(0, lado) * 0.5f;
+        return energia / (d * d + r * r);
+    }
+
     // ------------------------------------------------------------------------------------------
     // LA FORMA DEL CHARCO (F14): el instrumento
     // ------------------------------------------------------------------------------------------
@@ -308,24 +332,43 @@ public final class PaseLuz {
      * @return el rebote en 0..255 por canal (maximo {@code k255}: no puede pintar blanco)
      */
     public static int[] reboteFino(int[][] luz, int[][] albedo, int k255) {
-        long sr = 0L;
-        long sg = 0L;
-        long sb = 0L;
+        double sr = 0.0;
+        double sg = 0.0;
+        double sb = 0.0;
         for (int i = 0; i < 6; i++) {
-            if (luz[i] == null) {
+            if (luz[i] == null || albedo[i] == null) {
                 continue;                   // vecino de aire: no refleja
             }
-            sr += (long) luz[i][0] * albedo[i][0];
-            sg += (long) luz[i][1] * albedo[i][1];
-            sb += (long) luz[i][2] * albedo[i][2];
+            // [DELTA] LUMINA 2.0 P6 (2026-11-18): **LA REFLECTANCIA ES UN ESCALAR.**
+            // Antes el albedo entraba POR CANAL, asi que el material teñia la luz (un suelo de
+            // redstone devolvia luz roja con una fuente blanca). Con la luma, el rebote lleva el color
+            // de la LUZ y el material solo escala: G7b se cumple por construccion (dE = 0).
+            double refl = reflectancia(albedo[i]);
+            sr += luz[i][0] * refl;
+            sg += luz[i][1] * refl;
+            sb += luz[i][2] * refl;
         }
-        // media sobre los 6 (los aires cuentan como cero): max = k255.
-        // REDONDEO, no truncado: con /255*255 un canal debil (33 de azul antorcha x 118 de piedra)
-        // vale 0,64 => truncado muere a CERO y el rebote pierde el canal. ESPEJO del splat.
+        // media sobre los 6 (los aires cuentan como cero): max = k255 (el 25 % de la luz del vecino).
+        // REDONDEO, no truncado: un canal debil (33 de azul antorcha x 0,46 de piedra) vale 0,6 =>
+        // truncado muere a CERO y el rebote pierde el canal. ESPEJO del splat.
         return new int[]{
-                (int) Math.round(sr * k255 / (6.0 * 255.0 * 255.0)),
-                (int) Math.round(sg * k255 / (6.0 * 255.0 * 255.0)),
-                (int) Math.round(sb * k255 / (6.0 * 255.0 * 255.0))};
+                (int) Math.round(sr * k255 / (6.0 * 255.0)),
+                (int) Math.round(sg * k255 / (6.0 * 255.0)),
+                (int) Math.round(sb * k255 / (6.0 * 255.0))};
+    }
+
+    /**
+     * [DELTA] LUMINA 2.0 P6 (2026-11-18): **LA REFLECTANCIA DE UN MATERIAL, EN 0..1 Y SIN CROMA.**
+     *
+     * <p>Es la LUMA del {@code MapColor} (no su color): el material decide cuanto devuelve, y el tono
+     * lo pone la luz. Es la mitad de la ley de P6 - la otra mitad es que la media es sobre 6 y esta
+     * topada por {@link #REBOTE_FINO_K}, asi que la GI no puede crecer con los frames (G6).</p>
+     *
+     * <p>Los pesos son los MISMOS que la {@code LUMA} del splat (0,299 / 0,587 / 0,114) para que el
+     * espejo sea espejo.</p>
+     */
+    public static double reflectancia(int[] albedoRgb) {
+        return (0.299 * albedoRgb[0] + 0.587 * albedoRgb[1] + 0.114 * albedoRgb[2]) / 255.0;
     }
 
     /**

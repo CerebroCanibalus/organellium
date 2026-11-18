@@ -155,27 +155,77 @@ class ReboteFinoTest {
     }
 
     /**
-     * (b) EL TONO DEL REBOTE SIGUE AL ALBEDO: gris != rojo.
+     * (b) G7b: **EL MATERIAL NO TIENE CROMA; EL TONO ES EL DE LA LUZ.**
      *
-     * <p>El aire sobre el suelo iluminado rebota el color del SUELO: con piedra sale gris (R=G=B) y con
-     * redstone sale ROJO puro (G=B=0). Es la mitad del encanto de la GI: cada material tiñe la luz que
-     * devuelve.</p>
+     * <p>[DELTA] LUMINA 2.0 P6 (2026-11-18) ESTA PUERTA DECIA LO CONTRARIO y estaba MIDIENDO EL DEFECTO:
+     * exigia que el redstone devolviera ROJO puro (G=B=0), o sea que el material tiñera la luz. El
+     * General lo pidio al reves ("el material no debe teñir mucho; el tono se conserva") y G7b lo fija
+     * en dE &lt;= 0,02: la misma luz sobre PIEDRA y sobre REDSTONE tiene que dar el MISMO croma, y lo
+     * unico que puede cambiar es la MAGNITUD (la reflectancia escalar del material).</p>
      */
     @Test
-    void elTonoDelReboteSigueAlAlbedoDelSuelo() {
+    void elMaterialNoTieneCromaYElTonoEsElDeLaLuz() {
         Sala piedra = new Sala(PIEDRA);
         piedra.iterar(PaseLuz.REBOTE_FINO_K);
         Sala rojo = new Sala(ROJO);
         rojo.iterar(PaseLuz.REBOTE_FINO_K);
         int[] rp = piedra.rebote[3][1][4];              // sobre el suelo, a 1 bloque de la antorcha
         int[] rr = rojo.rebote[3][1][4];
-        System.out.printf(Locale.ROOT, "[rebote] sobre suelo de PIEDRA: (%d,%d,%d); de REDSTONE: (%d,%d,%d)%n",
-                rp[0], rp[1], rp[2], rr[0], rr[1], rr[2]);
-        assertTrue(rp[1] > 0 && rp[2] > 0,
-                "la piedra (gris) refleja en los TRES canales");
-        assertEquals(0, rr[1] + rr[2],
-                "el redstone (rojo puro) no puede reflejar VERDE ni AZUL: el tono del rebote es el del"
-                        + " albedo, no el de la fuente");
+        System.out.printf(Locale.ROOT,
+                "[rebote] PIEDRA: (%d,%d,%d) croma=%.3f/%.3f/%.3f ; REDSTONE: (%d,%d,%d) croma=%.3f/%.3f/%.3f%n",
+                rp[0], rp[1], rp[2], croma(rp)[0], croma(rp)[1], croma(rp)[2],
+                rr[0], rr[1], rr[2], croma(rr)[0], croma(rr)[1], croma(rr)[2]);
+        // El CROMA se mide a escala completa: en la sala la luz es tan debil (2,1,0) que el REDONDEO
+        // a entero mata el azul y el croma pareceria distinto por cuantizacion, no por la ley.
+        // (Landmine de instrumento: se mide la ley con luz de sobra y la magnitud con la sala real.)
+        int[][] luzLlena = new int[6][];
+        int[][] albPiedra = new int[6][];
+        int[][] albRojo = new int[6][];
+        for (int i = 0; i < 6; i++) {
+            luzLlena[i] = new int[]{255, 160, 60};          // el ambar de una antorcha, a tope
+            albPiedra[i] = PIEDRA;
+            albRojo[i] = ROJO;
+        }
+        int[] pl = PaseLuz.reboteFino(luzLlena, albPiedra, PaseLuz.REBOTE_FINO_K);
+        int[] rl = PaseLuz.reboteFino(luzLlena, albRojo, PaseLuz.REBOTE_FINO_K);
+        double[] cp = croma(pl);
+        double[] cr = croma(rl);
+        System.out.printf(Locale.ROOT, "[rebote] a tope: PIEDRA (%d,%d,%d) croma=%.3f/%.3f/%.3f ;"
+                        + " REDSTONE (%d,%d,%d) croma=%.3f/%.3f/%.3f%n",
+                pl[0], pl[1], pl[2], cp[0], cp[1], cp[2], rl[0], rl[1], rl[2], cr[0], cr[1], cr[2]);
+        for (int c = 0; c < 3; c++) {
+            assertTrue(Math.abs(cp[c] - cr[c]) <= 0.03, String.format(Locale.ROOT,
+                    "G7b: el material no puede cambiar el croma del rebote (canal %d: %.3f contra %.3f)",
+                    c, cp[c], cr[c]));
+        }
+        // (a escala completa, que es donde el redondeo no borra un canal de 1/255)
+        assertTrue(pl[2] > 0, "el tono de la luz (ambar de la antorcha) tiene que seguir en el AZUL:");
+        assertTrue(rl[2] > 0, "tambien sobre redstone: el material ya no puede apagar un canal");
+        // La MAGNITUD si cambia, y con la reflectancia escalar: redstone (luma 0,30) < piedra (0,46)
+        long lp = rp[0] + rp[1] + rp[2];
+        long lr = rr[0] + rr[1] + rr[2];
+        System.out.printf(Locale.ROOT, "[rebote] magnitud piedra=%d redstone=%d%n", lp, lr);
+        assertTrue(lr < lp, "el redstone refleja MENOS que la piedra (0,30 de luma contra 0,46): lo"
+                + " unico que el material decide es CUANTO devuelve");
+    }
+
+    /** El croma normalizado (cada canal dividido por el maximo): lo que NO puede cambiar el material. */
+    private static double[] croma(int[] rgb) {
+        double m = Math.max(1, Math.max(rgb[0], Math.max(rgb[1], rgb[2])));
+        return new double[]{rgb[0] / m, rgb[1] / m, rgb[2] / m};
+    }
+
+    /** La reflectancia escalar es la LUMA del albedo: sin croma y en 0..1. */
+    @Test
+    void laReflectanciaEsEscalarYEstaEnCeroUno() {
+        double piedra = PaseLuz.reflectancia(PIEDRA);
+        double rojo = PaseLuz.reflectancia(ROJO);
+        double blanco = PaseLuz.reflectancia(new int[]{255, 255, 255});
+        System.out.printf(Locale.ROOT, "[rebote] reflectancia: piedra=%.3f redstone=%.3f blanco=%.3f%n",
+                piedra, rojo, blanco);
+        assertTrue(piedra > 0.3 && piedra < 0.6, "la piedra anda por 0,46 de reflectancia");
+        assertEquals(1.0, blanco, 1.0e-6, "el blanco refleja todo (y es el tope: no puede pasar de 1)");
+        assertEquals(0.299, rojo, 1.0e-3, "el rojo puro aporta SOLO su luma (0,299), no 1.0");
     }
 
     /** (c) EL REBOTE NO ATRAVIESA EL MURO: la sala del Este sigue a 0. */
@@ -303,9 +353,14 @@ class ReboteFinoTest {
         String glsl = new String(Files.readAllBytes(SPLAT), StandardCharsets.UTF_8).replace("\r\n", "\n");
         assertTrue(glsl.contains("reboteFinoK"),
                 "el splat tiene que llevar el peso del rebote fino en el push constant (`reboteFinoK`)");
-        assertTrue(glsl.contains("6u * 255u * 255u"),
-                "la media del rebote fino es sobre los 6 vecinos (6*255*255 en punto fijo), como"
-                        + " PaseLuz.reboteFino: si un lado cambia, el otro");
+        assertTrue(glsl.contains("dot(vec3(alb.rgb), LUMA) / 255.0"),
+                "la reflectancia del rebote es ESCALAR (la luma del albedo), como"
+                        + " `PaseLuz.reflectancia`: si un lado cambia, el otro");
+        assertTrue(glsl.contains("/(6.0 * 255.0)") || glsl.contains("/ (6.0 * 255.0)"),
+                "la media del rebote fino es sobre los 6 vecinos, como PaseLuz.reboteFino");
+        assertTrue(glsl.contains("* farAllowed;"),
+                "y el rebote RESPETA la autoridad del near tier (`farAllowed`): sin eso suma encima de"
+                        + " la luz directa y la energia crece (el +125 % medido el 17)");
     }
 
     /**

@@ -349,7 +349,21 @@ void main() {
         // cambia, el otro con el. Gate: `ReboteFinoTest`. (⌒‿⌒)
         vec3 reboteFino = vec3(0.0);
         if (pc.reboteFinoK > 0u) {
-            uvec3 sumaRebote = uvec3(0u);
+            // [DELTA] LUMINA 2.0 P6 (2026-11-18): **LA REFLECTANCIA ES ESCALAR. EL MATERIAL NO TIENE
+            // CROMA.**
+            //
+            // ANTES: `luzVecino.rgb * alb.rgb` por canal => el material TENIA croma y teñia la luz
+            // (un suelo de redstone devolvia luz roja aunque la fuente fuera blanca). Eso es
+            // exactamente lo que el General pidio que NO pasara ("el material no debe teñir mucho;
+            // el tono se conserva"), y ademas rompia G7b (la misma luz con dos materiales distintos
+            // tiene que dar el MISMO tono, solo cambia la magnitud).
+            //
+            // AHORA: `refl = luma(albedo)/255` (un escalar 0..1) => el rebote lleva EL COLOR DE LA LUZ
+            // y el material solo decide CUANTO devuelve. La puerta G7b se cumple POR CONSTRUCCION: el
+            // croma de la luz no se toca, asi que dE entre dos materiales es 0.
+            //
+            // ESPEJO EXACTO de `PaseLuz.reboteFino` (misma luma, misma media sobre 6, mismo tope).
+            vec3 sumaRebote = vec3(0.0);
             for (int n = 0; n < 6; n++) {
                 ivec3 nv = blk + REBOTE_VECINO[n];
                 ivec3 nsec = ivec3(orgSectionOf(nv.x), orgSectionOf(nv.y), orgSectionOf(nv.z));
@@ -377,9 +391,17 @@ void main() {
                     continue;               // luz del vecino sin hornear: nada que reflejar todavia
                 }
                 uvec4 luzVecino = imageLoad(fieldA, ntx);
-                sumaRebote += luzVecino.rgb * alb.rgb;
+                float refl = dot(vec3(alb.rgb), LUMA) / 255.0;      // ESCALAR: sin croma
+                sumaRebote += vec3(luzVecino.rgb) * refl;
             }
-            reboteFino = vec3(sumaRebote) * float(pc.reboteFinoK) / (6u * 255u * 255u);
+            // [DELTA] LUMINA 2.0 P6 (2026-11-18): **EL REBOTE RESPETA LA AUTORIDAD DEL NEAR TIER.**
+            //
+            // Sin `farAllowed` el rebote sumaba encima de la luz DIRECTA (hasta +25 % de la luz del
+            // vecino) tambien donde el horneado ya manda => el "medido +125 %" de la noche del 17.
+            // La GI existe para lo que la luz directa no alcanza (el pasillo, la cara de atras): ahi
+            // `baked.a == 0` y habla; donde la directa manda, no suma nada. Con la media sobre 6 y
+            // este gate, la energia no puede crecer con los frames (G6 por construccion).
+            reboteFino = sumaRebote * float(pc.reboteFinoK) / (6.0 * 255.0) * farAllowed;
         }
         vec3 total = chosen + bounce + reboteFino;
         // [DELTA] P8-bis (2026-10-21): aqui YA NO se recorta la luz con la sombra de las entidades: la
