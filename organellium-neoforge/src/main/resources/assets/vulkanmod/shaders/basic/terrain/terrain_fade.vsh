@@ -117,9 +117,13 @@ void main() {
         // cobertura vale 1 (hay un emisor que alcanza el bloque) manda `propio` CON su sombra; donde
         // vale 0 manda la luz de bloque de vanilla. La cola se suma aparte (color a la distancia,
         // acotada a 0,12 por el kernel). (⌒‿⌒)
-        vec3 cobertura = vec3(clamp(fld.a, 0.0, 1.0));
+        // [DELTA] (2026-11-17, noche 11) LA AUTORIDAD SE PARTE EN DOS, igual que en `terrain.vsh`:
+        // `caja` (el alfa, binario) dice si hay emisor que alcanza; la `rampa` dice cuanto aporta. El
+        // producto es el peso del `mix`; la COLA se queda con `caja` para no reabrir el anillo. (o_-)
+        float caja = clamp(fld.a, 0.0, 1.0);
+        vec3 cobertura = vec3(caja * orgRampaAutoridad(fld.rgb));
         vec3 bloque = mix(Color.rgb * blockTerm * tono, propio, cobertura)
-                + cola * (1.0 - cobertura);   // la cola NO dentro de la autoridad: ver el comentario de arriba
+                + cola * (1.0 - caja);   // la cola NO dentro de la autoridad: ver el comentario de arriba
         lightCol = Color.rgb * skyTerm + bloque;
         // [DELTA] F-SUN (2026-10-19): la parte de CIELO, suelta, para el fragment (ver terrain.vsh).
         vSkyPart = Color.rgb * skyTerm;

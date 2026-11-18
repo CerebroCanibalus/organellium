@@ -224,9 +224,17 @@ void main() {
         // que se veia: la sombra salia gris-marron en vez de negra.
         // Donde la cobertura vale 1 (la caja manda) la cola calla; fuera de la caja o donde no alcanza
         // ningun emisor, la cola sigue sumando su color a la distancia, que es para lo que existe.
-        vec3 cobertura = vec3(clamp(fld.a, 0.0, 1.0));
+        // LA AUTORIDAD SE PARTE EN DOS (`caja` y `rampa`), Y ESO ES EL ARREGLO DEL REPORTE.
+        //
+        // [DELTA] (2026-11-17, noche 11) `caja` = el alfa del atlas (binario: hay un emisor que
+        // alcanza, aunque un muro lo tape). `rampa` = cuanto aporta de verdad esa luz (0 en la sombra
+        // y en el ultimo escalon del alcance). La composicion usa el PRODUCTO; la COLA sigue usando
+        // `caja` a secas, porque si usara el producto entraria en la banda de transicion y volveria
+        // el anillo mas brillante que la fuente. Ver `orgRampaAutoridad`. (⌒‿⌒)
+        float caja = clamp(fld.a, 0.0, 1.0);
+        vec3 cobertura = vec3(caja * orgRampaAutoridad(fld.rgb));
         vec3 bloque = mix(Color.rgb * blockTerm * tono, propio, cobertura)
-                + cola * (1.0 - cobertura);
+                + cola * (1.0 - caja);
         lightCol = Color.rgb * skyTerm + bloque;
         // [DELTA] LUMINA (2026-10-21): EL TINTE DEL BLOQUE.
 //

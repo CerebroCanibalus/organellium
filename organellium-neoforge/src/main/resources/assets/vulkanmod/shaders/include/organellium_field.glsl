@@ -485,3 +485,30 @@ const float ORG_GANANCIA = 1.5;
 vec3 orgPropio(vec3 nucleo) {
     return min(nucleo * ORG_GANANCIA, vec3(1.0));
 }
+
+/**
+ * [DELTA] (2026-11-17, noche 11) **LA AUTORIDAD DEL CAMPO ES CONTINUA, Y CEDE DONDE NO APORTA.**
+ *
+ * <p>DOS DEFECTOS DEL MISMO DATO. El alfa del atlas es "hay un emisor que alcanza" (0 o 255) y se
+ * usaba como peso del `mix`: (1) la frontera campo/vanilla era una SUPERFICIE DURA de un bloque, que
+ * en terreno escalonado y con varias luces dibuja islas y escaleras; (2) donde el emisor alcanza pero
+ * NO ILUMINA -un muro en medio, que es justo por lo que la cobertura se marca antes de la oclusion-
+ * el campo valia 0 y el `mix` borraba la luz de vanilla: un parche NEGRO con el borde del radio del
+ * emisor, no el del muro.</p>
+ *
+ * <p>LA RAMPA NO TOCA EL ATLAS NI EL CANDADO DEL FAR TIER: el alfa sigue binario. Se aplica en la
+ * COMPOSICION y hace que la autoridad caiga con la luz propia, que es continua por construccion
+ * (es la misma `notGamma` del horneado). Donde vale 0, manda el termino de vanilla YA TENIDO con el
+ * color de la fuente (`Color.rgb * blockTerm * tono`), asi que no hay halo blanco en el borde.</p>
+ *
+ * <p>OJO: la COLA no usa esta rampa, usa el alfa binario. Si sumara `1 - rampa`, la cola entraria en
+ * la banda de transicion y volveria el anillo mas brillante que la fuente (el defecto de la noche 6).
+ * ESPEJO: `AutoridadContinuaTest`. (⌒‿⌒)</p>
+ */
+const float ORG_AUTORIDAD_UMBRAL = 0.30;
+
+/** 0 = el campo no aporta nada aqui (manda vanilla); 1 = su luz es la autoridad (y su sombra). (o_-) */
+float orgRampaAutoridad(vec3 fldRgb) {
+    float luma = dot(fldRgb, vec3(0.299, 0.587, 0.114));
+    return smoothstep(0.0, ORG_AUTORIDAD_UMBRAL, luma);
+}

@@ -236,8 +236,15 @@ class PaseUnicoTest {
             assertTrue(s.contains("mix(Color.rgb * blockTerm * tono, propio, cobertura)"),
                     ruta + ": la autoridad tiene que ser la COBERTURA (`mix`), o la sombra de nuestro"
                             + " campo es invisible");
-            assertTrue(s.contains("vec3 cobertura = vec3(clamp(fld.a, 0.0, 1.0));"),
-                    ruta + ": la cobertura sale del alfa del campo (1 muestra/bloque), con su fade de borde");
+            // [DELTA] (2026-11-17, noche 11) **LA COBERTURA ES `caja * rampa`.** El alfa del atlas es
+            // binario y sigue mandando en la COLA (el candado del far tier), pero como peso del `mix`
+            // daba una frontera dura de 1 bloque (los "parches" del reporte) y pintaba NEGRO donde el
+            // emisor alcanza pero un muro lo tapa. `orgRampaAutoridad` cede la autoridad con la luz.
+            assertTrue(s.contains("orgRampaAutoridad(fld.rgb)"),
+                    ruta + ": la cobertura tiene que ser `caja * orgRampaAutoridad(fld.rgb)` (la rampa"
+                            + " continua), no el alfa a secas");
+            assertTrue(s.contains("float caja = clamp(fld.a, 0.0, 1.0);"),
+                    ruta + ": el alfa se sigue leyendo aparte como `caja` (el candado de la cola)");
             assertTrue(s.contains("vec3 tono = orgTinte(orgTonoLuz(fld, colaLuz), LADDER_TONO_FUERZA);"),
                     ruta + ": el tono tiene que salir del campo de 1 muestra/bloque (la caja) y no de la rejilla de 16");
             assertFalse(s.contains("max(Color.rgb * blockTerm"),
@@ -248,8 +255,10 @@ class PaseUnicoTest {
             // de la sombra hay un ligero tono de la propia luz, ahi deberia ser oscuridad" era la cola
             // (un velo calido que se sumaba tambien dentro del radio del emisor y que en la sombra era
             // lo unico que se veia).
-            assertTrue(s.contains("+ cola * (1.0 - cobertura)"),
-                    ruta + ": la cola tiene que multiplicarse por (1 - cobertura): dentro de la caja manda"
+            // [DELTA] (2026-11-17, noche 11) Y desde la rampa continua se multiplica por la CAJA, no por
+            // la cobertura: con `1 - cobertura` la cola entraria en la banda de transicion.
+            assertTrue(s.contains("+ cola * (1.0 - caja)"),
+                    ruta + ": la cola tiene que multiplicarse por (1 - caja): dentro de la caja manda"
                             + " la luz exacta y el velo calido de la cola no pinta la sombra");
             assertFalse(s.contains("orgHueco("),
                     ruta + ": `orgHueco` sumaba vanilla + campo en la penumbra (el anillo mas brillante"
