@@ -348,6 +348,18 @@ public final class OrganelliumField {
     public static final int PIRAMIDE_L1_W = TILES_PER_ROW * PIRAMIDE_L1_TILE_W;
     public static final int PIRAMIDE_L1_H = TILES_PER_ROW * PIRAMIDE_L1_DIM;
 
+    /** L2: 4^3 por seccion (64 muestras). 256 x 64 RGBA8 = 64 KB. (o_-) */
+    public static final int PIRAMIDE_L2_DIM = PIRAMIDE_L1_DIM / 2;
+    public static final int PIRAMIDE_L2_TILE_W = PIRAMIDE_L2_DIM * PIRAMIDE_L2_DIM;
+    public static final int PIRAMIDE_L2_W = TILES_PER_ROW * PIRAMIDE_L2_TILE_W;
+    public static final int PIRAMIDE_L2_H = TILES_PER_ROW * PIRAMIDE_L2_DIM;
+
+    /** L3: 2^3 por seccion (8 muestras). 64 x 32 RGBA8 = 8 KB. Es el nivel que sustituye al far tier. */
+    public static final int PIRAMIDE_L3_DIM = PIRAMIDE_L2_DIM / 2;
+    public static final int PIRAMIDE_L3_TILE_W = PIRAMIDE_L3_DIM * PIRAMIDE_L3_DIM;
+    public static final int PIRAMIDE_L3_W = TILES_PER_ROW * PIRAMIDE_L3_TILE_W;
+    public static final int PIRAMIDE_L3_H = TILES_PER_ROW * PIRAMIDE_L3_DIM;
+
     /** 1.048.576 muestras x 4 B = 4 MB por imagen (A y B). */
     public static final int BYTES = TEXELS * Integer.BYTES;
 
@@ -567,6 +579,10 @@ public final class OrganelliumField {
      * P2 la usa, el vertex empezara a leerla para lo lejano y la cola 2D desaparece.</p>
      */
     private static VulkanImage piramideL1;
+
+    /** [DELTA] P2 LUMINA-P (2026-11-17): L2 (4^3, 256x64 = 64 KB) y L3 (2^3, 64x32 = 8 KB). (o_-) */
+    private static VulkanImage piramideL2;
+    private static VulkanImage piramideL3;
 
     /** Telemetria de P1: cuantas reducciones se han encolado (una por frame con la clave ON). */
     private static long reducciones;
@@ -2260,6 +2276,18 @@ public final class OrganelliumField {
                     .setLinearFiltering(false)
                     .setClamp(false)
                     .createVulkanImage();
+            piramideL2 = VulkanImage.builder(PIRAMIDE_L2_W, PIRAMIDE_L2_H)
+                    .setFormat(VK_FORMAT_R8G8B8A8_UINT)
+                    .setUsage(VK_IMAGE_USAGE_STORAGE_BIT)
+                    .setLinearFiltering(false)
+                    .setClamp(false)
+                    .createVulkanImage();
+            piramideL3 = VulkanImage.builder(PIRAMIDE_L3_W, PIRAMIDE_L3_H)
+                    .setFormat(VK_FORMAT_R8G8B8A8_UINT)
+                    .setUsage(VK_IMAGE_USAGE_STORAGE_BIT)
+                    .setLinearFiltering(false)
+                    .setClamp(false)
+                    .createVulkanImage();
         }
         // [DELTA] F15 (2026-11-17, noche 9): EL ATLAS DEL ALBEDO. Mismo layout que el campo; lo llena
         // la CPU (el MapColor no vive en la GPU) con el compute de subida del cache. Nace SIN limpiar
@@ -3141,31 +3169,49 @@ public final class OrganelliumField {
             return;
         }
         try (MemoryStack stack = stackPush()) {
-            VulkanImage.transitionLayout(stack, cb, composite, 0,
-                    VK_IMAGE_LAYOUT_GENERAL, VK_IMAGE_LAYOUT_GENERAL,
-                    VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_ACCESS_SHADER_WRITE_BIT,
-                    VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_ACCESS_SHADER_READ_BIT);
-            VulkanImage.transitionLayout(stack, cb, piramideL1, 0,
-                    piramideL1.getCurrentLayout(), VK_IMAGE_LAYOUT_GENERAL,
-                    VK_PIPELINE_STAGE_ALL_COMMANDS_BIT,
-                    VK_ACCESS_MEMORY_READ_BIT | VK_ACCESS_MEMORY_WRITE_BIT,
-                    VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_ACCESS_SHADER_WRITE_BIT);
-
-            REDUCE_PUSH.clear();
-            REDUCE_PUSH.putInt(LATTICE);                 // srcDim: el nivel 0
-            REDUCE_PUSH.putInt(PIRAMIDE_L1_DIM);         // dstDim: L1
-            REDUCE_PUSH.putInt(TILES_PER_ROW);           // el anillo
-            REDUCE_PUSH.putInt(0);
-            REDUCE_PUSH.flip();
-
-            reducePipeline.bind(cb);
-            reducePipeline.pushConstants(cb, REDUCE_PUSH);
-            reducePipeline.bindResources(cb,
-                    new ComputePipeline.StorageImageResource(composite.getImageView()),
-                    new ComputePipeline.StorageImageResource(piramideL1.getImageView()));
-            reducePipeline.dispatch(cb, SLOTS, 1, 1);
+            // L0 -> L1 -> L2 -> L3. Cada nivel SE LEE del anterior en el mismo comando, asi que cada
+            // paso necesita su barrera de escritura a lectura (`unNivel` la pone en los dos extremos).
+            unNivel(cb, stack, composite, piramideL1, LATTICE, PIRAMIDE_L1_DIM);
+            unNivel(cb, stack, piramideL1, piramideL2, PIRAMIDE_L1_DIM, PIRAMIDE_L2_DIM);
+            unNivel(cb, stack, piramideL2, piramideL3, PIRAMIDE_L2_DIM, PIRAMIDE_L3_DIM);
             reducciones++;
         }
+    }
+
+    /**
+     * [DELTA] P2 LUMINA-P (2026-11-17): UN nivel de la piramide. El kernel es el mismo para los tres
+     * ({@code field_reduce.csh}); lo unico que cambia son `srcDim`/`dstDim` del push constant.
+     *
+     * <p>LAS DOS BARRERAS: el destino puede venir de una escritura anterior del frame (layout GENERAL,
+     * visible solo para escritura) y el origen es lo que acaba de escribir el paso previo. Sin la del
+     * origen, L2 leeria L1 a medias: el sintoma seria una piramide que va un nivel por detras y una
+     * luz gruesa ligeramente apagada, facil de confundir con "la reduccion pierde energia". (o_-)</p>
+     */
+    private static void unNivel(VkCommandBuffer cb, MemoryStack stack, VulkanImage src, VulkanImage dst,
+                                int srcDim, int dstDim) {
+        VulkanImage.transitionLayout(stack, cb, src, 0,
+                VK_IMAGE_LAYOUT_GENERAL, VK_IMAGE_LAYOUT_GENERAL,
+                VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_ACCESS_SHADER_WRITE_BIT,
+                VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_ACCESS_SHADER_READ_BIT);
+        VulkanImage.transitionLayout(stack, cb, dst, 0,
+                dst.getCurrentLayout(), VK_IMAGE_LAYOUT_GENERAL,
+                VK_PIPELINE_STAGE_ALL_COMMANDS_BIT,
+                VK_ACCESS_MEMORY_READ_BIT | VK_ACCESS_MEMORY_WRITE_BIT,
+                VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_ACCESS_SHADER_WRITE_BIT);
+
+        REDUCE_PUSH.clear();
+        REDUCE_PUSH.putInt(srcDim);
+        REDUCE_PUSH.putInt(dstDim);
+        REDUCE_PUSH.putInt(TILES_PER_ROW);
+        REDUCE_PUSH.putInt(0);
+        REDUCE_PUSH.flip();
+
+        reducePipeline.bind(cb);
+        reducePipeline.pushConstants(cb, REDUCE_PUSH);
+        reducePipeline.bindResources(cb,
+                new ComputePipeline.StorageImageResource(src.getImageView()),
+                new ComputePipeline.StorageImageResource(dst.getImageView()));
+        reducePipeline.dispatch(cb, SLOTS, 1, 1);
     }
 
     /** Telemetria de P1: los tamanos, UNA vez, para que el log diga que se construyo y cuanto ocupa. */
@@ -3174,11 +3220,16 @@ public final class OrganelliumField {
             return;
         }
         piramideTraza = true;
-        Initializer.LOGGER.info("[piramide] L1 construido: {}x{} RGBA8 = {} KB por frame; "
-                        + "L0 {}x{} => reduccion 1/8 del volumen ({})",
-                PIRAMIDE_L1_W, PIRAMIDE_L1_H,
-                (PIRAMIDE_L1_W * PIRAMIDE_L1_H * 4L) / 1024L,
-                ATLAS_W, ATLAS_H, reducciones);
+        Initializer.LOGGER.info("[piramide] L1 {}x{} ({} KB) + L2 {}x{} ({} KB) + L3 {}x{} ({} KB);"
+                        + " L0 {}x{} => {} KB/anillo, {} KB totales",
+                PIRAMIDE_L1_W, PIRAMIDE_L1_H, (PIRAMIDE_L1_W * PIRAMIDE_L1_H * 4L) / 1024L,
+                PIRAMIDE_L2_W, PIRAMIDE_L2_H, (PIRAMIDE_L2_W * PIRAMIDE_L2_H * 4L) / 1024L,
+                PIRAMIDE_L3_W, PIRAMIDE_L3_H, (PIRAMIDE_L3_W * PIRAMIDE_L3_H * 4L) / 1024L,
+                ATLAS_W, ATLAS_H,
+                (PIRAMIDE_L1_W * PIRAMIDE_L1_H + PIRAMIDE_L2_W * PIRAMIDE_L2_H
+                        + PIRAMIDE_L3_W * PIRAMIDE_L3_H) * 4L / 1024L,
+                (ATLAS_W * ATLAS_H + PIRAMIDE_L1_W * PIRAMIDE_L1_H + PIRAMIDE_L2_W * PIRAMIDE_L2_H
+                        + PIRAMIDE_L3_W * PIRAMIDE_L3_H) * 4L / 1024L);
     }
 
     private static void splat(VkCommandBuffer cb, int sourceCount) {
