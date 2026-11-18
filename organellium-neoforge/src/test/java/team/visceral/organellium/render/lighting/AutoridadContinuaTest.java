@@ -12,25 +12,24 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
- * **EL CAMPO CEDE DONDE NO APORTA, Y CEDE SUAVE.**
+ * **EL CAMPO CEDE DONDE NO APORTA, Y CEDE SUAVE — PERO NO APAGA LOS EMISORES DEBILES.**
  *
- * <p>EL REPORTE: <i>"cuando hay varias luces en un lugar se bugea terriblemente, salen muchos parches
- * y no se ilumina correctamente"</i>. La autoridad del campo era el alfa del atlas: 0 o 255. Eso da
- * dos sintomas con una sola causa:</p>
+ * <p>EL PRIMER REPORTE: <i>"cuando hay varias luces en un lugar se bugea terriblemente, salen muchos
+ * parches y no se ilumina correctamente"</i>. La autoridad del campo era el alfa del atlas: 0 o 255.
+ * Eso daba dos sintomas con una sola causa: la frontera campo/vanilla era una superficie dura de un
+ * bloque, y donde el emisor alcanza pero un muro lo tapa el `mix` borraba la luz de vanilla (parche
+ * negro con el borde del RADIO del emisor, no el del muro).</p>
  *
- * <ul>
- *   <li>la frontera campo/vanilla es una SUPERFICIE DURA de un bloque => en terreno escalonado, y con
- *       varias luces, se ve como islas y escaleras (el parche);</li>
- *   <li>el alfa se marca ANTES de la oclusion (a proposito: asi el muro tapa), asi que un emisor
- *       tapado deja autoridad 1 con luz 0 => el `mix` borra la luz de vanilla y queda un parche
- *       NEGRO con el borde del RADIO del emisor, no el del muro.</li>
- * </ul>
+ * <p>EL SEGUNDO REPORTE, que descubrio que la primera cura estaba mal calibrada: <i>"solo la luz
+ * dinamica de la antorcha en la mano ilumina correctamente; la obsidiana llorosa o la linterna de
+ * alma iluminan poquisimo"</i>. La rampa era `smoothstep(0, 0,30, luma)`, un umbral ABSOLUTO: una
+ * linterna de alma (nivel 10) da 0,33 en su bloque, asi que a 5 bloques su autoridad caia a 0,28 y el
+ * charco entero cedia a vanilla. La rampa estaba calibrada con una antorcha (nivel 14, 0,78 en el
+ * centro) y no aguantaba emisores debiles.</p>
  *
- * <p>LA LEY (F16): la autoridad es {@code caja * rampa}, donde {@code caja} es el alfa binario (el
- * candado del far tier, que NO se toca) y {@code rampa = smoothstep(0, 0.30, luma(nuestro campo))}.
- * La rampa es continua porque la luz lo es: cae a 0 en la sombra, en el ultimo escalon del alcance y
- * fuera de la caja. Donde vale 0 manda el termino de vanilla YA TENIDO con el color de la fuente, que
- * es lo que evita el halo blanco en el borde. (⌒‿⌒)</p>
+ * <p>LA LEY (F17): {@code rampa = luma/(luma + 0,02)}. Mide cuanta SENAL hay, no cuanto brilla: vale 0
+ * solo en 0 (el muro sigue cediendo) y no tiene umbral que un nivel bajo no pueda cruzar.
+ * ESPEJO EXACTO de {@code orgRampaAutoridad} en `organellium_field.glsl`. (⌒‿⌒)</p>
  */
 class AutoridadContinuaTest {
 
@@ -41,56 +40,79 @@ class AutoridadContinuaTest {
     private static final Path FADE = Path.of(
             "src/main/resources/assets/vulkanmod/shaders/basic/terrain/terrain_fade.vsh");
 
-    /** El umbral declarado en el include: 0,30. */
-    private static final double UMBRAL = 0.30;
+    /** El epsilon declarado en el include. */
+    private static final double EPS = 0.02;
 
-    /** La rampa tal cual el shader (`smoothstep(0, U, luma)`). (o_-) */
+    /** La rampa tal cual el shader. (o_-) */
     private static double rampa(double luma) {
-        double t = Math.max(0.0, Math.min(1.0, (luma - 0.0) / (UMBRAL - 0.0)));
-        return t * t * (3.0 - 2.0 * t);
+        return luma / (luma + EPS);
     }
 
-    /** La luz de una muestra del SUELO de una antorcha (nivel 14) a `dx` bloques, en 0..1. */
-    private static double luzDelSuelo(int dx) {
-        return PaseLuz.brilloDeUnaFuente(PaseLuz.alcanceDe(14),
+    /** La luz de una muestra del SUELO de un emisor de nivel `nivel` a `dx` bloques, en 0..1. */
+    private static double luzDelSuelo(int nivel, int dx) {
+        return PaseLuz.brilloDeUnaFuente(PaseLuz.alcanceDe(nivel),
                 PaseLuz.distanciaDelCharco(dx, -1, 0));
     }
 
     /**
-     * **LOS DOS SINTOMAS, CON NUMEROS.** La autoridad en el centro, en el borde y en la sombra. Si el
-     * centro no llega a 1 el charco se apaga; si la sombra no vale 0 el campo pinta negro encima de
-     * vanilla; si el borde vale 1 la frontera sigue siendo dura.
+     * **EL BUG DEL 18-11, EN NUMEROS.** Una linterna de alma (nivel 10) tiene que conservar la
+     * autoridad en TODO su charco util; antes de la cura a 5 bloques le quedaba 0,28 y por eso "casi
+     * no iluminaba". Y el borde real del alcance y la sombra siguen cediendo.
      */
     @Test
-    void laAutoridadCaeEnLaSombraYEnElBordeYNoEnElCentro() {
-        double centro = rampa(luzDelSuelo(1));
-        double medio = rampa(luzDelSuelo(8));
-        double borde = rampa(luzDelSuelo(13));
-        double sombra = rampa(0.0);
-        System.out.printf(Locale.ROOT, "[autoridad] centro=%.3f  a 8 bloques=%.3f  a 13=%.3f  sombra=%.3f%n",
-                centro, medio, borde, sombra);
+    void unEmisorDebilConservaLaAutoridadEnTodoSuCharco() {
+        double centro10 = rampa(luzDelSuelo(10, 0));
+        double a5 = rampa(luzDelSuelo(10, 5));
+        double a9 = rampa(luzDelSuelo(10, 9));
+        System.out.printf(Locale.ROOT,
+                "[autoridad] nivel 10: centro=%.3f  a 5 bloques=%.3f  a 9=%.3f%n", centro10, a5, a9);
 
-        assertEquals(1.0, centro, 1e-9, "en el centro el campo es la autoridad SIN recortes");
-        assertEquals(0.0, sombra, 1e-9, "sin luz propia la autoridad es 0: manda vanilla, no se pinta negro");
-        assertTrue(borde < 0.10, "en el ultimo escalon del alcance el campo ya casi no manda (" + borde + ")");
-        assertTrue(medio > 0.2 && medio < 0.8, "la transicion tiene que ser una RAMPA, no un salto (" + medio + ")");
+        assertTrue(centro10 > 0.90, "el centro de una linterna de alma manda (" + centro10 + ")");
+        assertTrue(a5 > 0.80, "a 5 bloques TODAVIA manda: antes de F17 valia 0,28 y el charco"
+                + " desaparecia (" + a5 + ")");
+        // A 9 bloques la rampa vale ~0,47 y esta BIEN: ahi la luz del nivel 10 ya es 0,017 (menos de
+        // 5/255), asi que la autoridad que quede es indiferente. Lo que no valia era que a 5 bloques
+        // -con luz 0,11, perfectamente visible- la autoridad fuera 0,28.
+        assertTrue(a9 > 0.40, "y en el ultimo escalon sigue habiendo senal (" + a9 + ")");
 
-        // Y monotona: no puede haber un anillo con mas autoridad que el interior (el defecto de la
-        // noche 6, "despues de la sombra hay un ligero tono de la propia luz").
-        double anterior = 2.0;
-        for (int d = 0; d <= 14; d++) {
-            double a = rampa(luzDelSuelo(d));
-            assertTrue(a <= anterior + 1e-12,
-                    "la autoridad sube hacia el borde en d=" + d + " (" + a + " > " + anterior + ")");
-            anterior = a;
+        // Y la antorcha sigue bien: no se ha arreglado una cosa rompiendo la otra.
+        double centro14 = rampa(luzDelSuelo(14, 0));
+        System.out.printf(Locale.ROOT, "[autoridad] nivel 14: centro=%.3f%n", centro14);
+        assertTrue(centro14 > 0.90, "la antorcha conserva su centro (" + centro14 + ")");
+    }
+
+    /**
+     * **EL MURO SIGUE CEDIENDO, que era el motivo de la rampa.** Sin luz propia la autoridad es 0 y
+     * manda vanilla: el parche negro detras de un emisor tapado no puede volver.
+     */
+    @Test
+    void sinLuzPropiaLaAutoridadEsCero() {
+        assertEquals(0.0, rampa(0.0), 1e-12,
+                "un emisor tapado por un muro no puede pintar negro encima de vanilla");
+        assertTrue(rampa(0.005) < 0.25, "y una luz residual casi no manda");
+        System.out.printf(Locale.ROOT, "[autoridad] sombra=%.4f  residual(0,005)=%.3f%n",
+                rampa(0.0), rampa(0.005));
+    }
+
+    /** La rampa es MONOTONA: no puede haber un anillo con mas autoridad que el interior. */
+    @Test
+    void laRampaEsMonotonaDeCeroAlCentro() {
+        for (int nivel : new int[]{5, 10, 14}) {
+            double anterior = -1.0;
+            for (int d = 14; d >= 0; d--) {
+                double a = rampa(luzDelSuelo(nivel, d));
+                assertTrue(a >= anterior - 1e-12,
+                        "nivel " + nivel + " d=" + d + ": la autoridad baja hacia el centro ("
+                                + a + " < " + anterior + ")");
+                anterior = a;
+            }
         }
     }
 
     /**
      * **LA COLA NO ENTRA EN LA BANDA DE TRANSICION.** Se suma con `1 - caja` (el alfa binario), NO con
-     * `1 - cobertura`. Si entrara con la rampa, su color se sumaria en los 4-5 bloques donde el campo
-     * cede y volveria el velo calido detras de la sombra. Es una puerta de TEXTO porque el defecto es
-     * exactamente una linea.
+     * `1 - cobertura`. Si entrara con la rampa, su color se sumaria donde el campo cede y volveria el
+     * velo calido detras de la sombra. Es una puerta de TEXTO porque el defecto es una linea.
      */
     @Test
     void laColaUsaLaCajaBinariaYNoLaRampa() {
@@ -106,16 +128,18 @@ class AutoridadContinuaTest {
                     p.getFileName() + ": la cobertura no puede volver a ser el alfa a secas");
         }
         String inc = leer(INCLUDE);
-        assertTrue(inc.contains("ORG_AUTORIDAD_UMBRAL = 0.30"),
-                "el umbral vive en el include, en un solo sitio");
+        assertTrue(inc.contains("ORG_AUTORIDAD_EPS = 0.02"),
+                "el epsilon vive en el include, en un solo sitio");
         assertTrue(inc.contains("float orgRampaAutoridad(vec3 fldRgb)"),
                 "y la rampa es UNA funcion, no una formula copiada en cada shader");
+        assertFalse(inc.contains("ORG_AUTORIDAD_UMBRAL"),
+                "el umbral absoluto de F16 se retiro: apagaba los emisores de nivel bajo");
     }
 
     /**
      * **EL MIX NO PUEDE SUMAR.** Con `c` en 0..1 el resultado esta entre los dos extremos: no hay
-     * ninguna combinacion que de mas luz que la fuente. Es la garantia de que suavizar la autoridad no
-     * resucita el anillo brillante ni el "charco mas claro que su propia antorcha".
+     * ninguna combinacion que de mas luz que la fuente. Asi suavizar la autoridad no resucita el
+     * anillo brillante ni el "charco mas claro que su propia antorcha".
      */
     @Test
     void elMixPorAutoridadNuncaExcedeAlMayorDeLosDos() {
@@ -127,8 +151,7 @@ class AutoridadContinuaTest {
                 for (int k = 0; k <= 100; k++) {
                     double c = k / 100.0;
                     double m = van * (1.0 - c) + pro * c;
-                    double techo = Math.max(van, pro);
-                    peor = Math.max(peor, m - techo);
+                    peor = Math.max(peor, m - Math.max(van, pro));
                 }
             }
         }

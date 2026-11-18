@@ -497,18 +497,30 @@ vec3 orgPropio(vec3 nucleo) {
  * emisor, no el del muro.</p>
  *
  * <p>LA RAMPA NO TOCA EL ATLAS NI EL CANDADO DEL FAR TIER: el alfa sigue binario. Se aplica en la
- * COMPOSICION y hace que la autoridad caiga con la luz propia, que es continua por construccion
- * (es la misma `notGamma` del horneado). Donde vale 0, manda el termino de vanilla YA TENIDO con el
- * color de la fuente (`Color.rgb * blockTerm * tono`), asi que no hay halo blanco en el borde.</p>
+ * COMPOSICION y hace que la autoridad caiga con la luz propia. Donde vale 0, manda el termino de
+ * vanilla YA TENIDO con el color de la fuente (`Color.rgb * blockTerm * tono`), asi que no hay halo
+ * blanco en el borde.</p>
+ *
+ * <p>[DELTA] (2026-11-18) <b>EL UMBRAL ERA ABSOLUTO Y ESO APAGABA LOS EMISORES DEBILES.</b> Reporte
+ * del General: <i>"solo la luz dinamica de la antorcha en la mano ilumina correctamente; la obsidiana
+ * llorosa o la linterna de alma iluminan poquisimo, casi como si no iluminaran"</i>. MEDIDO con la
+ * ley: una linterna de alma (nivel 10) da <b>0,33</b> en su bloque y <b>0,11</b> a 5 bloques; con
+ * `smoothstep(0, 0,30)` su autoridad a 5 bloques era <b>0,28</b>, o sea que el charco entero cedia a
+ * vanilla. La antorcha (nivel 14) llega a 0,78 y por eso era la unica que se veia bien: la rampa
+ * estaba calibrada con ELLA y no aguantaba emisores debiles.</p>
+ *
+ * <p>AHORA: `x/(x+eps)`, que mide <b>cuanta senal hay</b> y no cuanto brilla. Es monotona, vale 0 solo
+ * en 0 (el muro sigue cediendo la autoridad: el parche negro sigue curado) y no tiene umbral que un
+ * nivel bajo no pueda cruzar: nivel 10 en su bloque da 0,94 y a 5 bloques 0,85, mientras un borde de
+ * alcance real (0,017) sigue en 0,46. ESPEJO: `AutoridadContinuaTest`. (⌒‿⌒)</p>
  *
  * <p>OJO: la COLA no usa esta rampa, usa el alfa binario. Si sumara `1 - rampa`, la cola entraria en
- * la banda de transicion y volveria el anillo mas brillante que la fuente (el defecto de la noche 6).
- * ESPEJO: `AutoridadContinuaTest`. (⌒‿⌒)</p>
+ * la banda de transicion y volveria el anillo mas brillante que la fuente (el defecto de la noche 6).</p>
  */
-const float ORG_AUTORIDAD_UMBRAL = 0.30;
+const float ORG_AUTORIDAD_EPS = 0.02;
 
-/** 0 = el campo no aporta nada aqui (manda vanilla); 1 = su luz es la autoridad (y su sombra). (o_-) */
+/** 0 = el campo no aporta nada aqui (manda vanilla); ~1 = su luz es la autoridad (y su sombra). (o_-) */
 float orgRampaAutoridad(vec3 fldRgb) {
     float luma = dot(fldRgb, vec3(0.299, 0.587, 0.114));
-    return smoothstep(0.0, ORG_AUTORIDAD_UMBRAL, luma);
+    return luma / (luma + ORG_AUTORIDAD_EPS);
 }
