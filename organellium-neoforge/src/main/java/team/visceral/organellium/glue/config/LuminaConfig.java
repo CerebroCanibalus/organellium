@@ -75,6 +75,13 @@ public final class LuminaConfig {
     public static final String KEY_BLOCK_SHADOWS = "organellium.lumina.blockShadows";
     /** [DELTA] F15 (2026-11-17): la luz INDIRECTA (el rebote fino con color). */
     public static final String KEY_BOUNCE = "organellium.lumina.bounce";
+    /**
+     * [DELTA] P1 LUMINA-P (2026-11-17, noche 12): construir la PIRAMIDE de luz (los niveles gruesos
+     * del atlas). Default <b>false</b> a proposito: en P1 la piramide se construye pero NO se usa, y
+     * lo unico que hace es costar. El flag existe para MEDIR ese coste con y sin ella en la misma
+     * sesion (`docs/plans/luz-piramide.md`, fase P1). Cuando P2 la use, el default cambia.
+     */
+    public static final String KEY_PIRAMIDE = "organellium.lumina.piramide";
 
     /**
      * [DELTA] 2026-10-21: la resolucion por defecto. El General la subio a <b>2</b> (media) tras
@@ -111,6 +118,8 @@ public final class LuminaConfig {
     private static boolean blockShadows;
     /** [DELTA] F15 (2026-11-17): la luz indirecta (rebote fino). */
     private static boolean bounce;
+    /** [DELTA] P1 LUMINA-P (2026-11-17, noche 12): construir la piramide (no se usa todavia). */
+    private static boolean piramide;
 
     /** El motor entero (ON = nuestra iluminacion; OFF = la de vanilla). */
     public static boolean engineEnabled() {
@@ -149,6 +158,12 @@ public final class LuminaConfig {
         return bounce;
     }
 
+    /** [DELTA] P1 LUMINA-P (2026-11-17, noche 12): construir la piramide. Default OFF (no se usa). */
+    public static boolean piramideEnabled() {
+        resolve();
+        return piramide;
+    }
+
     /**
      * [DELTA] LUMINA (2026-10-21): las claves que POSEE LUMINA (las nuevas y las viejas).
      *
@@ -163,7 +178,7 @@ public final class LuminaConfig {
      */
     private static final java.util.Set<String> OWNED_KEYS = java.util.Set.of(
             KEY_ENABLED, KEY_RESOLUTION, KEY_ENTITY_SHADOWS, KEY_BLOCK_SHADOWS, KEY_BOUNCE,
-            LEGACY_RESOLUTION, LEGACY_ENTITY_SHADOWS);
+            KEY_PIRAMIDE, LEGACY_RESOLUTION, LEGACY_ENTITY_SHADOWS);
 
     /** Si LUMINA es la que lee (y posee) esta clave. */
     public static boolean ownsKey(String key) {
@@ -205,6 +220,10 @@ public final class LuminaConfig {
         // [DELTA] F15 (2026-11-17): el rebote fino ON por defecto -es la luz indirecta que falta y el
         // General la pidio-; el archivo del jugador la apaga con `organellium.lumina.bounce=false`.
         bounce = bool(new String[] { KEY_BOUNCE }, true);
+        // [DELTA] P1 LUMINA-P (2026-11-17, noche 12): OFF por defecto. En P1 la piramide se
+        // construye para MEDIR su coste; nadie la lee todavia. Con esto apagado, el frame es
+        // exactamente el de antes de P1 (la fase no puede cambiar lo que se ve).
+        piramide = bool(new String[] { KEY_PIRAMIDE }, false);
     }
 
     private static boolean resolved;

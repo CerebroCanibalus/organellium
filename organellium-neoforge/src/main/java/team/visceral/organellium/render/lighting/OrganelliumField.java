@@ -325,6 +325,29 @@ public final class OrganelliumField {
     public static final int ATLAS_H = TILES_PER_ROW * TILE_H;
     public static final int TEXELS = ATLAS_W * ATLAS_H;
 
+    // ------------------------------------------------------------------------------------------
+    // [DELTA] P1 LUMINA-P (2026-11-17, noche 12): LA PIRAMIDE DE LUZ (niveles gruesos)
+    // ------------------------------------------------------------------------------------------
+    //
+    // QUE ES: el mismo atlas, en mips. L0 es el campo (1 muestra/bloque, 16^3 por seccion). L1 es su
+    // reduccion a 8^3, y asi hasta 1 muestra por seccion. El diseno completo esta en
+    // `docs/plans/luz-piramide.md`.
+    //
+    // POR QUE CADA NIVEL ES UN ATLAS PROPIO Y NO UNOS MIPS DE LA MISMA IMAGEN: la forma del tile
+    // cambia (LATTICE^2 x LATTICE), y un `vkCmdBlitImage` o una imagen con mips obligaria a
+    // `setLevelViews` y a que todos los niveles compartieran tamano de fila. Con un atlas por nivel,
+    // la lectura de un nivel es la MISMA formula que la del campo (tile en (tx*W, ty*dim)), y el
+    // kernel de reduccion puede escribir cualquier nivel sin casos especiales.
+    //
+    // P1 SOLO CONSTRUYE: nadie lee estas imagenes todavia. El objetivo de la fase es medir el coste
+    // de la reduccion con y sin ella (clave `organellium.lumina.piramide`, OFF por defecto).
+    /** Muestras por eje de L1 (L0 tiene {@link #LATTICE} = 16). */
+    public static final int PIRAMIDE_L1_DIM = LATTICE / 2;
+    /** Ancho del tile de L1: `dim^2`, la misma forma que el campo. (o_-) */
+    public static final int PIRAMIDE_L1_TILE_W = PIRAMIDE_L1_DIM * PIRAMIDE_L1_DIM;
+    public static final int PIRAMIDE_L1_W = TILES_PER_ROW * PIRAMIDE_L1_TILE_W;
+    public static final int PIRAMIDE_L1_H = TILES_PER_ROW * PIRAMIDE_L1_DIM;
+
     /** 1.048.576 muestras x 4 B = 4 MB por imagen (A y B). */
     public static final int BYTES = TEXELS * Integer.BYTES;
 
@@ -536,6 +559,20 @@ public final class OrganelliumField {
      */
     private static VulkanImage blurImage;
 
+    /**
+     * [DELTA] P1 LUMINA-P (2026-11-17, noche 12): EL PRIMER NIVEL DE LA PIRAMIDE (L1, 8^3 por
+     * seccion). 1024 x 128 RGBA8 = <b>512 KB</b>. La llena `field_reduce.csh` desde el composito.
+     *
+     * <p>En P1 NO se bindea a ningun sampler: existe para medir el coste de construirla. Si la fase
+     * P2 la usa, el vertex empezara a leerla para lo lejano y la cola 2D desaparece.</p>
+     */
+    private static VulkanImage piramideL1;
+
+    /** Telemetria de P1: cuantas reducciones se han encolado (una por frame con la clave ON). */
+    private static long reducciones;
+    /** La traza de P1 se escribe UNA vez (si no, un log por frame). */
+    private static boolean piramideTraza;
+
     /** Cuantos texeles del atlas son CAMPO (debajo van las filas de la escalera). */
     private static final int BLUR_FILAS = 256;
     // [DELTA] (2026-11-15) EL PUSH CRECE PARA LLEVAR LA MASCARA DEL SPLAT (8 uints mas).
@@ -552,6 +589,11 @@ public final class OrganelliumField {
     private static ComputePipeline splatPipeline;
     /** [DELTA] (2026-11-14) el compute del difuminado (dos pasadas separables por frame). */
     private static ComputePipeline blurPipeline;
+    /**
+     * [DELTA] P1 LUMINA-P (2026-11-17, noche 12): el compute de la REDUCCION de la piramide. Uno
+     * solo para los cuatro niveles (el nivel va en el push constant). (o_-)
+     */
+    private static ComputePipeline reducePipeline;
     /** Si el splat reescribio B ENTERO este frame (entonces B es pristina y se puede difuminar). */
     private static boolean blurFresh;
 
@@ -648,6 +690,15 @@ public final class OrganelliumField {
     private static final int SPLAT_PUSH_SIZE = 16 * Integer.BYTES;
     private static final ByteBuffer SPLAT_PUSH =
             ByteBuffer.allocateDirect(SPLAT_PUSH_SIZE).order(ByteOrder.nativeOrder());
+
+    /**
+     * [DELTA] P1 LUMINA-P (2026-11-17, noche 12): push constant de la REDUCCION = 4 uints = 16 B:
+     * {@code srcDim, dstDim, tilesPerRow, _pad}. Con esos tres numeros el MISMO kernel hace 16->8,
+     * 8->4, 4->2 y 2->1: no hay un shader por nivel. (o_-)
+     */
+    private static final int REDUCE_PUSH_SIZE = 4 * Integer.BYTES;
+    private static final ByteBuffer REDUCE_PUSH =
+            ByteBuffer.allocateDirect(REDUCE_PUSH_SIZE).order(ByteOrder.nativeOrder());
 
     /** [DELTA] P4 (2026-10-20): los push constants de la SUBIDA (la seccion) y del READBACK (el tamano del atlas). */
     // [DELTA] P4-fix (2026-10-20): el push de la SUBIDA es de 10 ints (40 bytes), NO de 8: el shader
@@ -2199,6 +2250,17 @@ public final class OrganelliumField {
                 .setLinearFiltering(false)
                 .setClamp(false)
                 .createVulkanImage();
+        // [DELTA] P1 LUMINA-P (2026-11-17, noche 12): L1 DE LA PIRAMIDE. Solo STORAGE: en P1 no lo lee
+        // ningun sampler (y en P2 lo leera un compute de reconstruccion, no el fragment, para no
+        // gastar un sampler mas en el vertex).
+        if (team.visceral.organellium.glue.config.LuminaConfig.piramideEnabled()) {
+            piramideL1 = VulkanImage.builder(PIRAMIDE_L1_W, PIRAMIDE_L1_H)
+                    .setFormat(VK_FORMAT_R8G8B8A8_UINT)
+                    .setUsage(VK_IMAGE_USAGE_STORAGE_BIT)
+                    .setLinearFiltering(false)
+                    .setClamp(false)
+                    .createVulkanImage();
+        }
         // [DELTA] F15 (2026-11-17, noche 9): EL ATLAS DEL ALBEDO. Mismo layout que el campo; lo llena
         // la CPU (el MapColor no vive en la GPU) con el compute de subida del cache. Nace SIN limpiar
         // => el splat solo cuenta un albedo con su ALFA a 255 (la marca de "subido", ver
@@ -2398,6 +2460,14 @@ public final class OrganelliumField {
         blurPipeline = new ComputePipeline("basic/field_blur/field_blur",
                 new int[]{VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE},
                 BLUR_PUSH_SIZE);
+        // [DELTA] P1 LUMINA-P (2026-11-17, noche 12): LA REDUCCION. Dos storage images (el nivel N y
+        // el N+1) y 16 B de push. Sin SSBO: la reduccion no necesita ni mundo ni emisores, solo el
+        // atlas que ya esta en GPU.
+        if (team.visceral.organellium.glue.config.LuminaConfig.piramideEnabled()) {
+            reducePipeline = new ComputePipeline("basic/field_reduce/field_reduce",
+                    new int[]{VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE},
+                    REDUCE_PUSH_SIZE);
+        }
         // [DELTA] P8-bis (2026-10-21): el binding 7 (la sombra) YA NO esta en el splat: la sombra la
         // aplica el VERTEX del terreno (a resolucion de bloque). OJO: los computes declaran su lista
         // de descriptores A MANO (el `ComputePipeline` los recibe por parametro) => los tres sitios
@@ -3051,6 +3121,64 @@ public final class OrganelliumField {
             Initializer.LOGGER.error("[OrganelliumField] no se pudo crear el pipeline de la escalera", t);
             return false;
         }
+    }
+
+    /**
+     * [DELTA] P1 LUMINA-P (2026-11-17, noche 12): CONSTRUIR L1 DESDE EL COMPOSITO.
+     *
+     * <p>Se llama DESPUES del difuminado, para que la piramide reduzca lo que de verdad se ve (con la
+     * penumbra ya aplicada) y no el composito a medias. Un workgroup por seccion del anillo
+     * ({@link #SLOTS} = 256), y cada uno baja 4096 muestras a 512.</p>
+     *
+     * <p>LAS DOS BARRERAS SON NECESARIAS Y POR MOTIVOS DISTINTOS: la del composito convierte el
+     * `imageStore` del blur en lectura legitima (sin ella, la reduccion puede leer el frame anterior:
+     * el sintoma seria una piramide un frame atrasada, invisible en P1 porque nadie la lee, y un bug
+     * dificil de encontrar en P2); la de L1 la deja en GENERAL, que es el layout en el que un compute
+     * puede escribirla. Con `currentLayout` como origen no se inventa un layout inicial.</p>
+     */
+    private static void reducirPiramide(VkCommandBuffer cb) {
+        if (reducePipeline == null || piramideL1 == null || composite == null) {
+            return;
+        }
+        try (MemoryStack stack = stackPush()) {
+            VulkanImage.transitionLayout(stack, cb, composite, 0,
+                    VK_IMAGE_LAYOUT_GENERAL, VK_IMAGE_LAYOUT_GENERAL,
+                    VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_ACCESS_SHADER_WRITE_BIT,
+                    VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_ACCESS_SHADER_READ_BIT);
+            VulkanImage.transitionLayout(stack, cb, piramideL1, 0,
+                    piramideL1.getCurrentLayout(), VK_IMAGE_LAYOUT_GENERAL,
+                    VK_PIPELINE_STAGE_ALL_COMMANDS_BIT,
+                    VK_ACCESS_MEMORY_READ_BIT | VK_ACCESS_MEMORY_WRITE_BIT,
+                    VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_ACCESS_SHADER_WRITE_BIT);
+
+            REDUCE_PUSH.clear();
+            REDUCE_PUSH.putInt(LATTICE);                 // srcDim: el nivel 0
+            REDUCE_PUSH.putInt(PIRAMIDE_L1_DIM);         // dstDim: L1
+            REDUCE_PUSH.putInt(TILES_PER_ROW);           // el anillo
+            REDUCE_PUSH.putInt(0);
+            REDUCE_PUSH.flip();
+
+            reducePipeline.bind(cb);
+            reducePipeline.pushConstants(cb, REDUCE_PUSH);
+            reducePipeline.bindResources(cb,
+                    new ComputePipeline.StorageImageResource(composite.getImageView()),
+                    new ComputePipeline.StorageImageResource(piramideL1.getImageView()));
+            reducePipeline.dispatch(cb, SLOTS, 1, 1);
+            reducciones++;
+        }
+    }
+
+    /** Telemetria de P1: los tamanos, UNA vez, para que el log diga que se construyo y cuanto ocupa. */
+    private static void trazaPiramideUnaVez() {
+        if (piramideTraza) {
+            return;
+        }
+        piramideTraza = true;
+        Initializer.LOGGER.info("[piramide] L1 construido: {}x{} RGBA8 = {} KB por frame; "
+                        + "L0 {}x{} => reduccion 1/8 del volumen ({})",
+                PIRAMIDE_L1_W, PIRAMIDE_L1_H,
+                (PIRAMIDE_L1_W * PIRAMIDE_L1_H * 4L) / 1024L,
+                ATLAS_W, ATLAS_H, reducciones);
     }
 
     private static void splat(VkCommandBuffer cb, int sourceCount) {
