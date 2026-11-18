@@ -233,20 +233,27 @@ class PaseUnicoTest {
                 "src/main/resources/assets/vulkanmod/shaders/basic/terrain/terrain.vsh",
                 "src/main/resources/assets/vulkanmod/shaders/basic/terrain/terrain_fade.vsh"}) {
             String s = Files.readString(Path.of(ruta));
-            assertTrue(s.contains("mix(Color.rgb * blockTerm * tono, propio, cobertura)"),
-                    ruta + ": la autoridad tiene que ser la COBERTURA (`mix`), o la sombra de nuestro"
-                            + " campo es invisible");
-            // [DELTA] (2026-11-17, noche 11) **LA COBERTURA ES `caja * rampa`.** El alfa del atlas es
-            // binario y sigue mandando en la COLA (el candado del far tier), pero como peso del `mix`
-            // daba una frontera dura de 1 bloque (los "parches" del reporte) y pintaba NEGRO donde el
-            // emisor alcanza pero un muro lo tapa. `orgRampaAutoridad` cede la autoridad con la luz.
-            assertTrue(s.contains("orgRampaAutoridad(fld.rgb)"),
-                    ruta + ": la cobertura tiene que ser `caja * orgRampaAutoridad(fld.rgb)` (la rampa"
-                            + " continua), no el alfa a secas");
-            assertTrue(s.contains("float caja = clamp(fld.a, 0.0, 1.0);"),
-                    ruta + ": el alfa se sigue leyendo aparte como `caja` (el candado de la cola)");
+            // [DELTA] LUMINA 2.0 P1 (2026-11-18) **LA AUTORIDAD YA NO ES UN `mix`: ES LA LEY.**
+            // El alfa del atlas es el NIVEL (no la cobertura) y el brillo sale de la ley evaluada en el
+            // nivel; el campo solo aporta la OCLUSION. Se exige el contrato nuevo linea a linea.
+            assertTrue(s.contains("float nivN = fld.a * (15.0 / 255.0);"),
+                    ruta + ": el alfa tiene que leerse como NIVEL (0..15), no como cobertura");
+            assertTrue(s.contains("float caja = step(0.5, fld.a);"),
+                    ruta + ": la cobertura pasa a derivarse del nivel (nivel > 0)");
+            assertTrue(s.contains("float esperado = orgCurvaNivel(nivN * (1.0 / 15.0)) * ORG_LEY_GANANCIA;"),
+                    ruta + ": el brillo esperado tiene que salir de la LEY, no de un valor guardado");
+            assertTrue(s.contains("oclu = (caja > 0.5 && esperado > 1.0e-4) ? clamp(mag / esperado, 0.0, 1.0) : 1.0;"),
+                    ruta + ": la oclusion se saca por DIVISION (luma / esperado)");
+            assertTrue(s.contains("vec3 bloque = orgBloqueAmbar(f9) * tono * Color.rgb;"),
+                    ruta + ": el bloque tiene que componerse con la rampa AMBAR de vanilla y el tono");
+            assertTrue(s.contains("lightCol = Color.rgb * skyTerm + bloque + cola * (1.0 - caja);"),
+                    ruta + ": el cielo se suma aparte y la cola solo fuera de la caja");
+            assertFalse(s.contains("mix(Color.rgb * blockTerm * tono, propio, cobertura)"),
+                    ruta + ": la autoridad por `mix` YA NO VALE (sustituia el brillo de vanilla)");
             assertTrue(s.contains("vec3 tono = orgTinte(orgTonoLuz(fld, colaLuz), LADDER_TONO_FUERZA);"),
                     ruta + ": el tono tiene que salir del campo de 1 muestra/bloque (la caja) y no de la rejilla de 16");
+            assertFalse(s.contains("orgPropio("),
+                    ruta + ": `orgPropio` (la ganancia aplicada al nucleo) ya no se usa en el terreno");
             assertFalse(s.contains("max(Color.rgb * blockTerm"),
                     ruta + ": `max` NO puede oscurecer => la sombra desaparece (era el bug de las sombras)");
             assertTrue(s.contains("orgColaLuz(preWavePos)"),
