@@ -124,7 +124,17 @@ void main() {
     // la vez, sin poder decir cual de los dos mentia (costo: horas).
     // AHORA: el vertex pinta el MISMO valor que aplica (el `fld` de la rama normal) y el fragment
     // lo muestra tal cual => lo que se ve ES la luz que se va a aplicar.
-    if (u_OrgField.w > 2.5) {
+    if (u_OrgField.w > 3.5) {
+        // [DELTA] LUMINA 2.0 P1 (2026-11-18): LOS TRES CRUDOS, EN LOS TRES CANALES.
+        //   R = el alfa del COMPOSITO (nivel/15)  -> 0 = el nivel no llega
+        //   G = la LUMA del rgb del campo        -> 0 = el composito esta vacio
+        //   B = el nivel de `Position.a` / 15    -> 0 = el vertice no lleva la luz de vanilla
+        // El fragment (w > 1.5) los pinta CRUDOS (sin textura ni tinte): lo que se ve ES el dato. (o_-)
+        vec4 fldCrudo = orgFieldMaskTerreno(preWavePos);
+        float lumaCruda = dot(fldCrudo.rgb, vec3(0.299, 0.587, 0.114));
+        float nivelVa = float(bitfieldExtract(uint(Position.a), 4, 4)) / 15.0;
+        lightCol = vec3(fldCrudo.a, lumaCruda, nivelVa);
+    } else if (u_OrgField.w > 2.5) {
         // [DELTA] P8-bis (2026-10-21): EL MODO DEBUG DE LA SOMBRA: la MASCARA (1 = sin sombra;
         // 0,35 = en la sombra). Es un INSTRUMENTO (off por defecto): dice donde esta la silueta
         // proyectada sin el ruido de la luz. Lo enciende `-Dorganellium.light.shadow.debug=true`.

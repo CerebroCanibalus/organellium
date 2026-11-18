@@ -253,6 +253,18 @@ public final class OrganelliumField {
     private static volatile boolean shadowDebug =
             "true".equalsIgnoreCase(flagString("organellium.light.shadow.debug"));
 
+    /**
+     * [DELTA] LUMINA 2.0 (2026-11-18): EL INSTRUMENTO DE LOS CRUDOS (`u_OrgField.w = 4`).
+     *
+     * <p>POR QUE EXISTE: P1 fallo TRES veces con el mismo sintoma (el terreno plano a 0,125) y las tres
+     * veces se diagnostico LEYENDO CODIGO. Los tres candidatos -el alfa del composito, el rgb del campo y
+     * el nivel de `Position.a`- se pintan ahora en los tres canales del vertex y el modo debug del
+     * fragment los muestra CRUDOS (sin textura ni tinte), asi que una captura dice cual de los tres
+     * miente. Default OFF; se enciende con {@code -Dorganellium.light.field.niveldebug=true}.</p>
+     */
+    private static volatile boolean nivelDebug =
+            "true".equalsIgnoreCase(flagString("organellium.light.field.niveldebug"));
+
     /** Enciende/apaga el modo debug DEL CAMPO en vivo (instrumento de juego). */
     public static void setDebug(boolean on) {
         debug = on;
@@ -2417,7 +2429,9 @@ public final class OrganelliumField {
         // TEÑIR, nunca mandar), el atlas vacio ya dice la verdad por si solo: una muestra sin hornear
         // tiene alfa 0 => cobertura 0 => manda vanilla. Asi el campo entra SECCION A SECCION, empezando
         // por la del jugador (el barrido va del centro hacia fuera), en el primer frame en que se hornea.
-        ORG.putFloat(12, shadowDebug ? 3.0f : (debug ? 2.0f : (enabled ? 1.0f : 0.0f)));
+        // 4 = los CRUDOS de LUMINA 2.0 (alfa = nivel, rgb = brillo, azul = nivel de `Position.a`).
+        ORG.putFloat(12, nivelDebug ? 4.0f
+                : (shadowDebug ? 3.0f : (debug ? 2.0f : (enabled ? 1.0f : 0.0f))));
         // [DELTA] F0 (2026-10-19): la MISMA origen, en SECCIONES DE MUNDO (exacta). Es lo que usa el
         // shader para calcular el ANILLO del atlas. Los offsets van en BYTES (0, 4, 8, 12): el mismo
         // bug medido que arriba (el `putFloat` toma el offset en bytes, no el indice de float).
