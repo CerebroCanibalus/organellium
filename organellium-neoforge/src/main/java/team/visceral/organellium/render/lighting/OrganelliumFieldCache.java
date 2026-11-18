@@ -133,7 +133,16 @@ public final class OrganelliumFieldCache {
         if (huella != -1) {
             return huella;
         }
-        int h = (0x811C9DC5 ^ VERSION);
+        // [DELTA] LUMINA 2.0 P3 (2026-11-18): EL MODO DE LA PENUMBRA ENTRA EN LA HUELLA.
+        //
+        // POR QUE: el cono cambia el VALOR horneado, no solo el codigo. La huella protege del TEXTO de
+        // los kernels, asi que un cambio de codigo invalida los ficheros... pero el modo vive en un
+        // FLAG (`organellium.light.field.penumbra`), y con el mismo texto se pueden producir dos
+        // horneados distintos. Sin esto, un tile escrito con `off` se sirve tal cual al arrancar con
+        // `medio`, y como el hash de contenido coincide (el mundo no cambio) el cache lo da por bueno.
+        // Es exactamente la regla que ya se incumplio tres veces en esta clase: "la version es la de
+        // la LEY, no la del mundo". Aqui la ley incluye sus flags. (x_x)
+        int h = (0x811C9DC5 ^ VERSION ^ (OrganelliumField.PENUMBRA_MODO * 0x9E3779B1));
         int leidosAhora = 0;
         for (String ruta : LEY) {
             int hr = 0x811C9DC5;

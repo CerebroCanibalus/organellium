@@ -179,6 +179,24 @@ class PenumbraConoTest {
                 "el campo tiene que existir en el bloque del push constant del shader");
     }
 
+    /**
+     * **EL MODO ENTRA EN LA HUELLA DEL CACHE.** El cono cambia el VALOR horneado y el flag no cambia
+     * el texto de los kernels, asi que sin esto un tile escrito con `off` se sirve al arrancar con
+     * `medio` (el hash de contenido coincide porque el mundo no cambio). Es la regla que esta clase ya
+     * incumplio tres veces: "la version es la de la LEY, no la del mundo".
+     */
+    @Test
+    void elModoDeLaPenumbraEntraEnLaHuellaDelCache() {
+        String cache = leer(Path.of(
+                "src/main/java/team/visceral/organellium/render/lighting/OrganelliumFieldCache.java"));
+        assertTrue(cache.contains("OrganelliumField.PENUMBRA_MODO"),
+                "la huella del cache tiene que mezclar el MODO de la penumbra: dos brazos del A/B"
+                        + " comparten el texto de los kernels y producirian horneados distintos con la"
+                        + " misma huella");
+        assertTrue(cache.contains("kernelsLeidos"),
+                "y la huella sigue leyendo los kernels (no se puede degradar a un hash de rutas)");
+    }
+
     private static int contar(String s, String que) {
         int n = 0;
         int i = 0;

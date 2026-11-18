@@ -2394,6 +2394,14 @@ public final class OrganelliumField {
                         + "atlas {}x{} ({} MB), tile {}", SHADOW_LATTICE, SHADOW_LATTICE,
                 SHADOW_ATLAS_W, SHADOW_ATLAS_H,
                 (SHADOW_ATLAS_W * (long) SHADOW_ATLAS_H) / (1024 * 1024), SHADOW_TILE_W);
+        // [DELTA] LUMINA 2.0 P3 (2026-11-18): EL MODO DE LA PENUMBRA, EN EL LOG Y SIEMPRE.
+        //
+        // POR QUE: esta es la leccion de la misma noche -un flag que cambia lo que se ve y no sale en
+        // el log es un flag que MIENTE-. Con el cono, un A/B puede dar "no cambia nada" y no se sabe
+        // si es que el efecto es pequeño o si el flag no llego al cliente (los -D viajan por Gradle,
+        // y esa fue justo la trampa de `rebote=`). Aqui se ve el valor con el que se horneo.
+        Initializer.LOGGER.info("[OrganelliumField] penumbra={} (0=off, 1=solo extendidas, 2=todas)",
+                PENUMBRA_MODO);
         return true;
     }
 
