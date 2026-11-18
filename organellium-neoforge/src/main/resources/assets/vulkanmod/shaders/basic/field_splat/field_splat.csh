@@ -412,7 +412,29 @@ void main() {
         // [DELTA] LUMINA 2.0 P6-bis (2026-11-18): la GI (la difusion del frame anterior). Se lee por la
         // MISMA formula del tile que todo lo demas (el texel ya esta calculado arriba).
         vec3 giVal = vec3(imageLoad(giField, texel).rgb) / 255.0;
-        vec3 total = chosen + bounce + reboteFino + giVal;
+        // ================= EL PRESUPUESTO DE ENERGIA DE LA GI (P6-quater) =================
+        //
+        // MEDIDO el 18-11 con el A/B en caliente (misma sesion, `-Escena sala-ab`): la GI tal cual daba
+        // **+52 % de luma** pero las paredes pasaban de OLIVA (0,39/0,35/0,16) a **GRIS**
+        // (0,61/0,61/0,61), o sea que la saturación media se caia de 0,176 a 0,073. No era el color de
+        // la luz: era el RECORTE POR CANAL. La GI se sumaba encima de una superficie YA saturada
+        // (0,9/0,55/0,25 + 0,3/0,18/0,08), el rojo llegaba a 1 y el resto no, y al recortar el canal
+        // dominante la cromaticidad se va al blanco. Es exactamente lo que el comentario de `orgTinte`
+        // avisa: recortar por canal es lo que NO hay que hacer con el color.
+        //
+        // Y el equilibrio de la difusion en una sala CERRADA es `directa / (1 - ganancia)` con
+        // ganancia = reflectancia media (~0,46 en piedra) => 1,85x la luz directa. Eso es fisicamente
+        // correcto (una sala blanca cerrada acumula rebotes) pero NUESTRA composicion no tiene
+        // tonemapping: recorta, y recortar es perder el color. Vanilla tampoco amplifica.
+        //
+        // LA REGLA: la GI solo aporta donde CABE. Multiplicada por el hueco que deja la luz directa
+        // (`1 - luma(chosen)`), la GI entra ENTERA en la sombra (donde no hay nada) y aporta CERO donde
+        // la superficie ya esta saturada (donde sumar no se veria, solo se recortaria). No pierde brillo
+        // -esos pixeles ya estaban al maximo- y conserva el tono. Es la misma idea que el `room` que se
+        // quito en P1, pero aplicada al termino NUEVO (la GI) y no a la luz entera: el nucleo de vanilla
+        // no se toca. (o_-)
+        float hueco = clamp(1.0 - dot(chosen, LUMA), 0.0, 1.0);
+        vec3 total = chosen + bounce + reboteFino + giVal * hueco;
         // [DELTA] P8-bis (2026-10-21): aqui YA NO se recorta la luz con la sombra de las entidades: la
         // aplica el VERTEX del terreno, con el atlas de 1 byte por BLOQUE (aqui era por muestra de
         // 2x2x2 => la silueta del mob salia gruesa). Mismo termino y misma semantica.

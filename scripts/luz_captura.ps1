@@ -9,6 +9,7 @@
 # USO:
 #   scripts\luz_captura.ps1 -Tag p1-ley
 #   scripts\luz_captura.ps1 -Tag p1-ley -Sha fe14bb1f0 -Cmds "wait 40;tp @s 0 226 0 0 89;..."
+#   scripts\luz_captura.ps1 -Tag gia -Escena sala-ab     <- el A/B de la GI en UNA sesion (4 fotos)
 #
 # NOTA: el SHA por defecto es el HEAD del repo PRINCIPAL y el worktree hace checkout de EL, no del
 # arbol de trabajo (que puede tener 90 ficheros de otro track sin commitear).
@@ -111,7 +112,41 @@ if (-not [string]::IsNullOrWhiteSpace($ExtraCfg)) {
 
 # 4-ter) LA ESCENA DE SERIE. Escribe las MISMAS ordenes siempre (mismo mundo, misma camara): sin eso
 #        dos brazos no son comparables y la cifra es clima (landmine 136).
-if ($Escena -eq 'sala') {
+if ($Escena -eq 'sala-ab') {
+    # [DELTA] LUMINA 2.0 P6-quater (2026-11-18): **EL A/B DE LA GI EN UNA SOLA SESION.**
+    #
+    # POR QUE (landmine 138): el A/B de la GI entre dos SESIONES no es atribuible -el estado del
+    # horneado (que tile se horneo, que seccion llego del cache) pesa lo mismo que el efecto; medido el
+    # 18-11: +26 % de luma y una pared de OLIVA a GRIS que no era GI-. Aqui el MISMO cliente, en el
+    # MISMO mundo y con el MISMO horneado, hace cuatro fotos y el unico cambio es el interruptor:
+    #
+    #   ab1-gi-off   la referencia
+    #   ab2-gi1b     la difusion de 1 bloque (P6-bis): /organellium lumina gi on ; salto off
+    #   ab3-gi4b     la difusion + el SALTO de 4 bloques (P6-quater)
+    #   ab4-control  se apaga otra vez: TIENE que volver a ab1 (si no, el instrumento miente)
+    #
+    # La escena es la misma que `sala` (pasillo 3x5x17 con oclusor en z=8): la sombra tras el oclusor
+    # es donde la GI tiene que hablar.
+    $Cmds = ('gamemode creative;wait 20;' +
+        'tp @s 0 200 0 0 0;wait 20;' +
+        'fill -1 199 0 1 199 16 minecraft:smooth_stone;wait 5;' +
+        'fill -2 199 0 -2 204 16 minecraft:smooth_stone;wait 5;' +
+        'fill 2 199 0 2 204 16 minecraft:smooth_stone;wait 5;' +
+        'fill -1 204 0 1 204 16 minecraft:smooth_stone;wait 5;' +
+        'fill -1 199 16 1 204 16 minecraft:smooth_stone;wait 5;' +
+        'fill -1 199 -1 1 204 -1 minecraft:smooth_stone;wait 5;' +
+        'fill -1 200 8 1 200 8 minecraft:smooth_stone;wait 5;' +
+        'setblock 0 200 2 minecraft:torch;wait 200;' +
+        'organellium lumina gi off;wait 140;organellium shot ab1-gi-off;' +
+        'organellium lumina gi on;organellium lumina salto off;wait 160;' +
+        'organellium shot ab2-gi1b;' +
+        'organellium lumina salto on;wait 160;organellium shot ab3-gi4b;' +
+        'organellium lumina gi off;wait 140;organellium shot ab4-control')
+    if (-not $PSBoundParameters.ContainsKey('Altura')) { $Altura = 2 }
+    if (-not $PSBoundParameters.ContainsKey('Pitch')) { $Pitch = 12 }
+    Write-Host '[captura] escena=sala-ab (cuatro fotos, mismo cliente: off / 1 bloque / 4 bloques / control)'
+}
+elseif ($Escena -eq 'sala') {
     $Cmds = ('gamemode creative;wait 20;' +
         'tp @s 0 200 0 0 0;wait 20;' +
         'fill -1 199 0 1 199 16 minecraft:smooth_stone;wait 5;' +
