@@ -50,6 +50,16 @@ import static org.lwjgl.vulkan.VK10.VK_IMAGE_USAGE_SAMPLED_BIT;
 import static org.lwjgl.vulkan.VK10.VK_IMAGE_USAGE_STORAGE_BIT;
 import static org.lwjgl.vulkan.VK10.VK_MEMORY_PROPERTY_HOST_COHERENT_BIT;
 import static org.lwjgl.vulkan.VK10.VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT;
+import static org.lwjgl.vulkan.VK10.VK_ACCESS_MEMORY_READ_BIT;
+import static org.lwjgl.vulkan.VK10.VK_ACCESS_MEMORY_WRITE_BIT;
+import static org.lwjgl.vulkan.VK10.VK_ACCESS_SHADER_READ_BIT;
+import static org.lwjgl.vulkan.VK10.VK_ACCESS_SHADER_WRITE_BIT;
+import static org.lwjgl.vulkan.VK10.VK_IMAGE_LAYOUT_GENERAL;
+import static org.lwjgl.vulkan.VK10.VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+import static org.lwjgl.vulkan.VK10.VK_PIPELINE_STAGE_ALL_COMMANDS_BIT;
+import static org.lwjgl.vulkan.VK10.VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT;
+import static org.lwjgl.vulkan.VK10.VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT;
+import static org.lwjgl.vulkan.VK10.VK_PIPELINE_STAGE_VERTEX_SHADER_BIT;
 
 /**
  * [DELTA] (2026-11-15) El atlas de bricks y el reparto que lo llena desde el tile horneado.
@@ -271,6 +281,43 @@ public final class BrickAtlasGpu {
         // 8 bricks x 512 muestras = 4096 / 64 hilos = 64 grupos.
         packPipeline.dispatch(cb, 64, 1, 1);
         paquetes++;
+    }
+
+    /**
+     * [DELTA] LUMINA 2.0 P2-fix (2026-11-18): EL CICLO DE LAYOUT DEL ATLAS DE BRICKS.
+     *
+     * <p><b>EL BUG QUE ESTO CIERRA (medido con `u_OrgField.w = 6`)</b>: la cobertura de bricks era
+     * <b>0 %</b> con la feature encendida y `paquetes=885.248`, o sea que los dispatches se hacian. La
+     * causa es la landmine de siempre: el vendor transiciona a `SHADER_READ_ONLY_OPTIMAL` la imagen que
+     * BINDEA como sampler (el atlas de bricks), y un `imageStore` sobre una imagen en ese layout se
+     * DESCARTA EN SILENCIO. El atlas de bricks no tenia transiciones: la primera vez que se enlazo, sus
+     * escrituras dejaron de llegar. El tag se quedaba a 0, ninguna clave casaba y todo caia al atlas -
+     * con la imagen IDENTICA a no tener la feature.</p>
+     *
+     * <p>El ciclo correcto es el mismo que el del compósito: GENERAL (el compute escribe) &lt;-&gt;
+     * SHADER_READ_ONLY (el vértice lee). Se hace UNA vez por reparto, no por sección.</p>
+     */
+    public static void abrirEscritura(org.lwjgl.system.MemoryStack stack, VkCommandBuffer cb) {
+        if (atlas == null) {
+            return;
+        }
+        VulkanImage.transitionLayout(stack, cb, atlas, 0,
+                atlas.getCurrentLayout(), VK_IMAGE_LAYOUT_GENERAL,
+                VK_PIPELINE_STAGE_ALL_COMMANDS_BIT,
+                VK_ACCESS_MEMORY_READ_BIT | VK_ACCESS_MEMORY_WRITE_BIT,
+                VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_ACCESS_SHADER_WRITE_BIT);
+    }
+
+    /** Cierra el ciclo: deja el atlas como lo espera el VERTICE del terreno. */
+    public static void cerrarLectura(org.lwjgl.system.MemoryStack stack, VkCommandBuffer cb) {
+        if (atlas == null) {
+            return;
+        }
+        VulkanImage.transitionLayout(stack, cb, atlas, 0,
+                VK_IMAGE_LAYOUT_GENERAL, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
+                VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_ACCESS_SHADER_WRITE_BIT,
+                VK_PIPELINE_STAGE_VERTEX_SHADER_BIT | VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT,
+                VK_ACCESS_SHADER_READ_BIT);
     }
 
     /** La imagen del atlas (para la sonda y para el enlace). `null` si no se ha creado. (o_-) */

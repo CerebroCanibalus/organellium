@@ -1876,14 +1876,23 @@ public final class OrganelliumField {
                 // [DELTA] P4-fix (2026-10-20): PUT RELATIVO (el absoluto no avanza la posicion => el
                 // flip dejaba remaining=0 => se subian 0 bytes => el cache no subia nada).
                 for (int s = 0; s < samples.length && s < SAMPLES_PER_SECTION; s++) {
-                    // [DELTA] (2026-11-17, noche 7) **EL CACHE SUBE CON ALFA 0: PUEDE TEÑIR, NO MANDAR.**
-                //
-                // El alfa es la COBERTURA (la autoridad de la muestra). Un tile del cache puede ser de
-                // otra sesion o de otro mundo -el "parche que solo sale en un primer iniciado"- y con su
-                // alfa intacto MANDABA: sustituia la luz de vanilla por la de otro sitio. Con alfa 0 el
-                // cache aporta el COLOR (que es para lo que existe: que la luz salga coloreada al
-                // instante) y la autoridad la sigue dando el horneado de este mundo. (x_x)
-                UPLOAD_STAGING.putInt(samples[s] & 0x00FFFFFF);
+                    // [DELTA] LUMINA 2.0 P2b (2026-11-18): **EL ALFA VIAJA (SE ACABO EL `& 0x00FFFFFF`).**
+                    //
+                    // HISTORIA: el 17-11 se puso `& 0x00FFFFFF` para que el cache "pueda tenIR, NO
+                    // mandar", porque habia salido un parche con luz de otro mundo. En aquella ley el
+                    // alfa era la COBERTURA y el color se usaba fuera de el (`max`), asi que borrarlo
+                    // dejaba el tile aportando color. Con la ley de LUMINA 2.0 (P1) el alfa es EL NIVEL y
+                    // la composicion es `mix(leyVanilla, propio, autoridad)`: un alfa 0 deja
+                    // `autoridad = 0` y el color del tile NO SE USA NUNCA. O sea que desde P1 el cache no
+                    // aportaba NADA y nadie se entero (no da error: da "el cache no se nota").
+                    //
+                    // POR QUE AHORA ES SEGURO: `OrganelliumFieldCache.hash` no es el contenido de la
+                    // seccion, es el de su HALO (±1 seccion de ocupacion Y de emisores) mas el alcance.
+                    // El valor horneado es funcion EXACTAMENTE de eso, asi que un hash que coincide
+                    // significa que la luz es la misma: el parche de "otro mundo" no puede volver por
+                    // construccion. Y la HUELLA (texto de los kernels + modo de penumbra) cubre nuestra
+                    // aritmetica, que el hash no ve.
+                    UPLOAD_STAGING.putInt(samples[s]);
                 }
                 UPLOAD_STAGING.flip();
                 if (uploadBuffer == null) {
@@ -2316,6 +2325,13 @@ public final class OrganelliumField {
             return;                                   // la caja todavia no existe
         }
         int tilesPorFila = ATLAS_W / TILE_W;
+        // [DELTA] LUMINA 2.0 P2-fix (2026-11-18): EL CICLO DE LAYOUT DEL ATLAS DE BRICKS, alrededor del
+        // reparto. Sin el, las escrituras del compute se descartan en silencio en cuanto el vendor
+        // enlaza el atlas como sampler (medido: cobertura 0 % con paquetes=885.248). Ver
+        // `BrickAtlasGpu.abrirEscritura`.
+        try (MemoryStack stack = stackPush()) {
+            BrickAtlasGpu.abrirEscritura(stack, cb);
+        }
         for (int slot = 0; slot < SLOTS; slot++) {
             int bx = slot % BOX_X;
             int rest = slot / BOX_X;
@@ -2323,6 +2339,9 @@ public final class OrganelliumField {
             int by = rest / BOX_Z;
             BrickAtlasGpu.empaquetar(cb, composite, slot % tilesPorFila, slot / tilesPorFila,
                     ox + bx, oy + by, oz + bz);
+        }
+        try (MemoryStack stack = stackPush()) {
+            BrickAtlasGpu.cerrarLectura(stack, cb);
         }
     }
 
