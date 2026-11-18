@@ -92,7 +92,9 @@ if (-not [string]::IsNullOrWhiteSpace($ExtraCfg)) {
         $puestas += ($kv + '@@' + $destino)
         Write-Host ('[captura] cfg -> ' + (Split-Path $destino -Leaf) + ': ' + $kv)
     }
-}$lineas = @(
+}
+
+$lineas = @(
     ('name=' + $Tag),
     'mode=screenshot',
     ('seed=' + $Seed),
@@ -131,7 +133,13 @@ if ($puestas.Count -gt 0) {
     # el archivo viejo o el nuevo, nunca uno a medias.
     $porArchivo = @{}
     foreach ($p in $puestas) {
-        $partes = $p.Split('@@')
+        # OJO (2026-11-18, medido): `$p.Split('@@')` NO parte por "@@": PowerShell castea el string a
+        # char[] y String.Split(char[]) trata CADA caracter como separador => 'linea@@ruta' devuelve
+        # TRES partes ('linea', '', 'ruta'), el `Count -ne 2` saltaba la entrada y el flag se quedaba
+        # escrito en el archivo del jugador para siempre. Se vio con tres `penumbra=` acumuladas (43,
+        # 44, 45) despues de tres corridas que imprimieron "flags retirados". `-split` es regex y si
+        # respeta la cadena. (x_x)
+        $partes = $p -split '@@'
         if ($partes.Count -ne 2) { continue }
         if (-not $porArchivo.ContainsKey($partes[1])) { $porArchivo[$partes[1]] = @() }
         $porArchivo[$partes[1]] += $partes[0]
