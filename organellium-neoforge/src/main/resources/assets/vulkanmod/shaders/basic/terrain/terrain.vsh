@@ -125,7 +125,19 @@ void main() {
     // la vez, sin poder decir cual de los dos mentia (costo: horas).
     // AHORA: el vertex pinta el MISMO valor que aplica (el `fld` de la rama normal) y el fragment
     // lo muestra tal cual => lo que se ve ES la luz que se va a aplicar.
-    if (u_OrgField.w > 3.5) {
+    if (u_OrgField.w > 4.5) {
+        // [DELTA] LUMINA 2.0 (2026-11-18): LOS TRES TERMINOS DE LA COMPOSICION, CRUDOS.
+        //   R = autoridad (0 = manda vanilla; 1 = manda el volumen)
+        //   G = clamp(cola * 4)  -> si HAY G donde hay luz, la rejilla de 16 esta entrando
+        //   B = propio           -> el brillo que aporta el volumen
+        // Con la escena de 49 antorchas esto dice en UNA imagen de donde salen las manchas. (o_-)
+        vec4 fldC = orgFieldMaskTerreno(preWavePos);
+        float nivC = clamp(fldC.a, 0.0, 1.0);
+        float autC = smoothstep(0.0, 0.10, nivC);
+        vec4 colaC = orgColaLuz(preWavePos);
+        float proC = dot(fldC.rgb, LADDER_LUM) * ORG_LEY_GANANCIA;
+        lightCol = vec3(autC, clamp(length(orgColaRgb(colaC)) * 4.0, 0.0, 1.0), clamp(proC, 0.0, 1.0));
+    } else if (u_OrgField.w > 3.5) {
         // [DELTA] LUMINA 2.0 P1 (2026-11-18): LOS TRES CRUDOS, EN LOS TRES CANALES.
         //   R = el alfa del COMPOSITO (nivel/15)  -> 0 = el nivel no llega
         //   G = la LUMA del rgb del campo        -> 0 = el composito esta vacio

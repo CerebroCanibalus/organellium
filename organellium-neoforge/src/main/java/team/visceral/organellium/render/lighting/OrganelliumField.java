@@ -262,6 +262,15 @@ public final class OrganelliumField {
      * fragment los muestra CRUDOS (sin textura ni tinte), asi que una captura dice cual de los tres
      * miente. Default OFF; se enciende con {@code -Dorganellium.light.field.niveldebug=true}.</p>
      */
+    /**
+     * [DELTA] LUMINA 2.0 (2026-11-18): LOS TRES TERMINOS DE LA COMPOSICION (`u_OrgField.w = 5`):
+     * autoridad (R), cola (G) y brillo propio (B). Con la escena de 49 antorchas dice de donde salen
+     * las manchas de 16 bloques sin deducir nada. Default OFF
+     * ({@code -Dorganellium.light.field.terminos=true}).
+     */
+    private static volatile boolean terminosDebug =
+            "true".equalsIgnoreCase(flagString("organellium.light.field.terminos"));
+
     private static volatile boolean nivelDebug =
             "true".equalsIgnoreCase(flagString("organellium.light.field.niveldebug"));
 
@@ -2430,8 +2439,9 @@ public final class OrganelliumField {
         // tiene alfa 0 => cobertura 0 => manda vanilla. Asi el campo entra SECCION A SECCION, empezando
         // por la del jugador (el barrido va del centro hacia fuera), en el primer frame en que se hornea.
         // 4 = los CRUDOS de LUMINA 2.0 (alfa = nivel, rgb = brillo, azul = nivel de `Position.a`).
-        ORG.putFloat(12, nivelDebug ? 4.0f
-                : (shadowDebug ? 3.0f : (debug ? 2.0f : (enabled ? 1.0f : 0.0f))));
+        ORG.putFloat(12, terminosDebug ? 5.0f
+                : (nivelDebug ? 4.0f
+                : (shadowDebug ? 3.0f : (debug ? 2.0f : (enabled ? 1.0f : 0.0f)))));
         // [DELTA] F0 (2026-10-19): la MISMA origen, en SECCIONES DE MUNDO (exacta). Es lo que usa el
         // shader para calcular el ANILLO del atlas. Los offsets van en BYTES (0, 4, 8, 12): el mismo
         // bug medido que arriba (el `putFloat` toma el offset en bytes, no el indice de float).
