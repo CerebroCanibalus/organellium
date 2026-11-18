@@ -120,19 +120,6 @@ const ivec3 REBOTE_VECINO[6] = ivec3[6](
         ivec3(1, 0, 0), ivec3(-1, 0, 0), ivec3(0, 1, 0),
         ivec3(0, -1, 0), ivec3(0, 0, 1), ivec3(0, 0, -1));
 
-// [DELTA] LUMINA 2.0 P1 (2026-11-18): EL ALFA DEL COMPOSITO ES EL NIVEL.
-//
-// El terreno lee `fieldB` (el composito) y este kernel lo reescribe ENTERO cada frame: el bake pone el
-// nivel en el alfa, y aqui hay que CONSERVARLO. Donde el splat anade una fuente que no viene del horneado
-// (la luz dinamica, el far tier, el rebote), se escribe el NIVEL EQUIVALENTE a su brillo, invirtiendo la
-// ley: c = lum/1.5 ; f = 4c/(1+3c) ; alfa = f*255, con f = nivel/15. Asi la composicion mide
-// `esperado = curva(f)*1.5 = lum` y la oclusion de esa muestra sale 1 (nadie la tapa). (o_-)
-uint nivelDeBrillo255(float lum) {
-    float c = clamp(lum / 1.5, 0.0, 1.0);
-    float f = 4.0 * c / (1.0 + 3.0 * c);
-    return uint(clamp(f, 0.0, 1.0) * 255.0 + 0.5);
-}
-
 void main() {
     // El workgroup ES una seccion de la caja: dispatch(BOX_X, BOX_Y, BOX_Z).
     ivec3 boxPos = ivec3(gl_WorkGroupID.xyz);
@@ -276,8 +263,7 @@ void main() {
             // "aqui manda vanilla" => la antorcha en la mano DESAPARECERIA del terreno. Su oclusion ya
             // se aplico arriba con `orgTransmitencia255` (la misma del horneado), asi que donde manda
             // es exactamente donde el near tier tiene la autoridad. (x_x)
-            outv = uvec4(best * bestR / 255u, best * bestG / 255u, best * bestB / 255u,
-                nivelDeBrillo255(float(best) / 255.0));
+            outv = uvec4(best * bestR / 255u, best * bestG / 255u, best * bestB / 255u, 255u);
         }
 
         // [DELTA] P7 (2026-10-20): EL MAXIMO, NO LA SUMA (una sola luz).
@@ -394,8 +380,7 @@ void main() {
         // horneado (0 => manda vanilla). Sin esto, la luz del far tier y el rebote -que solo entran
         // donde el near tier calla- quedarian dibujadas en el atlas pero invisibles en pantalla. (o_-)
         if (dot(total, LUMA) > (0.5 / 255.0)) {
-            // el alfa es el NIVEL equivalente a lo que aporta esta muestra (no un 255 fijo) (o_-)
-            outv.a = nivelDeBrillo255(dot(total, LUMA));
+            outv.a = 255u;
         }
 
         imageStore(fieldB, texel, outv);
