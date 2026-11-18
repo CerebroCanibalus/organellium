@@ -2337,8 +2337,21 @@ public final class OrganelliumField {
             int rest = slot / BOX_X;
             int bz = rest % BOX_Z;
             int by = rest / BOX_Z;
-            BrickAtlasGpu.empaquetar(cb, composite, slot % tilesPorFila, slot / tilesPorFila,
-                    ox + bx, oy + by, oz + bz);
+            int wx = ox + bx;
+            int wy = oy + by;
+            int wz = oz + bz;
+            // [DELTA] LUMINA 2.0 P2-fix (2026-11-18): EL TILE ES EL DEL ANILLO, NO EL DE LA CAJA.
+            //
+            // MEDIDO: el A/B atlas contra bricks dejaba 1,58 % de pixeles con diferencia >0,05 y la
+            // luma global 4,8 % mas baja, en REGIONES RECTANGULARES (del tamano de un brick). La causa
+            // era esta: aqui se pasaba `slot` (el INDICE DE LA CAJA, 0..255) como posicion del tile,
+            // pero el atlas de secciones indexa por el ANILLO (`orgRingSlot`), que es la seccion de
+            // MUNDO modulo la caja. O sea que el brick de cada seccion se llenaba con la luz de OTRA
+            // seccion del atlas: el tag casaba (la clave es la correcta) y el dato no.
+            // ESPEJO: `fieldSample` lee `orgRingSlot(worldSec)`.
+            int anillo = VoxelOccupancyBuffer.ringSlot(wx, wy, wz);
+            BrickAtlasGpu.empaquetar(cb, composite, anillo % tilesPorFila, anillo / tilesPorFila,
+                    wx, wy, wz);
         }
         try (MemoryStack stack = stackPush()) {
             BrickAtlasGpu.cerrarLectura(stack, cb);

@@ -137,6 +137,46 @@ class BrickContractTest {
 
     // ---- utilidades ----
 
+    /**
+     * **EL TILE DEL REPARTO ES EL DEL ANILLO, NO EL DE LA CAJA.** Medido el 18-11: el A/B atlas contra
+     * bricks dejaba 1,58 % de pixeles con diferencia &gt;0,05 en REGIONES RECTANGULARES del tamano de un
+     * brick, con la luma global 4,8 % mas baja. El reparto pasaba `slot` (el INDICE DE LA CAJA, 0..255)
+     * como posicion del tile, mientras el atlas de secciones indexa por el ANILLO (`orgRingSlot` =
+     * seccion de mundo modulo la caja). El brick se llenaba con la luz de OTRA seccion: el tag casaba
+     * (la clave si es la correcta) y el dato no, y el sintoma se diagnostica como "el muestreo esta mal".
+     */
+    @Test
+    void elRepartoUsaElTileDelAnilloYNoElDeLaCaja() throws Exception {
+        String src = new String(java.nio.file.Files.readAllBytes(java.nio.file.Path.of(
+                "src/main/java/team/visceral/organellium/render/lighting/OrganelliumField.java")),
+                java.nio.charset.StandardCharsets.UTF_8);
+        assertTrue(src.contains("int anillo = VoxelOccupancyBuffer.ringSlot(wx, wy, wz);"),
+                "el reparto tiene que pedir el slot del ANILLO de la seccion de mundo");
+        assertFalse(src.contains("BrickAtlasGpu.empaquetar(cb, composite, slot % tilesPorFila"),
+                "no se puede pasar el indice de la CAJA como tile: el atlas indexa por anillo");
+        assertTrue(src.contains("anillo % tilesPorFila, anillo / tilesPorFila"),
+                "y el tile que se pasa es el del anillo");
+    }
+
+    /**
+     * **EL INSTRUMENTO DE COBERTURA SE PINTA AL FINAL.** Su primera version asignaba `lightCol` dentro de
+     * la composicion, y la composicion la sobrescribe despues (`min(total, 1)`): el modo `w = 6` pintaba
+     * la luz normal y parecia no hacer nada (costo una corrida). Y los colores tienen que ser
+     * INEQUIVOCOS: los modos 4 y 5 tambien dan rojo con el verde a cero, y dos mediciones se leyeron mal.
+     */
+    @Test
+    void elInstrumentoDeCoberturaSePintaAlFinalYConColoresInequivocos() throws Exception {
+        String src = leer(TERRAIN_VSH);
+        int instrumento = src.indexOf("lightCol = brickUsado ? vec3(0.0, 1.0, 0.0) : vec3(0.0, 0.0, 1.0);");
+        int asignacion = src.indexOf("vertexColor = vec4(lightCol, Color.a);");
+        assertTrue(instrumento > 0 && asignacion > 0, "las dos piezas tienen que existir");
+        assertTrue(instrumento < asignacion,
+                "el instrumento va ANTES de `vertexColor` pero DESPUES de la composicion: si se pinta"
+                        + " dentro de la composicion, `min(total, 1)` lo sobrescribe y parece que no hace nada");
+        assertTrue(src.contains("bool brickUsado = false;") && src.contains("brickUsado = true;"),
+                "y la marca del brick tiene que vivir en `main`, no dentro de la rama del cielo");
+    }
+
     private static String leer(String path) throws Exception {
         try (InputStream in = BrickContractTest.class.getResourceAsStream(path)) {
             assertTrue(in != null, "no se encuentra " + path);

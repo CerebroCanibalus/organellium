@@ -91,6 +91,10 @@ const float UV_INV = 1.0 / 32768.0;
 const vec3 POSITION_INV = vec3(1.0 / 2048.0);
 
 void main() {
+    // [DELTA] LUMINA 2.0 P2 (2026-11-18): la cobertura del brick, para el instrumento `w = 6`.
+    // Vive en `main` (y no dentro de la rama del cielo) porque el instrumento se pinta AL FINAL, despues
+    // de la composicion.
+    bool brickUsado = false;
     const vec3 baseOffset = bitfieldExtract(ivec3(gl_InstanceIndex) >> ivec3(0, 16, 8), 0, 8);
     vec4 pos = vec4(fma(Position.xyz, POSITION_INV, ChunkOffset + baseOffset), 1.0);
 
@@ -177,7 +181,7 @@ void main() {
         //   `u_OrgField.w = 6` pinta VERDE donde el vertice leyo el BRICK y ROJO donde cayo al atlas
         //   de secciones. Sin esto, "el camino de bricks funciona" no distingue "los lee todos" de
         //   "cae al atlas en el 90 % y no se nota" (que es exactamente la landmine 102).
-        bool brickUsado = false;
+        brickUsado = false;
         {
             // [DELTA] LUMINA 2.0 P2-fix (2026-11-18): **LA CLAVE ES DE MUNDO, Y `preWavePos` NO LO ES.**
             //
@@ -202,17 +206,9 @@ void main() {
                 brickUsado = true;
             }
         }
-        if (u_OrgField.w > 5.5) {
-            // [DELTA] LUMINA 2.0 P2 (2026-11-18): COLORES INEQUIVOCOS.
-            //
-            // La primera version mezclaba el brillo con el marcador (verde = 0,15 fijo en dos canales)
-            // y el clasificador de la captura no podia distinguirla de los modos 4 y 5, que tambien
-            // dan rojo con el verde a cero. Dos mediciones se leyeron mal por eso. Ahora:
-            //   VERDE PURO  = el vertice leyo el BRICK.
-            //   AZUL PURO   = cayo al ATLAS de secciones.
-            // Sin informacion de luz: lo que se mide es la COBERTURA, y nada mas.
-            lightCol = brickUsado ? vec3(0.0, 1.0, 0.0) : vec3(0.0, 0.0, 1.0);
-        }
+        // EL INSTRUMENTO NO VA AQUI: la composicion de abajo SOBRESCRIBE `lightCol` (linea del
+        // `min(total, 1)`). Se aplica al final, justo antes de `vertexColor` (si no, se pinta la luz
+        // normal y el modo 6 parece no hacer nada: costo una corrida).
         // El termino de BLOQUE de vanilla (el fallback fuera de la caja): `full - sky` es exactamente la
         // parte de bloque (la tabla es max(bloque, cielo) + ambiente => la diferencia es la de bloque).
         vec3 full = sample_lightmap2(Sampler2, Position.a).rgb;
@@ -325,6 +321,17 @@ void main() {
         vSkyPart = Color.rgb * skyTerm;
     } else {
         lightCol = Color.rgb * sample_lightmap2(Sampler2, Position.a).rgb;
+    }
+    // [DELTA] LUMINA 2.0 P2 (2026-11-18): EL INSTRUMENTO DE LA COBERTURA, AL FINAL.
+    //
+    // POR QUE AQUI Y NO JUNTO AL BRICK: la composicion reescribe `lightCol` (`min(total, 1)`), asi que
+    // pintarlo antes dejaba la luz normal y el modo 6 parecia no hacer nada. Costo una corrida.
+    //
+    // COLORES INEQUIVOCOS (la version anterior mezclaba el brillo y se confundia con los modos 4 y 5):
+    //   VERDE PURO = el vertice leyo el BRICK.
+    //   AZUL PURO  = cayo al ATLAS de secciones.
+    if (u_OrgField.w > 5.5) {
+        lightCol = brickUsado ? vec3(0.0, 1.0, 0.0) : vec3(0.0, 0.0, 1.0);
     }
     vertexColor = vec4(lightCol, Color.a);
     texCoord0 = UV0 * UV_INV;
