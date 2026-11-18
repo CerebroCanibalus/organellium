@@ -207,6 +207,11 @@ void main() {
         uint sumG = 0u;
         uint sumB = 0u;
         uint maxW = 0u;
+    // [DELTA] LUMINA 2.0 P1 (2026-11-18): EL NIVEL SIN OCLUSION, que hasta hoy se calculaba (`w`
+    // abajo) y se TIRABA. Viaja en el ALFA del atlas: con el, la composicion del terreno sabe que
+    // brillo daria esta muestra SI no hubiera sombra (`curva(nivel/15)`, la tabla de vanilla) y el
+    // resto -la oscuridad- es lo que aporta el march de oclusion. Sin canal nuevo. (o_-)
+    uint maxNivel = 0u;
         // [DELTA] P8 (2026-10-21): LA COBERTURA DEL NEAR TIER (el alfa del atlas).
         // 1 = HAY un emisor dentro del alcance de esta MUESTRA (este la gobierna: su sombra es la
         // verdad, muestra a muestra). 0 = el near tier calla aqui (no hay emisor que alcance) =>
@@ -334,6 +339,8 @@ void main() {
                         // `OrganelliumField.referenceChecksum`: el producto es entero (0..255) y se
                         // aplica DESPUES del falloff. Un cubo lleno devuelve 0 (la luz muere); una
                         // losa devuelve 128 (la mitad); una capa de nieve, casi todo. (o_O)
+                        // el nivel SE GUARDA ANTES de la transmitancia: es el "sin sombra" (o_-)
+                        maxNivel = max(maxNivel, w);
                         uint tr = orgTransmitencia255(ep, blk, org, pc.pad != 0u);
                         if (tr == 0u) {
                             continue;
@@ -390,7 +397,10 @@ void main() {
         // muestra a muestra; el far tier y el rebote, que son de CELDA de 8 bloques, solo hablan
         // donde el near tier calla). ESPEJO EXACTO: `OrganelliumField.referenceChecksum` (la sonda
         // compara el alfa tambien: `t.a << 24`).
-        uvec4 value = uvec4(r, g, b, covered * 255u);
+        // [DELTA] LUMINA 2.0 P1: EL ALFA ES EL NIVEL (0..15 escalado a 0..255), no la cobertura.
+        // `nivel > 0` ES "hay un emisor que alcanza" (== la cobertura de antes), asi que no se pierde
+        // nada: el far tier y el rebote siguen callando donde el near tier tiene nivel. (o_-)
+        uvec4 value = uvec4(r, g, b, (maxNivel * 255u) / 15u);
         imageStore(fieldA, texel, value);
         imageStore(fieldB, texel, value);
     }

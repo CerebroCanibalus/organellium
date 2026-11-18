@@ -51,6 +51,7 @@ layout (binding = 10) uniform sampler2D Sampler10;
 // [DELTA] C2c (2026-10-19): el muestreo del campo (compartido con el fragment). Va DESPUES del UBO
 // porque usa `u_OrgField` y `Sampler6`.
 #include "organellium_field.glsl"
+#include "organellium_ley.glsl"
 // [DELTA] P8-bis (2026-10-21): la sombra de las entidades (1 byte por BLOQUE). Despues del UBO
 // porque usa `u_OrgField`/`u_OrgFieldSec`, y despues de `Sampler10`.
 #include "organellium_shadow.glsl"
@@ -206,46 +207,42 @@ void main() {
         // el aporte a `1 - cielo` ANTES de sumarle el cielo, mientras vanilla suma los dos y deja que
         // el `clampColor` del lightmap lo recorte al final. Medido en el arnes: de 0,721 a 0,976 el
         // centro (vanilla), o sea que nos faltaba un 26 % SOLO por el recorte. (o_-)
-        vec3 propio = orgPropio(fld.rgb * mix(vec3(1.0), Color.rgb, 0.5));
-        // [DELTA] P8-bis (2026-10-21): LA SOMBRA DE LAS ENTIDADES, solo a nuestro aporte (el cielo no lo
-        // tapa un mob, y el sol tiene su propia sombra).
+        // ============ [DELTA] LUMINA 2.0 P1 (2026-11-18) LA LEY MANDA ============
+        //
+        // El volumen aporta TRES cosas y ninguna es una magnitud inventada:
+        //   (1) el NIVEL del emisor dominante  -> `fld.a` (0..1 == nivel 0..15, ver `fieldSample`);
+        //   (2) su COLOR (el `tono`) y (3) su SOMBRA, que YA vienen aplicados en `fld.rgb` porque el
+        //       horneado escribe `curva(nivel/15) * transmitancia` (`i255` en `field_bake.csh`).
+        //
+        // UNIDADES (esto costo tres corridas): `fieldSample` YA devuelve el alfa normalizado a 0..1,
+        // o sea `nivel/15`. NO se divide otra vez por 255. La version que fallo hacia `fld.a*15/255`
+        // => nivel falso de 0,055 => `curva()` ~0,014 => el charco entero a negro (medido: max 0,292
+        // y el suelo PLANO a 0,125 con 43 shaders compilados y el cache de SPIR-V limpio). (x_x)
+        float nivelN = clamp(fld.a, 0.0, 1.0);                 // nivel/15 del emisor dominante
+        // LA AUTORIDAD ES CONTINUA: una rampa de dos niveles evita el canto de un bloque en el borde
+        // euclidiano del alcance (el "parche" con la forma del radio del emisor). En nivel 0, nada.
+        float autoridad = smoothstep(0.0, 0.10, nivelN);
+        // NUESTRA LUZ, en las MISMAS unidades que la tabla de vanilla (`getBrightness * f7`, con
+        // f7 = 1,5): la luma del volumen es ya `curva(nivel/15)*transmitancia`, asi que multiplicarla
+        // por 1,5 la deja identica a vanilla donde no hay sombra. El COLOR va en `tono`, no aqui:
+        // teñir el brillo ademas lavaba las fuentes azules ("la linterna de alma iluminaba poquisimo").
+        float propio = dot(fld.rgb, LADDER_LUM) * ORG_LEY_GANANCIA;
+        // LA SOMBRA DE LAS ENTIDADES: solo a nuestro aporte (el cielo no lo tapa un mob).
         propio *= orgEntityShadow(preWavePos);
-        // [DELTA] (2026-11-17, noche 3) **LA COMPOSICION ES UN `mix` POR COBERTURA, NO UN `max`.**
-        //
-        // QUE CAMBIA Y POR QUE (el reporte: "las sombras se perdieron completamente, cosa que sí
-        // funciona con las luces dinamicas"): `max` NUNCA puede oscurecer, asi que la sombra que el
-        // march de oclusion del horneado ya calculaba era invisible: donde el muro tapa la antorcha,
-        // nuestro campo vale 0 y `max` devolvia la luz de vanilla de siempre. Con la cobertura por
-        // muestra (el alfa del atlas, que hasta hoy se tiraba) el campo pasa a ser AUTORIDAD donde hay
-        // un emisor que alcanza el bloque: ahi entra `propio` CON su sombra. Donde no hay emisor que
-        // alcance -o fuera de la caja- la autoridad sigue siendo vanilla, que es exacta a 1 bloque.
-        // Y adios a `orgHueco`: esa rampa era lo que sumaba vanilla + campo en la penumbra y dejaba el
-        // anillo mas brillante que la fuente. (⌒‿⌒)
-        //
-        // LA COLA SE SUMA APARTE: es la unica pieza que puede aportar algo donde no hay emisor cerca, y
-        // el kernel la tiene acotada (0,12) para que no pueda pintar blanco ni tapar una sombra. (o_-)
-        // LA COLA SE SUMA SOLO FUERA DE NUESTRA AUTORIDAD (`1 - cobertura`).
-        //
-        // [DELTA] (2026-11-17, noche 6) Reporte del General sobre la captura: "despues de la sombra hay
-        // como un ligero tono de la propia luz, lo cual se ve mal, ahi deberia ser oscuridad pues hasta
-        // ahi llega la luz". Era exactamente la cola: un campo 2D sobre XZ, con su tono de la fuente,
-        // que se sumaba TAMBIEN dentro del radio del emisor -donde ya tenemos la luz exacta de la caja-.
-        // En la sombra no hay nada nuestro que la tape, asi que el velo calido de la cola era lo unico
-        // que se veia: la sombra salia gris-marron en vez de negra.
-        // Donde la cobertura vale 1 (la caja manda) la cola calla; fuera de la caja o donde no alcanza
-        // ningun emisor, la cola sigue sumando su color a la distancia, que es para lo que existe.
-        // LA AUTORIDAD SE PARTE EN DOS (`caja` y `rampa`), Y ESO ES EL ARREGLO DEL REPORTE.
-        //
-        // [DELTA] (2026-11-17, noche 11) `caja` = el alfa del atlas (binario: hay un emisor que
-        // alcanza, aunque un muro lo tape). `rampa` = cuanto aporta de verdad esa luz (0 en la sombra
-        // y en el ultimo escalon del alcance). La composicion usa el PRODUCTO; la COLA sigue usando
-        // `caja` a secas, porque si usara el producto entraria en la banda de transicion y volveria
-        // el anillo mas brillante que la fuente. Ver `orgRampaAutoridad`. (⌒‿⌒)
-        float caja = clamp(fld.a, 0.0, 1.0);
-        vec3 cobertura = vec3(caja * orgRampaAutoridad(fld.rgb));
-        vec3 bloque = mix(Color.rgb * blockTerm * tono, propio, cobertura)
-                + cola * (1.0 - caja);
-        lightCol = Color.rgb * skyTerm + bloque;
+        // LA LEY DE VANILLA LEIDA DEL VERTICE: `Position.a` lleva el nivel de bloque en los bits 4..7
+        // (`sample_lightmap2`, y el empaquetado esta en `VertexBuilder.CompressedVertexBuilder`).
+        // Fuera de nuestra autoridad el vertice tiene que dar EXACTAMENTE lo que daba antes.
+        vec3 leyVanilla = orgBloqueAmbar(
+                orgCurvaNivel(float(bitfieldExtract(uint(Position.a), 4, 4)) / 15.0) * ORG_LEY_GANANCIA);
+        // EL AMBAR SOLO DONDE NO HAY COLOR PROPIO: dentro del volumen manda el color de la FUENTE
+        // (una llama de alma es azul, y el ambar de vanilla la volveria violeta); fuera, `leyVanilla`
+        // es la tabla de vanilla tal cual, que es lo que habia antes de LUMINA.
+        vec3 brillo = mix(leyVanilla, vec3(propio), autoridad);
+        // EL TINTE DEL BLOQUE, con la misma fuerza de siempre en el campo (50 %: al 100 % el agua se
+        // apagaba, ver el comentario de abajo) y al 100 % donde manda vanilla. Continuo en el borde.
+        vec3 tinte = mix(vec3(1.0), Color.rgb, mix(1.0, 0.5, autoridad));
+        lightCol = Color.rgb * skyTerm + brillo * tono * tinte + cola * (1.0 - autoridad);
+
         // [DELTA] LUMINA (2026-10-21): EL TINTE DEL BLOQUE.
 //
 // EL BUG (reportado por el General): 'el agua, iluminada solo por nuestras luces, se pone GRIS; no

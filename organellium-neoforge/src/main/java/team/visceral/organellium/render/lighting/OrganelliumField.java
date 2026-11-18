@@ -3563,6 +3563,8 @@ public final class OrganelliumField {
                         // alcance de la muestra y ANTES del test de oclusion (un emisor tapado por
                         // un muro sigue contando: el near tier manda ahi => el muro tapa).
                         long covered = 0L;
+        // [DELTA] LUMINA 2.0 P1 (2026-11-18): EL NIVEL SIN OCLUSION, espejo de `maxNivel` del kernel.
+        long maxNivel = 0L;
                         for (int dy = -nb; dy <= nb; dy++) {
                             for (int dz = -nb; dz <= nb; dz++) {
                                 for (int dx = -nb; dx <= nb; dx++) {
@@ -3621,6 +3623,10 @@ public final class OrganelliumField {
                                         // [DELTA] P8 (2026-10-21): la cobertura (el alfa) se marca
                                         // aqui y ANTES de la oclusion. ESPEJO de `field_bake.csh`.
                                         covered = 1L;
+                                        // [DELTA] LUMINA 2.0 P1: el nivel se toma ANTES de la
+                                        // transmitancia: es el "sin sombra", igual que en
+                                        // `field_bake.csh` (o_-)
+                                        maxNivel = Math.max(maxNivel, reach - dist);
                                         // [DELTA] P1 (2026-10-20): LA CURVA DE VANILLA: el nivel baja 1
                                         // por bloque.
                                         //
@@ -3695,7 +3701,7 @@ public final class OrganelliumField {
                         // Ver {@link #empaquetaMuestra}: aqui estaba `covered << 24`, que pone 0x01 en
                         // el byte alto mientras la GPU escribe `covered * 255u` (0xFF). La sonda dio
                         // DESAJUSTE en TODAS las corridas desde P8 por esa diferencia de escala.
-                        int packed = empaquetaMuestra(r, g, b, covered != 0);
+                        int packed = empaquetaMuestra(r, g, b, (int) maxNivel);
                         sum32 += packed;
                         bits += Integer.bitCount(packed);
                         if (packed != 0) {
@@ -3728,8 +3734,11 @@ public final class OrganelliumField {
      * ({@code FieldProbeEmpaquetadoTest}): el contrato con el shader queda fijado por los dos lados.
      * (x_x)</p>
      */
-    static int empaquetaMuestra(int r, int g, int b, boolean covered) {
-        return (r & 0xFF) | ((g & 0xFF) << 8) | ((b & 0xFF) << 16) | (covered ? 0xFF000000 : 0);
+    static int empaquetaMuestra(int r, int g, int b, int maxNivel) {
+        // [DELTA] LUMINA 2.0 P1 (2026-11-18): el alfa es EL NIVEL (0..15 escalado a 0..255), no la
+        // cobertura. Espejo exacto de `(maxNivel * 255u) / 15u` del kernel de horneado. (o_-)
+        int n = Math.max(0, Math.min(15, maxNivel));
+        return (r & 0xFF) | ((g & 0xFF) << 8) | ((b & 0xFF) << 16) | (((n * 255) / 15) << 24);
     }
 
     /** Grupos del dispatch de la sonda: un `uint` por cada uno de los 3 valores. */

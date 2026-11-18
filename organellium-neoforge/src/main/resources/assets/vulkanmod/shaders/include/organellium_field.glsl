@@ -486,44 +486,13 @@ vec3 orgPropio(vec3 nucleo) {
     return min(nucleo * ORG_GANANCIA, vec3(1.0));
 }
 
-/**
- * [DELTA] (2026-11-17, noche 11) **LA AUTORIDAD DEL CAMPO ES CONTINUA, Y CEDE DONDE NO APORTA.**
- *
- * <p>DOS DEFECTOS DEL MISMO DATO. El alfa del atlas es "hay un emisor que alcanza" (0 o 255) y se
- * usaba como peso del `mix`: (1) la frontera campo/vanilla era una SUPERFICIE DURA de un bloque, que
- * en terreno escalonado y con varias luces dibuja islas y escaleras; (2) donde el emisor alcanza pero
- * NO ILUMINA -un muro en medio, que es justo por lo que la cobertura se marca antes de la oclusion-
- * el campo valia 0 y el `mix` borraba la luz de vanilla: un parche NEGRO con el borde del radio del
- * emisor, no el del muro.</p>
- *
- * <p>LA RAMPA NO TOCA EL ATLAS NI EL CANDADO DEL FAR TIER: el alfa sigue binario. Se aplica en la
- * COMPOSICION y hace que la autoridad caiga con la luz propia. Donde vale 0, manda el termino de
- * vanilla YA TENIDO con el color de la fuente (`Color.rgb * blockTerm * tono`), asi que no hay halo
- * blanco en el borde.</p>
- *
- * <p>[DELTA] (2026-11-18) <b>EL UMBRAL ERA ABSOLUTO Y ESO APAGABA LOS EMISORES DEBILES.</b> Reporte
- * del General: <i>"solo la luz dinamica de la antorcha en la mano ilumina correctamente; la obsidiana
- * llorosa o la linterna de alma iluminan poquisimo, casi como si no iluminaran"</i>. MEDIDO con la
- * ley: una linterna de alma (nivel 10) da <b>0,33</b> en su bloque y <b>0,11</b> a 5 bloques; con
- * `smoothstep(0, 0,30)` su autoridad a 5 bloques era <b>0,28</b>, o sea que el charco entero cedia a
- * vanilla. La antorcha (nivel 14) llega a 0,78 y por eso era la unica que se veia bien: la rampa
- * estaba calibrada con ELLA y no aguantaba emisores debiles.</p>
- *
- * <p>AHORA: `x/(x+eps)`, que mide <b>cuanta senal hay</b> y no cuanto brilla. Es monotona, vale 0 solo
- * en 0 (el muro sigue cediendo la autoridad: el parche negro sigue curado) y no tiene umbral que un
- * nivel bajo no pueda cruzar: nivel 10 en su bloque da 0,94 y a 5 bloques 0,85, mientras un borde de
- * alcance real (0,017) sigue en 0,46. ESPEJO: `AutoridadContinuaTest`. (⌒‿⌒)</p>
- *
- * <p>OJO: la COLA no usa esta rampa, usa el alfa binario. Si sumara `1 - rampa`, la cola entraria en
- * la banda de transicion y volveria el anillo mas brillante que la fuente (el defecto de la noche 6).</p>
- */
-const float ORG_AUTORIDAD_EPS = 0.02;
-
-/** 0 = el campo no aporta nada aqui (manda vanilla); ~1 = su luz es la autoridad (y su sombra). (o_-) */
-float orgRampaAutoridad(vec3 fldRgb) {
-    float luma = dot(fldRgb, vec3(0.299, 0.587, 0.114));
-    return luma / (luma + ORG_AUTORIDAD_EPS);
-}
+// [DELTA] LUMINA 2.0 P1 (2026-11-18): AQUI VIVIA orgRampaAutoridad (luma/(luma + 0,02)) Y SE
+// FUE. Medía cuanta SENAL hay, que era el arreglo correcto para los emisores de nivel bajo, pero
+// tenia el defecto del max: en el muro la luma es 0, la autoridad caia a 0 y volvia a mandar
+// vanilla => LA SOMBRA DESAPARECIA otra vez. La autoridad de LUMINA 2.0 es una rampa sobre el NIVEL
+// (smoothstep(0, 0,10, fld.a) en 	errain.vsh), que vale 0 solo cuando no hay emisor que alcance:
+// el muro conserva el nivel (se marca antes del march de oclusion) y por lo tanto conserva la
+// autoridad, que es justo lo que hace visible la sombra. Ver AutoridadContinuaTest. (x_x)
 
 
 /**

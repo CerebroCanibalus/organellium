@@ -214,52 +214,63 @@ class PaseUnicoTest {
     }
 
     /**
-     * LA PUERTA DE LA COMPOSICION: **la AUTORIDAD es la COBERTURA, y el COLOR no se pierde con la
-     * distancia**, en los caminos que CUENTAN.
+     * LA PUERTA DE LA COMPOSICION: **LA LEY MANDA Y EL CAMPO SOLO APORTA SOMBRA Y COLOR.**
      *
-     * <p>[DELTA] (2026-11-17, noche 3) Esta puerta cambio de sentido a proposito. Antes exigia
-     * `max(Color.rgb * blockTerm * tono, propio)` -"nunca menos luz que vanilla"- y eso es EXACTAMENTE
-     * lo que mataba las sombras: `max` no puede oscurecer, asi que la sombra que el march de oclusion
-     * del horneado ya calculaba era invisible ("las sombras se perdieron completamente", el General).
-     * Ahora la composicion es `mix(vanillaTENIDO, propio, COBERTURA) + cola`: donde la cobertura vale 1
-     * (hay un emisor que alcanza el bloque) manda nuestro campo CON su sombra; donde vale 0 manda la
-     * luz de bloque de vanilla. Y `orgHueco` queda PROHIBIDO: esa rampa era la que sumaba vanilla +
-     * campo en la penumbra y dejaba el anillo mas brillante que la fuente (medido: 0,612 pegado a la
-     * antorcha, 0,832 a 5 bloques). (x_x)</p>
+     * <p>[DELTA] LUMINA 2.0 P1 (2026-11-18) Esta puerta cambio de sentido por tercera vez, y ahora
+     * fija el contrato que costo TRES corridas descubrir. Las dos versiones anteriores exigian
+     * `mix(vanilla, propio, COBERTURA)`: sustituir el brillo de vanilla por el nuestro donde hubiera
+     * un emisor. El defecto era que nuestro brillo venia de `orgPropio` (`min(nucleo*1.5, 1)`) y ese
+     * recorte contra 1 es la BANDA BLANCA PLANA con contorno duro de la captura, ademas del +35 %
+     * medido contra vanilla.</p>
+     *
+     * <p>AHORA la composicion tiene cuatro piezas y cada una se exige por su nombre:</p>
+     * <ol>
+     *   <li>el NIVEL sale del alfa del volumen TAL CUAL (0..1; `fieldSample` ya lo normalizo) — la
+     *       doble division por 255 fue el bug que dejo el mundo plano a 0,125;</li>
+     *   <li>la AUTORIDAD es una rampa continua (no un booleano, que daba el canto de 1 bloque);</li>
+     *   <li>FUERA de la autoridad el brillo es la LEY DE VANILLA leida de `Position.a`
+     *       (`orgBloqueAmbar(orgCurvaNivel(...) * ORG_LEY_GANANCIA)`), que es lo que daba antes;</li>
+     *   <li>dentro, el color de la FUENTE (`tono`) manda y el ambar NO se aplica: aplicarlo teñia
+     *       de violeta las llamas de alma, que son azules.</li>
+     * </ol>
      */
     @Test
-    void elTerrenoUsaLaCoberturaParaDecidirQuienManda() throws Exception {
+    void elTerrenoComponeConLaLeyYElCampoAportaSoloLaSombra() throws Exception {
         for (String ruta : new String[]{
                 "src/main/resources/assets/vulkanmod/shaders/basic/terrain/terrain.vsh",
                 "src/main/resources/assets/vulkanmod/shaders/basic/terrain/terrain_fade.vsh"}) {
             String s = Files.readString(Path.of(ruta));
-            assertTrue(s.contains("mix(Color.rgb * blockTerm * tono, propio, cobertura)"),
-                    ruta + ": la autoridad tiene que ser la COBERTURA (`mix`), o la sombra de nuestro"
-                            + " campo es invisible");
-            // [DELTA] (2026-11-17, noche 11) **LA COBERTURA ES `caja * rampa`.** El alfa del atlas es
-            // binario y sigue mandando en la COLA (el candado del far tier), pero como peso del `mix`
-            // daba una frontera dura de 1 bloque (los "parches" del reporte) y pintaba NEGRO donde el
-            // emisor alcanza pero un muro lo tapa. `orgRampaAutoridad` cede la autoridad con la luz.
-            assertTrue(s.contains("orgRampaAutoridad(fld.rgb)"),
-                    ruta + ": la cobertura tiene que ser `caja * orgRampaAutoridad(fld.rgb)` (la rampa"
-                            + " continua), no el alfa a secas");
-            assertTrue(s.contains("float caja = clamp(fld.a, 0.0, 1.0);"),
-                    ruta + ": el alfa se sigue leyendo aparte como `caja` (el candado de la cola)");
+            // (1) EL NIVEL, SIN doble division
+            assertTrue(s.contains("float nivelN = clamp(fld.a, 0.0, 1.0);"),
+                    ruta + ": el nivel es `fld.a` TAL CUAL; `fld.a * 15/255` deja el charco a negro");
+            assertFalse(s.contains("15.0 / 255.0"),
+                    ruta + ": la doble division por 255 esta prohibida (ver FieldProbeEmpaquetadoTest)");
+            // (2) LA AUTORIDAD, CONTINUA
+            assertTrue(s.contains("float autoridad = smoothstep(0.0, 0.10, nivelN);"),
+                    ruta + ": la autoridad tiene que ser una rampa (un `step` dibuja el canto de 1 bloque)");
+            // (3) LA LEY DE VANILLA, del vertice
+            assertTrue(s.contains("orgBloqueAmbar(") && s.contains("ORG_LEY_GANANCIA"),
+                    ruta + ": fuera de la autoridad el brillo tiene que ser la LEY (curva + ganancia)");
+            assertTrue(s.contains("bitfieldExtract(uint(Position.a), 4, 4)"),
+                    ruta + ": el nivel de vanilla sale de los bits 4..7 de `Position.a`"
+                            + " (ver `sample_lightmap2` y `VertexBuilder`); es el camino que ya existia");
+            assertTrue(s.contains("vec3 brillo = mix(leyVanilla, vec3(propio), autoridad);"),
+                    ruta + ": la composicion es un `mix` por autoridad entre la ley y nuestro brillo");
+            // (4) EL COLOR: el tono de la fuente, y la cola fuera de la autoridad
             assertTrue(s.contains("vec3 tono = orgTinte(orgTonoLuz(fld, colaLuz), LADDER_TONO_FUERZA);"),
-                    ruta + ": el tono tiene que salir del campo de 1 muestra/bloque (la caja) y no de la rejilla de 16");
-            assertFalse(s.contains("max(Color.rgb * blockTerm"),
-                    ruta + ": `max` NO puede oscurecer => la sombra desaparece (era el bug de las sombras)");
+                    ruta + ": el tono sale del campo de 1 muestra/bloque (la caja) y no de la rejilla de 16");
             assertTrue(s.contains("orgColaLuz(preWavePos)"),
                     ruta + ": la cola (el color a la distancia) se sigue calculando");
-            // [DELTA] (2026-11-17, noche 6) Y NO SE SUMA DENTRO DE NUESTRA AUTORIDAD: el reporte "despues
-            // de la sombra hay un ligero tono de la propia luz, ahi deberia ser oscuridad" era la cola
-            // (un velo calido que se sumaba tambien dentro del radio del emisor y que en la sombra era
-            // lo unico que se veia).
-            // [DELTA] (2026-11-17, noche 11) Y desde la rampa continua se multiplica por la CAJA, no por
-            // la cobertura: con `1 - cobertura` la cola entraria en la banda de transicion.
-            assertTrue(s.contains("+ cola * (1.0 - caja)"),
-                    ruta + ": la cola tiene que multiplicarse por (1 - caja): dentro de la caja manda"
-                            + " la luz exacta y el velo calido de la cola no pinta la sombra");
+            assertTrue(s.contains("+ cola * (1.0 - autoridad)"),
+                    ruta + ": la cola tiene que callar donde manda la caja (si no, pinta la sombra"
+                            + " de gris-marron: era el reporte de la noche 6)");
+            // LO QUE YA NO VALE
+            assertFalse(s.contains("mix(Color.rgb * blockTerm * tono, propio, cobertura)"),
+                    ruta + ": la autoridad por `cobertura` sustituia el brillo de vanilla (banda blanca)");
+            assertFalse(s.contains("min(nucleo * ORG_GANANCIA"), // no es textual, se deja por claridad
+                    ruta + ": el recorte contra 1 era la banda blanca plana");
+            assertFalse(s.contains("orgRampaAutoridad("),
+                    ruta + ": la rampa sobre la LUMA borraba la sombra (0 en el muro => manda vanilla)");
             assertFalse(s.contains("orgHueco("),
                     ruta + ": `orgHueco` sumaba vanilla + campo en la penumbra (el anillo mas brillante"
                             + " que la fuente) y ya no existe");
