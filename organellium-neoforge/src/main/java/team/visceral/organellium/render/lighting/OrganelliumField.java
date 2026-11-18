@@ -2456,6 +2456,17 @@ public final class OrganelliumField {
         // y esa fue justo la trampa de `rebote=`). Aqui se ve el valor con el que se horneo.
         Initializer.LOGGER.info("[OrganelliumField] penumbra={} (0=off, 1=solo extendidas, 2=todas)",
                 PENUMBRA_MODO);
+        // [DELTA] LUMINA 2.0 P2 (2026-11-18): LOS FLAGS DEL INSTRUMENTO, EN EL LOG.
+        //
+        // POR QUE: el modo debug viaja en `u_OrgField.w` (2 = campo, 3 = mascara de sombra, 4 = crudos,
+        // 5 = terminos, 6 = cobertura de bricks) y NO salia en el log. Dos veces seguidas se leyo una
+        // captura creyendo que era el modo 6 y era otro (los colores del 4 y del 5 se parecen), y la
+        // conclusion "cobertura 0 %" era falsa en las dos. Un instrumento cuyo modo no se puede
+        // verificar no es un instrumento.
+        Initializer.LOGGER.info("[OrganelliumField] debug: campo={} sombra={} crudos={} terminos={} "
+                        + "bricks={} => w={}", debug, shadowDebug, nivelDebug, terminosDebug, bricksDebug,
+                bricksDebug ? 6 : (terminosDebug ? 5 : (nivelDebug ? 4
+                        : (shadowDebug ? 3 : (debug ? 2 : (ENABLED ? 1 : 0))))));
         return true;
     }
 

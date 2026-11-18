@@ -203,11 +203,15 @@ void main() {
             }
         }
         if (u_OrgField.w > 5.5) {
-            // El brillo del BRICK se conserva en el verde (para ver que la luz es la misma): lo que
-            // cambia es el color, no el dato.
-            lightCol = brickUsado
-                    ? vec3(0.15, max(0.35, dot(fld.rgb, LADDER_LUM)), 0.15)
-                    : vec3(max(0.35, dot(fld.rgb, LADDER_LUM)), 0.10, 0.10);
+            // [DELTA] LUMINA 2.0 P2 (2026-11-18): COLORES INEQUIVOCOS.
+            //
+            // La primera version mezclaba el brillo con el marcador (verde = 0,15 fijo en dos canales)
+            // y el clasificador de la captura no podia distinguirla de los modos 4 y 5, que tambien
+            // dan rojo con el verde a cero. Dos mediciones se leyeron mal por eso. Ahora:
+            //   VERDE PURO  = el vertice leyo el BRICK.
+            //   AZUL PURO   = cayo al ATLAS de secciones.
+            // Sin informacion de luz: lo que se mide es la COBERTURA, y nada mas.
+            lightCol = brickUsado ? vec3(0.0, 1.0, 0.0) : vec3(0.0, 0.0, 1.0);
         }
         // El termino de BLOQUE de vanilla (el fallback fuera de la caja): `full - sky` es exactamente la
         // parte de bloque (la tabla es max(bloque, cielo) + ambiente => la diferencia es la de bloque).
