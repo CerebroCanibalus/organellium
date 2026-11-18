@@ -175,15 +175,26 @@ class GiPresupuestoTest {
                 "sin escalones: el presupuesto atenua la GI de forma continua");
     }
 
-    /** El `GI_ESCALA` del shader y el de Java tienen que ser EL MISMO numero (espejo, no memoria). */
+    /**
+     * **LA MAGNITUD VIAJA POR EL PUSH DEL KERNEL, NO POR UNA CONSTANTE DEL SPLAT** (para poder elegirla
+     * en caliente). Esta puerta fija las dos mitades: el kernel declara y aplica `escala255`, y el splat
+     * NO tiene una segunda escala (dos escalas se multiplicarian y el numero dejaria de ser el elegido).
+     */
     @Test
-    void laEscalaDelShaderEsLaDeJava() throws IOException {
-        String shader = Files.readString(
+    void laMagnitudLaAplicaElKernelYElSplatSoloPoneElPresupuesto() throws IOException {
+        String kernel = Files.readString(
+                Path.of("src/main/resources/assets/vulkanmod/shaders/basic/field_gi/field_gi.csh"),
+                StandardCharsets.UTF_8);
+        String splat = Files.readString(
                 Path.of("src/main/resources/assets/vulkanmod/shaders/basic/field_splat/field_splat.csh"),
                 StandardCharsets.UTF_8);
-        assertTrue(shader.contains("const float GI_ESCALA = 0.6;"),
-                "el splat tiene que declarar `const float GI_ESCALA = 0.6;` (espejo de"
-                        + " `PaseLuz.GI_ESCALA_PCT`)");
-        assertEquals(0.6, ESCALA, 1.0e-12, "y el numero de Java tiene que ser el mismo");
+        assertTrue(kernel.contains("uint escala255;"),
+                "el kernel de la GI tiene que recibir la magnitud por push constant (en caliente)");
+        assertTrue(kernel.contains("float(pc.escala255) / 255.0"),
+                "y aplicarla al valor que escribe");
+        assertTrue(!splat.contains("GI_ESCALA"),
+                "el splat NO puede tener su propia escala: se multiplicaria con la del kernel y el"
+                        + " numero elegido no seria el que se ve");
+        assertEquals(60, PaseLuz.GI_ESCALA_PCT, "el valor por defecto es 60 %");
     }
 }

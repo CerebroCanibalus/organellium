@@ -446,12 +446,11 @@ void main() {
         // Un presupuesto POR CANAL tambien evita el recorte, pero tine el aporte (da mas margen al azul
         // y desatura): por eso es un escalar.
         //
-        // Y `GI_ESCALA` (0,6): el equilibrio de la difusion en una sala cerrada es `directa/(1-ganancia)`
-        // = 1,85x con reflectancia 0,46. Sumado entero eso es una sala lavada. 0,6 deja el aporte en el
-        // orden del +40 % en las zonas dim, que es "el rebote se ve" sin dejar de ser un rebote.
-        const float GI_ESCALA = 0.6;
+        // LA MAGNITUD NO VIVE AQUI: es `pc.escala255` del kernel `field_gi.csh`
+        // (`/organellium lumina escala 40|60|75|100`), para poder elegir el preset en la misma sesion.
+        // Este shader solo pone el PRESUPUESTO, que es una ley (no cabe mas de lo que hay).
         float hueco = clamp(1.0 - max(chosen.r, max(chosen.g, chosen.b)), 0.0, 1.0);
-        vec3 total = chosen + bounce + reboteFino + giVal * (hueco * GI_ESCALA);
+        vec3 total = chosen + bounce + reboteFino + giVal * hueco;
         // [DELTA] P8-bis (2026-10-21): aqui YA NO se recorta la luz con la sombra de las entidades: la
         // aplica el VERTEX del terreno, con el atlas de 1 byte por BLOQUE (aqui era por muestra de
         // 2x2x2 => la silueta del mob salia gruesa). Mismo termino y misma semantica.

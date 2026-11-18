@@ -60,6 +60,11 @@ layout (push_constant) uniform GiPush {
     // El TOPE del salto en 255 (26 = 0,102). Un acento, no un foco: sin tope, la difusion de 4
     // bloques llena el volumen de un velo uniforme (el defecto del 17).
     uint saltoMax255;
+    // [DELTA] LUMINA 2.0 (2026-11-18): **LA MAGNITUD DE LA GI, EN CALIENTE** (255 = 1,00). Es el
+    // `GI_ESCALA` de la composicion, pero como PUSH CONSTANT para poder elegir el preset con el OJO en
+    // la misma sesion (`/organellium lumina escala 40|60|75|100`) en vez de con un commit y una corrida.
+    // Se aplica AQUI y no en el splat para no tocar su push (que ya esta lleno: 16 uints, con gate).
+    uint escala255;
 } pc;
 
 // Los 6 vecinos de CARA, en el MISMO orden que el splat y que `PaseLuz.reboteFino`.
@@ -197,7 +202,9 @@ void main() {
         }
 
         // La media sobre 6 y el K en punto fijo, igual que `PaseLuz.reboteFino`.
-        vec3 valor = suma * float(pc.k255) / (6.0 * 255.0) + salto;
+        // La ESCALA va al final y afecta a las DOS escalas (fina y salto): es "cuanto rebote se permite",
+        // no una parte de la ley.
+        vec3 valor = (suma * float(pc.k255) / (6.0 * 255.0) + salto) * float(pc.escala255) / 255.0;
         imageStore(giOut, texel,
                 uvec4(uvec3(clamp(valor, vec3(0.0), vec3(1.0)) * 255.0 + 0.5), 255u));
     }

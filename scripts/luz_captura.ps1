@@ -41,6 +41,9 @@ param(
     [string]$Escena = 'ninguna',
     # [DELTA] LUMINA 2.0 (2026-11-18): anade a CUALQUIER escena las cuatro fotos del A/B de la GI.
     [switch]$AbGi,
+    # [DELTA] LUMINA 2.0 (2026-11-18): las cuatro MAGNITUDES de la GI en la misma sesion (40/60/75/100).
+    # Elige el preset con el OJO: `/organellium lumina escala N` es en caliente.
+    [switch]$AbEscala,
     [string]$Pri = '<neoforge-workspace>/organellium',
     [string]$Wt = '<neoforge-workspace>/organellium-luz'
 )
@@ -223,6 +226,18 @@ elseif ($Escena -eq 'noche') {
 }
 elseif ($Escena -ne 'ninguna') {
     throw ("escena desconocida: '" + $Escena + "' (sala|pasillo|dinamica|noche|ninguna)")
+}
+
+# 4-ter-bis) LAS CUATRO MAGNITUDES, EN LA MISMA SESION. El equilibrio fisico de una sala de piedra es
+#            100 (1,79x la luz directa); 40 es 1,32x. Con las cuatro fotos se elige el preset mirando.
+if ($AbEscala) {
+    $Cmds = $Cmds + ';' + ('organellium lumina gi on;organellium lumina salto on;' +
+        'organellium lumina escala 40;wait 120;organellium shot esc40;' +
+        'organellium lumina escala 60;wait 120;organellium shot esc60;' +
+        'organellium lumina escala 75;wait 120;organellium shot esc75;' +
+        'organellium lumina escala 100;wait 120;organellium shot esc100;' +
+        'organellium lumina escala 60;organellium lumina gi off;wait 60')
+    Write-Host '[captura] + las cuatro magnitudes de la GI (40 / 60 / 75 / 100 %)'
 }
 
 # 4-quater) EL A/B DE LA GI, EN CUALQUIER ESCENA. Cuatro fotos con el MISMO cliente, el MISMO mundo y

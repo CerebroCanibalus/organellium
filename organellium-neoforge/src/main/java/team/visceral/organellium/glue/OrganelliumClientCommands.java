@@ -108,10 +108,21 @@ public final class OrganelliumClientCommands {
                                                     + "1 bloque: el camino de P6-bis)"), false);
                                     return 1;
                                 })))
+                .then(Commands.literal("escala")
+                        .then(Commands.argument("pct", IntegerArgumentType.integer(0, 255))
+                                .executes(ctx -> {
+                                    int pct = IntegerArgumentType.getInteger(ctx, "pct");
+                                    OrganelliumField.setEscala(pct);
+                                    ctx.getSource().sendSuccess(() -> Component.literal(
+                                            "[LUMINA] escala de la GI = " + pct + " % (en caliente; "
+                                                    + "el equilibrio fisico es 100)"), false);
+                                    return 1;
+                                })))
                 .then(Commands.literal("status")
                         .executes(ctx -> {
                             var b = new StringBuilder();
                             b.append("[LUMINA] gi=").append(OrganelliumField.GI_ENABLED ? "on" : "off");
+                            b.append(" escala=").append(OrganelliumField.GI_ESCALA_PCT).append("%");
                             b.append(" salto=")
                                     .append(OrganelliumField.SALTO_ENABLED ? "4b" : "off");
                             b.append(" tope=").append(OrganelliumField.SALTO_MAX_255).append("/255");

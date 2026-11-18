@@ -190,12 +190,23 @@ public final class OrganelliumField {
     /** El tope del salto, en 255 (26/255 = 0,102: el mismo orden que `COLA_MAX`). (o_-) */
     public static final int SALTO_MAX_255 = 26;
 
+    /**
+     * [DELTA] LUMINA 2.0 (2026-11-18): **LA MAGNITUD DE LA GI, EN PORCENTAJE Y EN CALIENTE.**
+     *
+     * <p>Es el ambiente que se permite (0 = apagada, 60 = el valor por defecto, 100 = el equilibrio
+     * fisico de una sala cerrada). En una sala de piedra el multiplicador sobre la luz directa es
+     * <b>1 + 0,79 x (pct/100)</b>: 40 = 1,32x, 60 = 1,47x, 75 = 1,59x, 100 = 1,79x. Se cambia con
+     * {@code /organellium lumina escala N} en la MISMA sesion, que es la unica forma de elegirlo con el
+     * ojo en vez de con un commit (ver `docs/plans/lumina-2.0.md` 34.2).</p>
+     */
+    public static int GI_ESCALA_PCT = PaseLuz.GI_ESCALA_PCT;
+
     /** Frames que la GI sigue corriendo despues de un cambio (24 = 96 bloques con el salto). (o_-) */
     private static final int GI_FRAMES = 24;
     private static int giFramesRestantes;
     private static VulkanImage giImage;
     private static ComputePipeline giPipeline;
-    private static final int GI_PUSH_UINTS = 6;
+    private static final int GI_PUSH_UINTS = 7;
     private static final int GI_PUSH_SIZE = GI_PUSH_UINTS * Integer.BYTES;
     private static final ByteBuffer GI_PUSH =
             ByteBuffer.allocateDirect(GI_PUSH_SIZE).order(ByteOrder.nativeOrder());
@@ -1397,7 +1408,8 @@ public final class OrganelliumField {
                         GI_ENABLED
                                 ? ("on difusiones=" + gis + " framesRestantes=" + giFramesRestantes
                                         + " salto=" + (SALTO_ENABLED ? "4b" : "off")
-                                        + " tope=" + SALTO_MAX_255)
+                                        + " tope=" + SALTO_MAX_255
+                                        + " escala=" + GI_ESCALA_PCT + "%")
                                 : "off",
                         pxs - VoxelOccupancyBuffer.originSx(),
                         pys - VoxelOccupancyBuffer.originSy(),
@@ -3567,6 +3579,20 @@ public final class OrganelliumField {
                 + "(solo en memoria: el archivo del jugador no se toca)", on, SALTO_ENABLED);
     }
 
+    /**
+     * [DELTA] LUMINA 2.0 (2026-11-18): **LA MAGNITUD DE LA GI EN CALIENTE** (`/organellium lumina escala N`).
+     *
+     * <p>Despierta el campo (como los otros interruptores) porque el composito se recompone desde
+     * `giImage`: sin despertarlo, el cambio no se veria hasta mover la camara.</p>
+     */
+    public static void setEscala(int pct) {
+        GI_ESCALA_PCT = Math.max(0, Math.min(255, pct));
+        giFramesRestantes = Math.max(giFramesRestantes, GI_FRAMES);
+        despiertoFrames = Math.max(despiertoFrames, GI_FRAMES);
+        Initializer.LOGGER.info("[LUMINA] escala de la GI en caliente: {} % (el equilibrio fisico de una "
+                + "sala de piedra es 100 = 1,79x la luz directa)", GI_ESCALA_PCT);
+    }
+
     /** [DELTA] P6-quater (2026-11-18): el salto de 4 bloques, en caliente (para medirlo solo). (o_-) */
     public static void setSalto(boolean on) {
         SALTO_ENABLED = on;
@@ -3630,6 +3656,9 @@ public final class OrganelliumField {
             // se midio), que es lo que hace que la perilla sea un A/B de verdad.
             GI_PUSH.putInt((!limpiar && SALTO_ENABLED) ? 255 : 0);
             GI_PUSH.putInt(SALTO_MAX_255);
+            // LA MAGNITUD (0 = apagada). En el modo "limpiar" va a 0 por construccion: el kernel deja
+            // `giImage` a cero y el splat no aporta nada.
+            GI_PUSH.putInt(limpiar ? 0 : Math.max(0, Math.min(255, GI_ESCALA_PCT * 255 / 100)));
             GI_PUSH.flip();
             giPipeline.bind(cb);
             giPipeline.pushConstants(cb, GI_PUSH);
