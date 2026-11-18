@@ -282,4 +282,22 @@ public final class BrickAtlasGpu {
     public static String stats() {
         return "paquetes=" + paquetes + (roto ? " ROTO" : "");
     }
+
+    /**
+     * [DELTA] LUMINA 2.0 P2 (2026-11-18): EL ESTADO EN UNA PALABRA, para la linea de telemetria.
+     *
+     * <p>{@code off} = la feature esta apagada y el vertice lee el atlas de secciones (el camino de
+     * siempre). {@code on paquetes=N} = los bricks se estan repartiendo y el vertice los prefiere;
+     * {@code ROTO} = el camino opt-in se apago solo (landmine 119: no puede tumbar el frame).
+     * Sin esta palabra, "los bricks no se ven" no distingue apagado de roto.</p>
+     */
+    public static String resumen() {
+        if (roto) {
+            return "ROTO";
+        }
+        if (!activo()) {
+            return "off";
+        }
+        return "on " + stats();
+    }
 }

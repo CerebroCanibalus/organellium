@@ -312,6 +312,18 @@ public final class OrganelliumField {
      * las manchas de 16 bloques sin deducir nada. Default OFF
      * ({@code -Dorganellium.light.field.terminos=true}).
      */
+    /**
+     * [DELTA] LUMINA 2.0 P2 (2026-11-18): EL INSTRUMENTO DE LA COBERTURA DE BRICKS (`u_OrgField.w = 6`).
+     * VERDE = el vertice leyo el brick; ROJO = cayo al atlas de secciones. Default OFF
+     * ({@code organellium.light.field.bricks=true}).
+     *
+     * <p>POR QUE HACE FALTA: el camino de bricks lleva desde el 15-11 escrito y APAGADO por defecto, sin
+     * ninguna corrida (landmine 102). Encenderlo y ver "no cambia nada" no distingue "los lee todos" de
+     * "cae al atlas en el 90 % de los vertices", y el segundo caso se ve igual que el primero.</p>
+     */
+    private static volatile boolean bricksDebug =
+            "true".equalsIgnoreCase(flagString("organellium.light.field.bricks"));
+
     private static volatile boolean terminosDebug =
             "true".equalsIgnoreCase(flagString("organellium.light.field.terminos"));
 
@@ -1232,13 +1244,18 @@ public final class OrganelliumField {
                                 + "seccionesViejas={} tilesValidos={} hornados={} pendientes={} "
                                 + "apagados={} huerfanos={} grillaRefrescos={} grillaCambios={} "
                                 + "splats={} dormidos={} splatSecciones={}/256 reboteRestante={} "
-                                + "atlasEntero={} albedo={} jugadorEnLaCaja=({},{},{})",
+                                + "atlasEntero={} albedo={} bricks={} jugadorEnLaCaja=({},{},{})",
                         SectionEmitters.totalInBox(), SectionEmitters.sectionsWithEmittersInBox(),
                         staleSections(), tilesValidos(), bakes, queueCount,
                         invalidosEnCaja(), huerfanos(),
                         VoxelOccupancyBuffer.refreshCalls(), VoxelOccupancyBuffer.solidityChanges(),
                         splats, splatsSaltados, splatBits, OrganelliumFarField.restantes(),
                         campoListo(), SectionAlbedo.stats(),
+                        // [DELTA] LUMINA 2.0 P2 (2026-11-18): EL ESTADO DE LOS BRICKS, EN EL LOG.
+                        // Un camino que no dice si esta encendido ni cuanto trabaja es un camino que
+                        // miente (landmine 131). `off` = el vertice lee el atlas de secciones; `on
+                        // paquetes=N` = lleva N repartos (256 secciones por frame con el campo despierto).
+                        BrickAtlasGpu.resumen(),
                         pxs - VoxelOccupancyBuffer.originSx(),
                         pys - VoxelOccupancyBuffer.originSy(),
                         pzs - VoxelOccupancyBuffer.originSz());
@@ -2495,9 +2512,9 @@ public final class OrganelliumField {
         // tiene alfa 0 => cobertura 0 => manda vanilla. Asi el campo entra SECCION A SECCION, empezando
         // por la del jugador (el barrido va del centro hacia fuera), en el primer frame en que se hornea.
         // 4 = los CRUDOS de LUMINA 2.0 (alfa = nivel, rgb = brillo, azul = nivel de `Position.a`).
-        ORG.putFloat(12, terminosDebug ? 5.0f
+        ORG.putFloat(12, bricksDebug ? 6.0f : (terminosDebug ? 5.0f
                 : (nivelDebug ? 4.0f
-                : (shadowDebug ? 3.0f : (debug ? 2.0f : (enabled ? 1.0f : 0.0f)))));
+                : (shadowDebug ? 3.0f : (debug ? 2.0f : (enabled ? 1.0f : 0.0f))))));
         // [DELTA] F0 (2026-10-19): la MISMA origen, en SECCIONES DE MUNDO (exacta). Es lo que usa el
         // shader para calcular el ANILLO del atlas. Los offsets van en BYTES (0, 4, 8, 12): el mismo
         // bug medido que arriba (el `putFloat` toma el offset en bytes, no el indice de float).

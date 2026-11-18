@@ -173,6 +173,11 @@ void main() {
         // LA CLAVE ES DE MUNDO, igual que en la CPU (`BrickPool.claveDe` recibe bricks de mundo): un brick
         // son 8 bloques, y el indice local es el bloque modulo 8 con `floor` (las coordenadas negativas
         // tienen que caer en 0..7, no en -1..6, o la mitad del mundo leería el brick de al lado).
+        // [DELTA] LUMINA 2.0 P2 (2026-11-18): el instrumento de la COBERTURA.
+        //   `u_OrgField.w = 6` pinta VERDE donde el vertice leyo el BRICK y ROJO donde cayo al atlas
+        //   de secciones. Sin esto, "el camino de bricks funciona" no distingue "los lee todos" de
+        //   "cae al atlas en el 90 % y no se nota" (que es exactamente la landmine 102).
+        bool brickUsado = false;
         {
             ivec3 bpos = ivec3(floor(preWavePos / 8.0));
             uint bslot;
@@ -181,7 +186,15 @@ void main() {
                 uvec3 m = uvec3(ivec3(floor(preWavePos)) & 7);
                 uvec4 t = texelFetch(Sampler11, orgBrickAtlasTexel(bslot, orgBrickLocal(m)), 0);
                 fld = vec4(vec3(t.rgb) / 255.0, fld.a);
+                brickUsado = true;
             }
+        }
+        if (u_OrgField.w > 5.5) {
+            // El brillo del BRICK se conserva en el verde (para ver que la luz es la misma): lo que
+            // cambia es el color, no el dato.
+            lightCol = brickUsado
+                    ? vec3(0.15, max(0.35, dot(fld.rgb, LADDER_LUM)), 0.15)
+                    : vec3(max(0.35, dot(fld.rgb, LADDER_LUM)), 0.10, 0.10);
         }
         // El termino de BLOQUE de vanilla (el fallback fuera de la caja): `full - sky` es exactamente la
         // parte de bloque (la tabla es max(bloque, cielo) + ambiente => la diferencia es la de bloque).
