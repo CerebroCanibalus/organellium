@@ -1262,13 +1262,17 @@ public final class OrganelliumField {
                                 + "seccionesViejas={} tilesValidos={} hornados={} pendientes={} "
                                 + "apagados={} huerfanos={} grillaRefrescos={} grillaCambios={} "
                                 + "splats={} dormidos={} splatSecciones={}/256 reboteRestante={} "
-                                + "atlasEntero={} albedo={} bricks={} jugadorEnLaCaja=({},{},{})",
+                                + "atlasEntero={} albedo={} cache={} bricks={} jugadorEnLaCaja=({},{},{})",
                         SectionEmitters.totalInBox(), SectionEmitters.sectionsWithEmittersInBox(),
                         staleSections(), tilesValidos(), bakes, queueCount,
                         invalidosEnCaja(), huerfanos(),
                         VoxelOccupancyBuffer.refreshCalls(), VoxelOccupancyBuffer.solidityChanges(),
                         splats, splatsSaltados, splatBits, OrganelliumFarField.restantes(),
                         campoListo(), SectionAlbedo.stats(),
+                        // [DELTA] LUMINA 2.0 P2b (2026-11-18): LAS SECCIONES QUE VINIERON DEL CACHE.
+                        // Sin este numero, "el cache no se nota" no distingue "no hay cache" de "hay
+                        // cache y no aporta" -que es exactamente lo que paso desde P1 con el alfa-.
+                        cachedCount,
                         // [DELTA] LUMINA 2.0 P2 (2026-11-18): EL ESTADO DE LOS BRICKS, EN EL LOG.
                         // Un camino que no dice si esta encendido ni cuanto trabaja es un camino que
                         // miente (landmine 131). `off` = el vertice lee el atlas de secciones; `on
