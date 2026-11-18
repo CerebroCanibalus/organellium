@@ -103,6 +103,12 @@ layout(binding = 6, rgba8) readonly uniform image2D farBounce;
 // cuenta un albedo con su alfa a 255 (la landmine de siempre).
 layout(binding = 7, rgba8ui) readonly uniform uimage2D fieldAlbedo;
 
+// [DELTA] LUMINA 2.0 P6-bis (2026-11-18): **LA GI QUE VIAJA** (`field_gi.csh`, el frame anterior).
+// Es la difusion sobre el COMPUESTO: el rebote de F15 leia `fieldA` (la directa) y por eso no podia
+// pasar de un bloque. Esto ya trae la GI de la iteracion anterior => se SUMA igual que el rebote (es
+// la misma luz, la que reboto) y su energia esta acotada por construccion (media sobre 6, K <= 0,25).
+layout(binding = 8, rgba8ui) readonly uniform uimage2D giField;
+
 // [DELTA] P8-bis (2026-10-21): LA SOMBRA DE LAS ENTIDADES YA NO SE APLICA AQUI.
 // Antes este compute multiplicaba el total por `1 - k * sh` (con `sh` = el atlas de sombra, que era
 // de 1 byte por MUESTRA de 2x2x2 => la silueta del mob salia quantizada a 2 bloques: "lo que mas
@@ -403,7 +409,10 @@ void main() {
             // este gate, la energia no puede crecer con los frames (G6 por construccion).
             reboteFino = sumaRebote * float(pc.reboteFinoK) / (6.0 * 255.0) * farAllowed;
         }
-        vec3 total = chosen + bounce + reboteFino;
+        // [DELTA] LUMINA 2.0 P6-bis (2026-11-18): la GI (la difusion del frame anterior). Se lee por la
+        // MISMA formula del tile que todo lo demas (el texel ya esta calculado arriba).
+        vec3 giVal = vec3(imageLoad(giField, texel).rgb) / 255.0;
+        vec3 total = chosen + bounce + reboteFino + giVal;
         // [DELTA] P8-bis (2026-10-21): aqui YA NO se recorta la luz con la sombra de las entidades: la
         // aplica el VERTEX del terreno, con el atlas de 1 byte por BLOQUE (aqui era por muestra de
         // 2x2x2 => la silueta del mob salia gruesa). Mismo termino y misma semantica.

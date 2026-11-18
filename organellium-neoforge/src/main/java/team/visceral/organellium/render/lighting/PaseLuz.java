@@ -292,11 +292,22 @@ public final class PaseLuz {
     /**
      * [DELTA] (2026-11-17, noche 9) **EL PESO DEL REBOTE FINO, EN PUNTO FIJO 0..255.**
      *
-     * <p>64 = 0,25. ESPEJO EXACTO del `pc.reboteFinoK` del splat (que viaja como entero 0..255 en el push
-     * constant; si un lado cambia, el otro con el). Con la MEDIA sobre los 6 vecinos (y no la suma), el
-     * rebote de una iteracion vale COMO MAXIMO el factor: no puede pintar blanco ni encenderse solo. (o_-)
+     * <p>[DELTA] LUMINA 2.0 P6-bis (2026-11-18) <b>SUBIDO DE 64 (0,25) A 255 (1,00), Y ES UNA
+     * CORRECCION, NO UN GUSTO.</b> Medido con la puerta `GiTest`: con 0,25 el rebote de una muestra
+     * junto a una superficie a plena luz valia <b>1,9 %</b> de la luz directa (0,25 x 0,463 de
+     * reflectancia / 6 vecinos), o sea INVISIBLE -ese era el motivo real de que "encender el rebote no
+     * cambiara nada"-. Con 1,00 vale el <b>7,7 %</b>, que es exactamente "lo que reflejan las 6 caras
+     * repartido entre ellas": la MEDIA sobre 6 ya es la distribucion que conserva la energia, asi que
+     * el factor tiene que ser 1. Con 0,25 se estaba tirando el 75 % de la luz que rebota.</p>
+     *
+     * <p>Y sigue acotado por construccion: una MEDIA sobre 6 (no una suma) no puede pasar del maximo
+     * de sus entradas, asi que el rebote nunca supera a la fuente (G8). La propagacion (el ping-pong
+     * de `field_gi.csh`) converge con radio espectral <= 1/6.</p>
+     *
+     * <p>ESPEJO EXACTO del `pc.reboteFinoK` del splat (entero 0..255 en el push constant; si un lado
+     * cambia, el otro con el). (o_-)</p>
      */
-    public static final int REBOTE_FINO_K = 64;
+    public static final int REBOTE_FINO_K = 255;
 
     /**
      * EL ALBEDO DE UN BLOQUE a partir de su {@code MapColor.col} (lo que pinta el mapa de vanilla).

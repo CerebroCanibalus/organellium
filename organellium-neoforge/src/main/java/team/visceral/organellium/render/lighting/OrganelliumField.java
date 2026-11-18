@@ -137,6 +137,39 @@ public final class OrganelliumField {
             team.visceral.organellium.glue.config.LuminaConfig.bounceEnabled();
 
     /**
+     * [DELTA] LUMINA 2.0 P6-bis (2026-11-18): **LA GI QUE VIAJA** (`field_gi.csh`).
+     *
+     * <p><b>EL DEFECTO QUE CIERRA</b>: el rebote fino de F15 leia `fieldA` (la luz DIRECTA), asi que
+     * no podia viajar mas de UN bloque. La GI aparecia como un borde de 1 bloque pegado a la
+     * superficie iluminada, no como un pasillo iluminado. Ahora una difusion de Jacobi lee el
+     * <b>COMPUESTO del frame anterior</b> (que ya lleva la GI de antes) y la luz indirecta avanza un
+     * bloque por frame.</p>
+     *
+     * <p><b>POR QUE CONVERGE</b>: es una MEDIA sobre los 6 vecinos con `K = 0,25/6` y reflectancia
+     * <= 1, asi que el radio espectral del operador es <= K <b>&lt; 1</b>: la serie geometrica esta
+     * acotada por `directa * (1 + K/(1-K))` = <b>+33 % como maximo</b> en una sala cerrada. Las
+     * puertas son G5 (monotonia) y G6 (energia) en `ReboteFinoTest`.</p>
+     *
+     * <p><b>LA PERILLA ES LA MISMA</b> (`organellium.lumina.bounce`): el rebote de un bloque y su
+     * propagacion son la MISMA ley -uno es la primera iteracion del otro-, asi que no hay dos flags
+     * que se puedan contradecir. Con la GI encendida, `reboteFinoK` del splat va a 0 (si no, la
+     * primera iteracion contaria dos veces).</p>
+     */
+    public static final boolean GI_ENABLED = BOUNCE_FINE_ENABLED;
+
+    /** Frames que la GI sigue corriendo despues de un cambio (24 = 24 bloques de alcance). (o_-) */
+    private static final int GI_FRAMES = 24;
+    private static int giFramesRestantes;
+    private static VulkanImage giImage;
+    private static ComputePipeline giPipeline;
+    private static final int GI_PUSH_UINTS = 4;
+    private static final int GI_PUSH_SIZE = GI_PUSH_UINTS * Integer.BYTES;
+    private static final ByteBuffer GI_PUSH =
+            ByteBuffer.allocateDirect(GI_PUSH_SIZE).order(ByteOrder.nativeOrder());
+    /** Contador acumulado de difusiones (telemetria: si no corre, no se ve y no se mide). (o_-) */
+    private static long gis;
+
+    /**
      * [DELTA] (2026-11-14) EL DIFUMINADO DEL COMPOSITO (la sombra suave que se puede permitir). ON.
      *
      * <p><b>POR QUE ASI Y NO CON UNA PENUMBRA ANALITICA</b> (landmine 113): hacer SEMITRANSPARENTE al
@@ -1129,7 +1162,16 @@ public final class OrganelliumField {
             // POR QUE AQUI: `nearChanged` ya dice si el near tier cambio este frame (incluye los bakes
             // y las secciones que llegan del cache) y el far tier ya corrio (asi que `estable()` sabe
             // si el rebote termino). Lo unico que hay que mirar aparte son las fuentes dinamicas.
+            // [DELTA] LUMINA 2.0 P6-bis (2026-11-18): LA VENTANA DE LA GI. La difusion avanza UN
+            // bloque por frame, asi que un cambio tiene que mantener el campo despierto los 24 frames
+            // siguientes (24 bloques de alcance). Sin esto, el composito se durmiria a la primera y la
+            // GI se quedaria a medio camino: el pasillo se veria a medio iluminar y sin moverse.
+            if (GI_ENABLED && (originMoved || nearChanged || worldChanged || firstTime)) {
+                giFramesRestantes = GI_FRAMES;
+            }
+            boolean giVivo = GI_ENABLED && giFramesRestantes > 0;
             boolean dormir = SLEEP_ENABLED
+                    && !giVivo
                     && !originMoved
                     && !nearChanged
                     && dynSources == lastSplatSources
@@ -1138,6 +1180,9 @@ public final class OrganelliumField {
             if (dormir) {
                 splatsSaltados++;
             } else {
+                if (giVivo) {
+                    giFramesRestantes--;
+                }
                 // [DELTA] (2026-11-15) LA MASCARA: si algo mas que el horneado cambio este frame, se
                 // recomponen las 256. El far tier y el rebote son de la CAJA ENTERA (una celda de 8
                 // bloques suma a muchas secciones), las fuentes dinamicas tambien barren una zona, y las
@@ -1145,6 +1190,7 @@ public final class OrganelliumField {
                 // luz vieja en pantalla: ante la duda, todo a 1.
                 if (dynSources > 0 || dynSources != lastSplatSources || originMoved || firstTime
                         || worldChanged || cachedCount > cachedBefore
+                        || giVivo
                         || !OrganelliumFarField.estable()) {
                     mascaraCompleta();
                 }
@@ -1272,7 +1318,7 @@ public final class OrganelliumField {
                                 + "seccionesViejas={} tilesValidos={} hornados={} pendientes={} "
                                 + "apagados={} huerfanos={} grillaRefrescos={} grillaCambios={} "
                                 + "splats={} dormidos={} splatSecciones={}/256 reboteRestante={} "
-                                + "atlasEntero={} albedo={} cache={} bricks={} jugadorEnLaCaja=({},{},{})",
+                                + "atlasEntero={} albedo={} cache={} bricks={} gi={} jugadorEnLaCaja=({},{},{})",
                         SectionEmitters.totalInBox(), SectionEmitters.sectionsWithEmittersInBox(),
                         staleSections(), tilesValidos(), bakes, queueCount,
                         invalidosEnCaja(), huerfanos(),
@@ -1288,6 +1334,11 @@ public final class OrganelliumField {
                         // miente (landmine 131). `off` = el vertice lee el atlas de secciones; `on
                         // paquetes=N` = lleva N repartos (256 secciones por frame con el campo despierto).
                         BrickAtlasGpu.resumen(),
+                        // [DELTA] P6-bis (2026-11-18): LA GI EN UNA PALABRA: `off`, o
+                        // `on difusiones=N framesRestantes=M`. Un camino que no dice si corre no existe.
+                        GI_ENABLED
+                                ? ("on difusiones=" + gis + " framesRestantes=" + giFramesRestantes)
+                                : "off",
                         pxs - VoxelOccupancyBuffer.originSx(),
                         pys - VoxelOccupancyBuffer.originSy(),
                         pzs - VoxelOccupancyBuffer.originSz());
@@ -2450,6 +2501,16 @@ public final class OrganelliumField {
                 .setLinearFiltering(false)
                 .setClamp(false)
                 .createVulkanImage();
+        // [DELTA] LUMINA 2.0 P6-bis (2026-11-18): LA GI (el frame anterior y el actual son la misma
+        // imagen: el kernel la lee como compuesto y la escribe como giOut en OTRA imagen... ojo, en
+        // `giOut` escribe ESTA, y lee `composite`. Por eso el ping-pong no necesita dos buffers: el
+        // compuesto hace de "anterior" y esta de "actual". 4 MB.
+        giImage = VulkanImage.builder(ATLAS_W, ATLAS_H_TOTAL)
+                .setFormat(VK_FORMAT_R8G8B8A8_UINT)
+                .setUsage(VK_IMAGE_USAGE_STORAGE_BIT)
+                .setLinearFiltering(false)
+                .setClamp(false)
+                .createVulkanImage();
         // [DELTA] P8 (2026-10-21): EL ATLAS DE SOMBRA DE LAS ENTIDADES.
         // [DELTA] P8-bis (2026-10-21): A RESOLUCION DE BLOQUE (1 byte por bloque, NO por muestra de
         // 2x2x2): la silueta del mob se ve con el detalle real (era "lo que mas duele"). 1 MB.
@@ -2654,8 +2715,17 @@ public final class OrganelliumField {
                         // [DELTA] P7.4 (2026-10-20): EL REBOTE (binding 6 del shader).
                         VK_DESCRIPTOR_TYPE_STORAGE_IMAGE,
                         // [DELTA] F15 (2026-11-17, noche 9): EL ALBEDO (binding 7 del shader).
+                        VK_DESCRIPTOR_TYPE_STORAGE_IMAGE,
+                        // [DELTA] P6-bis (2026-11-18): LA GI (binding 8 del shader).
                         VK_DESCRIPTOR_TYPE_STORAGE_IMAGE},
                 SPLAT_PUSH_SIZE);
+        // [DELTA] LUMINA 2.0 P6-bis (2026-11-18): EL KERNEL DE LA GI. 4 imagenes (compuesto, horneado,
+        // albedo, gi) + la mascara de tiles validos.
+        giPipeline = new ComputePipeline("basic/field_gi/field_gi",
+                new int[]{VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE,
+                        VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE,
+                        VK_DESCRIPTOR_TYPE_STORAGE_BUFFER},
+                GI_PUSH_SIZE);
         // [DELTA] (2026-11-14) EL DIFUMINADO DEL COMPOSITO: 2 imagenes (src y dst), 2 uints de push.
         // NO lleva SSBO: solo lee y escribe el atlas.
         blurPipeline = new ComputePipeline("basic/field_blur/field_blur",
@@ -3407,6 +3477,74 @@ public final class OrganelliumField {
                         + PIRAMIDE_L3_W * PIRAMIDE_L3_H) * 4L / 1024L);
     }
 
+    /**
+     * [DELTA] LUMINA 2.0 P6-bis (2026-11-18): **UNA ITERACION DE LA DIFUSION (la GI que viaja).**
+     *
+     * <p>Lee el COMPUESTO del frame anterior (que ya lleva la GI de antes) y escribe `giImage`, que el
+     * splat suma en el mismo frame. La luz indirecta avanza un bloque por frame; `giFramesRestantes`
+     * mantiene el campo despierto los 24 frames siguientes a un cambio para que la difusion termine
+     * (si no, el composito se durmiria a la primera y la GI se quedaria a medio camino).</p>
+     *
+     * <p>NO necesita dos buffers: lo que hace de "anterior" es el COMPUESTO (lo escribe el splat
+     * DESPUES de esta dispatch) y lo que hace de "actual" es `giImage`. El orden dentro del command
+     * buffer es el que hace el ping-pong, con su barrera explicita.</p>
+     */
+    private static void gi(VkCommandBuffer cb) {
+        if (!GI_ENABLED || giPipeline == null || composite == null || giImage == null
+                || albedoImage == null || image == null || bakedMaskBuffer == null) {
+            return;
+        }
+        if (VoxelOccupancyBuffer.originSx() == Integer.MIN_VALUE) {
+            return;
+        }
+        try (MemoryStack stack = stackPush()) {
+            // El COMPUESTO se LEE aqui (el splat lo reescribira despues: verde -> rojo del frame
+            // anterior al nuevo). Barrier pura de GENERAL a GENERAL con el acceso cambiado.
+            VulkanImage.transitionLayout(stack, cb, composite, 0,
+                    composite.getCurrentLayout(), VK_IMAGE_LAYOUT_GENERAL,
+                    VK_PIPELINE_STAGE_ALL_COMMANDS_BIT,
+                    VK_ACCESS_MEMORY_READ_BIT | VK_ACCESS_MEMORY_WRITE_BIT,
+                    VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_ACCESS_SHADER_READ_BIT);
+            // La GI se escribe: lo que dejo el frame anterior se lee (barrier de lectura a escritura).
+            VulkanImage.transitionLayout(stack, cb, giImage, 0,
+                    giImage.getCurrentLayout(), VK_IMAGE_LAYOUT_GENERAL,
+                    VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_ACCESS_SHADER_READ_BIT,
+                    VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_ACCESS_SHADER_WRITE_BIT);
+            // El ALBEDO y el HORNEADO los escribe otro pase (la subida y el horneado): se leen.
+            VulkanImage.transitionLayout(stack, cb, albedoImage, 0,
+                    albedoImage.getCurrentLayout(), VK_IMAGE_LAYOUT_GENERAL,
+                    VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, VK_ACCESS_MEMORY_WRITE_BIT,
+                    VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_ACCESS_SHADER_READ_BIT);
+            VulkanImage.transitionLayout(stack, cb, image, 0,
+                    VK_IMAGE_LAYOUT_GENERAL, VK_IMAGE_LAYOUT_GENERAL,
+                    VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, VK_ACCESS_MEMORY_WRITE_BIT,
+                    VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_ACCESS_SHADER_READ_BIT);
+            GI_PUSH.clear();
+            GI_PUSH.putInt(VoxelOccupancyBuffer.originSx());
+            GI_PUSH.putInt(VoxelOccupancyBuffer.originSy());
+            GI_PUSH.putInt(VoxelOccupancyBuffer.originSz());
+            GI_PUSH.putInt(PaseLuz.REBOTE_FINO_K);      // ESPEJO del push del splat
+            GI_PUSH.flip();
+            giPipeline.bind(cb);
+            giPipeline.pushConstants(cb, GI_PUSH);
+            giPipeline.bindResources(cb,
+                    new ComputePipeline.StorageImageResource(composite.getImageView()),
+                    new ComputePipeline.StorageImageResource(image.getImageView()),
+                    new ComputePipeline.StorageImageResource(albedoImage.getImageView()),
+                    new ComputePipeline.StorageImageResource(giImage.getImageView()),
+                    new ComputePipeline.BufferResource(bakedMaskBuffer.getId(), 0, VK_WHOLE_SIZE));
+            giPipeline.dispatch(cb, BOX_X, BOX_Y, BOX_Z);
+            // Y se deja lista para que el SPLAT la lea (escritura -> lectura).
+            VulkanImage.transitionLayout(stack, cb, giImage, 0,
+                    VK_IMAGE_LAYOUT_GENERAL, VK_IMAGE_LAYOUT_GENERAL,
+                    VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_ACCESS_SHADER_WRITE_BIT,
+                    VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_ACCESS_SHADER_READ_BIT);
+            gis++;
+        } catch (Throwable t) {
+            Initializer.LOGGER.error("[OrganelliumField] fallo la difusion de la GI", t);
+        }
+    }
+
     private static void splat(VkCommandBuffer cb, int sourceCount) {
         if (composite == null) {
             return;
@@ -3418,12 +3556,14 @@ public final class OrganelliumField {
         if (VoxelOccupancyBuffer.originSx() == Integer.MIN_VALUE) {
             return;
         }
-        if (sourceCount <= 0 && lastSplatSources <= 0 && !OrganelliumFarField.ENABLED) {
+        if (sourceCount <= 0 && lastSplatSources <= 0 && !OrganelliumFarField.ENABLED && !GI_ENABLED) {
             // No hay luz dinamica, el frame anterior tampoco, y el far tier esta apagado: B ya es A (el
             // horneado escribe los dos) => no hay nada que hacer.
             return;
         }
         lastSplatSources = sourceCount;
+        // [DELTA] LUMINA 2.0 P6-bis (2026-11-18): LA DIFUSION, ANTES DEL SPLAT (que la suma).
+        gi(cb);
         try (MemoryStack stack = stackPush()) {
             // [DELTA] 2026-10-19: LA BARRERA ENTRE EL HORNEADO Y EL SPLAT. El horneado escribe A (y B)
             // y el splat LEE A: sin la barrera, el splat puede leer A a medias => la luz dinamica sale
@@ -3466,7 +3606,9 @@ public final class OrganelliumField {
             // [DELTA] F15 (2026-11-17, noche 9): EL PESO DEL REBOTE FINO (pad2, en punto fijo 0..255).
             // ESPEJO de `PaseLuz.REBOTE_FINO_K` (64 = 0,25). 0 = apagado (la clave del jugador es
             // `organellium.lumina.bounce`, ver `LuminaConfig`).
-            SPLAT_PUSH.putInt(BOUNCE_FINE_ENABLED ? PaseLuz.REBOTE_FINO_K : 0);
+            // [DELTA] P6-bis (2026-11-18): CON LA GI ENCENDIDA, EL REBOTE DE UN BLOQUE VA A CERO: es su
+            // PRIMERA iteracion. Dejarlos a la vez cuenta el primer rebote dos veces.
+            SPLAT_PUSH.putInt((BOUNCE_FINE_ENABLED && !GI_ENABLED) ? PaseLuz.REBOTE_FINO_K : 0);
             // [DELTA] (2026-11-15) LA MASCARA: las secciones cuyo tile hay que recomponer (256 bits).
             // Sin esto el splat reescribia 131.072 muestras x2 imagenes para dejar 254 tiles iguales.
             for (int m : SPLAT_MASK) {
@@ -3496,7 +3638,10 @@ public final class OrganelliumField {
                     new ComputePipeline.StorageImageResource(OrganelliumFarField.bounceImage().getImageView()),
                     // [DELTA] F15 (2026-11-17, noche 9): EL ALBEDO (binding 7 del shader): el color de
                     // superficie de cada bloque, para el rebote fino.
-                    new ComputePipeline.StorageImageResource(albedoImage.getImageView()));
+                    new ComputePipeline.StorageImageResource(albedoImage.getImageView()),
+                    // [DELTA] P6-bis (2026-11-18): LA GI (binding 8 del shader), la difusion del
+                    // frame anterior. Se suma como el rebote: es la MISMA luz, la que reboto.
+                    new ComputePipeline.StorageImageResource(giImage.getImageView()));
             // [DELTA] P8-bis (2026-10-21): el atlas de sombra (binding 7) YA NO se bindea aqui: la
             // sombra la aplica el VERTEX del terreno (a resolucion de bloque), no el splat.
             // Un workgroup por seccion de la caja: el compute deduce la seccion de MUNDO del
