@@ -144,12 +144,30 @@ public final class VoxelOcclusion {
             o1y = 1;
             o2x = 1;
         }
+        // [DELTA] LUMINA 2.0 P3-fix (2026-11-18): UNA FUENTE DENTRO DE UN SOLIDO NO CUENTA.
+        //
+        // MEDIDO con el cono: el anillo del borde del lago de lava salia 11 % mas oscuro que sin el
+        // (luma 89,8 contra 100,9) porque un desplazamiento de un bloque cae dentro del suelo o de una
+        // pilastra: el rayo arranca dentro del cubo, el DDA solo salta la primera celda y el camino
+        // cruza el propio solido => transmitancia 0 => el promedio baja un 20 % sin que haya nada
+        // delante de la fuente. Los rayos desplazados que caen en un cubo lleno no cuentan (ni en la
+        // suma ni en el divisor). El CENTRAL siempre cuenta: el bloque del emisor puede ser solido y
+        // su luz sale igual. ESPEJO EXACTO de `orgTransmitenciaCono255`.
         long total = transmitencia(opacidad, ax, ay, az, bx, by, bz, strict);
-        total += transmitencia(opacidad, ax + o1x, ay + o1y, az + o1z, bx, by, bz, strict);
-        total += transmitencia(opacidad, ax - o1x, ay - o1y, az - o1z, bx, by, bz, strict);
-        total += transmitencia(opacidad, ax + o2x, ay + o2y, az + o2z, bx, by, bz, strict);
-        total += transmitencia(opacidad, ax - o2x, ay - o2y, az - o2z, bx, by, bz, strict);
-        return (int) (total / 5L);
+        long n = 1L;
+        int[][] desplazados = {
+                {ax + o1x, ay + o1y, az + o1z},
+                {ax - o1x, ay - o1y, az - o1z},
+                {ax + o2x, ay + o2y, az + o2z},
+                {ax - o2x, ay - o2y, az - o2z}};
+        for (int[] d : desplazados) {
+            if (opacidad.opacidad(d[0], d[1], d[2]) >= VoxelOccupancy.OPACO) {
+                continue;
+            }
+            total += transmitencia(opacidad, d[0], d[1], d[2], bx, by, bz, strict);
+            n++;
+        }
+        return (int) (total / n);
     }
 
     /**

@@ -233,12 +233,40 @@ uint orgTransmitenciaCono255(ivec3 ep, ivec3 blk, ivec3 org, bool strict) {
         o1 = ivec3(0, 1, 0);
         o2 = ivec3(1, 0, 0);
     }
+    // [DELTA] LUMINA 2.0 P3-fix (2026-11-18): **UNA FUENTE DENTRO DE UN SOLIDO NO ES UNA FUENTE.**
+    //
+    // MEDIDO: con el cono, el anillo de borde del lago de lava salia 11 % MAS OSCURO que sin el
+    // (luma 89,8 contra 100,9). La causa es que el desplazamiento de un bloque puede caer DENTRO del
+    // suelo (o de la pilastra): el rayo arranca dentro del cubo, el DDA solo salta la primera celda y
+    // el resto del camino cruza el propio solido => transmitancia 0 para ESE rayo => el promedio baja
+    // un 20 % aunque la fuente real no tenga nada delante.
+    //
+    // El arreglo es el correcto de fisica: los rayos cuya fuente cae dentro de un cubo lleno NO
+    // cuentan (ni en la suma ni en el divisor). El rayo CENTRAL siempre cuenta (el bloque del emisor
+    // puede ser solido: un glowstone lo es, y su luz sale igual).
     uint total = orgTransmitencia255(ep, blk, org, strict);
-    total += orgTransmitencia255(ep + o1, blk, org, strict);
-    total += orgTransmitencia255(ep - o1, blk, org, strict);
-    total += orgTransmitencia255(ep + o2, blk, org, strict);
-    total += orgTransmitencia255(ep - o2, blk, org, strict);
-    return total / 5u;
+    uint n = 1u;
+    ivec3 c1 = ep + o1;
+    ivec3 c2 = ep - o1;
+    ivec3 c3 = ep + o2;
+    ivec3 c4 = ep - o2;
+    if (opacidadRel(c1, org) < 3) {
+        total += orgTransmitencia255(c1, blk, org, strict);
+        n++;
+    }
+    if (opacidadRel(c2, org) < 3) {
+        total += orgTransmitencia255(c2, blk, org, strict);
+        n++;
+    }
+    if (opacidadRel(c3, org) < 3) {
+        total += orgTransmitencia255(c3, blk, org, strict);
+        n++;
+    }
+    if (opacidadRel(c4, org) < 3) {
+        total += orgTransmitencia255(c4, blk, org, strict);
+        n++;
+    }
+    return total / n;
 }
 
 /**

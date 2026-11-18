@@ -108,7 +108,7 @@ class PenumbraConoTest {
     @Test
     void losDesplazamientosVanEnLaFuenteYNoEnLaMuestra() {
         String glsl = leer(INCLUDE);
-        assertTrue(glsl.contains("orgTransmitencia255(ep + o1"),
+        assertTrue(glsl.contains("ivec3 c1 = ep + o1;"),
                 "el cono tiene que desplazar el ORIGEN (ep). Desplazar el destino (`blk + o1`) es un"
                         + " difuminado espacial mas: la desviacion en el oclusor es < 1 bloque y el"
                         + " DDA entero se la come (landmine 113)");
@@ -116,7 +116,7 @@ class PenumbraConoTest {
                 "el destino NO se desplaza: ese es el camino que no ablanda nada");
 
         String java = leer(ESPEJO);
-        assertTrue(java.contains("transmitencia(opacidad, ax + o1x"),
+        assertTrue(java.contains("{ax + o1x, ay + o1y, az + o1z}"),
                 "el espejo de CPU tiene que desplazar la fuente igual que el shader");
         assertFalse(java.contains("transmitencia(opacidad, ax, ay, az, bx + o1x"),
                 "el espejo tampoco puede desplazar el destino");
@@ -139,11 +139,13 @@ class PenumbraConoTest {
                 "o1y = 1;"}) {
             assertTrue(java.contains(s), "el espejo perdio la eleccion del plano: " + s);
         }
-        // Los dos tienen que partirse en CINCO sumandos.
-        assertEquals(5, contar(glsl, "total += orgTransmitencia255(") + 1,
-                "el include tiene que sumar CINCO rayos (el central + cuatro)");
-        assertEquals(5, contar(java, "total += transmitencia(") + 1,
-                "el espejo tiene que sumar CINCO rayos");
+        // Los dos tienen que mirar CINCO posiciones de la fuente: el centro + cuatro desplazadas.
+        assertEquals(4, contar(glsl, "total += orgTransmitencia255(c"), 
+                "el include tiene que sumar CUATRO rayos desplazados mas el central");
+        int desplazados = contar(java, "{ax + o1x") + contar(java, "{ax - o1x")
+                + contar(java, "{ax + o2x") + contar(java, "{ax - o2x");
+        assertEquals(4, desplazados,
+                "el espejo tienen que mirar las CUATRO posiciones desplazadas");
     }
 
     /** El cono solo se enciende donde es fisica: el horneado lo condiciona y el CPU marca lava/fuego. */
@@ -195,6 +197,31 @@ class PenumbraConoTest {
                         + " misma huella");
         assertTrue(cache.contains("kernelsLeidos"),
                 "y la huella sigue leyendo los kernels (no se puede degradar a un hash de rutas)");
+    }
+
+    /**
+     * **UNA FUENTE DENTRO DE UN SOLIDO NO CUENTA.** Medido: sin esto el anillo del borde del lago de
+     * lava salia 11 % mas oscuro que sin cono (luma 89,8 contra 100,9), porque un desplazamiento de un
+     * bloque cae dentro del suelo y ese rayo arranca dentro del cubo => transmitancia 0 => el promedio
+     * baja un 20 % sin que haya nada delante de la fuente.
+     */
+    @Test
+    void unaFuenteDesplazadaDentroDeUnSolidoNoCuenta() {
+        // Pared solida en x <= 0: el emisor esta en (1,2,0) pegado a ella, asi que los desplazamientos
+        // hacia -X caen dentro del muro. El suelo es aire a proposito para aislar el caso.
+        VoxelOcclusion.Opacidad muro = (x, y, z) -> x <= 0 ? VoxelOccupancy.OPACO : VoxelOccupancy.NADA;
+        int cono = VoxelOcclusion.transmitenciaCono(muro, 1, 2, 0, 5, 2, 0, true);
+        int linea = VoxelOcclusion.transmitencia(muro, 1, 2, 0, 5, 2, 0, true);
+        System.out.printf("[penumbra] emisor pegado a un muro: linea=%d cono=%d%n", linea, cono);
+        assertEquals(255, linea, "el camino del rayo central esta libre");
+        assertEquals(255, cono,
+                "y el cono tambien: los desplazamientos que caen DENTRO del muro no cuentan, asi que"
+                        + " no pueden oscurecer una muestra que esta iluminada de verdad");
+
+        // Y el caso contrario: sin muro, los cinco cuentan y el resultado es 255 igual.
+        VoxelOcclusion.Opacidad libre = (x, y, z) -> VoxelOccupancy.NADA;
+        assertEquals(255, VoxelOcclusion.transmitenciaCono(libre, 1, 2, 0, 5, 2, 0, true),
+                "sin oclusores el cono no puede inventar oscuridad");
     }
 
     private static int contar(String s, String que) {
