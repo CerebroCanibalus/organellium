@@ -29,6 +29,15 @@ param(
     # mundo: la primera escribe el cache, la segunda lo lee. Por defecto se APARTA el mundo (como
     # siempre: evita que el arnes "recuerde" la plataforma de la corrida anterior).
     [switch]$KeepSaves,
+    # [DELTA] LUMINA 2.0 P6-bis (2026-11-18): UNA ESCENA HERMETICA DE SERIE.
+    #
+    # POR QUE: la GI (el rebote y su difusion) no se puede juzgar con la plataforma al aire -ahi la luz
+    # directa llega a todo y el efecto es un borde-. La escena tiene que tener una zona donde la directa
+    # NO llegue y una FUENTE de sobra al lado: eso es un pasillo cerrado con la antorcha en la boca.
+    #   'ninguna' (defecto): el arnes no toca nada, mandan las -Cmds.
+    #   'sala'  : pasillo de 3x5x17 con la antorcha en la entrada y la camara mirandolo desde dentro.
+    #             Con el rebote apagado el fondo es NEGRO; con GI tiene que verse algo.
+    [string]$Escena = 'ninguna',
     [string]$Pri = '<neoforge-workspace>/organellium',
     [string]$Wt = '<neoforge-workspace>/organellium-luz'
 )
@@ -98,6 +107,23 @@ if (-not [string]::IsNullOrWhiteSpace($ExtraCfg)) {
         $puestas += ($kv + '@@' + $destino)
         Write-Host ('[captura] cfg -> ' + (Split-Path $destino -Leaf) + ': ' + $kv)
     }
+}
+
+# 4-ter) LA ESCENA DE SERIE. Escribe las MISMAS ordenes siempre (mismo mundo, misma camara): sin eso
+#        dos brazos no son comparables y la cifra es clima (landmine 136).
+if ($Escena -eq 'sala') {
+    $Cmds = ('gamemode creative;wait 20;' +
+        'tp @s 0 200 0 0 0;wait 20;' +
+        'fill -1 199 0 1 199 16 minecraft:smooth_stone;wait 5;' +
+        'fill -2 199 0 -2 204 16 minecraft:smooth_stone;wait 5;' +
+        'fill 2 199 0 2 204 16 minecraft:smooth_stone;wait 5;' +
+        'fill -1 204 0 1 204 16 minecraft:smooth_stone;wait 5;' +
+        'fill -1 199 16 1 204 16 minecraft:smooth_stone;wait 5;' +
+        'fill -1 199 -1 1 204 -1 minecraft:smooth_stone;wait 5;' +
+        'setblock 0 200 2 minecraft:torch;wait 140')
+    if (-not $PSBoundParameters.ContainsKey('Altura')) { $Altura = 2 }
+    if (-not $PSBoundParameters.ContainsKey('Pitch')) { $Pitch = 12 }
+    Write-Host '[captura] escena=sala (pasillo cerrado 3x5x17, antorcha en la boca)'
 }
 
 $lineas = @(
