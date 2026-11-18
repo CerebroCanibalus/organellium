@@ -200,10 +200,64 @@ void main() {
             uint bslot;
             if (orgBrickDentro(bpos)
                     && orgBrickTiene(Sampler11, orgBrickClave(bpos), bslot)) {
-                uvec3 m = uvec3(ivec3(floor(mundoP)) & 7);
-                uvec4 t = texelFetch(Sampler11, orgBrickAtlasTexel(bslot, orgBrickLocal(m)), 0);
-                fld = vec4(vec3(t.rgb) / 255.0, fld.a);
-                brickUsado = true;
+                // [DELTA] LUMINA 2.0 P6-quater (2026-11-18): **EL BRICK SE INTERPOLA DENTRO DE SI MISMO.**
+                //
+                // EL DEFECTO QUE CIERRA: aqui se leia UN texel (`orgBrickLocal(floor(mundoP) & 7)`), o
+                // sea NEAREST. El brick cubre el 62,5 % de la superficie (P2), asi que el suavizado que
+                // gano la rejilla centrada del campo (P5-bis) NO llegaba a la mayor parte del terreno:
+                // el borde del charco seguia siendo un escalon justo donde mas se ve.
+                //
+                // LA MUESTRA DESCRIBE EL BLOQUE (su centro), igual que el campo: el vertice cae en
+                // coordenadas ENTERAS (las esquinas de los bloques), asi que `rel - 0,5` deja la
+                // fraccion en 0,5 por eje y los 8 taps pesan 1/8. Es la MISMA convencion que
+                // `orgCampoGrad`; si aqui se usara `floor(mundoP)` a secas, `fr` valdria 0 y esto
+                // volveria a ser nearest (el defecto que costo una corrida en P5).
+                //
+                // EL BORDE ENTRE DOS BRICKS ES CONTINUO: cuando la muestra se sale del brick (l = -1 o
+                // 8) se resuelve el brick del BLOQUE vecino con su etiqueta (`orgBrickTiene`). Extender
+                // la muestra del borde (clamp) seria mas barato y dejaria un escalon cada 8 bloques,
+                // que es exactamente lo que esta pieza viene a quitar. Si el vecino no esta (nunca se
+                // horneo, o el hash lo desplazo), ese corner no aporta y el peso se reparte en los
+                // otros (renormalizacion al final).
+                //
+                // COSTE: 8 lecturas del atlas + la etiqueta de los bricks vecinos que hagan falta (en el
+                // interior del brick, NINGUNA: se reusa el `bslot` ya verificado).
+                vec3 rel = mundoP - vec3(bpos * 8);
+                vec3 fv = rel - vec3(0.5);
+                ivec3 i0 = ivec3(floor(fv));
+                vec3 fr = clamp(fv - vec3(i0), 0.0, 1.0);
+                vec3 luzBrick = vec3(0.0);
+                float wsum = 0.0;
+                for (int dz = 0; dz < 2; dz++) {
+                    for (int dy = 0; dy < 2; dy++) {
+                        for (int dx = 0; dx < 2; dx++) {
+                            float w = (dx == 0 ? 1.0 - fr.x : fr.x)
+                                    * (dy == 0 ? 1.0 - fr.y : fr.y)
+                                    * (dz == 0 ? 1.0 - fr.z : fr.z);
+                            if (w <= 0.0) {
+                                continue;
+                            }
+                            ivec3 l = i0 + ivec3(dx, dy, dz);
+                            ivec3 sm = bpos * 8 + l;      // el BLOQUE de esta muestra
+                            ivec3 sb = ivec3(orgBrickDiv(sm.x), orgBrickDiv(sm.y),
+                                    orgBrickDiv(sm.z));
+                            uint s2 = bslot;
+                            if (any(notEqual(sb, bpos))
+                                    && !orgBrickTiene(Sampler11, orgBrickClave(sb), s2)) {
+                                continue;             // ese brick no esta: este corner no aporta
+                            }
+                            uvec3 m = uvec3(uint(orgBrickMod(sm.x)), uint(orgBrickMod(sm.y)),
+                                    uint(orgBrickMod(sm.z)));
+                            uvec4 t = texelFetch(Sampler11, orgBrickAtlasTexel(s2, orgBrickLocal(m)), 0);
+                            luzBrick += (vec3(t.rgb) / 255.0) * w;
+                            wsum += w;
+                        }
+                    }
+                }
+                if (wsum > 0.0) {
+                    fld = vec4(luzBrick / wsum, fld.a);
+                    brickUsado = true;
+                }
             }
         }
         // EL INSTRUMENTO NO VA AQUI: la composicion de abajo SOBRESCRIBE `lightCol` (linea del

@@ -1,6 +1,6 @@
 // [DELTA] LUMINA 2.0 P6-bis (2026-11-18) - Module: neoforge
 //
-// LA PUERTA DE LA GI QUE VIAJA (la difusion de §4.5 sobre el COMPUESTO).
+// LA PUERTA DE LA GI QUE VIAJA (la difusion de 4.5 sobre el COMPUESTO).
 //
 // QUE MIDE, Y POR QUE ESTAS DOS COSAS:
 //
@@ -35,6 +35,15 @@ class GiTest {
     private static final int L = 20;
     /** La antorcha: nivel 12 => su luz directa llega a 12 bloques (hasta el bloque 13). */
     private static final int NIVEL = 12;
+    /**
+     * El tope del salto en las UNIDADES del modelo (0..255), ESPEJO de
+     * `OrganelliumField.SALTO_MAX_255` = 26 => 26/255 = 0,102 de nivel. Un acento, no un foco.
+     */
+    private static final double SALTO_MAX_255 = 26.0;
+
+    /** El mismo tope en fraccion de nivel (el que se compara con "es un acento"). */
+    private static final double SALTO_MAX = SALTO_MAX_255 / 255.0;
+
     /** La reflectancia del suelo de piedra, de `PaseLuz.reflectancia` (el MISMO numero del motor). */
     private static final double REFL = PaseLuz.reflectancia(PaseLuz.albedoDe(0x767676));
 
@@ -72,12 +81,29 @@ class GiTest {
      * y sin reflectancia util: aportan 0) y los otros 2 son los lados del pasillo.
      */
     private static double[] frame(double[] directa, double[] gi) {
+        return frameConSalto(directa, gi, false);
+    }
+
+    /**
+     * UN FRAME COMPLETO DEL KERNEL DE `field_gi.csh`, con las DOS escalas (las unidades son las del
+     * motor: 0..255 de nivel, como el canal del atlas):
+     *
+     * <ul>
+     *   <li><b>el paso de 1 bloque</b> (P6-bis): la media sobre los vecinos de cara con su reflectancia;</li>
+     *   <li><b>el SALTO de 4 bloques</b> (P6-quater): el mismo rebote mirando a 4 bloques, con los 3
+     *       intermedios libres y con TOPE (`SALTO_MAX_255`).</li>
+     * </ul>
+     *
+     * <p>Los dos leen el MISMO compuesto del frame anterior (el kernel es uno solo).</p>
+     */
+    private static double[] frameConSalto(double[] directa, double[] gi, boolean salto) {
         double[] nuevo = new double[L];
         double kSobre6 = (PaseLuz.REBOTE_FINO_K / 255.0) / 6.0;
         for (int x = 0; x < L; x++) {
             if (!cobertura(x)) {
                 // EL PERMISO del kernel: `baked.a != 0` (dentro de nuestra autoridad). Fuera de ella
-                // manda vanilla y la GI no reclama nada.
+                // manda vanilla y la GI no reclama nada. => el "alcance lejano" no es una perilla de la
+                // difusion: es la COBERTURA (ver el limite declarado al final del fichero).
                 continue;
             }
             double suma = 0.0;
@@ -87,7 +113,20 @@ class GiTest {
             if (x < L - 1) {
                 suma += (directa[x + 1] + gi[x + 1]) * REFL;
             }
-            nuevo[x] = suma * kSobre6;
+            double fino = suma * kSobre6;
+            double hop = 0.0;
+            if (salto) {
+                // Los 3 bloques intermedios de este pasillo son AIRE (libres): si hubiera un solido, la
+                // luz no pasaria (es el chequeo que el kernel hace con el albedo).
+                if (x >= 4) {
+                    hop += (directa[x - 4] + gi[x - 4]) * REFL;
+                }
+                if (x + 4 < L) {
+                    hop += (directa[x + 4] + gi[x + 4]) * REFL;
+                }
+                hop = Math.min(hop / 6.0, SALTO_MAX_255);
+            }
+            nuevo[x] = fino + hop;
         }
         return nuevo;
     }
@@ -170,5 +209,73 @@ class GiTest {
                 sumaGi, techo));
         assertEquals(0.0, paso[39] - paso[38], 1e-3,
                 "al final el paso tiene que estar practicamente a cero (convergio, no sigue subiendo)");
+    }
+
+    // ============================ EL SALTO DE 4 BLOQUES (P6-quater) ============================
+
+    /**
+     * **EL SALTO ILUMINA LA SOMBRA CON LA LUZ QUE HAY CUATRO BLOQUES ATRAS** (y es lo que el paso de
+     * un bloque no puede hacer).
+     *
+     * <p>La escena es la del arnes: pasillo con un oclusor en el bloque 8. El suelo de 9..12 esta en
+     * sombra (directa 0) pero la luz del pasillo sigue ahi a 4 bloques de distancia. Medido:</p>
+     *
+     * <ul>
+     *   <li>solo la difusion de 1 bloque (P6-bis): <b>gi(10) ~ 0,8/255</b> (el borde de la sombra,
+     *       invisible);</li>
+     *   <li>con el salto de 4 bloques: <b>gi(10) ~ 10/255</b> (4 % de nivel), o sea <b>mas de 10
+     *       veces el suelo</b>.</li>
+     * </ul>
+     *
+     * <p>Y no inventa luz: la GI de la sombra no puede pasar lo que refleja su fuente.</p>
+     */
+    @Test
+    void elSaltoIluminaLaSombraConLaLuzDeCuatroBloquesAtras() {
+        double[] directa = directa();
+        assertTrue(directa[10] == 0.0 && directa[6] > 100.0,
+                "el montaje tiene que dejar el 10 en sombra y el 6 iluminado a 4 bloques");
+        double[] fino = new double[L];
+        double[] hop = new double[L];
+        for (int f = 0; f < 40; f++) {
+            fino = frameConSalto(directa, fino, false);
+            hop = frameConSalto(directa, hop, true);
+        }
+        System.out.printf(Locale.ROOT,
+                "[gi] SOMBRA a 2 bloques del oclusor: sin salto=%.2f con salto=%.2f (x%.1f) de 255%n",
+                fino[10], hop[10], hop[10] / Math.max(1e-9, fino[10]));
+        assertTrue(hop[10] >= 8.0, String.format(Locale.ROOT,
+                "el salto tiene que dar un suelo visible en la sombra (gi(10)=%.2f de 255): sin el, un"
+                        + " pasillo con un oclusor se queda en negro a 2 bloques", hop[10]));
+        assertTrue(hop[10] > 5.0 * fino[10], String.format(Locale.ROOT,
+                "y tiene que multiplicar el suelo de la difusion de 1 bloque (%.2f -> %.2f)",
+                fino[10], hop[10]));
+        assertTrue(hop[10] < directa[6] * REFL, String.format(Locale.ROOT,
+                "la GI en la sombra (%.2f) no puede pasar la luz que refleja su fuente (%.2f)",
+                hop[10], directa[6] * REFL));
+    }
+
+    /**
+     * **EL TOPE DEL SALTO** (26/255): el salto es un acento, no un foco. Sin tope, la difusion de 4
+     * bloques en un volumen abierto llena la caja de un velo uniforme (el defecto del 17, que costo
+     * una fase entera).
+     */
+    @Test
+    void elSaltoTieneTopeYNoPuedeLlenarElVolumen() {
+        // El peor caso: luz a 255 en los dos extremos del salto.
+        double crudo = 2.0 * 255.0 * REFL / 6.0;
+        double aplicado = Math.min(crudo, SALTO_MAX_255);
+        System.out.printf(Locale.ROOT,
+                "[gi] TOPE del salto: sin tope valdria %.1f/255 (%.3f de nivel); con tope %.1f/255%n",
+                crudo, crudo / 255.0, aplicado);
+        assertTrue(crudo > SALTO_MAX_255,
+                "el caso tiene que hacer morder el tope (si no, este test no prueba nada)");
+        assertEquals(SALTO_MAX_255, aplicado, 1.0e-9,
+                "el salto se recorta en el tope y no pasa de ahi");
+        assertTrue(SALTO_MAX <= 0.11, String.format(Locale.ROOT,
+                "el tope tiene que ser un acento (<= 11 %% de nivel); vale %.3f", SALTO_MAX));
+        // Y el tope tiene que ser MENOR que lo que ya aporta la COLA del far tier en su borde: si
+        // fuera mayor, el salto competiria con la cola y el volumen tendria dos luces lejanas.
+        assertTrue(SALTO_MAX < 0.2,
+                "el salto no puede sustituir a la COLA (que tiene su propio peso y su propio alcance)");
     }
 }

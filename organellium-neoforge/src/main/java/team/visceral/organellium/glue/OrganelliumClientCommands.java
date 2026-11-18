@@ -14,6 +14,7 @@ import team.visceral.organellium.render.bridge.cauce.metrics.ChunkLifecycleMetri
 import team.visceral.organellium.render.bridge.cauce.metrics.VertigoMetrics;
 import team.visceral.organellium.render.bridge.cauce.scheduler.VertigoConfig;
 import team.visceral.organellium.render.indirect.IndirectDrawConfig;
+import team.visceral.organellium.render.lighting.OrganelliumField;
 import team.visceral.organellium.render.profiling.RenderPipelineProfiler;
 import team.visceral.organellium.render.texture.TexturePipelineConfig;
 import team.visceral.cytoplasm.scheduler.concurrent.CheckedThreadLocalRandom;
@@ -61,6 +62,62 @@ public final class OrganelliumClientCommands {
                             ScreenshotCapture.grab(name);
                             ctx.getSource().sendSuccess(() -> Component.literal(
                                     "[Shot] " + ScreenshotCapture.resolve(name).getAbsolutePath()), false);
+                            return 1;
+                        })));
+
+        // [DELTA] LUMINA 2.0 P6-quater (2026-11-18): **EL INTERRUPTOR EN CALIENTE DE LA GI.**
+        //
+        // POR QUE EXISTE (landmine 138): la GI es un efecto de menos del 10 % y entre dos SESIONES no
+        // es atribuible -el estado del horneado pesa lo mismo que el efecto (medido: +26 % de luma y
+        // una pared de oliva a gris que no era GI)-. Con esto, el MISMO cliente enciende y apaga en la
+        // MISMA sesion: dos fotos, el mismo mundo, el mismo horneado, y la diferencia es la GI.
+        //
+        // Y es un comando de CLIENTE (`RegisterClientCommandsEvent`), asi que el arnes lo puede mandar
+        // por `-Cmds`: NeoForge lo intercepta en `ClientPacketListener.sendCommand` antes de firmarlo.
+        root.then(Commands.literal("lumina")
+                .then(Commands.literal("gi")
+                        .then(Commands.literal("on")
+                                .executes(ctx -> {
+                                    OrganelliumField.setBounce(true);
+                                    ctx.getSource().sendSuccess(() -> Component.literal(
+                                            "[LUMINA] GI ON (en caliente; sale de la proxima "
+                                                    + "recomposicion del composito)"), false);
+                                    return 1;
+                                }))
+                        .then(Commands.literal("off")
+                                .executes(ctx -> {
+                                    OrganelliumField.setBounce(false);
+                                    ctx.getSource().sendSuccess(() -> Component.literal(
+                                            "[LUMINA] GI OFF (en caliente; el composito se recompone "
+                                                    + "sin ella en el proximo frame)"), false);
+                                    return 1;
+                                })))
+                .then(Commands.literal("salto")
+                        .then(Commands.literal("on")
+                                .executes(ctx -> {
+                                    OrganelliumField.setSalto(true);
+                                    ctx.getSource().sendSuccess(() -> Component.literal(
+                                            "[LUMINA] salto de 4 bloques ON"), false);
+                                    return 1;
+                                }))
+                        .then(Commands.literal("off")
+                                .executes(ctx -> {
+                                    OrganelliumField.setSalto(false);
+                                    ctx.getSource().sendSuccess(() -> Component.literal(
+                                            "[LUMINA] salto de 4 bloques OFF (solo la difusion de "
+                                                    + "1 bloque: el camino de P6-bis)"), false);
+                                    return 1;
+                                })))
+                .then(Commands.literal("status")
+                        .executes(ctx -> {
+                            var b = new StringBuilder();
+                            b.append("[LUMINA] gi=").append(OrganelliumField.GI_ENABLED ? "on" : "off");
+                            b.append(" salto=")
+                                    .append(OrganelliumField.SALTO_ENABLED ? "4b" : "off");
+                            b.append(" tope=").append(OrganelliumField.SALTO_MAX_255).append("/255");
+                            b.append(" K=").append(team.visceral.organellium.render.lighting.PaseLuz
+                                    .REBOTE_FINO_K).append("/255");
+                            ctx.getSource().sendSuccess(() -> Component.literal(b.toString()), false);
                             return 1;
                         })));
 

@@ -2,7 +2,7 @@
 
 // [DELTA] LUMINA 2.0 P6-bis (2026-11-18): **LA GI QUE VIAJA (el ping-pong sobre el compuesto).**
 //
-// QUE HACE: una iteracion de la difusion de §4.5 por frame. Para cada muestra:
+// QUE HACE: una iteracion de la difusion de 4.5 por frame. Para cada muestra:
 //
 //     gi(p) = (K/6) * SUMA sobre los 6 vecinos SOLIDOS de ( compuesto_ANTERIOR(n) * reflectancia(n) )
 //             * permiso(p)
@@ -52,8 +52,14 @@ layout (push_constant) uniform GiPush {
     uint orgX;
     uint orgY;
     uint orgZ;
-    // El peso en punto fijo 0..255 (ESPEJO de `PaseLuz.REBOTE_FINO_K`, 64 = 0,25). 0 = apagado.
+    // El peso en punto fijo 0..255 (ESPEJO de `PaseLuz.REBOTE_FINO_K`, 255 = 1,00). 0 = apagado.
     uint k255;
+    // [DELTA] LUMINA 2.0 P6-quater (2026-11-18): EL SALTO DE 4 BLOQUES (255 = 1,00; 0 = apagado: el
+    // kernel queda EXACTAMENTE como el de P6-bis, que es lo que hace de la perilla un A/B de verdad).
+    uint salto255;
+    // El TOPE del salto en 255 (26 = 0,102). Un acento, no un foco: sin tope, la difusion de 4
+    // bloques llena el volumen de un velo uniforme (el defecto del 17).
+    uint saltoMax255;
 } pc;
 
 // Los 6 vecinos de CARA, en el MISMO orden que el splat y que `PaseLuz.reboteFino`.
@@ -63,6 +69,34 @@ const ivec3 VECINO[6] = ivec3[6](
 
 /** La luma del albedo: la reflectancia escalar (MISMOS pesos que `PaseLuz.reflectancia`). */
 const vec3 LUMA = vec3(0.299, 0.587, 0.114);
+
+/**
+ * [DELTA] LUMINA 2.0 P6-quater (2026-11-18): **EL TEXEL DE UN BLOQUE CUALQUIERA DE LA CAJA.**
+ *
+ * <p>El bucle de 1 bloque de abajo lleva su decode EN LINEA (es el camino medido de P6-bis y no se
+ * toca). El salto necesita resolver bloques a 1..4 de distancia, que caen en OTRAS secciones (y con el
+ * anillo, en otro tile): esta es la MISMA cuenta (`orgSectionOf` + `orgRingSlot` + `orgTileTexel`) en
+ * UNA funcion, para que el salto no invente una segunda formula de indice (landmine 111: la luz de una
+ * seccion escrita en el tile de otra y el sintoma es "la luz aparece corrida").</p>
+ *
+ * <p>Devuelve false si el bloque cae fuera de la caja o su tile no esta horneado: el llamador NO
+ * inventa luz ahi (es la misma regla que el vecino del bucle fino).</p>
+ */
+bool orgMuestraGi(ivec3 wblk, ivec3 org, out ivec2 tx) {
+    ivec3 sec = ivec3(orgSectionOf(wblk.x), orgSectionOf(wblk.y), orgSectionOf(wblk.z));
+    ivec3 rel = sec - org;
+    if (rel.x < 0 || rel.x >= BOX_X || rel.y < 0 || rel.y >= BOX_Y
+            || rel.z < 0 || rel.z >= BOX_Z) {
+        return false;
+    }
+    int slot = orgRingSlot(sec);
+    if (!tileValido(slot)) {
+        return false;
+    }
+    tx = orgTileTexel(slot, wblk.x - sec.x * LATTICE, wblk.y - sec.y * LATTICE,
+            wblk.z - sec.z * LATTICE);
+    return true;
+}
 
 void main() {
     ivec3 boxPos = ivec3(gl_WorkGroupID.xyz);
@@ -119,8 +153,51 @@ void main() {
             uvec4 luz = imageLoad(compuesto, ntx);     // el compuesto del frame ANTERIOR
             suma += vec3(luz.rgb) * refl;
         }
+        // ================== EL SALTO DE 4 BLOQUES (P6-quater) ==================
+        //
+        // QUE ES: el mismo rebote, pero mirando a CUATRO bloques. La difusion de 1 bloque por frame es
+        // fisicamente correcta y NO LLEGA: medido (GiTest), el alcance util son 1-2 bloques y el
+        // pasillo sigue negro. Cuatro bloques por frame son cuatro veces el alcance, y el paso corto se
+        // queda para el detalle (los dos terminos son la MISMA luz, a dos escalas).
+        //
+        // LOS 3 BLOQUES INTERMEDIOS TIENEN QUE ESTAR LIBRES (albedo 0 = aire). Sin ese chequeo el
+        // salto atraviesa una pared y el sintoma es "hay luz al otro lado del muro", que se diagnostica
+        // como fuga del horneado y no lo es. Cuesta 3 lecturas por eje y se paga solo cuando corre.
+        //
+        // EL TOPE: el salto es un ACENTO (26/255). Sin tope, la difusion de 4 bloques en una caja
+        // abierta llena el volumen de un velo uniforme.
+        vec3 salto = vec3(0.0);
+        if (pc.salto255 != 0u) {
+            for (int n = 0; n < 6; n++) {
+                bool libre = true;
+                for (int k = 1; k <= 3; k++) {
+                    ivec2 itx;
+                    if (orgMuestraGi(blk + VECINO[n] * k, org, itx)
+                            && dot(vec3(imageLoad(albedo, itx).rgb), LUMA) > 0.0) {
+                        libre = false;        // hay un SOLIDO en medio: la luz no pasa
+                        break;
+                    }
+                }
+                if (!libre) {
+                    continue;
+                }
+                ivec2 ftx;
+                if (!orgMuestraGi(blk + VECINO[n] * 4, org, ftx)) {
+                    continue;
+                }
+                float reflLejos = dot(vec3(imageLoad(albedo, ftx).rgb), LUMA) / 255.0;
+                if (reflLejos <= 0.0) {
+                    continue;                 // la superficie de destino es AIRE: no refleja
+                }
+                uvec4 luzLejos = imageLoad(compuesto, ftx);   // el compuesto del frame ANTERIOR
+                salto += vec3(luzLejos.rgb) * reflLejos;
+            }
+            salto = salto * float(pc.salto255) / (6.0 * 255.0);
+            salto = min(salto, vec3(float(pc.saltoMax255) / 255.0));
+        }
+
         // La media sobre 6 y el K en punto fijo, igual que `PaseLuz.reboteFino`.
-        vec3 valor = suma * float(pc.k255) / (6.0 * 255.0);
+        vec3 valor = suma * float(pc.k255) / (6.0 * 255.0) + salto;
         imageStore(giOut, texel,
                 uvec4(uvec3(clamp(valor, vec3(0.0), vec3(1.0)) * 255.0 + 0.5), 255u));
     }

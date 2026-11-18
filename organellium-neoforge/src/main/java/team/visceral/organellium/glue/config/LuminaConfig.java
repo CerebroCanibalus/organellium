@@ -158,6 +158,22 @@ public final class LuminaConfig {
         return bounce;
     }
 
+    /**
+     * [DELTA] LUMINA 2.0 P6-quater (2026-11-18): EL REBOTE, EN CALIENTE (y solo en memoria).
+     *
+     * <p><b>POR QUE EN MEMORIA Y NO EN EL ARCHIVO</b>: es un interruptor de MEDICION. Escribir el
+     * archivo del jugador desde el juego es la landmine 129 otra vez (el archivo manda sobre el codigo
+     * y no avisa: una clave que quede puesta envenena la corrida siguiente, y ya costo una noche).
+     * Quien quiera el cambio permanente edita `organellium-light.properties` con el juego cerrado.</p>
+     *
+     * <p>Se marca `resolved` para que {@link #resolve()} no vuelva a leer el archivo y pise el valor
+     * (el `resolve` esta latcheado, pero esto lo deja explicito).</p>
+     */
+    public static synchronized void setBounce(boolean on) {
+        bounce = on;
+        resolved = true;
+    }
+
     /** [DELTA] P1 LUMINA-P (2026-11-17, noche 12): construir la piramide. Default OFF (no se usa). */
     public static boolean piramideEnabled() {
         resolve();

@@ -133,7 +133,14 @@ public final class OrganelliumField {
      * la escriben las demas claves de LUMINA). Para el A/B se escribe el archivo antes de cada brazo,
      * como se hace con {@code organellium.lumina.enabled}. (o_-)</p>
      */
-    public static final boolean BOUNCE_FINE_ENABLED =
+    // [DELTA] LUMINA 2.0 P6-quater (2026-11-18): **YA NO ES `final`: SE ENCIENDE EN CALIENTE.**
+    //
+    // POR QUE (landmine 138): con el flag leido UNA vez al cargar la clase, el A/B del rebote solo se
+    // podia hacer entre dos SESIONES, y entre dos sesiones el estado del HORNEADO (que tile se horneo,
+    // que seccion llego del cache) pesa lo mismo que el efecto. Medido el 18-11: +26 % de luma y una
+    // pared de OLIVA a GRIS (+71 %) que no era GI. Con el flag mutable, el mismo cliente enciende y
+    // apaga en la misma sesion y las dos fotos comparten el estado del mundo: ahi SI se atribuye.
+    public static boolean BOUNCE_FINE_ENABLED =
             team.visceral.organellium.glue.config.LuminaConfig.bounceEnabled();
 
     /**
@@ -155,19 +162,56 @@ public final class OrganelliumField {
      * que se puedan contradecir. Con la GI encendida, `reboteFinoK` del splat va a 0 (si no, la
      * primera iteracion contaria dos veces).</p>
      */
-    public static final boolean GI_ENABLED = BOUNCE_FINE_ENABLED;
+    public static boolean GI_ENABLED = BOUNCE_FINE_ENABLED;
 
-    /** Frames que la GI sigue corriendo despues de un cambio (24 = 24 bloques de alcance). (o_-) */
+    /**
+     * [DELTA] LUMINA 2.0 P6-quater (2026-11-18): **EL SALTO DE 4 BLOQUES** (el alcance de la GI).
+     *
+     * <p><b>EL DEFECTO QUE CIERRA</b>: la difusion de un bloque por frame es fisicamente correcta y
+     * <b>no llega</b>. Medido con `GiTest`: con la media sobre 6 y `K = 1,00`, el rebote de un pasillo
+     * vale 7,7 % por salto y el alcance util son <b>1-2 bloques</b> (gi(14)=1,52/255, gi(15)=0,12,
+     * gi(16)=0,009). El pasillo sigue negro a 6 bloques de la antorcha.</p>
+     *
+     * <p><b>LO QUE HACE</b>: ademas del paso de 1 bloque (el detalle), el kernel lee el compuesto a
+     * <b>4 bloques</b> en los 6 ejes y exige que los <b>3 bloques intermedios esten LIBRES</b> (si hay
+     * una pared, la luz no pasa: sin eso el termino salta muros y el sintoma es "hay luz al otro lado
+     * de la pared", que se diagnostica como fuga del horneado). Un salto de 4 bloques es un salto de
+     * una celda del CUERPO: la difusion avanza 4 bloques por frame en vez de 1 => el alcance util pasa
+     * de 1-2 a <b>8-12 bloques</b>, que es lo que se ve como "el pasillo tiene suelo".</p>
+     *
+     * <p><b>Y TIENE TOPE</b> (`SALTO_MAX`): el termino es un ACENTO, no un foco. Sin tope, la difusion
+     * de 4 bloques en una caja abierta llena el volumen de un velo uniforme (el defecto del 17). Con el
+     * tope, el salto no puede pintar mas de 26/255 de nivel: se ve el resplandor lejano y no una niebla.</p>
+     *
+     * <p>Se puede apagar en caliente (`/organellium lumina salto off`) para medirlo solo.</p>
+     */
+    public static boolean SALTO_ENABLED = true;
+
+    /** El tope del salto, en 255 (26/255 = 0,102: el mismo orden que `COLA_MAX`). (o_-) */
+    public static final int SALTO_MAX_255 = 26;
+
+    /** Frames que la GI sigue corriendo despues de un cambio (24 = 96 bloques con el salto). (o_-) */
     private static final int GI_FRAMES = 24;
     private static int giFramesRestantes;
     private static VulkanImage giImage;
     private static ComputePipeline giPipeline;
-    private static final int GI_PUSH_UINTS = 4;
+    private static final int GI_PUSH_UINTS = 6;
     private static final int GI_PUSH_SIZE = GI_PUSH_UINTS * Integer.BYTES;
     private static final ByteBuffer GI_PUSH =
             ByteBuffer.allocateDirect(GI_PUSH_SIZE).order(ByteOrder.nativeOrder());
     /** Contador acumulado de difusiones (telemetria: si no corre, no se ve y no se mide). (o_-) */
     private static long gis;
+    /**
+     * [DELTA] P6-quater (2026-11-18): **DESPERTAR EL CAMPO SIN DEPENDER DE LA GI.**
+     *
+     * <p>`giVivo` exige `GI_ENABLED`, asi que APAGAR la GI no despertaba nada: el composito dormido
+     * (`SLEEP_ENABLED`) se quedaba con la GI de antes escrita dentro hasta que el jugador moviera la
+     * camara. Medido en el diseno del A/B: el brazo "gi off" habria salido con GI. Este contador es el
+     * que despierta el splat para CUALQUIER cambio en caliente, y se consume uno por frame.</p>
+     */
+    private static int despiertoFrames;
+    /** Hay que dejar `giImage` a cero (se apago la GI en caliente): un dispatch con K = 0 lo vacia. */
+    private static boolean giLimpiar;
 
     /**
      * [DELTA] (2026-11-14) EL DIFUMINADO DEL COMPOSITO (la sombra suave que se puede permitir). ON.
@@ -1170,8 +1214,12 @@ public final class OrganelliumField {
                 giFramesRestantes = GI_FRAMES;
             }
             boolean giVivo = GI_ENABLED && giFramesRestantes > 0;
+            // [DELTA] P6-quater: un cambio EN CALIENTE despierta el campo (y ademas obliga a recomponer
+            // TODOS los tiles: apagar la GI tiene que quitar el valor de los 256).
+            boolean enCaliente = despiertoFrames > 0;
             boolean dormir = SLEEP_ENABLED
                     && !giVivo
+                    && !enCaliente
                     && !originMoved
                     && !nearChanged
                     && dynSources == lastSplatSources
@@ -1183,6 +1231,9 @@ public final class OrganelliumField {
                 if (giVivo) {
                     giFramesRestantes--;
                 }
+                if (enCaliente) {
+                    despiertoFrames--;
+                }
                 // [DELTA] (2026-11-15) LA MASCARA: si algo mas que el horneado cambio este frame, se
                 // recomponen las 256. El far tier y el rebote son de la CAJA ENTERA (una celda de 8
                 // bloques suma a muchas secciones), las fuentes dinamicas tambien barren una zona, y las
@@ -1190,7 +1241,7 @@ public final class OrganelliumField {
                 // luz vieja en pantalla: ante la duda, todo a 1.
                 if (dynSources > 0 || dynSources != lastSplatSources || originMoved || firstTime
                         || worldChanged || cachedCount > cachedBefore
-                        || giVivo
+                        || giVivo || enCaliente
                         || !OrganelliumFarField.estable()) {
                     mascaraCompleta();
                 }
@@ -1337,7 +1388,9 @@ public final class OrganelliumField {
                         // [DELTA] P6-bis (2026-11-18): LA GI EN UNA PALABRA: `off`, o
                         // `on difusiones=N framesRestantes=M`. Un camino que no dice si corre no existe.
                         GI_ENABLED
-                                ? ("on difusiones=" + gis + " framesRestantes=" + giFramesRestantes)
+                                ? ("on difusiones=" + gis + " framesRestantes=" + giFramesRestantes
+                                        + " salto=" + (SALTO_ENABLED ? "4b" : "off")
+                                        + " tope=" + SALTO_MAX_255)
                                 : "off",
                         pxs - VoxelOccupancyBuffer.originSx(),
                         pys - VoxelOccupancyBuffer.originSy(),
@@ -3478,6 +3531,44 @@ public final class OrganelliumField {
     }
 
     /**
+     * [DELTA] LUMINA 2.0 P6-quater (2026-11-18): **EL INTERRUPTOR EN CALIENTE DE LA GI.**
+     *
+     * <p>Cambia el flag, lo propaga a la config (para que `rebote=` del log diga la verdad) y
+     * <b>despierta el campo</b> los 24 frames siguientes: si no, el composito esta dormido
+     * (`SLEEP_ENABLED`) y el cambio no se veria hasta el proximo movimiento de la camara. El splat
+     * recompone el composito ENTERO cada vez que corre (no acumula), asi que apagar la GI la quita del
+     * todo en el primer frame; encenderla la va llenando durante la ventana.</p>
+     *
+     * <p><b>NO se escribe el archivo del jugador</b> a proposito: es un interruptor de MEDICION (y
+     * escribir el archivo desde el juego es exactamente la landmine 129 -el archivo manda y envenena
+     * la corrida siguiente-). El log lo dice: `(en caliente, solo en memoria)`.</p>
+     */
+    public static void setBounce(boolean on) {
+        BOUNCE_FINE_ENABLED = on;
+        GI_ENABLED = on;
+        // La MISMA perilla: encender el rebote es encender la GI (el rebote de un bloque es su primera
+        // iteracion). El archivo se actualiza en memoria para que la telemetria no mienta.
+        team.visceral.organellium.glue.config.LuminaConfig.setBounce(on);
+        giFramesRestantes = Math.max(giFramesRestantes, GI_FRAMES);
+        despiertoFrames = Math.max(despiertoFrames, GI_FRAMES);
+        if (!on) {
+            // APAGAR TIENE QUE BORRAR LO ESCRITO: el splat SUMA `giField` todos los frames, asi que
+            // sin vaciar la imagen la GI de antes seguiria ahi (es un buffer, no un registro).
+            giLimpiar = true;
+        }
+        Initializer.LOGGER.info("[LUMINA] GI en caliente: bounce={} salto={} "
+                + "(solo en memoria: el archivo del jugador no se toca)", on, SALTO_ENABLED);
+    }
+
+    /** [DELTA] P6-quater (2026-11-18): el salto de 4 bloques, en caliente (para medirlo solo). (o_-) */
+    public static void setSalto(boolean on) {
+        SALTO_ENABLED = on;
+        giFramesRestantes = Math.max(giFramesRestantes, GI_FRAMES);
+        despiertoFrames = Math.max(despiertoFrames, GI_FRAMES);
+        Initializer.LOGGER.info("[LUMINA] salto de 4 bloques en caliente: {} (gi={})", on, GI_ENABLED);
+    }
+
+    /**
      * [DELTA] LUMINA 2.0 P6-bis (2026-11-18): **UNA ITERACION DE LA DIFUSION (la GI que viaja).**
      *
      * <p>Lee el COMPUESTO del frame anterior (que ya lleva la GI de antes) y escribe `giImage`, que el
@@ -3490,7 +3581,10 @@ public final class OrganelliumField {
      * buffer es el que hace el ping-pong, con su barrera explicita.</p>
      */
     private static void gi(VkCommandBuffer cb) {
-        if (!GI_ENABLED || giPipeline == null || composite == null || giImage == null
+        // [DELTA] P6-quater: con `giLimpiar` el kernel corre con K = 0 y deja `giImage` a CERO (es la
+        // forma de apagar la GI en caliente sin otro pipeline: el mismo kernel, k = 0).
+        boolean limpiar = giLimpiar;
+        if ((!GI_ENABLED && !limpiar) || giPipeline == null || composite == null || giImage == null
                 || albedoImage == null || image == null || bakedMaskBuffer == null) {
             return;
         }
@@ -3523,7 +3617,12 @@ public final class OrganelliumField {
             GI_PUSH.putInt(VoxelOccupancyBuffer.originSx());
             GI_PUSH.putInt(VoxelOccupancyBuffer.originSy());
             GI_PUSH.putInt(VoxelOccupancyBuffer.originSz());
-            GI_PUSH.putInt(PaseLuz.REBOTE_FINO_K);      // ESPEJO del push del splat
+            GI_PUSH.putInt(limpiar ? 0 : PaseLuz.REBOTE_FINO_K);   // ESPEJO del push del splat
+            // [DELTA] P6-quater (2026-11-18): EL SALTO DE 4 BLOQUES (255 = 1,00) y su tope.
+            // Con el salto apagado el kernel queda EXACTAMENTE como el de P6-bis (el mismo camino que
+            // se midio), que es lo que hace que la perilla sea un A/B de verdad.
+            GI_PUSH.putInt((!limpiar && SALTO_ENABLED) ? 255 : 0);
+            GI_PUSH.putInt(SALTO_MAX_255);
             GI_PUSH.flip();
             giPipeline.bind(cb);
             giPipeline.pushConstants(cb, GI_PUSH);
@@ -3540,6 +3639,7 @@ public final class OrganelliumField {
                     VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_ACCESS_SHADER_WRITE_BIT,
                     VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_ACCESS_SHADER_READ_BIT);
             gis++;
+            giLimpiar = false;
         } catch (Throwable t) {
             Initializer.LOGGER.error("[OrganelliumField] fallo la difusion de la GI", t);
         }
@@ -3556,7 +3656,8 @@ public final class OrganelliumField {
         if (VoxelOccupancyBuffer.originSx() == Integer.MIN_VALUE) {
             return;
         }
-        if (sourceCount <= 0 && lastSplatSources <= 0 && !OrganelliumFarField.ENABLED && !GI_ENABLED) {
+        if (sourceCount <= 0 && lastSplatSources <= 0 && !OrganelliumFarField.ENABLED && !GI_ENABLED
+                && !giLimpiar) {
             // No hay luz dinamica, el frame anterior tampoco, y el far tier esta apagado: B ya es A (el
             // horneado escribe los dos) => no hay nada que hacer.
             return;

@@ -37,6 +37,24 @@ const uint BRICK_MASCARA_ETIQUETA = 1048575u;   // 2^20 - 1
  */
 const uint BRICK_TAG_INVALIDO = 1048575u;
 
+/**
+ * [DELTA] LUMINA 2.0 P6-quater (2026-11-18): LA DIVISION FLOOR POR EL LADO DEL BRICK (8).
+ *
+ * <p><b>POR QUE NO UN `>>`:</b> el desplazamiento de un entero con signo depende de la
+ * implementacion en GLSL, y el mundo tiene coordenadas NEGATIVAS. Aqui el valor tiene que ser el
+ * MISMO que `Math.floorDiv`/`Math.floorMod` de Java (espejo de `BrickPool`): si el `-1` cae en el
+ * brick `0` en vez del `-1`, la mitad del mundo leeria el brick de al lado. Es la MISMA razon por la
+ * que `organellium_atlas.glsl` tiene `orgSectionOf` en vez de un `>>`.</p>
+ */
+int orgBrickDiv(int v) {
+    return (v >= 0) ? (v >> 3) : -(((-v) + 7) >> 3);
+}
+
+/** El resto POSITIVO (0..7) de esa misma division. ESPEJO de `Math.floorMod`. (o_-) */
+int orgBrickMod(int v) {
+    return v - orgBrickDiv(v) * 8;
+}
+
 /** Esta el brick DENTRO de la ventana? (espejo de `claveDe` devolviendo CLAVE_FUERA). (o_-) */
 bool orgBrickDentro(ivec3 b) {
     // [DELTA] (2026-11-16) SIEMPRE DENTRO: la clave da la vuelta cada 512 bricks y ya no se rechaza nada
