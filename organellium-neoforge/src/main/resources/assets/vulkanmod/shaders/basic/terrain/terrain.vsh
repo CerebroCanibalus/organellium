@@ -179,11 +179,24 @@ void main() {
         //   "cae al atlas en el 90 % y no se nota" (que es exactamente la landmine 102).
         bool brickUsado = false;
         {
-            ivec3 bpos = ivec3(floor(preWavePos / 8.0));
+            // [DELTA] LUMINA 2.0 P2-fix (2026-11-18): **LA CLAVE ES DE MUNDO, Y `preWavePos` NO LO ES.**
+            //
+            // MEDIDO con el instrumento w=6: cobertura de bricks **0 %** con la feature encendida y
+            // `paquetes=1.073.664` (los bricks se estaban escribiendo). La causa: aqui se calculaba la
+            // clave con `preWavePos`, que es la posicion RELATIVA A LA CAMARA (linea de arriba:
+            // `preWavePos = pos.xyz`), mientras `BrickPool.claveDe` recibe bricks DE MUNDO. Con la
+            // camara en (0,226,0) el vertice pedia el brick de `floor(-x/8)`, o sea el de otro sitio:
+            // el tag nunca casaba y TODO caia al atlas. La imagen salia identica (era el atlas) y sin
+            // el instrumento esto se habria dado por bueno: "los bricks funcionan".
+            //
+            // El camino del atlas NO cambia: `orgFieldMaskCaja` trabaja relativo a `u_OrgField` (que
+            // tambien es relativo a la camara). Solo el brick necesita el mundo.
+            vec3 mundoP = preWavePos + CameraWorldPos;
+            ivec3 bpos = ivec3(floor(mundoP / 8.0));
             uint bslot;
             if (orgBrickDentro(bpos)
                     && orgBrickTiene(Sampler11, orgBrickClave(bpos), bslot)) {
-                uvec3 m = uvec3(ivec3(floor(preWavePos)) & 7);
+                uvec3 m = uvec3(ivec3(floor(mundoP)) & 7);
                 uvec4 t = texelFetch(Sampler11, orgBrickAtlasTexel(bslot, orgBrickLocal(m)), 0);
                 fld = vec4(vec3(t.rgb) / 255.0, fld.a);
                 brickUsado = true;

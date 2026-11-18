@@ -1168,6 +1168,10 @@ public final class OrganelliumField {
             // se sube solo cuando el barrido escribe algo nuevo).
             LadderHeights.upload(cb);
             long tEscalera = team.visceral.organellium.render.sonda.Perfil.t();
+            // [DELTA] LUMINA 2.0 P2/P4 (2026-11-18): el flag se lee ANTES: `ladder(cb)` lo limpia al
+            // final de su pase, asi que despues siempre valdria false y el reparto de bricks se
+            // saltaria un frame en el que el compuesto SI cambio (luz rancia en la escalera).
+            boolean escaleraEscribio = ladderDirty;
             ladder(cb);
             team.visceral.organellium.render.sonda.Perfil.suma(
                     team.visceral.organellium.render.sonda.Perfil.ESCALERA, tEscalera);
@@ -1208,7 +1212,21 @@ public final class OrganelliumField {
             // (el tag dice "estas muestras son de esta clave", NO "estan frescas"). Por eso ahora se
             // reparte TODO (las 256 secciones) en el ultimo momento, justo antes de publicar. Medido: 256
             // dispatches por frame cuestan ~0,06 ms de `campo`; es el precio de que el tag signifique algo.
-            repartirBricks(cb);
+            // [DELTA] LUMINA 2.0 P2/P4 (2026-11-18): EL REPARTO SOLO SI EL COMPOSITO CAMBIO.
+            //
+            // POR QUE (y por que asi, que es lo que importa): el brick NO puede ser mas viejo que el
+            // composito, o su tag MIENTE -dice "estas muestras son de esta clave", no "estan frescas"-
+            // y el vertice lee luz rancia (el bug de "las antorchas no iluminan junto a la lava", que
+            // ya costo una corrida). La version anterior lo resolvia repartiendo las 256 secciones
+            // TODOS los frames (~0,06 ms) y ademas se comia el ahorro de `dormir`: con el campo
+            // dormido seguia pagando 256 dispatches para escribir exactamente lo mismo.
+            //
+            // AHORA: se reparte si el compuesto se toco este frame (`!dormir` = splat+blur corrieron)
+            // o si la escalera escribio en el (`escaleraEscribio`). Si no, los bricks YA son el
+            // compuesto: repartir seria trabajo tirado, no frescura.
+            if (!dormir || escaleraEscribio) {
+                repartirBricks(cb);
+            }
             if (shadowAtlas != null) {
                 VTextureSelector.bindOwnedTexture(SLOT_SHADOW, shadowAtlas);
             }

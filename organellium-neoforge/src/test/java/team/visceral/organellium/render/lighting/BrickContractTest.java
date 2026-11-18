@@ -150,6 +150,28 @@ class BrickContractTest {
         return Integer.parseInt(m.group(1));
     }
 
+    /**
+     * **LA CLAVE DEL VERTICE ES DE MUNDO, NO RELATIVA A LA CAMARA.** Medido el 18-11 con el instrumento
+     * `u_OrgField.w = 6`: cobertura de bricks **0 %** con la feature encendida y `paquetes=1.073.664`.
+     * La causa era que el vertice calculaba `floor(preWavePos / 8.0)` y `preWavePos` es la posicion
+     * RELATIVA A LA CAMARA (`preWavePos = pos.xyz`), mientras `BrickPool.claveDe` recibe bricks DE
+     * MUNDO. El tag nunca casaba, todo caia al atlas, y la captura salia IDENTICA: sin el instrumento
+     * el defecto se habria dado por bueno ("los bricks funcionan").
+     *
+     * <p>Esta puerta es de TEXTO porque el fallo es una linea y su sintoma es "no cambia nada".</p>
+     */
+    @Test
+    void laClaveDelVerticeEsDeMundoYNoRelativaALaCamara() throws Exception {
+        String src = leer(TERRAIN_VSH);
+        assertTrue(src.contains("vec3 mundoP = preWavePos + CameraWorldPos;"),
+                "el vertice tiene que pasar a mundo antes de calcular la clave del brick: `preWavePos`"
+                        + " es relativa a la camara y el slot/etiqueta son de MUNDO");
+        assertFalse(src.contains("orgBrickClave(ivec3(floor(preWavePos / 8.0)))"),
+                "la clave NO se calcula con `preWavePos` a secas: es la posicion relativa a la camara");
+        assertTrue(src.contains("orgBrickClave(bpos)") && src.contains("ivec3(floor(mundoP / 8.0))"),
+                "y `bpos` tiene que salir de la posicion de mundo");
+    }
+
     private static int hex(String src, String regex) {
         Matcher m = Pattern.compile(regex).matcher(src);
         assertTrue(m.find(), "no encuentro el literal de la formula: " + regex);
