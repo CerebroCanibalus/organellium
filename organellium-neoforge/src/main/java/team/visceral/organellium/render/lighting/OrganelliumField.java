@@ -210,8 +210,15 @@ public final class OrganelliumField {
      * que despierta el splat para CUALQUIER cambio en caliente, y se consume uno por frame.</p>
      */
     private static int despiertoFrames;
-    /** Hay que dejar `giImage` a cero (se apago la GI en caliente): un dispatch con K = 0 lo vacia. */
-    private static boolean giLimpiar;
+    /**
+     * Hay que dejar `giImage` a cero (se apago la GI en caliente): un dispatch con K = 0 lo vacia.
+     *
+     * <p><b>NACE EN `true` Y ES OBLIGATORIO</b>: una imagen de Vulkan nace con BASURA (no se puede
+     * asumir que el driver la de cero), y el splat SUMA `giField` en TODOS los frames. Con la GI
+     * apagada por defecto (`bounce=false`) y este flag en false, el primer splat sumaria basura al
+     * campo: luz de la nada. El primer dispatch del kernel (con K = 0) la deja a cero de verdad.</p>
+     */
+    private static boolean giLimpiar = true;
 
     /**
      * [DELTA] (2026-11-14) EL DIFUMINADO DEL COMPOSITO (la sombra suave que se puede permitir). ON.
