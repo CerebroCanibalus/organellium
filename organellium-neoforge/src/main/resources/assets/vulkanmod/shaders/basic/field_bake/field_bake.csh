@@ -121,6 +121,11 @@ layout (push_constant) uniform BakePush {
     uint orgY;
     uint orgZ;
     uint pad;
+    // [DELTA] LUMINA 2.0 P3 (2026-11-18): 1 = la oclusion de cada emisor es el CONO de 5 rayos
+    // (`orgTransmitenciaCono255`), 0 = la linea central sola (el camino de antes, para el A/B).
+    // Va en el push constant y NO en una constante de compilacion para que el A/B sea una corrida y
+    // no un recompilado (y para que el espejo de CPU sepa cual de los dos caminos comparar).
+    uint pad2;
 } pc;
 
 
@@ -341,7 +346,21 @@ void main() {
                         // losa devuelve 128 (la mitad); una capa de nieve, casi todo. (o_O)
                         // el nivel SE GUARDA ANTES de la transmitancia: es el "sin sombra" (o_-)
                         maxNivel = max(maxNivel, w);
-                        uint tr = orgTransmitencia255(ep, blk, org, pc.pad != 0u);
+                        // [DELTA] LUMINA 2.0 P3 (2026-11-18): LA PENUMBRA, Y DONDE ES CIERTA.
+                        //
+                        // `pc.pad2`: 0 = nunca (A/B), 1 = solo FUENTES EXTENDIDAS (el default), 2 =
+                        // todas (el experimento que hay que poder medir).
+                        //
+                        // La marca del bit 24 de `u1` la pone el CPU para lava y fuego: son un MEDIO
+                        // CONTINUO, su tamano es de bloques, y un cono de un bloque es su penumbra de
+                        // verdad. La llama de una antorcha mide ~0,15 bloques => su penumbra es
+                        // SUB-BLOQUE y este campo tiene 1 muestra por bloque: dibujarla seria un
+                        // engaño que se ve borroso. (o_-)
+                        bool extendido = ((u1 >> 24) & 1u) != 0u;
+                        bool usaCono = (pc.pad2 >= 2u) || (pc.pad2 == 1u && extendido);
+                        uint tr = usaCono
+                                ? orgTransmitenciaCono255(ep, blk, org, pc.pad != 0u)
+                                : orgTransmitencia255(ep, blk, org, pc.pad != 0u);
                         if (tr == 0u) {
                             continue;
                         }

@@ -102,6 +102,57 @@ public final class VoxelOcclusion {
     }
 
     /**
+     * [DELTA] LUMINA 2.0 P3 (2026-11-18): LA PENUMBRA, EL ESPEJO DE `orgTransmitenciaCono255`.
+     *
+     * <p><b>POR QUE EXISTE</b>: un solo rayo por (muestra, emisor) hace que la silueta de un oclusor
+     * mida EXACTAMENTE un bloque: el borde de la sombra es un escalon y el difuminado posterior tiene
+     * un radio fijo, asi que la sombra se ve igual de dura cerca y lejos. Promediando la
+     * transmitancia de cinco rayos (el central y cuatro a un bloque en el plano perpendicular) el
+     * borde pasa a tener cinco escalones intermedios y el vertex, que interpola trilinealmente,
+     * dibuja un degradado continuo.</p>
+     *
+     * <p><b>EL PLANO PERPENDICULAR se elige por el EJE DOMINANTE del rayo</b>, con las MISMAS
+     * comparaciones que el shader: si aqui se eligiera otro plano, la sonda `[FieldProbe]` daria
+     * DESAJUSTES en todas las muestras con silueta y el transporte pareceria roto.</p>
+     *
+     * <p><b>LOS DESPLAZAMIENTOS VAN EN LA FUENTE, NO EN LA MUESTRA</b>: desplazar el destino un
+     * bloque es un difuminado espacial mas (la desviacion en el oclusor es `f` bloques, menos de uno,
+     * y el DDA entero se la come: landmine 113). Desplazar la fuente es un CONO: los rayos divergen y
+     * la desviacion en el oclusor es `1 - f` bloques, asi que la penumbra sale ancha donde el oclusor
+     * esta cerca de la fuente y estrecha sobre la superficie. Es el caso fisico de una fuente con
+     * tamano, y es lo que hace que la sombra de un muro lejano no se vea igual de dura que la de un
+     * bloque pegado a la antorcha.</p>
+     */
+    public static int transmitenciaCono(Opacidad opacidad, int ax, int ay, int az,
+            int bx, int by, int bz, boolean strict) {
+        int adx = Math.abs(bx - ax);
+        int ady = Math.abs(by - ay);
+        int adz = Math.abs(bz - az);
+        int o1x = 0;
+        int o1y = 0;
+        int o1z = 0;
+        int o2x = 0;
+        int o2y = 0;
+        int o2z = 0;
+        if (ady >= adx && ady >= adz) {
+            o1x = 1;
+            o2z = 1;
+        } else if (adx >= adz) {
+            o1y = 1;
+            o2z = 1;
+        } else {
+            o1y = 1;
+            o2x = 1;
+        }
+        long total = transmitencia(opacidad, ax, ay, az, bx, by, bz, strict);
+        total += transmitencia(opacidad, ax + o1x, ay + o1y, az + o1z, bx, by, bz, strict);
+        total += transmitencia(opacidad, ax - o1x, ay - o1y, az - o1z, bx, by, bz, strict);
+        total += transmitencia(opacidad, ax + o2x, ay + o2y, az + o2z, bx, by, bz, strict);
+        total += transmitencia(opacidad, ax - o2x, ay - o2y, az - o2z, bx, by, bz, strict);
+        return (int) (total / 5L);
+    }
+
+    /**
      * [DELTA] (2026-11-14) LA TRANSMITANCIA DE A A B, EN 0..255.
      *
      * <p>ESPEJO EXACTO de `orgTransmitencia255` del include compartido: mismo walk por ejes, mismos

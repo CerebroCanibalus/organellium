@@ -115,6 +115,9 @@ public final class SectionEmitters {
     private static final int[] TMP_P1 = new int[BUCKETS];
 
     /** 1 (count) + 2 (u0,u1) x MAX. El shader hardcodea este 17: los dos lados o ninguno. */
+    /** [DELTA] P3 (2026-11-18): el bit de `p1` que marca una fuente EXTENDIDA (lava, fuego). */
+    public static final int MARCA_EXTENDIDO = 24;
+
     public static final int UINTS_PER_SECTION = 1 + 2 * MAX_PER_SECTION;
 
     /**
@@ -426,7 +429,18 @@ public final class SectionEmitters {
                             int bucket = (x >> 2) | ((y >> 2) << 2) | ((z >> 2) << 4);
                             if (MEDIO_P0[bucket] == 0 || (MEDIO_P0[bucket] >>> 12) < emission) {
                                 MEDIO_P0[bucket] = p0;
-                                MEDIO_P1[bucket] = p1;
+                                // [DELTA] LUMINA 2.0 P3 (2026-11-18): LA MARCA DE FUENTE EXTENDIDA,
+                                // en el bit 24 de `p1` (los tres canales de color usan 0..23 y NADIE
+                                // lee mas alla del 16 con mascara, verificado en los cinco shaders).
+                                //
+                                // POR QUE: la penumbra de un CONO de un bloque solo es cierta donde
+                                // la fuente MIDE al menos un bloque. La lava y el fuego son un medio
+                                // continuo (8 octantes de 8^3), asi que su penumbra es de verdad de
+                                // bloques. La llama de una antorcha mide ~0,15 bloques: su penumbra es
+                                // SUB-BLOQUE y el campo tiene 1 muestra por bloque => inventarla seria
+                                // un engaño que se ve borroso, no una mejora. Con esta marca el cono
+                                // se aplica donde es fisica y no donde es maquillaje. (o_-)
+                                MEDIO_P1[bucket] = p1 | (1 << MARCA_EXTENDIDO);
                             }
                         } else {
                             emitPointTotal++;

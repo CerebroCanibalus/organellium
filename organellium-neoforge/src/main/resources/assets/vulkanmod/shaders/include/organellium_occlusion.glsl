@@ -175,6 +175,73 @@ uint orgTransmitencia255(ivec3 a, ivec3 b, ivec3 org, bool strict) {
 }
 
 /**
+ * [DELTA] LUMINA 2.0 P3 (2026-11-18): LA PENUMBRA, POR UN CONO DE 5 RAYOS.
+ *
+ * <p><b>POR QUE HACE FALTA UN CONO Y NO BASTA LA LINEA CENTRAL</b>: el march de arriba devuelve UN
+ * numero por (muestra, emisor) y ese numero solo cambia cuando el rayo central cruza una celda de
+ * otra opacidad. O sea: la silueta de un oclusor mide EXACTAMENTE un bloque y el borde de la sombra
+ * es un escalon. El difuminado del composito (`field_blur.csh`) lo ablanda despues, pero con un radio
+ * FIJO de un bloque, que es lo que hace que la sombra se vea "pegada" e igual de dura cerca y lejos.</p>
+ *
+ * <p><b>QUE HACE</b>: promedia la transmitancia de CINCO rayos: el central y cuatro que salen de
+ * puntos desplazados UN BLOQUE de la fuente, en el plano PERPENDICULAR al rayo. En el interior de un
+ * charco los cinco dan 255 y no cambia nada; sobre la SILUETA unos estan tapados y otros no, y el
+ * promedio da los escalones intermedios (0, 51, 102, 153, 204, 255 en 0..255). El vertex interpola
+ * ese octavo de bloque de forma trilineal => el borde de la sombra pasa de 1 escalon a un degradado
+ * continuo.</p>
+ *
+ * <p><b>LOS DESPLAZAMIENTOS VAN EN LA FUENTE, NO EN LA MUESTRA (esto costo un analisis, no una
+ * corrida)</b>: desplazar el DESTINO un bloque es exactamente un difuminado espacial mas -la
+ * desviacion en el oclusor es `f` bloques, con `f` la fraccion del rayo, o sea MENOS de un bloque y
+ * el DDA entero se la come-; es el landmine 113 y por eso el difuminado del composito ya lo hace
+ * mejor. Desplazar la FUENTE es un CONO: los rayos divergen con la distancia, la desviacion en el
+ * oclusor es `1 - f` bloques, y como la fuente de halo suele estar cerca de casa, la penumbra sale
+ * ANCHA donde el oclusor esta cerca de la fuente y estrecha sobre la superficie. Es el caso fisico.</p>
+ *
+ * <p><b>Y ESO ES LO QUE HACE "BUENA" UNA SOMBRA</b>: la de un bloque de oro al lado de una antorcha
+ * tiene el borde a un bloque (el oclusor esta pegado a la fuente); la de un muro a cinco bloques
+ * tiene el borde de varios bloques. Antes las dos median lo mismo porque el radio del difuminado es
+ * fijo.</p>
+ *
+ * <p><b>EL PRECIO</b>: cinco marches en vez de uno, solo donde de verdad hay emisor y alcance. El
+ * horneado esta amortizado por seccion sucia, no es por frame; aun asi el interruptor va en el push
+ * constant (`pad2`) para poder hacer A/B sin recompilar nada.</p>
+ *
+ * <p><b>LOS DESPLAZAMIENTOS SON ENTEROS A PROPOSITO</b>: el muestreo es por BLOQUE (1 muestra por
+ * bloque) y este march trabaja en enteros, asi que un desplazamiento de 1 bloque es el unico que
+ * expresa "un punto distinto del cono" sin inventar punto fijo. Se elige el plano perpendicular por
+ * el EJE DOMINANTE del rayo (mismo criterio en los dos lados).</p>
+ *
+ * <p><b>ESPEJO OBLIGATORIO</b>: `VoxelOcclusion.transmitenciaCono` (Java) hace EXACTAMENTE esto con
+ * el MISMO orden de sumandos (la suma entera no depende del orden, pero la eleccion del eje si). Si
+ * uno de los dos cambia, la sonda `[FieldProbe]` da DESAJUSTES. (o_-)</p>
+ */
+uint orgTransmitenciaCono255(ivec3 ep, ivec3 blk, ivec3 org, bool strict) {
+    ivec3 d = blk - ep;
+    int adx = abs(d.x);
+    int ady = abs(d.y);
+    int adz = abs(d.z);
+    ivec3 o1 = ivec3(0);
+    ivec3 o2 = ivec3(0);
+    if (ady >= adx && ady >= adz) {
+        o1 = ivec3(1, 0, 0);
+        o2 = ivec3(0, 0, 1);
+    } else if (adx >= adz) {
+        o1 = ivec3(0, 1, 0);
+        o2 = ivec3(0, 0, 1);
+    } else {
+        o1 = ivec3(0, 1, 0);
+        o2 = ivec3(1, 0, 0);
+    }
+    uint total = orgTransmitencia255(ep, blk, org, strict);
+    total += orgTransmitencia255(ep + o1, blk, org, strict);
+    total += orgTransmitencia255(ep - o1, blk, org, strict);
+    total += orgTransmitencia255(ep + o2, blk, org, strict);
+    total += orgTransmitencia255(ep - o2, blk, org, strict);
+    return total / 5u;
+}
+
+/**
  * [DELTA] (2026-11-14) EL PREDICADO BINARIO, PARA QUIEN SOLO NECESITA "PASA O NO".
  *
  * <p>Es `orgTransmitencia255(a, b, org, strict) != 0`: si un solo cubo lleno cruza el rayo, no pasa;

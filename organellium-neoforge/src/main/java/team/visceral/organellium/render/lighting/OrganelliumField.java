@@ -152,6 +152,50 @@ public final class OrganelliumField {
             !"false".equalsIgnoreCase(System.getProperty("organellium.light.field.blur", "true"));
 
     /**
+     * [DELTA] LUMINA 2.0 P3 (2026-11-18): **LA PENUMBRA (el cono de 5 rayos). ON por defecto.**
+     *
+     * <p><b>QUE CAMBIA</b>: la oclusion de cada emisor deja de ser UNA linea y pasa a ser el promedio
+     * de cinco rayos que salen de puntos a un bloque de la FUENTE (el central y cuatro en el plano
+     * perpendicular). El borde de la sombra pasa de un escalon de un bloque a cinco escalones, y como
+     * el cono DIVERGE, la penumbra es ancha donde el oclusor esta cerca de la fuente y estrecha donde
+     * esta pegado a la superficie. El difuminado del composito tiene radio fijo; esto no.</p>
+     *
+     * <p><b>EL A/B</b>: {@code -Dorganellium.light.field.penumbra=false} deja el camino de antes (una
+     * linea). El espejo de CPU ({@link #referenceChecksum}) lee EL MISMO flag: si no, la sonda
+     * `[FieldProbe]` compara un camino contra el otro y da DESAJUSTES en todas las siluetas.</p>
+     *
+     * <p>Se lee con {@link #flagString(String)} y no con {@code System.getProperty} para que valga
+     * tambien la clave del archivo del jugador (el {@code -D} explicito sigue mandando). (o_-)</p>
+     */
+    public static final int PENUMBRA_MODO = penumbraModo();
+
+    /**
+     * [DELTA] LUMINA 2.0 P3 (2026-11-18): EL MODO DE LA PENUMBRA.
+     *
+     * <ul>
+     *   <li>{@code off} = 0: una linea por emisor (el camino de antes; el brazo de A/B);</li>
+     *   <li>{@code medio} = 1 (<b>default</b>): cono SOLO en las fuentes EXTENDIDAS (lava, fuego);</li>
+     *   <li>{@code todas} = 2: cono en todos los emisores (el experimento, para poder medirlo).</li>
+     * </ul>
+     *
+     * <p><b>POR QUE EL DEFAULT ES "SOLO EXTENDIDAS"</b>: un cono de un bloque es la penumbra de una
+     * fuente que MIDE un bloque, y la lava/fuego son un medio continuo (8 octantes de 8^3). La llama
+     * de una antorcha mide ~0,15 bloques, asi que su penumbra verdadera es SUB-BLOQUE y este campo
+     * tiene una muestra por bloque: dibujarla seria inventar mas suavidad de la que la fisica permite
+     * y se veria lechosa, no mejor. El modo 2 existe para MEDIRLO en vez de discutirlo. (o_-)</p>
+     */
+    private static int penumbraModo() {
+        String v = flagString("organellium.light.field.penumbra");
+        if ("off".equalsIgnoreCase(v) || "false".equalsIgnoreCase(v) || "0".equals(v)) {
+            return 0;
+        }
+        if ("todas".equalsIgnoreCase(v) || "all".equalsIgnoreCase(v) || "2".equals(v)) {
+            return 2;
+        }
+        return 1;
+    }
+
+    /**
      * [DELTA] (2026-11-14) EL COMPOSITO DUERME CUANDO NADA CAMBIA (el corte mas grande del sistema).
      *
      * <p><b>QUE APAGA</b>: el SPLAT y el BLUR, que son dos dispatches sobre la caja ENTERA (256
@@ -556,7 +600,11 @@ public final class OrganelliumField {
      * esta en la caja.
      */
 
-    private static final int PUSH_SIZE = 8 * Integer.BYTES;
+    // [DELTA] LUMINA 2.0 P3 (2026-11-18): 9 uints, no 8. El noveno es el interruptor de la PENUMBRA
+    // (el cono de 5 rayos). Va en el push constant -y no en una constante de compilacion- para que el
+    // A/B sea una corrida; y el espejo de CPU tiene que leer EL MISMO flag, o `[FieldProbe]` compara
+    // un camino contra el otro y da DESAJUSTES en todas las muestras con silueta.
+    private static final int PUSH_SIZE = 9 * Integer.BYTES;
     private static final ByteBuffer PUSH = ByteBuffer.allocateDirect(PUSH_SIZE).order(ByteOrder.nativeOrder());
 
     private static VulkanImage image;
@@ -2803,7 +2851,7 @@ public final class OrganelliumField {
 
                 // [DELTA] C3: UN dispatch = UNA seccion (512 muestras / 64 hilos = 8 iteraciones).
                 // [DELTA] F0: el push constant lleva la SECCION DE MUNDO que se hornea y la ORIGEN DE
-                // LA CAJA en secciones de mundo (8 ints = 32 bytes). El compute usa el ANILLO para el
+                // LA CAJA en secciones de mundo (9 ints = 36 bytes; el 9 es la penumbra). El compute usa el ANILLO para el
                 // slot del atlas y descarta la seccion si ya no esta en la caja.
                 PUSH.clear();
                 PUSH.putInt(wx);
@@ -2814,6 +2862,8 @@ public final class OrganelliumField {
                 PUSH.putInt(orgY);
                 PUSH.putInt(orgZ);
                 PUSH.putInt(STRICT_OCCLUSION ? 1 : 0);
+                // [DELTA] LUMINA 2.0 P3: la PENUMBRA (el cono de 5 rayos) del horneado.
+                PUSH.putInt(PENUMBRA_MODO);
                 PUSH.flip();
                 bakePipeline.pushConstants(cb, PUSH);
 
@@ -3514,6 +3564,23 @@ public final class OrganelliumField {
         return VoxelOcclusion.transmitencia(GRID, ax, ay, az, bx, by, bz, STRICT_OCCLUSION);
     }
 
+    /**
+     * [DELTA] LUMINA 2.0 P3 (2026-11-18): LA OCLUSION DEL ESPEJO, POR EL MISMO CAMINO QUE LA GPU.
+     *
+     * <p>Con {@link #PENUMBRA_ENABLED} el horneado usa el cono de cinco rayos, asi que la referencia
+     * de CPU tiene que usarlo TAMBIEN. Si el espejo se quedara con la linea central, `[FieldProbe]`
+     * daria DESAJUSTE en cada muestra con silueta y el aviso se volveria ruido de fondo (que es
+     * exactamente lo que costo la noche del empaquetado del alfa).</p>
+     */
+    private static int transmitenciaOclusion(int ax, int ay, int az, int bx, int by, int bz, int u1) {
+        boolean extendido = (u1 & (1 << SectionEmitters.MARCA_EXTENDIDO)) != 0;
+        boolean cono = PENUMBRA_MODO >= 2 || (PENUMBRA_MODO == 1 && extendido);
+        if (cono) {
+            return VoxelOcclusion.transmitenciaCono(GRID, ax, ay, az, bx, by, bz, STRICT_OCCLUSION);
+        }
+        return VoxelOcclusion.transmitencia(GRID, ax, ay, az, bx, by, bz, STRICT_OCCLUSION);
+    }
+
     /** La grilla real como predicado de opacidad (el mismo que usa el include compartido). */
     private static final VoxelOcclusion.Opacidad GRID = VoxelOccupancyBuffer::opacidadRel;
 
@@ -3676,7 +3743,9 @@ public final class OrganelliumField {
                                         // sonda compara checksums exactos, no tolerancias). Con un
                                         // medio bloque cruzado la luz llega atenuada; con un cubo
                                         // lleno, a cero. (o_O)
-                                        int tr = transmitencia(ex, ey, ez, blkX, blkY, blkZ);
+                                        // [DELTA] LUMINA 2.0 P3: el mismo camino que la GPU (cono o
+                                        // linea central, segun el flag). ESPEJO de `field_bake.csh`.
+                                        int tr = transmitenciaOclusion(ex, ey, ez, blkX, blkY, blkZ, u1);
                                         if (tr == 0) {
                                             continue;
                                         }
