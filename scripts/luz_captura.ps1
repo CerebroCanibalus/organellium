@@ -72,17 +72,26 @@ $outdir = ($Wt + '/build/shots/' + $Tag) -replace '\\', '/'
 $cfg = Join-Path $run 'config/organellium-engine.properties'
 $puestas = @()
 if (-not [string]::IsNullOrWhiteSpace($ExtraCfg)) {
-    # Tambien atomico: se lee, se anade en memoria y se reemplaza de golpe.
-    $tmp0 = $cfg + '.tmp'
-    $lineas0 = @(Get-Content $cfg -Encoding UTF8)
+    # OJO (2026-11-18, medido): LAS CLAVES DE ILUMINACION VAN A SU PROPIO ARCHIVO.
+    # `LuminaConfig.value()` busca primero en `organellium-light.properties` y DESPUES en el del
+    # motor, asi que un `organellium.lumina.*` escrito en el del motor NO SE LEE NUNCA si la clave ya
+    # existe en el de iluminacion (que la escribe la primera jugada). Paso el 19-11 con
+    # `organellium.lumina.entityShadows=true`: la corrida se hizo con sombras_entidades=false y el
+    # A/B comparo dos brazos IDENTICOS. Se enruta por prefijo.
+    $cfgLuz = Join-Path $run 'config/organellium-light.properties'
     foreach ($kv in $ExtraCfg.Split('|')) {
         if ([string]::IsNullOrWhiteSpace($kv)) { continue }
+        $destino = $cfg
+        if ($kv -match '^\s*organellium\.lumina\.') { $destino = $cfgLuz }
+        # atomico: se lee, se anade en memoria y se reemplaza de golpe
+        $tmp0 = $destino + '.tmp'
+        $lineas0 = @(Get-Content $destino -Encoding UTF8)
         $lineas0 += $kv
-        $puestas += $kv
-        Write-Host ('[captura] engine: ' + $kv)
+        Set-Content -Path $tmp0 -Value $lineas0 -Encoding UTF8
+        Move-Item $tmp0 $destino -Force
+        $puestas += ($kv + '@@' + $destino)
+        Write-Host ('[captura] cfg -> ' + (Split-Path $destino -Leaf) + ': ' + $kv)
     }
-    Set-Content -Path $tmp0 -Value $lineas0 -Encoding UTF8
-    Move-Item $tmp0 $cfg -Force
 }$lineas = @(
     ('name=' + $Tag),
     'mode=screenshot',
@@ -116,15 +125,25 @@ cmd /c ("gradlew.bat " + $gargs + ' > "' + $log + '" 2>&1')
 
 Remove-Item $req -Force -ErrorAction SilentlyContinue
 if ($puestas.Count -gt 0) {
-    # ESCRITURA ATOMICA (2026-11-18, medido a golpes): un reinicio del servidor a mitad de este
+    # ESCRITURA ATOMICA (2026-11-18, medido a golpes): un reinicio del servidor a mitad de un
     # `Set-Content` dejo el archivo ENTERO EN ESPACIOS (2.395 bytes) y el cliente ya no arrancaba
-    # (`ParsingException: Not enough data available` en el config TOML de NeoForge). Se escribe a un
-    # temporal y se MUEVE encima: el archivo viejo o el nuevo, nunca uno a medias.
-    $tmp = $cfg + '.tmp'
-    $lineasCfg = Get-Content $cfg -Encoding UTF8 | Where-Object { $puestas -notcontains $_ }
-    Set-Content -Path $tmp -Value $lineasCfg -Encoding UTF8
-    Move-Item $tmp $cfg -Force
-    Write-Host '[captura] flags del engine retirados'
+    # (`ParsingException: Not enough data available`). Se escribe a un temporal y se MUEVE encima:
+    # el archivo viejo o el nuevo, nunca uno a medias.
+    $porArchivo = @{}
+    foreach ($p in $puestas) {
+        $partes = $p.Split('@@')
+        if ($partes.Count -ne 2) { continue }
+        if (-not $porArchivo.ContainsKey($partes[1])) { $porArchivo[$partes[1]] = @() }
+        $porArchivo[$partes[1]] += $partes[0]
+    }
+    foreach ($destino in $porArchivo.Keys) {
+        $quitar = $porArchivo[$destino]
+        $tmp = $destino + '.tmp'
+        $lineasCfg = Get-Content $destino -Encoding UTF8 | Where-Object { $quitar -notcontains $_ }
+        Set-Content -Path $tmp -Value $lineasCfg -Encoding UTF8
+        Move-Item $tmp $destino -Force
+    }
+    Write-Host '[captura] flags retirados'
 }
 Pop-Location
 
