@@ -167,7 +167,11 @@ if ($Escena -eq 'sala') {
         'fill 2 199 -4 5 199 -3 minecraft:water;wait 2;' +
         'setblock 3 200 3 minecraft:torch;wait 2;' +
         'setblock -3 200 3 minecraft:soul_torch;wait 2;' +
-        'setblock 6 201 -3 minecraft:sea_lantern;wait 2;' +
+        # EL TERCER COLOR ES UNA ANTORCHA DE REDSTONE (rojo, nivel 7), NO UNA LINTERNA MARINA: la
+        # linterna es de nivel 15 y BLANCA, y en una sala de 11 llenaba todo de luz blanca => el croma de
+        # la foto se caia a 0,02 y no se veia ningun color (medido). El rojo de nivel 7 es un charco
+        # pequeno y reconocible.
+        'setblock 6 201 -3 minecraft:redstone_wall_torch[facing=west];wait 2;' +
         'tp @s -3 202 -3 -42 24;wait 120')
     Write-Host '[captura] escena=sala (11x6x11 con pilar, 3 colores, losa, agua)'
 }

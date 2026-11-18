@@ -176,6 +176,32 @@ class GiPresupuestoTest {
     }
 
     /**
+     * **LA GI NO RECLAMA AUTORIDAD** (ley de la composicion, medida el 18-11).
+     *
+     * <p>La autoridad (`outv.a`) decide cuanta luz de VANILLA se sustituye por la nuestra. Escribirla
+     * desde `total` (que incluye la GI) hacia que la GI se apropiara de muestras donde manda el horneado
+     * de vanilla: en la sala, con una fuente de nivel 15, reemplazaba un termino de nivel 15 por un
+     * refino de nivel 1 y <b>OSCURECIA</b> -y como subir la escala metia mas GI, la escalera de la
+     * magnitud salia INVERTIDA (40 % mas claro que 100 %)-.</p>
+     *
+     * <p>La autoridad la dan las piezas que SON una luz (el horneado, la dinamica, el far tier y el
+     * rebote); la GI se SUMA a lo que ya es nuestro. Es una ley, asi que se fija en el TEXTO del shader
+     * (como las formulas del tile): si alguien la cambia, tiene que cambiarla aqui y en el doc.</p>
+     */
+    @Test
+    void laGiNoReclamaAutoridad() throws IOException {
+        String splat = Files.readString(
+                Path.of("src/main/resources/assets/vulkanmod/shaders/basic/field_splat/field_splat.csh"),
+                StandardCharsets.UTF_8);
+        assertTrue(splat.contains("vec3 totalSinGi = chosen + bounce + reboteFino;"),
+                "el nivel que se escribe en el alfa tiene que salir de la luz DIRECTA (sin la GI)");
+        assertTrue(splat.contains("nivelDeBrillo255(dot(totalSinGi"),
+                "y escribirse desde `totalSinGi`");
+        assertTrue(!splat.contains("nivelDeBrillo255(dot(total,"),
+                "el alfa NO puede salir de `total`: eso hace que la GI reclame la autoridad de vanilla");
+    }
+
+    /**
      * **LA MAGNITUD VIAJA POR EL PUSH DEL KERNEL, NO POR UNA CONSTANTE DEL SPLAT** (para poder elegirla
      * en caliente). Esta puerta fija las dos mitades: el kernel declara y aplica `escala255`, y el splat
      * NO tiene una segunda escala (dos escalas se multiplicarian y el numero dejaria de ser el elegido).

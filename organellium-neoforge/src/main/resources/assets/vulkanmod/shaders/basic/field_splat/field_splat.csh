@@ -470,8 +470,22 @@ void main() {
         // calculo seria invisible (el defecto de "las sombras se perdieron completamente").
         // Donde el near tier tiene nivel, su alfa MANDA (es el nivel SIN sombra). Solo se escribe el
         // nivel donde no lo habia: far tier y rebote, que no pasan por el horneado. (x_x)
-        if (baked.a == 0u && dot(total, LUMA) > (0.5 / 255.0)) {
-            outv.a = nivelDeBrillo255(dot(total, LUMA));
+        // [DELTA] LUMINA 2.0 (2026-11-18, medido): **LA GI NO RECLAMA AUTORIDAD.**
+        //
+        // El nivel que se escribe aqui es la AUTORIDAD de la composicion (cuanta luz de vanilla se
+        // sustituye por la nuestra). Escribirlo desde `total` hacia que la GI -que solo es un refino de
+        // NUESTRA luz- se apropiara de muestras donde el horneado no manda: medido en la sala, donde la
+        // linterna marina de vanilla ilumina todo, la GI reemplazaba un termino de nivel 15 por un refino
+        // de nivel 1 y **OSCURECIA**. Y como subir la escala metia mas GI, la escalera salia INVERTIDA
+        // (40 % mas claro que 100 %).
+        //
+        // La regla: la autoridad la dan las piezas que SON una luz (el horneado, la dinamica, el far
+        // tier y el rebote); la GI se SUMA a lo que ya es nuestro y nunca sustituye a vanilla. Donde no
+        // hay cobertura, manda vanilla y la GI calla (es el mismo contrato que su `permiso` en el
+        // kernel: `baked.a != 0`).
+        vec3 totalSinGi = chosen + bounce + reboteFino;
+        if (baked.a == 0u && dot(totalSinGi, LUMA) > (0.5 / 255.0)) {
+            outv.a = nivelDeBrillo255(dot(totalSinGi, LUMA));
         }
 
         imageStore(fieldB, texel, outv);
