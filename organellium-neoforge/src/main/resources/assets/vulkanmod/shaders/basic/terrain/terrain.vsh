@@ -51,7 +51,6 @@ layout (binding = 10) uniform sampler2D Sampler10;
 // [DELTA] C2c (2026-10-19): el muestreo del campo (compartido con el fragment). Va DESPUES del UBO
 // porque usa `u_OrgField` y `Sampler6`.
 #include "organellium_field.glsl"
-#include "organellium_ley.glsl"
 // [DELTA] P8-bis (2026-10-21): la sombra de las entidades (1 byte por BLOQUE). Despues del UBO
 // porque usa `u_OrgField`/`u_OrgFieldSec`, y despues de `Sampler10`.
 #include "organellium_shadow.glsl"
@@ -197,28 +196,46 @@ void main() {
         // el aporte a `1 - cielo` ANTES de sumarle el cielo, mientras vanilla suma los dos y deja que
         // el `clampColor` del lightmap lo recorte al final. Medido en el arnes: de 0,721 a 0,976 el
         // centro (vanilla), o sea que nos faltaba un 26 % SOLO por el recorte. (o_-)
-        // [DELTA] LUMINA 2.0 P1 (2026-11-18): **LA LEY MANDA; EL CAMPO SOLO APORTA SOMBRA, COLOR Y ALCANCE.**
+        vec3 propio = orgPropio(fld.rgb * mix(vec3(1.0), Color.rgb, 0.5));
+        // [DELTA] P8-bis (2026-10-21): LA SOMBRA DE LAS ENTIDADES, solo a nuestro aporte (el cielo no lo
+        // tapa un mob, y el sol tiene su propia sombra).
+        propio *= orgEntityShadow(preWavePos);
+        // [DELTA] (2026-11-17, noche 3) **LA COMPOSICION ES UN `mix` POR COBERTURA, NO UN `max`.**
         //
-        // El alfa del atlas ya no es "cobertura" (0/255) sino EL NIVEL (0..15 a 0..255), lo escribe
-        // `field_bake.csh`. Con el nivel se reconstruyen las tres cosas que la composicion necesita y no
-        // se inventa ninguna magnitud:
-        //     nivel    = fld.a * 15/255
-        //     esperado = curva(nivel/15) * 1.5        <- lo que daria SIN sombra (la ley de vanilla)
-        //     oclusion = luma(fld.rgb) / esperado     <- NUESTRO unico aporte real
-        // El brillo se evalúa con la ley en el nivel; por eso desaparece `min(nucleo*1.5, 1)` y con el
-        // la banda blanca plana (el recorte contra 1) y el +35 % medido contra vanilla. (o_-)
-        float nivN = fld.a * (15.0 / 255.0);
-        float caja = step(0.5, fld.a);
-        float mag = dot(fld.rgb, vec3(0.2126, 0.7152, 0.0722));
-        float esperado = orgCurvaNivel(nivN * (1.0 / 15.0)) * ORG_LEY_GANANCIA;
-        float oclu = (caja > 0.5 && esperado > 1.0e-4) ? clamp(mag / esperado, 0.0, 1.0) : 1.0;
-        oclu *= orgEntityShadow(preWavePos);
-        float f9v = orgCurvaNivel(float(bitfieldExtract(Position.a, 4, 4)) / 15.0) * ORG_LEY_GANANCIA;
-        float f9n = esperado * oclu;
-        float f9 = mix(f9v, f9n, caja);
-        vec3 bloque = orgBloqueAmbar(f9) * tono * Color.rgb;
-        lightCol = Color.rgb * skyTerm + bloque + cola * (1.0 - caja);
-
+        // QUE CAMBIA Y POR QUE (el reporte: "las sombras se perdieron completamente, cosa que sí
+        // funciona con las luces dinamicas"): `max` NUNCA puede oscurecer, asi que la sombra que el
+        // march de oclusion del horneado ya calculaba era invisible: donde el muro tapa la antorcha,
+        // nuestro campo vale 0 y `max` devolvia la luz de vanilla de siempre. Con la cobertura por
+        // muestra (el alfa del atlas, que hasta hoy se tiraba) el campo pasa a ser AUTORIDAD donde hay
+        // un emisor que alcanza el bloque: ahi entra `propio` CON su sombra. Donde no hay emisor que
+        // alcance -o fuera de la caja- la autoridad sigue siendo vanilla, que es exacta a 1 bloque.
+        // Y adios a `orgHueco`: esa rampa era lo que sumaba vanilla + campo en la penumbra y dejaba el
+        // anillo mas brillante que la fuente. (⌒‿⌒)
+        //
+        // LA COLA SE SUMA APARTE: es la unica pieza que puede aportar algo donde no hay emisor cerca, y
+        // el kernel la tiene acotada (0,12) para que no pueda pintar blanco ni tapar una sombra. (o_-)
+        // LA COLA SE SUMA SOLO FUERA DE NUESTRA AUTORIDAD (`1 - cobertura`).
+        //
+        // [DELTA] (2026-11-17, noche 6) Reporte del General sobre la captura: "despues de la sombra hay
+        // como un ligero tono de la propia luz, lo cual se ve mal, ahi deberia ser oscuridad pues hasta
+        // ahi llega la luz". Era exactamente la cola: un campo 2D sobre XZ, con su tono de la fuente,
+        // que se sumaba TAMBIEN dentro del radio del emisor -donde ya tenemos la luz exacta de la caja-.
+        // En la sombra no hay nada nuestro que la tape, asi que el velo calido de la cola era lo unico
+        // que se veia: la sombra salia gris-marron en vez de negra.
+        // Donde la cobertura vale 1 (la caja manda) la cola calla; fuera de la caja o donde no alcanza
+        // ningun emisor, la cola sigue sumando su color a la distancia, que es para lo que existe.
+        // LA AUTORIDAD SE PARTE EN DOS (`caja` y `rampa`), Y ESO ES EL ARREGLO DEL REPORTE.
+        //
+        // [DELTA] (2026-11-17, noche 11) `caja` = el alfa del atlas (binario: hay un emisor que
+        // alcanza, aunque un muro lo tape). `rampa` = cuanto aporta de verdad esa luz (0 en la sombra
+        // y en el ultimo escalon del alcance). La composicion usa el PRODUCTO; la COLA sigue usando
+        // `caja` a secas, porque si usara el producto entraria en la banda de transicion y volveria
+        // el anillo mas brillante que la fuente. Ver `orgRampaAutoridad`. (⌒‿⌒)
+        float caja = clamp(fld.a, 0.0, 1.0);
+        vec3 cobertura = vec3(caja * orgRampaAutoridad(fld.rgb));
+        vec3 bloque = mix(Color.rgb * blockTerm * tono, propio, cobertura)
+                + cola * (1.0 - caja);
+        lightCol = Color.rgb * skyTerm + bloque;
         // [DELTA] LUMINA (2026-10-21): EL TINTE DEL BLOQUE.
 //
 // EL BUG (reportado por el General): 'el agua, iluminada solo por nuestras luces, se pone GRIS; no
