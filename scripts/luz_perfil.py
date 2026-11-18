@@ -27,9 +27,12 @@ def luma(png):
     return a[:, :, 0] * 0.2126 + a[:, :, 1] * 0.7152 + a[:, :, 2] * 0.0722
 
 
-def radial(x, ppb):
+def radial(x, ppb, centro=None):
     h, w = x.shape
-    cx, cy = w // 2, h // 2
+    if centro is None:
+        cx, cy = w // 2, h // 2
+    else:
+        cx, cy = centro
     yy, xx = np.mgrid[0:h, 0:w]
     r = np.sqrt((xx - cx) ** 2 + (yy - cy) ** 2) / ppb
     filas = []
@@ -58,12 +61,66 @@ def sectores(x, ppb, radio_bloques=5.0):
     return out
 
 
+def centro_del_pico(x, radio_px=12):
+    """El centro REAL del charco: el maximo de la luma SUAVIZADA.
+
+    POR QUE HACE FALTA: la camara del arnes esta a `pitch=89`, no a 90, asi que el centro de la
+    PANTALLA no es el punto del suelo bajo la camara (con 26 bloques de altura, un grado son ~0,45
+    bloques). Medir el radio desde el centro geometrico mete ese desplazamiento como si fuera falta de
+    circularidad, y ademas castiga mas al charco MAS GRANDE (el error es un porcentaje mayor de su
+    radio). Con el pico, la medida es del charco y no del encuadre.
+    """
+    h, w = x.shape
+    k = radio_px
+    # media movil por suma integral (barata y sin dependencias)
+    ii = np.pad(x, ((1, 0), (1, 0))).cumsum(0).cumsum(1)
+    suma = (ii[k:, k:] - ii[:-k, k:] - ii[k:, :-k] + ii[:-k, :-k])
+    py, px = np.unravel_index(int(np.argmax(suma)), suma.shape)
+    return px + k // 2, py + k // 2
+
+
+def forma(x, ppb, umbral=0.14, direcciones=36, r_max=18.0, centro=None):
+    """El ISO-CONTORNO del charco: en cada direccion, a que distancia cae por debajo del umbral.
+
+    Es la medida que juzga la FORMA de verdad. Los sectores promedian AREAS (un triangulo de 45
+    grados mete mas pixeles cerca del centro que lejos), asi que un charco perfectamente circular
+    puede dar min/max < 1 por la geometria del muestreo. Aqui se mide el RADIO en cada direccion, que
+    es lo que el ojo ve. Un circulo da 1,000; el diamante de vanilla, esquinas cortas.
+    """
+    h, w = x.shape
+    if centro is None:
+        cx, cy = w // 2, h // 2
+    else:
+        cx, cy = centro
+    radios = []
+    for k in range(direcciones):
+        ang = 2.0 * np.pi * k / direcciones
+        dx, dy = np.cos(ang), np.sin(ang)
+        r = 0.0
+        while r < r_max:
+            px = int(round(cx + dx * r * ppb))
+            py = int(round(cy + dy * r * ppb))
+            if px < 0 or py < 0 or px >= w or py >= h:
+                break
+            if x[py, px] < umbral:
+                break
+            r += 0.05
+        radios.append(r)
+    return radios
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument('png')
     ap.add_argument('--ref', default=None, help='otra captura para comparar (vanilla o base)')
     ap.add_argument('--ppb', type=float, default=31.43, help='pixeles por bloque (calibrado del arnes)')
     ap.add_argument('--giro', action='store_true', help='perfil por SECTOR (circularidad)')
+    ap.add_argument('--centro', choices=['pantalla', 'pico'], default='pantalla',
+                    help='desde donde se miden los radios: el centro de la PANTALLA o el PICO del '
+                         'charco (pitch=89 desplaza el centro ~0,45 bloques)')
+    ap.add_argument('--forma', type=float, default=None,
+                    help='mide el ISO-CONTORNO a este umbral de luma (p.ej. 0.14): el radio en 36 '
+                         'direcciones y min/max. Es la medida buena de "el charco es un circulo"')
     args = ap.parse_args()
 
     a = luma(args.png)
@@ -72,11 +129,13 @@ def main():
           % (a.max(), np.percentile(a, 99), np.percentile(a, 95), a.mean(),
              100 * (a > 0.90).mean(), 100 * (a > 0.99).mean()))
 
-    ra = radial(a, args.ppb)
+    cen_a = centro_del_pico(a) if args.centro == 'pico' else None
+    ra = radial(a, args.ppb, cen_a)
     ref = None
     if args.ref:
         ref = luma(args.ref)
-        rb = {d: v for (d, v, _n) in radial(ref, args.ppb)}
+        cen_r = centro_del_pico(ref) if args.centro == 'pico' else None
+        rb = {d: v for (d, v, _n) in radial(ref, args.ppb, cen_r)}
         print('\n== ' + args.ref)
         print('max=%.3f  p99=%.3f  p95=%.3f' % (ref.max(), np.percentile(ref, 99), np.percentile(ref, 95)))
 
@@ -97,6 +156,16 @@ def main():
         if max(vals) > 1e-6:
             print('circularidad = min/max = %.3f  (1,000 = circulo perfecto; el diamante de vanilla'
                   ' por filas da esquinas bajas)' % (min(vals) / max(vals)))
+
+    if args.forma is not None:
+        print('\nforma: umbral de luma = %.2f' % args.forma)
+        for etiqueta, img in ([('nueva', a), ('ref', ref)] if ref is not None else [('nueva', a)]):
+            rs = forma(img, args.ppb, args.forma, centro=cen_a if etiqueta == 'nueva' else cen_r)
+            mn, mx, av = min(rs), max(rs), sum(rs) / len(rs)
+            print('  %-6s radio: min=%.2f max=%.2f media=%.2f bloques  circularidad=%.3f'
+                  % (etiqueta, mn, mx, av, (mn / mx) if mx > 0 else 0.0))
+            print('         por direccion (0..350 cada 10 grados): '
+                  + ' '.join('%.1f' % r for r in rs))
 
     if ref is not None:
         d = np.abs(a - ref)

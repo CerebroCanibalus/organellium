@@ -72,14 +72,18 @@ $outdir = ($Wt + '/build/shots/' + $Tag) -replace '\\', '/'
 $cfg = Join-Path $run 'config/organellium-engine.properties'
 $puestas = @()
 if (-not [string]::IsNullOrWhiteSpace($ExtraCfg)) {
+    # Tambien atomico: se lee, se anade en memoria y se reemplaza de golpe.
+    $tmp0 = $cfg + '.tmp'
+    $lineas0 = @(Get-Content $cfg -Encoding UTF8)
     foreach ($kv in $ExtraCfg.Split('|')) {
         if ([string]::IsNullOrWhiteSpace($kv)) { continue }
-        Add-Content -Path $cfg -Value $kv -Encoding ASCII
+        $lineas0 += $kv
         $puestas += $kv
         Write-Host ('[captura] engine: ' + $kv)
     }
-}
-$lineas = @(
+    Set-Content -Path $tmp0 -Value $lineas0 -Encoding UTF8
+    Move-Item $tmp0 $cfg -Force
+}$lineas = @(
     ('name=' + $Tag),
     'mode=screenshot',
     ('seed=' + $Seed),
@@ -112,8 +116,14 @@ cmd /c ("gradlew.bat " + $args + ' > "' + $log + '" 2>&1')
 
 Remove-Item $req -Force -ErrorAction SilentlyContinue
 if ($puestas.Count -gt 0) {
+    # ESCRITURA ATOMICA (2026-11-18, medido a golpes): un reinicio del servidor a mitad de este
+    # `Set-Content` dejo el archivo ENTERO EN ESPACIOS (2.395 bytes) y el cliente ya no arrancaba
+    # (`ParsingException: Not enough data available` en el config TOML de NeoForge). Se escribe a un
+    # temporal y se MUEVE encima: el archivo viejo o el nuevo, nunca uno a medias.
+    $tmp = $cfg + '.tmp'
     $lineasCfg = Get-Content $cfg -Encoding UTF8 | Where-Object { $puestas -notcontains $_ }
-    Set-Content -Path $cfg -Value $lineasCfg -Encoding UTF8
+    Set-Content -Path $tmp -Value $lineasCfg -Encoding UTF8
+    Move-Item $tmp $cfg -Force
     Write-Host '[captura] flags del engine retirados'
 }
 Pop-Location
