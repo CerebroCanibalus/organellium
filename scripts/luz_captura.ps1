@@ -165,13 +165,15 @@ if ($Escena -eq 'sala') {
         'setblock 3 201 1 minecraft:smooth_stone_slab;wait 2;' +
         'fill 2 198 -4 5 198 -3 minecraft:smooth_stone;wait 2;' +
         'fill 2 199 -4 5 199 -3 minecraft:water;wait 2;' +
+        # LA FUENTE DOMINANTE ES UNA: la antorcha ambar (nivel 14) es la que ilumina la sala; el alma
+        # (azul, nivel 10) y el redstone (rojo, nivel 7) son ACENTOS EN LAS ESQUINAS, cada uno con su
+        # charco. OJO CON ESTO, que costo dos corridas entenderlo: tres fuentes de colores
+        # COMPLEMENTARIOS de fuerza parecida en 11 bloques dan... BLANCO. Y no es un bug: la irradiancia
+        # de un punto con ambar + azul + rojo es blanca (asi funciona una luz blanca). La escena tiene
+        # que tener UNA fuente dominante para poder juzgar el color; si no, mide una lampara blanca.
         'setblock 3 200 3 minecraft:torch;wait 2;' +
-        'setblock -3 200 3 minecraft:soul_torch;wait 2;' +
-        # EL TERCER COLOR ES UNA ANTORCHA DE REDSTONE (rojo, nivel 7), NO UNA LINTERNA MARINA: la
-        # linterna es de nivel 15 y BLANCA, y en una sala de 11 llenaba todo de luz blanca => el croma de
-        # la foto se caia a 0,02 y no se veia ningun color (medido). El rojo de nivel 7 es un charco
-        # pequeno y reconocible.
-        'setblock 6 201 -3 minecraft:redstone_wall_torch[facing=west];wait 2;' +
+        'setblock -5 200 -5 minecraft:soul_torch;wait 2;' +
+        'setblock 6 201 -5 minecraft:redstone_wall_torch[facing=west];wait 2;' +
         'tp @s -3 202 -3 -42 24;wait 120')
     Write-Host '[captura] escena=sala (11x6x11 con pilar, 3 colores, losa, agua)'
 }
