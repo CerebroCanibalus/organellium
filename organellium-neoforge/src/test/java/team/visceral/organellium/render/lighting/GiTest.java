@@ -44,6 +44,9 @@ class GiTest {
     /** El mismo tope en fraccion de nivel (el que se compara con "es un acento"). */
     private static final double SALTO_MAX = SALTO_MAX_255 / 255.0;
 
+    /** El tope PROPORCIONAL, espejo de `PaseLuz.SALTO_FRACCION_PCT`. */
+    private static final double SALTO_FRACCION = PaseLuz.SALTO_FRACCION_PCT / 100.0;
+
     /** La reflectancia del suelo de piedra, de `PaseLuz.reflectancia` (el MISMO numero del motor). */
     private static final double REFL = PaseLuz.reflectancia(PaseLuz.albedoDe(0x767676));
 
@@ -124,7 +127,19 @@ class GiTest {
                 if (x + 4 < L) {
                     hop += (directa[x + 4] + gi[x + 4]) * REFL;
                 }
-                hop = Math.min(hop / 6.0, SALTO_MAX_255);
+                hop = hop / 6.0;
+                // EL TOPE, EN DOS PARTES (espejo del kernel): el absoluto y el PROPORCIONAL (no mas del
+                // 35 % de la fuente mas fuerte que transporta). En un pasillo iluminado manda el
+                // absoluto; en una sala oscura manda el proporcional, y es lo que impide que la difusion
+                // diverja (+195 % medidos con el tope absoluto solo).
+                double maxFuente = 0.0;
+                if (x >= 4) {
+                    maxFuente = Math.max(maxFuente, directa[x - 4] + gi[x - 4]);
+                }
+                if (x + 4 < L) {
+                    maxFuente = Math.max(maxFuente, directa[x + 4] + gi[x + 4]);
+                }
+                hop = Math.min(hop, Math.min(SALTO_MAX_255, maxFuente * SALTO_FRACCION));
             }
             nuevo[x] = fino + hop;
         }
@@ -277,5 +292,48 @@ class GiTest {
         // fuera mayor, el salto competiria con la cola y el volumen tendria dos luces lejanas.
         assertTrue(SALTO_MAX < 0.2,
                 "el salto no puede sustituir a la COLA (que tiene su propio peso y su propio alcance)");
+    }
+
+    /**
+     * **EL SALTO NO PUEDE SUPERAR LA FUENTE QUE TRANSPORTA** (y sin esto la difusion diverge).
+     *
+     * <p>Medido el 18-11 en la escena `sala`: con el tope ABSOLUTO solo (26/255), en una sala oscura
+     * -compuesto ~25/255- el salto aportaba 26/255 por frame, o sea el <b>100 % de la luz que habia</b>:
+     * la difusion divergia hasta saturar (+195 % de luma y el color al blanco). Un rebote no puede
+     * valer mas que la luz de la que viene.</p>
+     */
+    @Test
+    void elSaltoNoPuedeSuperarLaFuenteQueTransporta() {
+        // Sala oscura: 25/255 en todas partes (el caso que divergia).
+        double[] dim = new double[L];
+        java.util.Arrays.fill(dim, 25.0);
+        double[] gi = new double[L];
+        double peor = 0.0;
+        for (int f = 0; f < 60; f++) {
+            gi = frameConSalto(dim, gi, true);
+            peor = Math.max(peor, gi[10]);
+        }
+        double topeProporcional = 25.0 * SALTO_FRACCION;
+        System.out.printf(Locale.ROOT,
+                "[gi] sala oscura (25/255): gi(10) maximo=%.2f ; tope proporcional=%.2f ; absoluto=%.0f%n",
+                peor, topeProporcional, SALTO_MAX_255);
+        double fino = 0.0;
+        double[] f2 = new double[L];
+        for (int f = 0; f < 60; f++) {
+            f2 = frameConSalto(dim, f2, false);
+            fino = Math.max(fino, f2[10]);
+        }
+        System.out.printf(Locale.ROOT, "[gi]   y con la difusion sola: %.2f%n", fino);
+        // El salto se queda por debajo de la fraccion de la fuente (mas la difusion fina, que es pequena)
+        assertTrue(peor <= topeProporcional + fino + 1.0e-9, String.format(Locale.ROOT,
+                "el salto no puede pasar el %.0f %% de la fuente (gi=%.2f, tope=%.2f, fino=%.2f)",
+                100.0 * SALTO_FRACCION, peor, topeProporcional, fino));
+        // Y NO DIVERGE: el valor se asienta (dos tandas de frames dan lo mismo)
+        double[] g2 = gi.clone();
+        for (int f = 0; f < 10; f++) {
+            g2 = frameConSalto(dim, g2, true);
+        }
+        assertEquals(gi[10], g2[10], 0.05,
+                "la difusion tiene que estar ASENTADA: si sigue subiendo, diverge");
     }
 }

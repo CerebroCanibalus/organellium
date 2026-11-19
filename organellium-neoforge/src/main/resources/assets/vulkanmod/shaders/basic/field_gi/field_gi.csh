@@ -68,6 +68,15 @@ layout (push_constant) uniform GiPush {
 } pc;
 
 // Los 6 vecinos de CARA, en el MISMO orden que el splat y que `PaseLuz.reboteFino`.
+/**
+ * [DELTA] LUMINA 2.0 (2026-11-18): cuanto puede aportar el salto RESPECTO DE LA FUENTE que transporta.
+ *
+ * <p>0,35 = un tercio: en un pasillo (donde el salto es el 7,7 % de un solo vecino) no muerde nunca, y
+ * en una sala oscura impide que el salto valga mas que la luz que hay, que es lo que hacia divergir la
+ * difusion (+195 % de luma medidos). ESPEJO del `SALTO_FRACCION_PCT` de Java (`GiTest`).</p>
+ */
+const float SALTO_FRACCION = 0.35;
+
 const ivec3 VECINO[6] = ivec3[6](
         ivec3(1, 0, 0), ivec3(-1, 0, 0), ivec3(0, 1, 0),
         ivec3(0, -1, 0), ivec3(0, 0, 1), ivec3(0, 0, -1));
@@ -172,6 +181,12 @@ void main() {
         // EL TOPE: el salto es un ACENTO (26/255). Sin tope, la difusion de 4 bloques en una caja
         // abierta llena el volumen de un velo uniforme.
         vec3 salto = vec3(0.0);
+        // EL BRILLO DEL VECINO MAS FUERTE al que salta: el tope del salto va a ser una FRACCION de esto.
+        // (Medido el 18-11: con el tope ABSOLUTO de 26/255, en una sala oscura -compuesto ~0,1- el salto
+        // aportaba 0,10 POR FRAME, o sea el 100 % de la luz que habia, y la difusion DIVERGIA hasta
+        // saturar la sala: +195 % de luma y el color al blanco. Un rebote no puede superar lo que
+        // transporta.)
+        float maxFuente = 0.0;
         if (pc.salto255 != 0u) {
             for (int n = 0; n < 6; n++) {
                 bool libre = true;
@@ -195,10 +210,21 @@ void main() {
                     continue;                 // la superficie de destino es AIRE: no refleja
                 }
                 uvec4 luzLejos = imageLoad(compuesto, ftx);   // el compuesto del frame ANTERIOR
-                salto += vec3(luzLejos.rgb) * reflLejos;
+                vec3 luzV = vec3(luzLejos.rgb) / 255.0;
+                maxFuente = max(maxFuente, dot(luzV, LUMA));
+                salto += luzV * reflLejos;
             }
             salto = salto * float(pc.salto255) / (6.0 * 255.0);
-            salto = min(salto, vec3(float(pc.saltoMax255) / 255.0));
+            // EL TOPE, EN DOS PARTES:
+            //   (a) el ABSOLUTO (`saltoMax255`) = "un acento, no un foco" (el velo del 17);
+            //   (b) el PROPORCIONAL (`SALTO_FRACCION` de la fuente mas fuerte) = "un rebote no puede
+            //       superar lo que transporta". En una sala oscura manda (b), que es lo que impide que
+            //       la difusion diverja; en una iluminada manda (a).
+            float lumaSalto = dot(salto, LUMA);
+            float tope = min(float(pc.saltoMax255) / 255.0, maxFuente * SALTO_FRACCION);
+            if (lumaSalto > tope && lumaSalto > 1.0e-6) {
+                salto *= tope / lumaSalto;
+            }
         }
 
         // La media sobre 6 y el K en punto fijo, igual que `PaseLuz.reboteFino`.
