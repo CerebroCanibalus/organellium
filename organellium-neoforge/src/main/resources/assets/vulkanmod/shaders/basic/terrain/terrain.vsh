@@ -138,7 +138,9 @@ void main() {
         //
         // AHORA es un alfabeto, no una suma (un color = un estado, nada se mezcla salvo la cola, que va
         // con intensidad):
-        //   ROJO  = manda el VOLUMEN (autoridad > 0,5)  -> "aqui poseemos la luz"
+        //   ROJO  = el VOLUMEN, con INTENSIDAD = lo que aporta (`propio`). Un rojo PLANO no dice nada:
+        //           en una sala cerrada la cobertura cubre todo y la pantalla sale roja entera (medido).
+        //           Con el gradiente se ve donde la luz es nuestra y donde se apaga.
         //   VERDE = manda vanilla y HAY COLA, con brillo proporcional (0..1 = 0..LADDER_COLA_MAX)
         //   GRIS  = manda vanilla, sin cola -> la geometria, para situarse
         // Si sale un color que no sea rojo/verde/gris, el instrumento esta mal, no la luz. (o_-)
@@ -148,8 +150,9 @@ void main() {
         float colaC1 = clamp(dot(orgColaRgb(colaC), LADDER_LUM) / LADDER_COLA_MAX, 0.0, 1.0);
         float vanC = dot(sample_lightmap2(Sampler2, Position.a).rgb, vec3(0.299, 0.587, 0.114));
         vec3 grisC = vec3(vanC * 0.6);
+        float proC = clamp(dot(fldC.rgb, LADDER_LUM) * ORG_LEY_GANANCIA, 0.0, 1.0);
         lightCol = (autC > 0.5)
-                ? vec3(1.0, 0.0, 0.0)
+                ? vec3(0.08 + 0.92 * proC, 0.0, 0.0)
                 : (colaC1 > 0.02 ? mix(grisC, vec3(0.0, 1.0, 0.0), colaC1) : grisC);
     } else if (u_OrgField.w > 3.5) {
         // [DELTA] LUMINA 2.0 P1 (2026-11-18): LOS TRES CRUDOS, EN LOS TRES CANALES.
