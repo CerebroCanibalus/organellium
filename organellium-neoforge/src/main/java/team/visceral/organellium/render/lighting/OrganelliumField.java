@@ -2299,6 +2299,12 @@ public final class OrganelliumField {
                     VK_PIPELINE_STAGE_ALL_COMMANDS_BIT,
                     VK_ACCESS_MEMORY_READ_BIT | VK_ACCESS_MEMORY_WRITE_BIT,
                     VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_ACCESS_SHADER_WRITE_BIT);
+            if (uploadBuffer == null) {
+                uploadBuffer = new StorageBuffer(SectionAlbedo.SAMPLES * Integer.BYTES
+                        * ALBEDO_UPLOADS_PER_FRAME,
+                        net.vulkanmod.vulkan.memory.MemoryTypes.HOST_MEM);
+            }
+            uploadBuffer.reset();          // un solo reset por FRAME: cada subida va a su trozo (T3-v)
             int slot = SectionAlbedo.tomarSucia();
             while (slot >= 0 && subidas < ALBEDO_UPLOADS_PER_FRAME) {
                 // la posicion de MUNDO de ese slot (la seccion que lo ocupa AHORA)
@@ -2344,11 +2350,19 @@ public final class OrganelliumField {
                     UPLOAD_STAGING.putInt(SectionAlbedo.muestra(slot, s));
                 }
                 UPLOAD_STAGING.flip();
-                if (uploadBuffer == null) {
-                    uploadBuffer = new StorageBuffer(SectionAlbedo.SAMPLES * Integer.BYTES,
-                            net.vulkanmod.vulkan.memory.MemoryTypes.HOST_MEM);
-                }
-                uploadBuffer.reset();
+                // [DELTA] (2026-11-19, T3-v) **CADA SUBIDA EN SU TROZO DEL BUFFER.**
+                //
+                // Esto era `uploadBuffer.reset()` + copia + `BufferResource(..., 0, ...)`: las 8
+                // subidas del frame escribian en el OFFSET 0 del MISMO buffer y los 8 dispatches -que
+                // se ejecutan despues, al final del command buffer- leian TODOS el ultimo contenido.
+                // Resultado: solo una seccion de cada 8 llegaba bien, y las otras siete se quedaban
+                // con el tile de otra. MEDIDO el 19-11 con la comparacion array-vs-GPU: 3891 de 4096
+                // muestras coincidian y las 205 que no eran justo las construidas por los `fill` del
+                // banco -entre ellas la celda del cristal, que salia 0xff000000 (aire)-. (x_x)
+                //
+                // `recordCopyCmd` es APPEND y deja el offset de esta copia en `getOffset()`, asi que
+                // basta con resetear el buffer UNA vez por frame y pasar ese offset al binding.
+                long offsetCopia = uploadBuffer.getUsedBytes();
                 uploadBuffer.recordCopyCmd(UPLOAD_STAGING);
                 VkBufferMemoryBarrier.Buffer inBarrier = VkBufferMemoryBarrier.calloc(1, stack);
                 fillBarrier(inBarrier.get(0), uploadBuffer.getId(), 0L, VK_WHOLE_SIZE,
@@ -2373,7 +2387,8 @@ public final class OrganelliumField {
                 uploadPipeline.pushConstants(cb, UPLOAD_PUSH);
                 uploadPipeline.bindResources(cb,
                         new ComputePipeline.StorageImageResource(albedoImage.getImageView()),
-                        new ComputePipeline.BufferResource(uploadBuffer.getId(), 0, VK_WHOLE_SIZE));
+                        new ComputePipeline.BufferResource(uploadBuffer.getId(), offsetCopia,
+                                SectionAlbedo.SAMPLES * Integer.BYTES));
                 uploadPipeline.dispatch(cb, SectionAlbedo.SAMPLES / 64, 1, 1);
                 subidas++;
                 slot = SectionAlbedo.tomarSucia();
