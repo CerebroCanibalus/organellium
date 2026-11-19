@@ -239,6 +239,43 @@ elseif ($Escena -eq 'dinamica') {
         'fill 0 200 -1 1 200 1 minecraft:lava;wait 3;organellium shot din8-frente4')
     Write-Host '[captura] escena=dinamica (9x5x9 a oscuras; la lava entra, se asienta, se va, y un FRENTE de 4 pasos para G9)'
 }
+elseif ($Escena -eq 'dinamica64') {
+    # ================== G11: 64 LUCES DINAMICAS EN EL TERRENO ==================
+    # LA PREGUNTA: el splat del campo ilumina el TERRENO (1 muestra por bloque, todos los pixeles) y
+    # hasta P10 topaba a 8 fuentes. Subirlo a 64 cuesta mas por frame; la puerta dice si ese coste es
+    # ACEPTABLE: p99 del frame con 64 <= p99 con 8 + 5 %.
+    #
+    # POR QUE ZOMBIS CON ANTORCHA Y NO ANTORCHAS PUESTAS: una antorcha de bloque se HORNEA en el campo
+    # y no ejercita el camino dinamico. El zombi con antorcha en la mano entra por `DynLightSource`
+    # (`blockStateOf` del `BlockItem` => emission 14) y es una fuente que NO puede estar horneada: es
+    # el consumidor que se quiere medir. `NoAI` + `PersistenceRequired` para que no se muevan ni se
+    # despawnen durante la corrida, y `Silent` para no llenar el log.
+    #
+    # LA REJILLA: 8x8, paso 3 bloques => 21x21 de suelo, dentro de una sala de 25x25. Separacion 3 es
+    # lo que hace que las 64 esferas de luz SE SOLAPEN en el suelo (que es donde el splat paga).
+    $summons = ''
+    for ($iz = 0; $iz -lt 8; $iz++) {
+        for ($ix = 0; $ix -lt 8; $ix++) {
+            $bx = -10 + $ix * 3
+            $bz = -10 + $iz * 3
+            $summons += ('summon minecraft:zombie ' + $bx + ' 200 ' + $bz +
+                ' {NoAI:1b,Silent:1b,PersistenceRequired:1b,Invulnerable:1b,' +
+                'HandItems:[{id:"minecraft:torch",count:1},{}]};')
+        }
+    }
+    $Cmds = ('gamerule sendCommandFeedback false;gamerule doDaylightCycle false;time set midnight;' +
+        'gamemode spectator;wait 20;' +
+        'fill -14 195 -14 14 210 14 minecraft:air;wait 6;' +
+        'fill -12 199 -12 12 199 12 minecraft:smooth_stone;wait 4;' +
+        'fill -12 200 -12 -12 206 12 minecraft:smooth_stone;wait 2;' +
+        'fill 12 200 -12 12 206 12 minecraft:smooth_stone;wait 2;' +
+        'fill -12 200 -12 12 206 -12 minecraft:smooth_stone;wait 2;' +
+        'fill -12 200 12 12 206 12 minecraft:smooth_stone;wait 2;' +
+        'fill -12 207 -12 12 207 12 minecraft:smooth_stone;wait 3;' +
+        $summons + 'wait 60;' +
+        'tp @s 0 205 -3 0 62;wait 120')
+    Write-Host '[captura] escena=dinamica64 (64 zombis con antorcha en rejilla 8x8, sala cerrada: G11 p99 64 vs 8)'
+}
 elseif ($Escena -eq 'cristal') {
     # ================== G15: EL CRISTAL TINE LA LUZ QUE LO CRUZA ==================
     # UNA SALA PARTIDA EN DOS POR UNA PARED DE CRISTAL **AZUL**, con UNA linterna marina detras y la

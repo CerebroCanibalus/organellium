@@ -40,7 +40,21 @@ layout (push_constant) uniform UploadPush {
 #include "organellium_atlas.glsl"
 
 void main() {
-    int s = int(gl_LocalInvocationID.x);
+    // [DELTA] (2026-11-19, T3-t) **`GlobalInvocationID`, NO `LocalInvocationID`.**
+    //
+    // Este compute se despacha con 64 workgroups de 64 hilos (`dispatch(SAMPLES/64, 1, 1)`) y NO
+    // tiene el bucle `for (s = gl_LocalInvocationID.x; s < SAMPLES; s += 64u)` que usan el horneado,
+    // el splat y la GI. Con `LocalInvocationID` las 64 invocaciones de cada uno de los 64 grupos
+    // valian lo mismo (0..63), asi que se escribian SOLO las 64 primeras muestras de la seccion -64
+    // veces, sobrescribiendose- y las otras 4032 se quedaban con LO QUE HUBIERA: la imagen nace sin
+    // limpiar, asi que basura de VRAM.
+    //
+    // MEDIDO el 19-11 en la escena del cristal: el array de host tenia el dato correcto
+    // (`hostCelda=eb334cb2`, alfa 235, en la muestra 2048) y la sonda del readback de la GPU veia 0
+    // en esa celda y 129 "tintes" en (3..8, 0, 10) -celdas al azar que caian en el rango 224..239 por
+    // casualidad, y sin luz, por eso el campo salia identico con el tinte ON y OFF-. Es la landmine
+    // 164: un id de invocacion que no cubre el rango despachado falla EN SILENCIO. (x_x)
+    int s = int(gl_GlobalInvocationID.x);
     if (s >= int(SAMPLES_PER_SECTION)) {
         return;
     }
