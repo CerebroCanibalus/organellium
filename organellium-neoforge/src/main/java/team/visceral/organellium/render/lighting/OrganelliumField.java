@@ -3587,7 +3587,7 @@ public final class OrganelliumField {
      * UNA vez (como el resto de las constantes del motor). (o_-)</p>
      */
     public static final boolean LADDER_ENABLED =
-            !"false".equalsIgnoreCase(System.getProperty("organellium.light.ladder", "true"));
+            "true".equalsIgnoreCase(flagString("organellium.light.ladder"));
 
     private static void ladder(VkCommandBuffer cb) {
         if (!LADDER_ENABLED || !ladderDirty || image == null || composite == null) {
