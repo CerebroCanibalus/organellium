@@ -39,7 +39,8 @@ class GiTest {
      * El tope del salto en las UNIDADES del modelo (0..255), ESPEJO de
      * `SALTO` es un TERMINO MAS de la misma media (pesos que suman 1), no una fuente con tope.
      */
-    private static final double SALTO_PESO = 1.0;   // el salto entra con el mismo peso que el paso fino
+    /** El peso del salto en el transporte, espejo de `OrganelliumField.SALTO_PESO_255` (0,5). */
+    private static final double SALTO_PESO = OrganelliumField.SALTO_PESO_255 / 255.0;
 
     /** El mismo tope en fraccion de nivel (el que se compara con "es un acento"). */
 
@@ -116,6 +117,10 @@ class GiTest {
             // EL SALTO ES UN TERMINO MAS DE LA MISMA MEDIA (espejo del kernel, 2026-11-18 noche): los
             // pesos suman 1. Antes se sumaba aparte CON TOPE, o sea como una fuente constante por frame,
             // y su punto fijo metia ~0,18 de nivel en el volumen (+132 % de luma y croma 0,028 en `sala`).
+            // EL SALTO ES UN PESO DEL MISMO TRANSPORTE (espejo del kernel): `w` es la fraccion del
+            // flujo que va por la via larga y el denominador crece con el, asi que los pesos suman 1 y
+            // el punto fijo NO depende del salto.
+            double w = salto ? SALTO_PESO : 0.0;
             double hop = 0.0;
             if (salto) {
                 // Los 3 bloques intermedios de este pasillo son AIRE (libres): si hubiera un solido, la
@@ -127,8 +132,8 @@ class GiTest {
                     hop += (directa[x + 4] + gi[x + 4]) * REFL;
                 }
             }
-            double terminos = salto ? 12.0 : 6.0;
-            nuevo[x] = (suma + hop) * SALTO_PESO * (PaseLuz.REBOTE_FINO_K / 255.0) / terminos;
+            double terminos = 6.0 * (1.0 + w);
+            nuevo[x] = (suma + w * hop) * (PaseLuz.REBOTE_FINO_K / 255.0) / terminos;
         }
         return nuevo;
     }

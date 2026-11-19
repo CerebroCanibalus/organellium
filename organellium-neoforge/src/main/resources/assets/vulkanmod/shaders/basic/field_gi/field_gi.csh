@@ -213,12 +213,18 @@ void main() {
         // y el punto fijo queda `K*g*d/(1-K*g)`: el FISICO, y NO depende del numero de frames ni del
         // alcance. Lo unico que cambia con el salto es por donde viaja (mas rapido, mas lejos por frame).
         // Con eso la magnitud (`escala`) recupera su significado y no hace falta tope.
-        float terminos = (pc.salto255 != 0u) ? 12.0 : 6.0;
-        // OJO CON LAS UNIDADES (esto costo una corrida): suma esta en 0..255 -viene de luz.rgb, que es
-        // un uvec4- y salto ya esta en 0..1 (se divide al acumular). Se normaliza AQUI, una vez, y el
-        // /255 de la suma NO se puede perder: sin el, el aporte sale 255x y CUALQUIER escala satura
+        // EL PESO DEL SALTO, EXPLICITO Y EN FLUJO: `w` es la fraccion del transporte que va por la via
+        // larga (0 = solo el paso fino; 0,5 = un tercio del flujo a 4 bloques). El denominador crece con
+        // el -`6*(1+w)`-, asi que los pesos SIEMPRE suman 1 y el punto fijo no depende del salto. Un 12
+        // fijo (mitad y mitad) perdia un 10 % de luz cuando medio salto estaba bloqueado por el pilar:
+        // medido en `sala`, ab2 +16 % contra ab3 +6 %.
+        float wLejos = float(pc.salto255) / 255.0;
+        float terminos = 6.0 * (1.0 + wLejos);
+        // OJO CON LAS UNIDADES (esto costo una corrida): `suma` esta en 0..255 -viene de `luz.rgb`, que
+        // es un uvec4- y `salto` ya esta en 0..1 (se divide al acumular). Se normaliza AQUI, una vez, y
+        // el `/255` de la suma NO se puede perder: sin el, el aporte sale 255x y CUALQUIER escala satura
         // (medido: esc20 y esc100 daban la misma luma).
-        vec3 transporte = (suma / 255.0 + salto) / terminos;
+        vec3 transporte = (suma / 255.0 + wLejos * salto) / terminos;
         vec3 valor = transporte * (float(pc.k255) / 255.0) * (float(pc.escala255) / 255.0);
         imageStore(giOut, texel,
                 uvec4(uvec3(clamp(valor, vec3(0.0), vec3(1.0)) * 255.0 + 0.5), 255u));

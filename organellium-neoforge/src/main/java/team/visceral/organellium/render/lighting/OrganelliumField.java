@@ -3597,6 +3597,13 @@ public final class OrganelliumField {
     }
 
     /**
+     * El PESO del salto de 4 bloques en el transporte de la GI (255 = 1,00). 128 = un tercio del flujo
+     * va por la via larga: con 255 (mitad y mitad) la sala perdia un 10 % de luz porque medio salto esta
+     * bloqueado por el pilar. ESPEJO de wLejos en field_gi.csh y de GiTest.SALTO_PESO.
+     */
+    public static final int SALTO_PESO_255 = 128;
+
+    /**
      * [DELTA] P6-quater (2026-11-18): el salto de 4 bloques, en caliente (para medirlo solo).
      *
      * <p>[DELTA] 2026-11-18 (noche): es un TERMINO MAS de la media de la difusion, no una inyeccion con
@@ -3663,7 +3670,7 @@ public final class OrganelliumField {
             // [DELTA] P6-quater (2026-11-18): EL SALTO DE 4 BLOQUES (255 = 1,00) y su tope.
             // Con el salto apagado el kernel queda EXACTAMENTE como el de P6-bis (el mismo camino que
             // se midio), que es lo que hace que la perilla sea un A/B de verdad.
-            GI_PUSH.putInt((!limpiar && SALTO_ENABLED) ? 255 : 0);
+            GI_PUSH.putInt((!limpiar && SALTO_ENABLED) ? SALTO_PESO_255 : 0);
             // LA MAGNITUD (0 = apagada). En el modo "limpiar" va a 0 por construccion: el kernel deja
             // `giImage` a cero y el splat no aporta nada.
             GI_PUSH.putInt(limpiar ? 0 : Math.max(0, Math.min(255, GI_ESCALA_PCT * 255 / 100)));
