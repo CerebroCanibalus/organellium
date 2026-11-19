@@ -1200,6 +1200,11 @@ public final class SectionEmitters {
                 + "(extendidos=lava/fuego -> 8 octantes SIEMPRE; puntuales -> todos si caben en {},"
                 + " y si no, el mas fuerte de cada celda de 4^3 hasta {}; octantes YA NO para puntuales)",
                 MAX_PER_SECTION, MAX_RAW, MAX_PER_SECTION, MAX_PER_SECTION);
+        // [DELTA] (2026-11-19) EL VALOR EFECTIVO DEL CROMA: es la perilla de saturacion de la luz y,
+        // sin esta linea, "se ve mas saturado" y "el flag no llego" son la misma foto (landmine 131).
+        Initializer.LOGGER.info("[LUMINA] croma={} (organellium.luz.croma: 1,0 = color de la fuente "
+                + "intacto; 0,8 = la energia de vanilla; >1 compensa el 20 % de blanco de orgTinte)",
+                PaseLuz.CROMA);
     }
 
     /**

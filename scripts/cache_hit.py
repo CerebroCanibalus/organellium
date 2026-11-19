@@ -25,6 +25,7 @@ import re
 import sys
 
 SERV = re.compile(r'cache=servidas=(\d+) horneadas=(\d+) hit=(s/d|[\d.]+%)'
+                  r'(?:\s*\(\d+/\d+\))?'
                   r'(?: guardadas=(\d+) rechazadas=(\d+))?'
                   r'(?: indecidibles=(\d+))?'
                   r'(?: sinGuardar=(\d+))?')

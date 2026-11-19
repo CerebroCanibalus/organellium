@@ -98,9 +98,17 @@ if (Test-Path $cache) {
 
 # 4) EL REQUEST. Un solo consumidor (landmine 49): se escribe y se lanza en el MISMO comando.
 $run = Join-Path $Wt 'organellium-neoforge/run'
+# [DELTA] (2026-11-19) en un worktree NUEVO la carpeta `run/` no existe (la crea el juego al arrancar
+# y aqui se escribe el request ANTES de arrancar) => `Set-Content` abortaba. (x_x)
+if (-not (Test-Path $run)) { New-Item -ItemType Directory -Force -Path $run | Out-Null }
+# y `build/` tampoco: el log de la corrida se redirige ANTES de que exista (cmd /c ... > log).
+$build = Join-Path $Wt 'build'
+if (-not (Test-Path $build)) { New-Item -ItemType Directory -Force -Path $build | Out-Null }
 $req = Join-Path $run 'benchmark-request.txt'
 $saves = Join-Path $run 'saves'
 $outdir = ($Wt + '/build/shots/' + $Tag) -replace '\\', '/'
+# [DELTA] (2026-11-19) el arnes escribe las fotos en `outdir`: se crea aqui (worktree nuevo). (o_-)
+if (-not (Test-Path $outdir)) { New-Item -ItemType Directory -Force -Path $outdir | Out-Null }
 
 # 4-bis) LOS FLAGS DEL ENGINE, por el ARCHIVO y no por -D: la lista blanca del .kts es de otro track
 #        (no se toca) y el cache de configuracion de Gradle puede reusar un -D viejo. `ExtraCfg` es
@@ -109,6 +117,10 @@ $outdir = ($Wt + '/build/shots/' + $Tag) -replace '\\', '/'
 $cfg = Join-Path $run 'config/organellium-engine.properties'
 $puestas = @()
 if (-not [string]::IsNullOrWhiteSpace($ExtraCfg)) {
+    # [DELTA] (2026-11-19) **EL WORKTREE NUEVO NO TIENE `run/` NI LOS FICHEROS DE CONFIG.** El juego
+    # los escribe en su primer arranque; un worktree recien creado abortaba aqui con "no se encuentra
+    # la ruta" (medido: dos corridas tiradas antes de gastar un frame de GPU). Se crean vacios: el
+    # lector de flags devuelve "sin valor" para una clave ausente y manda el default del codigo. (x_x)
     # OJO (2026-11-18, medido): LAS CLAVES DE ILUMINACION VAN A SU PROPIO ARCHIVO.
     # `LuminaConfig.value()` busca primero en `organellium-light.properties` y DESPUES en el del
     # motor, asi que un `organellium.lumina.*` escrito en el del motor NO SE LEE NUNCA si la clave ya
@@ -120,6 +132,10 @@ if (-not [string]::IsNullOrWhiteSpace($ExtraCfg)) {
         if ([string]::IsNullOrWhiteSpace($kv)) { continue }
         $destino = $cfg
         if ($kv -match '^\s*organellium\.lumina\.') { $destino = $cfgLuz }
+        # el worktree nuevo no tiene ni `config/` ni el archivo (ver 4-bis): se crean vacios
+        $dirCfg = Split-Path $destino
+        if (-not (Test-Path $dirCfg)) { New-Item -ItemType Directory -Force -Path $dirCfg | Out-Null }
+        if (-not (Test-Path $destino)) { New-Item -ItemType File -Force -Path $destino | Out-Null }
         # atomico: se lee, se anade en memoria y se reemplaza de golpe
         $tmp0 = $destino + '.tmp'
         $lineas0 = @(Get-Content $destino -Encoding UTF8)

@@ -245,6 +245,30 @@ public final class PaseLuz {
     }
 
     /**
+     * [DELTA] LUMINA 2.0 (2026-11-19) **EL CROMA: CUANTO COLOR LLEVA LA LUZ (perilla de JUEGO).**
+     *
+     * <p><b>EL DEFECTO QUE ABRE</b> (reportado por el General el 19-11 tras jugar): "algo que extraño
+     * del anterior sistema es que era mas saturado: la lava ahora es como muy apagada cuando antes era
+     * muy naranja rojiza, o la redstone era full rojo". Y tiene razon y la causa es esta clase: para
+     * devolver la ENERGIA que la luz de vanilla tiene y la nuestra no (luma 0,70 contra 0,975, medido),
+     * `compensa` divide el color por su luminancia y lo mezcla con blanco al 80 %. En un rojo puro eso
+     * deja (1, 0; 0,2; 0,2) en 8 bits: salmon, no rojo. La energia volvio; el color se pago.</p>
+     *
+     * <p><b>POR QUE ES UNA PERILLA Y NO UN NUMERO NUEVO</b>: el compromiso es real y no tiene un valor
+     * "correcto". Con 8 bits por canal, un rojo saturado y brillante no cabe: o se le da energia
+     * (blanqueandolo) o se le da color (y sale mas oscuro que vanilla). `croma = 1,0` = el color de la
+     * fuente intacto (como LUMINA 1.0); `0,8` = el default que midio la energia de vanilla; mas de 1
+     * compensa ademas el 20 % de blanco que mete `orgTinte` en el shader (que no se toca aqui porque es
+     * GLSL y hay que recompilar).</p>
+     *
+     * <p><b>EL VALOR EFECTIVO SALE EN EL LOG</b> (`[LUMINA] croma=`): sin el, "mas saturado" y "el flag
+     * no llego" son la misma foto (landmine 131). (o_-)</p>
+     */
+    public static final float CROMA =
+            team.visceral.organellium.glue.config.OrganelliumFlags
+                    .getFloat("organellium.luz.croma", 0.8f);
+
+    /**
      * [DELTA] (2026-11-17, noche 8) **EL TONO DE LA FUENTE CON LA LUMINANCIA COMPENSADA** (0..1).
      *
      * <p><b>EL DEFECTO QUE CIERRA</b>: la luz de bloque de vanilla es casi BLANCA -`LightTexture` la
@@ -273,9 +297,15 @@ public final class PaseLuz {
                 compensa(r, lum), compensa(g, lum), compensa(b, lum)};
     }
 
-    /** Un canal del tono compensado. `max(lum, 0.5)`: con un color oscuro no se amplifica sin freno. (o_-) */
+    /**
+     * Un canal del tono compensado. `max(lum, 0.5)`: con un color oscuro no se amplifica sin freno. (o_-)
+     *
+     * <p>[DELTA] (2026-11-19) **EL 0,8 ES AHORA {@link #CROMA}**: es la mezcla con blanco que devolvia
+     * la energia de vanilla a costa del color. La cuenta es la misma; la perilla esta en el javadoc de
+     * la constante. (o_-)</p>
+     */
     private static float compensa(float canal, float lum) {
-        return 1.0f + 0.8f * (canal / Math.max(lum, 0.5f) - 1.0f);
+        return 1.0f + CROMA * (canal / Math.max(lum, 0.5f) - 1.0f);
     }
 
     /** El mismo tono, en 0..255 (el empaquetado de `SectionEmitters`). */

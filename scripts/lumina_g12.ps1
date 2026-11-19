@@ -23,7 +23,11 @@ param(
     [string]$Sha = 'HEAD',
     [string]$Tag = 'g12',
     [double]$Gate = 95,
-    [string]$ExtraCfg = 'organellium.light.cache=true',
+    # OJO (medido el 19-11): NO se pasa `organellium.light.cache=true` por defecto. Es el default del
+    # codigo, y en un worktree NUEVO el archivo del motor todavia no existe (lo escribe el juego en su
+    # primer arranque) => `luz_captura.ps1` intentaba editarlo y abortaba con "no existe". Para un
+    # brazo de A/B (p.ej. `organellium.light.cache=false`) se pasa a mano. (x_x)
+    [string]$ExtraCfg = '',
     [string]$Pri = '<neoforge-workspace>/organellium',
     [string]$Wt = '<neoforge-workspace>/organellium-luz2'
 )
@@ -43,24 +47,36 @@ if (-not (Test-Path $Wt)) { throw ("no existe el worktree " + $Wt + " (git workt
 
 $fria = $Tag + '-h1'
 $caliente = $Tag + '-h3'
-$cfgArg = @()
-if (-not [string]::IsNullOrWhiteSpace($ExtraCfg)) { $cfgArg = @('-ExtraCfg', $ExtraCfg) }
+# OJO (medido el 19-11): `@array` splatea POSICIONALES, no nombres => el `-ExtraCfg` se comia el
+# siguiente parametro y PowerShell intentaba meter "organellium.light.cache=true" en `-Altura`.
+# Para pasar parametros con nombre desde una variable hace falta un HASHTABLE. (x_x)
+$extra = @{}
+if (-not [string]::IsNullOrWhiteSpace($ExtraCfg)) { $extra['ExtraCfg'] = $ExtraCfg }
 
 # (1) LA FRIA: mundo nuevo (los saves se apartan) => el cache esta vacio y `servidas` es el control.
 Write-Host ''
 Write-Host ('[g12] 1/2 corrida FRIA (' + $fria + '): escribe el cache') -ForegroundColor Yellow
-& $cap -Tag $fria -Sha $Sha -Wt $Wt -Pri $Pri @cfgArg
-if ($LASTEXITCODE -ne 0) { throw ('la corrida fria fallo (exit ' + $LASTEXITCODE + ')') }
+& $cap -Tag $fria -Sha $Sha -Wt $Wt -Pri $Pri @extra
+# OJO (medido el 19-11): **NO se juzga por `$LASTEXITCODE`**. Gradle devuelve != 0 aunque la corrida
+# haya hecho la foto y cerrado bien (`Saved screenshot` + `rotos=0` en el log); una corrida de 3
+# minutos se tiraba por el codigo de salida del proceso, no por su resultado. El veredicto se lee del
+# LOG, que es donde esta la verdad de la corrida. (x_x)
 
 # (2) LA CALIENTE: MISMO mundo (no se toca saves) => lo que se sirve viene del disco.
 Write-Host ''
 Write-Host ('[g12] 2/2 corrida CALIENTE (' + $caliente + '): lo lee') -ForegroundColor Yellow
-& $cap -Tag $caliente -Sha $Sha -Wt $Wt -Pri $Pri -KeepSaves @cfgArg
-if ($LASTEXITCODE -ne 0) { throw ('la corrida caliente fallo (exit ' + $LASTEXITCODE + ')') }
+& $cap -Tag $caliente -Sha $Sha -Wt $Wt -Pri $Pri -KeepSaves @extra
 
 # (3) EL VEREDICTO, del LOG (no de la memoria). El hit es servidas/(servidas+horneadas).
 $logFrio = Join-Path $Wt ('build/' + $fria + '.log')
 $logCal = Join-Path $Wt ('build/' + $caliente + '.log')
+foreach ($lg in @($logFrio, $logCal)) {
+    if (-not (Test-Path $lg)) { throw ('no hay log de la corrida: ' + $lg) }
+    $roto = Select-String -Path $lg -Pattern 'rotos=([1-9]\d*)' | Select-Object -Last 1
+    if ($roto) { throw ('la corrida tiene shaders ROTOS: ' + $roto.Line.Trim()) }
+    $foto = Select-String -Path $lg -Pattern 'Saved screenshot' | Select-Object -Last 1
+    if (-not $foto) { throw ('la corrida no hizo foto (el arnes no llego al final): ' + $lg) }
+}
 Write-Host ''
 Write-Host '== G12: HIT DEL CACHE ==' -ForegroundColor Cyan
 $py = 'python'
