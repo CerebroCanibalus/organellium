@@ -137,9 +137,20 @@ vec3 orgTinteRayo(ivec3 a, ivec3 b, ivec3 org) {
         if (c >= 3) {
             return tinte;                 // cubo lleno: la luz muere aqui (lo dice el escalar)
         }
-        if (c != 0) {
-            tinte *= orgTinteDeBloque(ivec3(px, py, pz), org);
-        }
+        // [DELTA] (2026-11-19, T2) **EL TINTE YA NO DEPENDE DEL CODIGO DE OPACIDAD.**
+        //
+        // Aqui estaba `if (c != 0) { tinte *= ... }`, y con eso el tinte solo se aplicaba a las celdas
+        // que ATENUAN. El vidrio es un caso fronterizo: el horneado lo ve (por eso la luz no pasa como
+        // si fuera aire) pero el codigo de ocupacion puede valer 0, y entonces la celda de cristal se
+        // cruzaba SIN consultar su color. MEDIDO el 19-11 con el instrumento `w = 7` en la misma
+        // sesion: el croma del campo era 0,549 con el tinte OFF y 0,541 con el tinte ON -o sea,
+        // practicamente identico-, teniendo el nivel (0,59), la autoridad y el aporte propio correctos.
+        //
+        // El dato que SI es fiable es el ALFA DEL ALBEDO: 255 = celda subida y neutra (aire incluido),
+        // 224..239 = tine con ese color, 0 = sin dato (no tine). Leerlo en cada celda que el rayo cruza
+        // es seguro y acotado: esto solo se paga para la fuente que PASA A SER LA QUE MANDA, no para
+        // todas. (x_x)
+        tinte *= orgTinteDeBloque(ivec3(px, py, pz), org);
     }
     return tinte;
 }
