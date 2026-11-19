@@ -2523,9 +2523,31 @@ public final class OrganelliumField {
                     conTinte++;
                 }
             }
+            // [DELTA] T3-p: **EL TILE 0, NO EL ATLAS ENTERO.** Los 44 texeles del cristal son un
+            // 0,004 % del atlas: contarlos en el total no distingue nada (los tres brazos daban
+            // exactamente 777 cromaticos). El tile 0 es el de la seccion del cristal (rslot 0), y
+            // sus 256x16 texeles se cuentan aparte. Ademas se lee la celda del propio bloque
+            // (0,200,0) => muestra (lx=0, ly=8, lz=0) => x=0*256+8*16+0=128, y=0.
+            int tileTinte = 0;
+            int tileNoVacio = 0;
+            for (int yy = 0; yy < 16; yy++) {
+                for (int xx = 0; xx < 256; xx++) {
+                    int v = ints.get(yy * ATLAS_W + xx);
+                    int al = (v >>> 24) & 0xFF;
+                    if (al != 0 || (v & 0x00FFFFFF) != 0) {
+                        tileNoVacio++;
+                    }
+                    if (al >= SectionAlbedo.ALFA_TINTE_BASE && al <= SectionAlbedo.ALFA_TINTE_TOPE) {
+                        tileTinte++;
+                    }
+                }
+            }
+            int celda = ints.get(0 * ATLAS_W + 128);
             albedoProbeResumen = (albedoProbeCampo ? "CAMPO" : "ALBEDO") + " texeles=" + TEXELS
                     + " conTinte=" + conTinte + " vacios=" + vacios
-                    + " cromaticos=" + cromaticos + " ejemplo=0x" + Integer.toHexString(ejemplo);
+                    + " cromaticos=" + cromaticos + " ejemplo=0x" + Integer.toHexString(ejemplo)
+                    + " || TILE0 tinte=" + tileTinte + " noVacio=" + tileNoVacio
+                    + " celda(0,200,0)=0x" + Integer.toHexString(celda);
             Initializer.LOGGER.info("[sonda albedo] {} (host dice tenidos={})",
                     albedoProbeResumen, SectionAlbedo.tenidos());
         } catch (Throwable t) {
