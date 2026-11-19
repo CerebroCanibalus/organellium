@@ -4,12 +4,17 @@
 // nivel de luz no lleva color, asi que un cristal rojo y uno azul dan la MISMA luz. Aqui el color es
 // el invariante (L27) y el dato ya estaba en la GPU (`SectionAlbedo` sube el MapColor de cada bloque).
 //
-// ESTADO (19-11): las DOS cosas encendidas y MEDIDAS. La atenuacion es una correccion (el cristal no
-// es el vacio; el vidrio tenido no deja pasar la luz y aqui se colaba entera). El tinte se midio con
-// cristal AZUL y camara lateral: la luz que lo cruza pierde el ambar y gana azul (luma -55,3 %,
-// dominancia azul +0,0507). Dos lecciones que costaron dos corridas y estan en las landmines 153 y
-// 156: (a) la escena no puede tener una segunda fuente que domine, y (b) el COLOR del A/B tiene que
-// cambiar la escala del efecto -ambar filtrado por rojo sigue pareciendo ambar-.
+// ESTADO (19-11, noche): la atenuacion esta encendida y medida. El TINTE estaba ROTO y esta puerta no
+// lo veia: `state.getMapColor(...)` devuelve NONE (0) para el cristal de color -`StainedGlassBlock` no
+// sobreescribe `getMapColor`-, asi que la condicion `color != 0` era SIEMPRE falsa y el flag no hacia
+// absolutamente nada. Se supo porque el banco es DETERMINISTA: con el tinte a on y a off las dos
+// capturas salian identicas al 0,00002 de luma. Ahora el color sale de `BeaconBeamBlock.getColor()` y
+// viaja como INDICE en el alfa (224 + ordinal). Y la puerta 2 fija justo eso: que un cristal de color
+// TIENE indice, y que el vidrio normal, la piedra y el vidrio tenido NO.
+//
+// Las dos lecciones de las corridas anteriores siguen en pie (landmines 153 y 156): (a) la escena no
+// puede tener una segunda fuente que domine, y (b) el COLOR del A/B tiene que cambiar la escala del
+// efecto -ambar filtrado por rojo sigue pareciendo ambar-.
 //
 // LO QUE NO HACE, declarado: el campo guarda UN color por muestra (manda la fuente que mas aporta) y
 // el CIELO es el lightmap de vanilla, que no pasa por este camino => una ventana de colores a la luz
@@ -20,9 +25,9 @@
 //      cristal sigue siendo "aire" (lo que era hasta hoy: `noOcclusion()` => NADA) el rayo lo cruza
 //      SIN VERLO y no hay donde colgar el tinte.
 //   2. EL ALFA DEL ALBEDO TIENE QUE MARCARLO (254). El color de un bloque ya viaja; lo que no viajaba
-//      era la pregunta "¿esto tine?". Sin la marca el shader tendria que adivinar por el rgb, y el
+//      era la pregunta "esto tine?". Sin la marca el shader tendria que adivinar por el rgb, y el
 //      VIDRIO NORMAL (MapColor 0 = negro) apagaria la luz que lo cruza.
-//   3. EL VIDRIO TEÑIDO VA A OPACO. En vanilla no deja pasar NADA; aqui se colaba entero.
+//   3. EL VIDRIO TENIDO VA A OPACO. En vanilla no deja pasar NADA; aqui se colaba entero.
 //   4. EL SHADER TIENE QUE LLAMARLO en el horneado Y en el splat (si solo lo hiciera uno, la antorcha
 //      de la mano y la colocada darian luces distintas al cruzar el mismo cristal).
 //
@@ -86,45 +91,81 @@ class TinteCristalTest {
     }
 
     /**
-     * **LA MARCA DEL TINTE: SOLO EL CRISTAL CON COLOR PROPIO.**
+     * **EL INDICE DE TINTE: SOLO EL CRISTAL CON COLOR PROPIO, Y CON SU COLOR.**
      *
-     * <p>El VIDRIO NORMAL es el caso que obliga a la marca: su {@code MapColor} es NONE (0) y si se
-     * usara el rgb tal cual, la luz que cruza una ventana saldria NEGRA. Por eso el tinte no se
-     * deduce del color: se declara en el alfa.</p>
+     * <p>Esta es la mitad que estaba ROTA y que la version anterior de esta puerta no veia, porque le
+     * pasaba el {@code MapColor} como argumento y daba por hecho que el bloque tenia uno. No lo tiene:
+     * {@code StainedGlassBlock} no sobreescribe {@code getMapColor} y el default es {@code NONE}, asi
+     * que el predicado real era siempre falso. Ahora se pregunta al bloque ({@code BeaconBeamBlock}) y
+     * se compara el ORDINAL del color, que es lo que viaja en el alfa.</p>
      */
     @Test
-    void soloElCristalConColorPropioTine() {
+    void elIndiceDeTinteSaleDelColorDelCristal() {
+        var azul = net.minecraft.world.level.block.Blocks.BLUE_STAINED_GLASS.defaultBlockState();
+        assertEquals(net.minecraft.world.item.DyeColor.BLUE.ordinal(),
+                VoxelOccupancy.indiceDeTinte(azul),
+                "el cristal azul tine, y con el indice de SU color");
+
         var rojo = net.minecraft.world.level.block.Blocks.RED_STAINED_GLASS.defaultBlockState();
-        assertTrue(VoxelOccupancy.tineLaLuz(rojo, rojo.getMapColor(null, null)),
-                "el cristal rojo tine (su MapColor es el tinte)");
+        assertEquals(net.minecraft.world.item.DyeColor.RED.ordinal(),
+                VoxelOccupancy.indiceDeTinte(rojo), "el cristal rojo, con el suyo");
 
         var vidrio = net.minecraft.world.level.block.Blocks.GLASS.defaultBlockState();
-        assertFalse(VoxelOccupancy.tineLaLuz(vidrio, vidrio.getMapColor(null, null)),
-                "el vidrio NORMAL no tine: su MapColor es 0 y pintaria de negro la luz");
+        assertEquals(-1, VoxelOccupancy.indiceDeTinte(vidrio),
+                "el vidrio NORMAL no tine: no tiene color de tinte propio");
 
-        var piedra = net.minecraft.world.level.block.Blocks.STONE.defaultBlockState();
-        assertFalse(VoxelOccupancy.tineLaLuz(piedra, piedra.getMapColor(null, null)),
+        assertEquals(-1, VoxelOccupancy.indiceDeTinte(
+                net.minecraft.world.level.block.Blocks.STONE.defaultBlockState()),
                 "un cubo opaco no tine (la luz muere antes de cruzarlo)");
-
-        var tenido = net.minecraft.world.level.block.Blocks.TINTED_GLASS.defaultBlockState();
-        assertFalse(VoxelOccupancy.tineLaLuz(tenido, tenido.getMapColor(null, null)),
-                "el vidrio tenido no tine: es opaco");
+        assertEquals(-1, VoxelOccupancy.indiceDeTinte(
+                net.minecraft.world.level.block.Blocks.TINTED_GLASS.defaultBlockState()),
+                "el vidrio tenido no tine: es opaco en vanilla");
     }
 
     /**
-     * **EL ALFA QUE VIAJA: 254 = tine, 255 = neutro, y la marca no rompe el "sin subir" (0).**
+     * **LA TABLA DEL SHADER ES LA DE VANILLA, VALOR A VALOR.**
+     *
+     * <p>El shader no puede leer {@code DyeColor}: lleva los 16 colores como constantes. Este test
+     * compara esa tabla con {@code DyeColor.getMapColor().col} leyendo el propio {@code .glsl}, asi
+     * que un cambio de color en vanilla (o un dedazo al pegar la tabla) sale aqui y no en una foto.</p>
      */
     @Test
-    void elAlfaDelAlbedoDistingueTinteDeNeutroYSinSubir() {
+    void laTablaDelShaderEsLaDeDyeColor() throws Exception {
+        String tinte = Files.readString(TINTE);
+        int i = tinte.indexOf("ORG_TINTES[16] = uint[16](");
+        assertTrue(i > 0, "la tabla de los 16 colores tiene que estar en el include");
+        int fin = tinte.indexOf(';', i);
+        String trozo = tinte.substring(i, fin);
+        java.util.List<Integer> hallados = new java.util.ArrayList<>();
+        java.util.regex.Matcher m = java.util.regex.Pattern
+                .compile("0x([0-9A-Fa-f]{6})u").matcher(trozo);
+        while (m.find()) {
+            hallados.add(Integer.parseInt(m.group(1), 16));
+        }
+        var colores = net.minecraft.world.item.DyeColor.values();
+        assertEquals(colores.length, hallados.size(),
+                "tienen que estar los 16 (uno por DyeColor)");
+        for (int k = 0; k < colores.length; k++) {
+            assertEquals(colores[k].getMapColor().col & 0xFFFFFF, hallados.get(k).intValue(),
+                    "el color " + k + " (" + colores[k] + ") no coincide con DyeColor.getMapColor()");
+        }
+    }
+
+    /**
+     * **EL ALFA QUE VIAJA: 224 + indice = tine, 255 = neutro, 0 = sin subir.**
+     */
+    @Test
+    void elAlfaDelAlbedoLlevaElIndiceDelColor() {
         int slot = 7;
         int muestra = 33;
-        SectionAlbedo.pon(slot, muestra, 0xAB1B1B, true);
+        int azul = net.minecraft.world.item.DyeColor.BLUE.ordinal();
+        SectionAlbedo.pon(slot, muestra, 0xAB1B1B, azul);
         int tenida = SectionAlbedo.muestra(slot, muestra);
-        assertEquals(SectionAlbedo.ALFA_TINTE, (tenida >>> 24) & 0xFF,
-                "el alfa 254 es la marca de TINE");
+        assertEquals(SectionAlbedo.ALFA_TINTE_BASE + azul, (tenida >>> 24) & 0xFF,
+                "el alfa es 224 + ordinal: el shader saca de ahi QUE color filtra");
         assertEquals(0xAB1B1B, tenida & 0xFFFFFF, "y el color del bloque viaja intacto");
 
-        SectionAlbedo.pon(slot, muestra + 1, 0x7F7F7F, false);
+        SectionAlbedo.pon(slot, muestra + 1, 0x7F7F7F, -1);
         assertEquals(0xFF, (SectionAlbedo.muestra(slot, muestra + 1) >>> 24) & 0xFF,
                 "el neutro sigue siendo 255 (la marca de 'subido' de siempre)");
 
@@ -132,6 +173,10 @@ class TinteCristalTest {
         SectionAlbedo.limpiar(slot + 1);
         assertEquals(0, SectionAlbedo.muestra(slot + 1, 0),
                 "limpiar deja 0: sin dato, sin tinte y sin rebote");
+
+        // Los 16 caben en el rango y el ultimo no pisa el 255 de "neutro".
+        assertTrue(SectionAlbedo.ALFA_TINTE_BASE + 15 < 0xFF,
+                "224 + 15 tiene que quedar por debajo de 255 (si no, el ultimo color seria 'neutro')");
     }
 
     /**
@@ -144,9 +189,12 @@ class TinteCristalTest {
         String tinte = Files.readString(TINTE);
         assertTrue(tinte.contains("vec3 orgTinteRayo(ivec3 a, ivec3 b, ivec3 org) {"),
                 "la funcion del tinte tiene que existir en el include compartido");
-        assertTrue(tinte.contains("const uint ORG_ALFA_TINTE = 254u;"),
-                "y su marca tiene que ser la MISMA que SectionAlbedo.ALFA_TINTE (254)");
-        assertTrue(tinte.contains("return (m > 0.0) ? (c / m) : vec3(1.0);"),
+        assertTrue(tinte.contains("const uint ORG_ALFA_TINTE_BASE = 224u;"),
+                "y su marca tiene que ser la MISMA que SectionAlbedo.ALFA_TINTE_BASE (224)");
+        assertTrue(tinte.contains("ORG_TINTES[a.a - ORG_ALFA_TINTE_BASE]"),
+                "el color se resuelve por INDICE: el rgb del albedo no puede llevar el tinte porque"
+                        + " para la GI rgb == 0 significa AIRE");
+        assertTrue(tinte.contains("return (m > 0.0) ? (v / m) : vec3(1.0);"),
                 "el tono se normaliza por el canal maximo: si no, el cristal rojo apagaria la luz");
         // El DDA del tinte es el MISMO del escalar (mismos acumuladores, mismos ejes).
         assertTrue(tinte.contains("int steps = max(adx, max(ady, adz));"),

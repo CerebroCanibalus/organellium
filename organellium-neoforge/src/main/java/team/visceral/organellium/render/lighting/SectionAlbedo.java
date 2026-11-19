@@ -53,7 +53,18 @@ public final class SectionAlbedo {
      * luz que lo cruza sale con SU color. El dato no necesita un buffer nuevo: el {@code MapColor} ya
      * viaja aqui, y el shader solo tenia que saber cuando mirarlo.</p>
      */
-    public static final int ALFA_TINTE = 254;
+    /**
+     * [DELTA] (2026-11-19) **EL ALFA LLEVA EL INDICE DEL COLOR, NO UN "SI/NO".**
+     *
+     * <p>Rangos: 0 = sin subir, 255 = subido y neutro, <b>224 + ordinal (0..15)</b> = tine con el color
+     * de ese {@code DyeColor}. El shader resuelve el color con una tabla de 16 constantes
+     * (`organellium_tinte.glsl`), asi que no hace falta ni un byte mas de VRAM ni tocar la GI (que
+     * interpreta {@code rgb == 0} como AIRE y el vidrio tiene que seguir siendo "aire" para ella).</p>
+     */
+    public static final int ALFA_TINTE_BASE = 224;
+
+    /** El rango [224, 239] es "tine con color": 16 valores, uno por {@code DyeColor}. */
+    public static final int ALFA_TINTE_TOPE = 239;
 
     /**
      * Escribe el albedo de UNA muestra y marca su seccion sucia (para la subida).
@@ -63,7 +74,7 @@ public final class SectionAlbedo {
      * @param argb  el {@code MapColor.col} del bloque
      */
     public static void pon(int rslot, int s, int argb) {
-        pon(rslot, s, argb, false);
+        pon(rslot, s, argb, -1);
     }
 
     /**
@@ -74,8 +85,8 @@ public final class SectionAlbedo {
      * tambien son medios con color. Un cubo opaco no llega aqui con tinte porque la luz muere antes
      * (ponerlo no haria dano, pero seria un dato que miente).</p>
      */
-    public static void pon(int rslot, int s, int argb, boolean tinte) {
-        int alfa = tinte ? ALFA_TINTE : 0xFF;
+    public static void pon(int rslot, int s, int argb, int tinte) {
+        int alfa = tinte < 0 ? 0xFF : ALFA_TINTE_BASE + (tinte & 15);
         DATA[rslot * SAMPLES + s] = (argb & 0x00FFFFFF) | (alfa << 24);
         if (!SUCIA[rslot]) {
             SUCIA[rslot] = true;

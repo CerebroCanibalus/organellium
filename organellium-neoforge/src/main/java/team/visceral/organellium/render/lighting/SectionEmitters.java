@@ -370,8 +370,12 @@ public final class SectionEmitters {
                         // propio) y viaja en el ALFA del albedo: 254 = tine, 255 = neutro.
                         net.minecraft.world.level.material.MapColor mapa =
                                 state.getMapColor(level, MAP_POS);
+                        // [DELTA] (2026-11-19) el INDICE del color de tinte (o -1). El color ya no
+                        // se deduce del MapColor del bloque: para el cristal tenido ese MapColor es
+                        // NONE y la condicion nunca se cumplia (era el bug de "el tinte no hace
+                        // nada"). Sale de `BeaconBeamBlock.getColor()`. (o_-)
                         SectionAlbedo.pon(rslot, x | (z << 4) | (y << 8), mapa.col,
-                                VoxelOccupancy.TINTE && VoxelOccupancy.tineLaLuz(state, mapa));
+                                VoxelOccupancy.TINTE ? VoxelOccupancy.indiceDeTinte(state) : -1);
                         // [DELTA] LUMINA (2026-10-21): LAS REGLAS DE LORE.
                         //
                         // Hay bloques que DEBERIAN iluminar y vanilla no les da luz porque su estado no
@@ -1057,7 +1061,7 @@ public final class SectionEmitters {
                         + "albedo marca las celdas de color; atenuacion=-Dorganellium.light.cristal, "
                         + "tinte=-Dorganellium.light.cristal.tinte)",
                 VoxelOccupancy.CRISTAL ? "on" : "off", VoxelOccupancy.TINTE ? "on" : "off",
-                SectionAlbedo.ALFA_TINTE);
+                SectionAlbedo.ALFA_TINTE_BASE);
         Initializer.LOGGER.info("[SectionEmitters] seleccion: tope={} crudos={} "
                 + "(extendidos=lava/fuego -> 8 octantes SIEMPRE; puntuales -> todos si caben en {},"
                 + " y si no, el mas fuerte de cada celda de 4^3 hasta {}; octantes YA NO para puntuales)",

@@ -4,17 +4,19 @@
 // Vanilla tampoco tine (su lightmap es 2D: un nivel de luz no puede llevar color), asi que esto es de
 // las pocas cosas que son "mejor que vanilla" por construccion, y no por un numero mas alto.
 //
-// LA MATERIA PRIMA YA ESTABA EN LA GPU: `SectionAlbedo` sube el `MapColor` de CADA BLOQUE (1 muestra
-// por bloque) y el rebote fino ya lo lee. El cristal de color tiene su color de tinte en ese mismo
-// dato (`Blocks.stainedGlass` se registra con `.mapColor(DyeColor)`), asi que no hace falta un buffer
-// nuevo: hace falta que el ALFA de ese albedo DIGA "esta celda tine". Eso es
-// `SectionAlbedo.ALFA_TINTE` (254); el alfa ya era la marca de "subido" (0 = no, 255 = si y neutro).
+// LA MATERIA PRIMA YA ESTABA EN LA GPU: `SectionAlbedo` sube el color de CADA BLOQUE (1 muestra por
+// bloque) y el rebote fino ya lo lee. Lo que faltaba era el COLOR DE TINTE del cristal de color, y no
+// se puede sacar del `MapColor`: `StainedGlassBlock` NO sobreescribe `getMapColor` y el default de
+// `BlockBehaviour.Properties` es `MapColor.NONE` => `state.getMapColor(...)` devuelve 0. Esa fue la
+// razon de que el tinte no hiciera NADA durante tres corridas (medido: con el flag a on y a off las
+// dos capturas salian identicas al 0,00002). El color real sale de `BeaconBeamBlock.getColor()` y viaja
+// en el ALFA como INDICE (224 + ordinal, ver `ORG_TINTES`). (x_x)
 //
-// POR QUE EL TONO SE NORMALIZA POR EL CANAL MAXIMO: el `MapColor` del rojo es (0,67, 0,11, 0,11). Si
-// se multiplicara tal cual, la luz que cruza un cristal rojo perderia DOS TERCIOS de su energia (un
-// cristal rojo no es una losa oscura: es un filtro). Dividiendo por el maximo, el canal dominante vale
-// 1 (no se pierde brillo) y los otros quedan filtrados. Es la MISMA normalizacion del TONO del campo
-// lejano (`orgTonoDe`). (o_-)
+// POR QUE EL TONO SE NORMALIZA POR EL CANAL MAXIMO: el `MapColor` del azul es (0,29, 0,43, 1,00). Si
+// se multiplicara tal cual, la luz que cruza un cristal azul perderia la mayor parte de su energia (un
+// cristal de color no es una losa oscura: es un filtro). Dividiendo por el maximo, el canal dominante
+// vale 1 (no se pierde brillo) y los otros quedan filtrados. Es la MISMA normalizacion del TONO del
+// campo lejano (`orgTonoDe`). (o_-)
 //
 // EL BINDING: lo define quien incluye esto (cada pipeline tiene su numero, igual que `organellium_mask`
 //    #define ORG_ALBEDO_BINDING 4   (el horneado: es el 5o descriptor)
@@ -25,17 +27,44 @@
 
 #include "organellium_atlas.glsl"
 
-/** El albedo por bloque. Lo llena la CPU (`SectionAlbedo`) y su ALFA lleva la marca de tinte. */
+/** El albedo por bloque. Lo llena la CPU (`SectionAlbedo`) y su ALFA lleva el INDICE del tinte. */
 layout (binding = ORG_ALBEDO_BINDING, rgba8ui) readonly uniform uimage2D orgAlbedo;
 
-/** El alfa que marca "esta muestra TINE" (ESPEJO de `SectionAlbedo.ALFA_TINTE`). */
-const uint ORG_ALFA_TINTE = 254u;
+/**
+ * EL ALFA QUE DICE "ESTA CELDA TINE, Y DE QUE COLOR" (ESPEJO de `SectionAlbedo.ALFA_TINTE_BASE`).
+ *
+ * Rangos: 0 = sin subir, 255 = subido y neutro, 224 + ordinal (0..15) = tine con ese `DyeColor`.
+ */
+const uint ORG_ALFA_TINTE_BASE = 224u;
 
 /**
- * El TINTE de UN bloque (1,1,1 = neutro). Lee el albedo de su texel en el MISMO atlas que el campo.
+ * LOS 16 COLORES, EN EL ORDEN DE `DyeColor` (ESPEJO de `DyeColor.getMapColor().col`).
+ *
+ * <p><b>POR QUE UNA TABLA Y NO EL COLOR EN EL `rgb` DEL ALBEDO</b>: para la GI, `albedo rgb == 0`
+ * significa AIRE (`field_gi.csh` exige que los bloques intermedios de la difusion esten vacios), asi
+ * que darle color al vidrio lo volveria OPACO para el rebote. El alfa ya era la marca de "subido" y
+ * solo habia que partirla en dos rangos.</p>
+ *
+ * <p><b>Y POR QUE NO SE LEE EL `MapColor` DEL BLOQUE EN LA CPU</b>: `StainedGlassBlock` NO
+ * sobreescribe `getMapColor` y el default de `BlockBehaviour.Properties` es `MapColor.NONE`, asi que
+ * `state.getMapColor(...)` devuelve 0 para el cristal de color. Esa fue la razon de que el tinte no
+ * hiciera NADA durante tres corridas: la condicion `color != 0` era siempre falsa. El color real sale
+ * de `BeaconBeamBlock.getColor()`. La puerta `TinteCristalTest` compara esta tabla, valor a valor, con
+ * `DyeColor.getMapColor().col` leyendo ESTE fichero: si vanilla cambia un color, el test lo dice.</p>
+ */
+const uint ORG_TINTES[16] = uint[16](
+        0xFFFFFFu, 0xD87F33u, 0xB24CD8u, 0x6699D8u, 0xE5E533u, 0x7FCC19u, 0xF27FA5u, 0x4C4C4Cu,
+        0x999999u, 0x4C7F99u, 0x7F3FB2u, 0x334CB2u, 0x664C33u, 0x667F33u, 0x993333u, 0x191919u);
+
+/**
+ * El TINTE de UN bloque (1,1,1 = neutro). Lee el alfa de su texel en el MISMO atlas que el campo.
  *
  * <p>Sin preguntar por `tileValido`: si el tile no esta subido el alfa es 0 y no tine. Un dato que
  * falta NO inventa color (la misma regla que el vecino del rebote fino).</p>
+ *
+ * <p>El tono se NORMALIZA por el canal maximo: un cristal de color es un FILTRO, no una losa oscura.
+ * El canal dominante vale 1 (no se pierde brillo) y los otros quedan filtrados. Es la MISMA
+ * normalizacion del tono del campo lejano (`orgTonoDe`). (o_-)</p>
  */
 vec3 orgTinteDeBloque(ivec3 blk, ivec3 org) {
     ivec3 sec = ivec3(orgSectionOf(blk.x), orgSectionOf(blk.y), orgSectionOf(blk.z));
@@ -47,21 +76,13 @@ vec3 orgTinteDeBloque(ivec3 blk, ivec3 org) {
     ivec2 tx = orgTileTexel(orgRingSlot(sec), blk.x - sec.x * LATTICE,
             blk.y - sec.y * LATTICE, blk.z - sec.z * LATTICE);
     uvec4 a = imageLoad(orgAlbedo, tx);
-    if (a.a != ORG_ALFA_TINTE) {
-        return vec3(1.0);                 // 0 = sin subir ; 255 = subido y neutro
+    if (a.a < ORG_ALFA_TINTE_BASE || a.a > ORG_ALFA_TINTE_BASE + 15u) {
+        return vec3(1.0);                 // 0 = sin subir ; 240..255 = subido y neutro
     }
-    // [DELTA] LUMINA 2.0 P10b-1 (2026-11-18): **EL ALBEDO VIAJA BGR, NO RGB.**
-    //
-    // `SectionAlbedo.pon` empaqueta un int `0x00RRGGBB` y `field_upload.csh` lo escribe canal a canal
-    // de MENOR a mayor byte (`v & 255`, `(v >> 8) & 255`, ...) en una imagen `rgba8ui` => el canal 0
-    // (la R de la textura) recibe el AZUL del bloque. Medido con el instrumento `w = 2`: el cristal
-    // rojo teñia de AZUL. Se lee `bgr` y el tono sale con su color.
-    //
-    // (El `luma` del rebote fino lee `rgb` del mismo albedo: tiene el MISMO cambio pendiente, y esta
-    // anotado en `docs/plans/lumina-2.0.md` 36.2. No se toca aqui porque cambiaria el rebote.)
-    vec3 c = vec3(a.bgr);
-    float m = max(c.r, max(c.g, c.b));
-    return (m > 0.0) ? (c / m) : vec3(1.0);
+    uint c = ORG_TINTES[a.a - ORG_ALFA_TINTE_BASE];
+    vec3 v = vec3(float((c >> 16u) & 255u), float((c >> 8u) & 255u), float(c & 255u));
+    float m = max(v.r, max(v.g, v.b));
+    return (m > 0.0) ? (v / m) : vec3(1.0);
 }
 
 /**

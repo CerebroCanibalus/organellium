@@ -404,28 +404,47 @@ public final class VoxelOccupancy {
     }
 
     /**
-     * [DELTA] LUMINA 2.0 P10b-1 (2026-11-18): **¿ESTE BLOQUE TINE LA LUZ QUE LO CRUZA?**
+     * [DELTA] LUMINA 2.0 P10b-1 (2026-11-19): **EL INDICE DE TINTE DE ESTE BLOQUE** (-1 = no tine).
      *
-     * <p>La respuesta se guarda en el alfa del albedo ({@link SectionAlbedo#ALFA_TINTE}) porque el
-     * color ya viaja ahi: el {@code MapColor} del cristal de color ES su color de tinte
-     * ({@code Blocks.stainedGlass} se registra con {@code .mapColor(DyeColor)}).</p>
+     * <p><b>EL BUG QUE ARREGLA, y era de una linea</b>: la version anterior pedia
+     * {@code state.getMapColor(level, pos)} y exigia {@code color.col != 0}. Para el cristal de color
+     * ese {@code MapColor} es <b>NONE (0)</b>: {@code StainedGlassBlock} NO sobreescribe
+     * {@code getMapColor} y el default de {@code BlockBehaviour.Properties} es {@code MapColor.NONE}
+     * (verificado en el vanilla desofuscado). Asi que la condicion era <b>siempre falsa</b>, no se
+     * marcaba ni una celda, y el tinte no hacia absolutamente NADA. Costo tres corridas de banco
+     * mirando fotos: con el flag a on y a off las dos imagenes salian IDENTICAS al 0,00002 (el banco
+     * es determinista: dos corridas con la misma config difieren un 0,01 % de luma).</p>
      *
-     * <p>Las TRES condiciones, y cada una tiene su motivo: (1) el cristal tiene que dejar pasar la luz
-     * ({@code HalfTransparentBlock}; un cubo opaco no tiñe porque la luz muere antes); (2) tiene que
-     * tener color propio -el VIDRIO normal devuelve {@code MapColor.NONE}, que es 0, y pintar de negro
-     * la luz que lo cruza seria peor que no hacer nada-; y (3) el vidrio teñido queda fuera, que es
-     * opaco en vanilla. (o_-)</p>
+     * <p><b>DE DONDE SALE EL COLOR</b>: de {@link BeaconBeamBlock#getColor()}, que es la interfaz que
+     * el cristal tenido implementa precisamente para el haz del faro. Devuelve su {@link DyeColor} y
+     * de ahi el {@code MapColor} real (azul = 0x334CB2, que deja pasar el 100 % del azul y el 29 % del
+     * rojo).</p>
+     *
+     * <p><b>POR QUE UN INDICE Y NO EL COLOR</b>: el color no puede viajar en el {@code rgb} del
+     * albedo. Para la GI, {@code albedo rgb == 0} significa AIRE ({@code field_gi.csh}: los bloques
+     * intermedios de la difusion tienen que estar "vacios"), asi que darle color al vidrio lo volveria
+     * OPACO para el rebote. El alfa, en cambio, ya era la marca de "subido": se parte en dos rangos -
+     * 0 = sin subir, 255 = subido y neutro, <b>224 + ordinal = tine con ese color</b> (16 colores
+     * caben en 240..239... o sea 224..239)- y el shader resuelve el color con una tabla de 16
+     * constantes. Coste en el caso comun: una comparacion de alfa. (o_-)</p>
      */
-    public static boolean tineLaLuz(BlockState state, net.minecraft.world.level.material.MapColor color) {
-        // [DELTA] P10b-1 (noche): la REGLA, sin interruptores. Quien la enciende es el llamador
-        // (`VoxelOccupancy.TINTE`), para que esta funcion se pueda probar sin depender de una flag.
-        if (color == null || color.col == 0) {
-            return false;
-        }
+    public static int indiceDeTinte(BlockState state) {
         if (state.is(net.minecraft.world.level.block.Blocks.TINTED_GLASS)) {
-            return false;
+            return -1;                       // el vidrio tenido es OPACO en vanilla: no deja pasar luz
         }
-        return state.getBlock() instanceof net.minecraft.world.level.block.HalfTransparentBlock;
+        if (!(state.getBlock() instanceof net.minecraft.world.level.block.HalfTransparentBlock)) {
+            return -1;                       // un cubo opaco no tine: la luz muere antes
+        }
+        if (!(state.getBlock() instanceof net.minecraft.world.level.block.BeaconBeamBlock haz)) {
+            return -1;                       // vidrio normal, hielo, slime: sin color de tinte propio
+        }
+        net.minecraft.world.item.DyeColor color = haz.getColor();
+        return color == null ? -1 : color.ordinal();
+    }
+
+    /** El viejo predicado, ahora como pregunta de si hay tinte (lo usan las puertas y la telemetria). */
+    public static boolean tineLaLuz(BlockState state) {
+        return indiceDeTinte(state) >= 0;
     }
 
     /**
