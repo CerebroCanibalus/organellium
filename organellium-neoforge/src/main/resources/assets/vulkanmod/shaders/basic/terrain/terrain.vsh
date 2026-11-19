@@ -147,8 +147,15 @@ void main() {
         float autCol = smoothstep(0.0, 0.10, clamp(fldCol.a, 0.0, 1.0));
         vec3 tonoCol = orgTinte(orgTonoLuz(fldCol, colaCol), LADDER_TONO_FUERZA);
         vec3 proCol = orgPropio(fldCol.rgb);
-        lightCol = vec3(autCol,
-                clamp(0.5 + 0.5 * (tonoCol.b - tonoCol.r), 0.0, 1.0),
+        // [DELTA] (2026-11-19, T1-bis) **CRUDOS, SIN RAMPAS.** La version anterior pintaba la
+        // AUTORIDAD (smoothstep(0, 0.10, fld.a)), que satura a 0,1: con 0,95 en R no se podia
+        // distinguir un nivel de 1,5 de uno de 15, y el 	ono salia neutro precisamente porque el
+        // peso del mix era 0,1. Ahora R es el ALFA TAL CUAL (
+ivel/15), G la CROMATICIDAD del
+        // propio campo (0,5 = blanco, >0,5 = azul) y B el aporte propio. (x_x)
+        vec3 cromaCampo = orgTonoDe(fldCol.rgb);
+        lightCol = vec3(clamp(fldCol.a, 0.0, 1.0),
+                clamp(0.5 + 0.5 * (cromaCampo.b - cromaCampo.r), 0.0, 1.0),
                 clamp(dot(proCol, LADDER_LUM), 0.0, 1.0));
     } else if (u_OrgField.w > 4.5) {
         // [DELTA] LUMINA 2.0 (2026-11-18) **EL INSTRUMENTO DE LOS TRES TERMINOS, REHECHO: SE LEE.**
