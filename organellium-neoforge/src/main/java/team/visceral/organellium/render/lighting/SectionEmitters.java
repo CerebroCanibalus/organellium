@@ -135,10 +135,13 @@ public final class SectionEmitters {
     public static volatile int ctxRslot;
     public static volatile String ctxBloque = "?";
 
+    /** [DELTA] T3-i: la clase del LevelReader que llega a writeSlot (cliente o servidor). */
+    public static volatile String ctxLevel = "?";
+
     /** [DELTA] T3-h: el contexto en una linea, para el log de la pisada. (o_-) */
     public static String ctx() {
         return "seccion(" + ctxSx + "," + ctxSy + "," + ctxSz + ") rslot=" + ctxRslot
-                + " bloque(0,8,0)=" + ctxBloque;
+                + " level=" + ctxLevel + " bloque(0,8,0)=" + ctxBloque;
     }
 
     public static final int UINTS_PER_SECTION = 1 + 2 * MAX_PER_SECTION;
@@ -343,6 +346,7 @@ public final class SectionEmitters {
         ctxSz = sz;
         ctxRslot = rslot;
         ctxBloque = "?";
+        ctxLevel = level == null ? "null" : level.getClass().getSimpleName();
         int base = rslot * UINTS_PER_SECTION;
         int count = 0;
         // [DELTA] (2026-11-17, noche 10): los PUNTUALES de esta seccion, sin colapsar (ver MAX_RAW).
