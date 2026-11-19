@@ -250,8 +250,15 @@ elseif ($Escena -eq 'cristal') {
         # LA PARED DE CRISTAL AZUL: de pared a pared (el error de la primera version fue dejarla de 3
         # de ancho en un pasillo de 5: la luz pasaba por los lados y los dos brazos salian iguales)
         'fill -5 200 0 5 203 0 minecraft:blue_stained_glass;wait 6;' +
-        # LA UNICA FUENTE, DETRAS del cristal. Nada mas ilumina la sala.
-        'setblock 0 200 3 minecraft:torch;wait 2;' +
+        # LA UNICA FUENTE, DETRAS del cristal: una LINTERNA MARINA, no una antorcha.
+        #
+        # POR QUE (19-11, la observacion del General: "el tintado es demasiado sutil"): la antorcha es
+        # AMBAR (255, 200, 120) y un filtro AZUL tiene que comerse casi todo el rojo => queda un azul
+        # OSCURO, que el ojo lee como "mas oscuro" y no como "azul". Es fisica del filtro, no del
+        # codigo: un gel azul sobre tungsteno cuesta dos diafragmas. Con una fuente BLANCA
+        # (`sea_lantern`) el mismo codigo da azul limpio, y eso separa "el tinte es sutil" de "la
+        # fuente no tiene azul que dejar pasar".
+        'setblock 0 200 3 minecraft:sea_lantern;wait 2;' +
         # camara LATERAL y baja: el suelo de los dos lados entra en el encuadre
         'tp @s -3 201 -4 14 20;wait 160;organellium shot cr1-cristal')
     Write-Host '[captura] escena=cristal (sala partida por cristal AZUL, camara lateral: G15)'
