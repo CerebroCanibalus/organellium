@@ -2229,6 +2229,31 @@ public final class OrganelliumField {
                     VK_ACCESS_MEMORY_READ_BIT | VK_ACCESS_MEMORY_WRITE_BIT,
                     VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_ACCESS_SHADER_WRITE_BIT);
 
+            // [DELTA] LUMINA 2.0 (2026-11-19) **UN TROZO POR SECCION Y UN SOLO `reset()` POR FRAME.
+            // ESTE ERA EL BUG DEL "trozeado / cuadrado / parpadeante".**
+            //
+            // Aqui habia `uploadBuffer.reset()` DENTRO del bucle con `BufferResource(..., 0, ...)`: N
+            // subidas al MISMO offset 0 y N dispatches que, al ejecutarse al final del command buffer,
+            // leian TODOS el contenido de la ULTIMA seccion. Cada seccion servida del cache recibia el
+            // tile de OTRA: parches de 16x16 bloques y un parche distinto cada frame. Es EXACTAMENTE la
+            // landmine 164(b), que ya se pago en `uploadAlbedo` el 19-11: un camino de subida que
+            // comparte buffer entre secciones necesita UN offset por seccion.
+            //
+            // MEDIDO el 19-11 (reporte del General con captura): el dato del DISCO esta sano
+            // (`cache_tile.py`: gradientes radiales limpios, maxNivel 119..255, ceros en las esquinas) y
+            // el cache sirve ~1.200 secciones por sesion => el destrozo era la subida, no el fichero. Con
+            // el cache sirviendo 12 secciones (antes de P2b-3) el defecto casi no se veia. (x_x)
+            //
+            // OJO CON EL SITIO DEL `reset()`: va FUERA del bucle. Dentro (`if (uploadBuffer == null)`)
+            // solo se resetea el frame en que se crea, y a partir del segundo el buffer se iria llenando
+            // de copias hasta desbordar. La puerta `SubidasOffsetsTest` exige la POSICION, no solo que
+            // haya un reset.
+            if (uploadBuffer == null) {
+                uploadBuffer = new StorageBuffer(SAMPLES_PER_SECTION * Integer.BYTES * SLOTS,
+                        net.vulkanmod.vulkan.memory.MemoryTypes.HOST_MEM);
+            }
+            uploadBuffer.reset();             // uno por FRAME: el bucle solo APPENDEA
+
             for (int i = 0; i < cachedCount; i++) {
                 int wx = CACHED_QUEUE[i * 3];
                 int wy = CACHED_QUEUE[i * 3 + 1];
@@ -2260,11 +2285,8 @@ public final class OrganelliumField {
                     UPLOAD_STAGING.putInt(samples[s]);
                 }
                 UPLOAD_STAGING.flip();
-                if (uploadBuffer == null) {
-                    uploadBuffer = new StorageBuffer(SAMPLES_PER_SECTION * Integer.BYTES,
-                            net.vulkanmod.vulkan.memory.MemoryTypes.HOST_MEM);
-                }
-                uploadBuffer.reset();
+                // `recordCopyCmd` es APPEND y deja el offset de esta copia en `getUsedBytes()`.
+                long offsetCopia = uploadBuffer.getUsedBytes();
                 uploadBuffer.recordCopyCmd(UPLOAD_STAGING);
 
                 // La barrera de la subida (TRANSFERENCIA -> COMPUTE).
@@ -2295,7 +2317,8 @@ public final class OrganelliumField {
                 uploadPipeline.pushConstants(cb, UPLOAD_PUSH);
                 uploadPipeline.bindResources(cb,
                         new ComputePipeline.StorageImageResource(image.getImageView()),
-                        new ComputePipeline.BufferResource(uploadBuffer.getId(), 0, VK_WHOLE_SIZE));
+                        new ComputePipeline.BufferResource(uploadBuffer.getId(), offsetCopia,
+                                (long) SAMPLES_PER_SECTION * Integer.BYTES));
                 // [DELTA] (2026-11-14) UN HILO POR MUESTRA (el shader no tiene bucle): con lattice 16 son
                 // 4096 / 64 = 64 grupos. Con el 8 de antes solo se subirian 512 de las 4096 muestras
                 // y las otras 3584 del tile se quedarian con la luz anterior (un tile a cuartos).
