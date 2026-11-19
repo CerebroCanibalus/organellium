@@ -393,8 +393,28 @@ public final class OrganelliumFieldCache {
         return c;
     }
 
+    /**
+     * [DELTA] (2026-11-19, T2-A3) **EL INSTRUMENTO QUE FALTABA: POR QUE SE DESCARTA UNA LECTURA.**
+     *
+     * <p>MEDIDO: el cache servia secciones en la MISMA sesion (`servidas=190`) y no habia NI UN
+     * fichero con el magic del cache de luz en todo el worktree (los `.bin` de la carpeta son del
+     * cache de la ESCALERA, que reusa el mismo magic). Sin esta traza, "el cache no acierta" se puede
+     * atribuir a la huella, al magic, a la version o a que el fichero no existe, y se arreglan
+     * distinto. Se trazan las tres primeras lecturas y las dos primeras escrituras, y nada mas.
+     * (x_x)</p>
+     */
+    private static int traceLecturas;
+    private static int traceEscrituras;
+
     private static Chunk readChunk(int cx, int cz) {
         Path f = fileOf(cx, cz);
+        boolean traza = traceLecturas < 3;
+        if (traza) {
+            traceLecturas++;
+            net.vulkanmod.Initializer.LOGGER.info("[cache-trace] lee {} existe={} tam={}", f,
+                    f != null && Files.isRegularFile(f),
+                    (f != null && Files.isRegularFile(f)) ? f.toFile().length() : -1);
+        }
         if (f == null || !Files.isRegularFile(f)) {
             return null;
         }
@@ -408,6 +428,14 @@ public final class OrganelliumFieldCache {
             raf.readFully(head);
             ByteBuffer hb = ByteBuffer.wrap(head).order(ByteOrder.LITTLE_ENDIAN);
             if (hb.getInt(0) != MAGIC || hb.getInt(4) != VERSION || hb.getInt(16) != huellaLey()) {
+                if (traza) {
+                    net.vulkanmod.Initializer.LOGGER.info(
+                            "[cache-trace] DESCARTA {} magic={} version={} huella={} (esperado magic={} "
+                                    + "version={} huella={})",
+                            f.getFileName(), Integer.toHexString(hb.getInt(0)),
+                            hb.getInt(4), Integer.toHexString(hb.getInt(16)),
+                            Integer.toHexString(MAGIC), VERSION, Integer.toHexString(huellaLey()));
+                }
                 return null;                   // version vieja, otra ley o archivo raro: se ignora
             }
             for (int i = 0; i < 16; i++) {
@@ -467,6 +495,12 @@ public final class OrganelliumFieldCache {
             c.entries.put(secY, e);
             writeChunk(f, cx, cz, c);
             saved++;
+            if (traceEscrituras < 2) {
+                traceEscrituras++;
+                net.vulkanmod.Initializer.LOGGER.info("[cache-trace] ESCRIBE {} sec=({},{},{}) "
+                        + "secY={} bytes={} total={}", f.getFileName(), sx, sy, sz, secY,
+                        e.packed.length, saved);
+            }
         } catch (Exception t) {
             // [DELTA] P4-fix (2026-10-20): el error se rate-limita. Antes se logueaba en cada
             // intento (y el intento es por frame) => miles de lineas de stack trace por segundo:
