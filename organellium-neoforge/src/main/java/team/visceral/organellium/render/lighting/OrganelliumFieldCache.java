@@ -577,6 +577,16 @@ public final class OrganelliumFieldCache {
      * puede vivir aqui (lo lleva el campo), asi que se pasa. Con `horneadas=0` el hit es 100 % por
      * convencion y se declara `s/d` (sin datos) para no publicar un porcentaje inventado. (o_-)
      */
+    /** [DELTA] T2-A: las escrituras y las invalidaciones, para la telemetria periodica. (o_-) */
+    public static long savedTotal() {
+        return saved;
+    }
+
+    /** [DELTA] T2-A: idem, las entradas descartadas por hash (el mundo cambio). (o_-) */
+    public static long rejectedTotal() {
+        return rejected;
+    }
+
     public static String hit(long horneadas) {
         long servidas = loaded;
         long total = servidas + horneadas;

@@ -4982,8 +4982,14 @@ public final class OrganelliumField {
     /** [DELTA] T2-A: `servidas horneadas hit` en una frase (G12). (o_-) */
     static String cacheResumen() {
         OrganelliumFieldCache.traceOnce();
+        // [DELTA] (2026-11-19, T2-A): `guardadas` y `rechazadas` van AQUI y no solo en la linea del
+        // primer tick, donde valen cero por construccion (el mundo acaba de abrir). MEDIDO: la
+        // telemetria periodica decia `servidas=190` mientras el unico sitio con `guardadas=` decia
+        // `guardadas=0` y parecia que el cache no escribia nada (si escribia: 5 ficheros en disco).
         return "servidas=" + cachedTotal + " horneadas=" + bakesTotal + " hit="
-                + OrganelliumFieldCache.hit(bakesTotal);
+                + OrganelliumFieldCache.hit(bakesTotal)
+                + " guardadas=" + OrganelliumFieldCache.savedTotal()
+                + " rechazadas=" + OrganelliumFieldCache.rejectedTotal();
     }
 
     public static String stats() {        return "campo: atlas=" + ATLAS_W + "x" + ATLAS_H + " muestras=" + TOTAL_SAMPLES
