@@ -54,6 +54,8 @@ class TinteCristalTest {
             "src/main/resources/assets/vulkanmod/shaders/basic/field_bake/field_bake.csh");
     private static final Path SPLAT = Path.of(
             "src/main/resources/assets/vulkanmod/shaders/basic/field_splat/field_splat.csh");
+    private static final Path TERRAIN_VSH = Path.of(
+            "src/main/resources/assets/vulkanmod/shaders/basic/terrain/terrain.vsh");
 
     @BeforeAll
     static void arrancarVanilla() {
@@ -218,5 +220,30 @@ class TinteCristalTest {
                         + " dan luces distintas)");
         assertTrue(splat.contains("bestR = ((col & 255u) * tr0) / 255u;"),
                 "y el color del ganador dinamico tambien pasa por el tinte");
+    }
+
+    /**
+     * **EL CIELO NO SE TINE, Y ESO ES UNA DECISION, NO UN OLVIDO.**
+     *
+     * <p>La tentacion al ver "el tinte es sutil" es multiplicar tambien el termino de cielo. Seria un
+     * desastre: el `skyTerm` es la luz del SOL, no la de un emisor, y una pared de cristal de color no
+     * tiene por que tenir el mundo entero al mediodia. Ademas ese termino viene del lightmap de vanilla
+     * y no lleva color por construccion: para tenir la luz del dia de verdad hay que acumular
+     * irradiancia POR CANAL (clase P2/P11), no multiplicar una tabla.</p>
+     *
+     * <p>Esta puerta fija las DOS mitades del contrato: el cielo se suma SIN tinte, y el tinte solo
+     * multiplica el termino de BLOQUE (el de los emisores).</p>
+     */
+    @Test
+    void elCieloNoSeTineYElTinteSoloTocaElTerminoDeBloque() throws Exception {
+        String vsh = Files.readString(TERRAIN_VSH);
+        assertTrue(vsh.contains("Color.rgb * skyTerm + brillo * tinte"),
+                "el cielo se suma SIN tinte (si se tinera, una ventana de color cambiaria el mundo entero)");
+        assertFalse(vsh.contains("skyTerm * tinte"),
+                "el tinte NO puede multiplicar el termino de cielo");
+        assertFalse(vsh.contains("Color.rgb * skyTerm *"),
+                "el cielo tampoco se tine por el otro lado");
+        assertTrue(vsh.contains("mix(leyVanilla * tono, propio, autoridad)"),
+                "la composicion sigue siendo un mix por autoridad: donde el campo manda, vanilla NO suma");
     }
 }
