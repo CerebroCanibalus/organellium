@@ -423,7 +423,7 @@ void main() {
     // COLORES INEQUIVOCOS (la version anterior mezclaba el brillo y se confundia con los modos 4 y 5):
     //   VERDE PURO = el vertice leyo el BRICK.
     //   AZUL PURO  = cayo al ATLAS de secciones.
-    if (u_OrgField.w > 5.5) {
+    if (u_OrgField.w > 5.5 && u_OrgField.w < 6.5) {
         // [DELTA] LUMINA 2.0 P2 (2026-11-18): EL INSTRUMENTO QUE DISTINGUE LOS DOS FALLOS.
         //
         // "Todo azul" (no hay cobertura) tiene DOS causas posibles y se ven identicas:
