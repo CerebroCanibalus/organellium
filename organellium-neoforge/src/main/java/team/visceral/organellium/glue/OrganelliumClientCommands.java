@@ -118,6 +118,41 @@ public final class OrganelliumClientCommands {
                                                     + "el equilibrio fisico es 100)"), false);
                                     return 1;
                                 })))
+                // [DELTA] (2026-11-19, T2-A2) **LA SONDA DE UN BLOQUE FIJO: EL INSTRUMENTO DE G3.**
+                //
+                // G3 pide "sonda anclada a un bloque fijo, max abs(dLuma/dframe) = 0 con la camara
+                // moviendose". Una foto no puede medirlo (congela un frame) y el valor de un vertice
+                // cambia con la camara: lo que se mide es el CAMPO en un bloque del MUNDO, leido de
+                // la GPU cada N frames. La serie sale sola en el log (`[sonda fija]`), tres o cuatro
+                // numeros por linea, para que el parser no dependa de un orden largo (landmine 151).
+                .then(Commands.literal("sonda")
+                        .then(Commands.literal("off")
+                                .executes(ctx -> {
+                                    String r = OrganelliumField.apagarSondaFija();
+                                    ctx.getSource().sendSuccess(() -> Component.literal("[Luz] " + r),
+                                            false);
+                                    return 1;
+                                }))
+                        .then(Commands.literal("leer")
+                                .executes(ctx -> {
+                                    String r = OrganelliumField.sondaFijaResumen();
+                                    ctx.getSource().sendSuccess(() -> Component.literal("[Luz] " + r),
+                                            false);
+                                    return 1;
+                                }))
+                        .then(Commands.argument("x", IntegerArgumentType.integer())
+                                .then(Commands.argument("y", IntegerArgumentType.integer())
+                                        .then(Commands.argument("z", IntegerArgumentType.integer())
+                                                .executes(ctx -> {
+                                                    int x = IntegerArgumentType.getInteger(ctx, "x");
+                                                    int y = IntegerArgumentType.getInteger(ctx, "y");
+                                                    int z = IntegerArgumentType.getInteger(ctx, "z");
+                                                    String r = OrganelliumField
+                                                            .encenderSondaFija(x, y, z, 20);
+                                                    ctx.getSource().sendSuccess(
+                                                            () -> Component.literal("[Luz] " + r), false);
+                                                    return 1;
+                                                })))))
                 .then(Commands.literal("status")
                         .executes(ctx -> {
                             var b = new StringBuilder();

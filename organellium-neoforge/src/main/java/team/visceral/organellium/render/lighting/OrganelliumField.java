@@ -1493,7 +1493,11 @@ public final class OrganelliumField {
                         // [DELTA] LUMINA 2.0 P2b (2026-11-18): LAS SECCIONES QUE VINIERON DEL CACHE.
                         // Sin este numero, "el cache no se nota" no distingue "no hay cache" de "hay
                         // cache y no aporta" -que es exactamente lo que paso desde P1 con el alfa-.
-                        cachedTotal,
+                        // [DELTA] (2026-11-19, T2-A): EL HIT, no solo las servidas. `cachedTotal`
+                        // contra `bakesTotal` es lo que responde "el cache acierta" (G12); antes
+                        // solo se publicaba el numerador y el denominador estaba en otro campo de la
+                        // misma linea, que es como se publica un 100 % que no lo es.
+                        cacheResumen(),
                         // [DELTA] LUMINA 2.0 P2 (2026-11-18): EL ESTADO DE LOS BRICKS, EN EL LOG.
                         // Un camino que no dice si esta encendido ni cuanto trabaja es un camino que
                         // miente (landmine 131). `off` = el vertice lee el atlas de secciones; `on
@@ -2436,6 +2440,8 @@ public final class OrganelliumField {
      * disco). (o_-)</p>
      */
     private static boolean albedoProbePedido;
+    /** [DELTA] T2-A2: la lectura la pidio un comando (y su resumen se imprime). (o_-) */
+    private static boolean albedoProbePedidoPorComando;
     private static int albedoProbeWait = -1;
     private static net.vulkanmod.vulkan.memory.StorageBuffer albedoProbeBuffer;
     private static java.nio.ByteBuffer albedoProbeStaging;
@@ -2444,16 +2450,76 @@ public final class OrganelliumField {
     /** [DELTA] T3-m: true = la sonda lee el CAMPO HORNEADO (`fieldA`) en vez del albedo. (o_-) */
     private static boolean albedoProbeCampo;
 
+    // ---- [DELTA] (2026-11-19, T2-A2) LA SONDA DE UN BLOQUE FIJO: EL INSTRUMENTO DE G3 ----
+    //
+    // QUE MIDE: la luz del CAMPO en un bloque del MUNDO, leida una vez cada `sondaFijaCadencia`
+    // frames. Con la camara moviendose, el valor de ese bloque no puede cambiar: si cambia, hay
+    // parpadeo (el defecto que G3 prohibe, "0 fuera de cambios de mundo").
+    //
+    // POR QUE NO SIRVE UNA FOTO: el parpadeo es TEMPORAL y la foto congela un frame. Ya paso en este
+    // proyecto: dos capturas con la MISMA config difieren 0,01 % de luma y eso tapa cualquier
+    // temblor de un frame suelto.
+    //
+    // POR QUE NO SIRVE MIRAR EL VERTICE: el valor de un vertice depende de donde esta la camara y de
+    // que trozo del atlas le toco; el bloque del mundo es el invariante. La sonda lo traduce a su
+    // texel (seccion -> slot del anillo -> (lx,ly,lz)) y lee ESE texel, no un resumen. (o_-)
+    private static boolean sondaFija;
+    private static int sondaFijaX;
+    private static int sondaFijaY;
+    private static int sondaFijaZ;
+    private static int sondaFijaCadencia = 20;
+    private static int sondaFijaEspera;
+    private static long sondaFijaN;
+    private static float sondaUltimaLuma = -1.0f;
+    private static float sondaMaxSalto;
+    private static long sondaCambios;
+
+    /**
+     * Enciende la sonda de un bloque FIJO (G3). Devuelve la frase que se le contesta al comando, que
+     * lleva el valor EFECTIVO (landmine 131): sin el, "no parpadea" y "la sonda no corre" son la
+     * misma foto. (o_-)
+     */
+    public static String encenderSondaFija(int x, int y, int z, int cadencia) {
+        sondaFija = true;
+        sondaFijaX = x;
+        sondaFijaY = y;
+        sondaFijaZ = z;
+        sondaFijaCadencia = Math.max(1, cadencia);
+        sondaFijaEspera = 0;
+        sondaFijaN = 0;
+        sondaUltimaLuma = -1.0f;
+        sondaMaxSalto = 0.0f;
+        sondaCambios = 0;
+        return "sonda FIJA en (" + x + "," + y + "," + z + ") cada " + sondaFijaCadencia
+                + " frames (lee el CAMPO en la GPU; una linea [sonda fija] por lectura)";
+    }
+
+    /** Apaga la sonda fija y devuelve el resumen de la serie. (o_-) */
+    public static String apagarSondaFija() {
+        sondaFija = false;
+        return sondaFijaResumen();
+    }
+
+    /** El resumen de la serie: lo que se publica en la puerta G3. (o_-) */
+    public static String sondaFijaResumen() {
+        return "sonda fija " + (sondaFija ? "ON" : "OFF") + " (" + sondaFijaX + "," + sondaFijaY + ","
+                + sondaFijaZ + ") lecturas=" + sondaFijaN
+                + " maxSalto=" + String.format(java.util.Locale.ROOT, "%.5f", sondaMaxSalto)
+                + " cambios=" + sondaCambios;
+    }
+
     /** [DELTA] T3-l: pide una lectura del albedo de la GPU (la paga el proximo frame). (o_-) */
     public static void pedirSondaAlbedo() {
         albedoProbePedido = true;
         albedoProbeCampo = false;
+        albedoProbePedidoPorComando = true;
     }
 
     /** [DELTA] T3-m: lo mismo, pero sobre el CAMPO que escribio el horneado (`fieldA`). */
     public static void pedirSondaCampo() {
         albedoProbePedido = true;
         albedoProbeCampo = true;
+        albedoProbePedidoPorComando = true;
     }
 
     /** [DELTA] T3-l: el ultimo resultado, para la telemetria. */
@@ -2464,6 +2530,18 @@ public final class OrganelliumField {
     private static void probeAlbedo(VkCommandBuffer cb) {
         if (readbackPipeline == null || albedoImage == null || TEXELS <= 0) {
             return;
+        }
+        // [DELTA] T2-A2 (G3): la serie de un bloque FIJO. Se pide sola cada `sondaFijaCadencia`
+        // frames (no hace falta un comando por muestra) y mide el CAMPO, no el albedo: lo que
+        // parpadea es la luz. (o_-)
+        if (sondaFija) {
+            if (sondaFijaEspera > 0) {
+                sondaFijaEspera--;
+            } else if (!albedoProbePedido && albedoProbeWait <= 0) {
+                albedoProbePedido = true;
+                albedoProbeCampo = true;
+                sondaFijaEspera = sondaFijaCadencia;
+            }
         }
         // La lectura va 2 frames despues del dispatch: la GPU puede no haberlo ejecutado todavia
         // (el mismo truco de `saveToCache` y de la sonda [FieldProbe]).
@@ -2520,6 +2598,58 @@ public final class OrganelliumField {
             return;
         }
         albedoProbeWait = 2;
+    }
+
+    /**
+     * [DELTA] (2026-11-19, T2-A2) **EL TEXEL DE UN BLOQUE DEL MUNDO, EN UNA LINEA.**
+     *
+     * <p>El camino es el mismo que usan el horneado, el splat y la subida -y el `FieldTileIndexTest`
+     * exige que sea el mismo-: seccion -> `ringSlot` -> tile del atlas -> (lx, ly, lz). Si la sonda
+     * leyera por otro camino, estaria midiendo otra cosa. El nivel va en el ALFA (0..255 = nivel
+     * 0..15) y la luma se calcula del rgb, que es lo que aplica el vertex.</p>
+     *
+     * <p>Un bloque FUERA de la caja es un dato, no un fallo: dice que la serie no mide nada y que la
+     * puerta no tiene sujeto (por eso se imprime `fuera`). (o_-)</p>
+     */
+    private static void leerSondaFija(java.nio.IntBuffer ints) {
+        int sx = sondaFijaX >> 4;
+        int sy = sondaFijaY >> 4;
+        int sz = sondaFijaZ >> 4;
+        int slot = VoxelOccupancyBuffer.ringSlot(sx, sy, sz);
+        if (slot < 0 || slot >= SLOTS) {
+            Initializer.LOGGER.info("[sonda fija] n={} ({},{},{}) FUERA de la caja (slot={})",
+                    sondaFijaN, sondaFijaX, sondaFijaY, sondaFijaZ, slot);
+            return;
+        }
+        int lx = sondaFijaX & LATTICE_MASK;
+        int ly = sondaFijaY & LATTICE_MASK;
+        int lz = sondaFijaZ & LATTICE_MASK;
+        int tileX = slot % TILES_PER_ROW;
+        int tileY = slot / TILES_PER_ROW;
+        int texelX = tileX * TILE_W + ly * LATTICE + lx;
+        int texelY = tileY * TILE_H + lz;
+        int v = ints.get(texelY * ATLAS_W + texelX);
+        int r = v & 0xFF;
+        int g = (v >>> 8) & 0xFF;
+        int bl = (v >>> 16) & 0xFF;
+        int a = (v >>> 24) & 0xFF;
+        float luma = (0.2126f * r + 0.7152f * g + 0.0722f * bl) / 255.0f;
+        float salto = sondaUltimaLuma < 0.0f ? 0.0f : Math.abs(luma - sondaUltimaLuma);
+        if (sondaUltimaLuma >= 0.0f && salto > 0.0f) {
+            sondaCambios++;
+        }
+        if (salto > sondaMaxSalto) {
+            sondaMaxSalto = salto;
+        }
+        sondaUltimaLuma = luma;
+        sondaFijaN++;
+        Initializer.LOGGER.info("[sonda fija] n={} ({},{},{}) slot={} texel=({},{}) v=0x{} nivel={} "
+                        + "luma={} salto={} maxSalto={} cambios={}",
+                sondaFijaN, sondaFijaX, sondaFijaY, sondaFijaZ, slot, texelX, texelY,
+                Integer.toHexString(v), a * 15 / 255,
+                String.format(java.util.Locale.ROOT, "%.5f", luma),
+                String.format(java.util.Locale.ROOT, "%.5f", salto),
+                String.format(java.util.Locale.ROOT, "%.5f", sondaMaxSalto), sondaCambios);
     }
 
     /** [DELTA] T3-l: el conteo. Si `conTinte` es 0 y el host dice 44, el viaje esta roto. (x_x) */
@@ -2662,8 +2792,18 @@ public final class OrganelliumField {
                             + " lx=" + (((primeroTinte % ATLAS_W) % 256) % 16)
                             + " ly=" + ((((primeroTinte % ATLAS_W) % 256)) / 16)
                             + " lz=" + ((primeroTinte / ATLAS_W) % 16));
-            Initializer.LOGGER.info("[sonda albedo] {} (host dice tenidos={})",
-                    albedoProbeResumen, SectionAlbedo.tenidos());
+            if (sondaFija) {
+                leerSondaFija(ints);
+            }
+            // La sonda generica del albedo solo se imprime cuando la pidio un humano (o el conteo de
+            // tintes). La serie de G3 va por su propia linea, una por lectura, para que el parser no
+            // tenga que distinguir "resumen" de "muestra" (landmine 151: 30 numeros y el orden baila).
+            boolean pedidoPorComando = albedoProbePedidoPorComando;
+            albedoProbePedidoPorComando = false;
+            if (!sondaFija || pedidoPorComando) {
+                Initializer.LOGGER.info("[sonda albedo] {} (host dice tenidos={})",
+                        albedoProbeResumen, SectionAlbedo.tenidos());
+            }
         } catch (Throwable t) {
             Initializer.LOGGER.error("[OrganelliumField] fallo la lectura de la sonda del albedo", t);
             albedoProbeResumen = "fallo al leer";
@@ -4837,6 +4977,13 @@ public final class OrganelliumField {
         }
         return SectionEmitters.staleInBox(ox, VoxelOccupancyBuffer.originSy(),
                 VoxelOccupancyBuffer.originSz());
+    }
+
+    /** [DELTA] T2-A: `servidas horneadas hit` en una frase (G12). (o_-) */
+    static String cacheResumen() {
+        OrganelliumFieldCache.traceOnce();
+        return "servidas=" + cachedTotal + " horneadas=" + bakesTotal + " hit="
+                + OrganelliumFieldCache.hit(bakesTotal);
     }
 
     public static String stats() {        return "campo: atlas=" + ATLAS_W + "x" + ATLAS_H + " muestras=" + TOTAL_SAMPLES

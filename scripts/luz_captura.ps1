@@ -145,6 +145,8 @@ if (-not [string]::IsNullOrWhiteSpace($ExtraCfg)) {
 #                     near/far (z 12-13) y la niebla si esta encendida.
 #   -Escena dinamica  SALA OSCURA + LAVA: la luz cambia RAPIDO y en areas grandes. Cuatro fotos en el
 #                     TIEMPO (oscuro / lava a 4 ticks / lava asentada / lava fuera).
+#   -Escena cueva     CAMARA DE ROCA SELLADA con LAVA (G17): 3 fotos, incluida la de CONTROL.
+#   -Escena material  SALA SIMETRICA piedra|hierba con antorchas en espejo (G7b, con niveldebug).
 #   -Escena noche     MESETA ABIERTA de noche: sombras de entidades y N.L (oveja y zombi), tintes de
 #                     agua y hierba, cuatro antorchas (union de charcos) y el HORIZONTE.
 #
@@ -376,8 +378,63 @@ elseif ($Escena -eq 'noche') {
         'tp @s 0 203 -9 0 13;wait 140')
     Write-Host '[captura] escena=noche (meseta 25x25 a medianoche: entidades, tintes, horizonte)'
 }
+elseif ($Escena -eq 'cueva') {
+    # ================== G17: LA CUEVA SELLADA ==================
+    # UNA CAMARA DE ROCA enterrada 38 bloques BAJO UNA COSTRA DE CESPED, con LAVA dentro y SIN
+    # ninguna abertura. Tres fotos en UNA sesion (mismo mundo, mismo horneado):
+    #   cueva-tunel     dentro: el tunel tiene que estar iluminado y calido, no muerto
+    #   cueva-sup-con   en la superficie, mirando la costra: la lava de abajo NO puede pintarla
+    #   cueva-sup-sin   la misma camara con la lava RETIRADA: la costra no puede haber cambiado
+    # La tercera foto es el CONTROL del efecto: sin ella, "la superficie no cambia" puede ser que no
+    # cambie nada en toda la escena (landmine 16: una sonda sin gate compara cero con cero).
+    #
+    # LA PROFUNDIDAD NO ES LIBRE: la caja del campo son 4 secciones en Y (64 bloques) CENTRADAS en la
+    # seccion de la camara => desde la superficie (y=203) el fondo de la caja es y=160. La lava va a
+    # y=165: dentro. Con la lava a 40+ bloques por debajo de eso, la caja no la veria y la puerta no
+    # mediria nada.
+    $Cmds = ('gamerule sendCommandFeedback false;gamerule doDaylightCycle false;' +
+        'gamemode spectator;wait 20;' +
+        'fill -20 150 -20 20 214 20 minecraft:air;wait 8;' +
+        'fill -12 200 -12 12 202 12 minecraft:smooth_stone;wait 5;' +
+        'fill -12 203 -12 12 203 12 minecraft:grass_block;wait 5;' +
+        'fill -6 164 -6 6 170 6 minecraft:smooth_stone;wait 5;' +
+        'fill -4 165 -4 4 169 4 minecraft:air;wait 4;' +
+        'fill -3 165 -3 3 165 3 minecraft:lava;wait 4;' +
+        'tp @s 0 166.6 -4 0 0;wait 160;organellium shot cueva-tunel;' +
+        'tp @s 0 206 -10 0 62;wait 180;organellium shot cueva-sup-con;' +
+        'fill -3 165 -3 3 165 3 minecraft:air;wait 180;organellium shot cueva-sup-sin;' +
+        'tp @s 0 206 -10 0 62;wait 20')
+    Write-Host '[captura] escena=cueva (camara de roca sellada 38 bloques bajo cesped, lava dentro: G17 3 fotos)'
+}
+elseif ($Escena -eq 'material') {
+    # ================== G7b: EL MATERIAL NO COLOREA ==================
+    # DOS MITADES IDENTICAS de una sala, separadas por el eje x: PIEDRA a la izquierda, HIERBA a la
+    # derecha, y UNA ANTORCHA en cada mitad puesta en espejo. La luz que cae en una mitad tiene que ser
+    # la MISMA que en la otra: si el material coloreara el indirecto, el charco de la hierba saldria
+    # verde o mas oscuro y la puerta lo ve.
+    #
+    # SE MIDE CON EL INSTRUMENTO `niveldebug` (w=4), no con la foto compuesta: la hierba y la piedra
+    # tienen TEXTURAS distintas y en la foto normal la diferencia de albedo tapa la de la luz. El
+    # instrumento pinta el valor CRUDO del campo => las dos mitades tienen que dar el MISMO numero.
+    # (Correr con -ExtraCfg "organellium.light.field.niveldebug=true".)
+    $Cmds = ('gamerule sendCommandFeedback false;gamerule doDaylightCycle false;' +
+        'gamemode spectator;wait 20;' +
+        'fill -16 194 -16 16 208 16 minecraft:air;wait 8;' +
+        'fill -7 199 -7 -1 199 7 minecraft:smooth_stone;wait 4;' +
+        'fill 1 199 -7 7 199 7 minecraft:grass_block;wait 4;' +
+        'fill -7 200 -7 7 205 7 minecraft:air;wait 4;' +
+        'fill -7 206 -7 7 206 7 minecraft:smooth_stone;wait 4;' +
+        'fill -8 199 -7 -8 205 7 minecraft:smooth_stone;wait 3;' +
+        'fill 8 199 -7 8 205 7 minecraft:smooth_stone;wait 3;' +
+        'fill -7 199 -8 7 205 -8 minecraft:smooth_stone;wait 3;' +
+        'fill -7 199 8 7 205 8 minecraft:smooth_stone;wait 3;' +
+        'setblock -4 200 0 minecraft:torch;wait 2;' +
+        'setblock 4 200 0 minecraft:torch;wait 2;' +
+        'tp @s 0 207 0 0 90;wait 160')
+    Write-Host '[captura] escena=material (sala simetrica piedra|hierba, antorchas en espejo: G7b con niveldebug)'
+}
 elseif ($Escena -ne 'ninguna') {
-    throw ("escena desconocida: '" + $Escena + "' (sala|pasillo|dinamica|dinamica64|noche|dimension|cristal|ninguna)")
+    throw ("escena desconocida: '" + $Escena + "' (sala|pasillo|dinamica|dinamica64|noche|dimension|cristal|cueva|material|ninguna)")
 }
 
 # 4-ter-bis) LAS CUATRO MAGNITUDES, EN LA MISMA SESION. El equilibrio fisico de una sala de piedra es

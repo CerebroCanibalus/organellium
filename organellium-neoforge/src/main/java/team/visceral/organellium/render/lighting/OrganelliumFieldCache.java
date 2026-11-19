@@ -44,9 +44,33 @@ import net.vulkanmod.Initializer;
  */
 public final class OrganelliumFieldCache {
 
-    /** Kill-switch del cache (default ON). */
+    /**
+     * Kill-switch del cache (default ON).
+     *
+     * <p>[DELTA] (2026-11-19, T2-A) **EL FLAG SE LEE CON EL LECTOR CANONICO.** Antes era
+     * `System.getProperty`: solo ve las propiedades del sistema, y `organellium.light.cache` NO esta
+     * en la lista blanca del `.kts` (que es de otro track) => el brazo "cache apagado" del A/B de G12
+     * se habria quedado ENCENDIDO y las dos corridas habrian medido lo mismo, que es exactamente la
+     * landmine 143. Con `OrganelliumFlags` el brazo entra por el archivo del motor (`-ExtraCfg`).</p>
+     *
+     * <p>Y el valor EFECTIVO sale en el log una vez (`[cache] cache=...`): sin el, "el cache no
+     * aporta" y "el flag no llego" son la misma foto (landmine 131). (o_-)</p>
+     */
     public static final boolean ENABLED =
-            !"false".equalsIgnoreCase(System.getProperty("organellium.light.cache", "true"));
+            team.visceral.organellium.glue.config.OrganelliumFlags
+                    .getBoolean("organellium.light.cache", true);
+
+    private static boolean traceOnce;
+
+    /** El valor efectivo, una vez, con el motivo: es lo que hace legible el brazo de un A/B. (o_-) */
+    public static void traceOnce() {
+        if (traceOnce) {
+            return;
+        }
+        traceOnce = true;
+        net.vulkanmod.Initializer.LOGGER.info("[cache] organellium.light.cache={} (carpeta {})",
+                ENABLED ? "ON" : "OFF", FOLDER);
+    }
 
     /** La carpeta del cache, DENTRO de la carpeta del mundo (lo decidio el General). */
     private static final String FOLDER = "organellium-lightcache";
@@ -545,6 +569,22 @@ public final class OrganelliumFieldCache {
         } finally {
             inf.end();
         }
+    }
+
+    /**
+     * [DELTA] (2026-11-19, T2-A) **EL HIT, CON SU DENOMINADOR.** `guardadas`/`cargadas` solos no dicen
+     * si el cache acierta: hay que compararlos con las secciones que se HORNEARON. El denominador no
+     * puede vivir aqui (lo lleva el campo), asi que se pasa. Con `horneadas=0` el hit es 100 % por
+     * convencion y se declara `s/d` (sin datos) para no publicar un porcentaje inventado. (o_-)
+     */
+    public static String hit(long horneadas) {
+        long servidas = loaded;
+        long total = servidas + horneadas;
+        if (total <= 0) {
+            return "s/d";
+        }
+        return String.format(java.util.Locale.ROOT, "%.1f%% (%d/%d)", 100.0 * servidas / total,
+                servidas, total);
     }
 
     /** La telemetria (el "info" del comando del General). */
