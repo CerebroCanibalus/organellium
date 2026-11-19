@@ -413,6 +413,10 @@ elseif ($Escena -eq 'material') {
     # la MISMA que en la otra: si el material coloreara el indirecto, el charco de la hierba saldria
     # verde o mas oscuro y la puerta lo ve.
     #
+    # LA CAMARA VA DENTRO de la sala (y=204) mirando el suelo: a y=207 quedaba ENCIMA del techo
+    # (y=206) y la foto era una cara de bloque a un bloque de distancia. MEDIDO el 19-11: un campo
+    # rojo uniforme, sin dos mitades que comparar.
+    #
     # SE MIDE CON EL INSTRUMENTO `niveldebug` (w=4), no con la foto compuesta: la hierba y la piedra
     # tienen TEXTURAS distintas y en la foto normal la diferencia de albedo tapa la de la luz. El
     # instrumento pinta el valor CRUDO del campo => las dos mitades tienen que dar el MISMO numero.
@@ -430,7 +434,7 @@ elseif ($Escena -eq 'material') {
         'fill -7 199 8 7 205 8 minecraft:smooth_stone;wait 3;' +
         'setblock -4 200 0 minecraft:torch;wait 2;' +
         'setblock 4 200 0 minecraft:torch;wait 2;' +
-        'tp @s 0 207 0 0 90;wait 160')
+        'tp @s 0 204 0 0 90;wait 160')
     Write-Host '[captura] escena=material (sala simetrica piedra|hierba, antorchas en espejo: G7b con niveldebug)'
 }
 elseif ($Escena -ne 'ninguna') {
