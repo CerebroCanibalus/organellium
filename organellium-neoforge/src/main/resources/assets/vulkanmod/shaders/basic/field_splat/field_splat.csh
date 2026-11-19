@@ -89,6 +89,9 @@ layout (push_constant) uniform SplatPush {
 // [DELTA] P4-fix (2026-10-20): la mascara de tiles validos (el include compartido con el far tier).
 #define ORG_MASK_BINDING 5
 #include "organellium_mask.glsl"
+// [DELTA] P10b-1: el TINTE del cristal (usa el albedo del binding 7, que ya estaba enlazado).
+#define ORG_ALBEDO_BINDING 7
+#include "organellium_tinte.glsl"
 
 // [DELTA] P7.4 (2026-10-20): EL REBOTE (la luz que dobla una esquina, con el color de la fuente).
 // Es el segundo compute del far tier (`field_bounce.csh`): cada celda junta la luz que le llega de
@@ -101,7 +104,8 @@ layout(binding = 6, rgba8) readonly uniform image2D farBounce;
 // es la materia prima del REBOTE FINO: la luz que refleja cada superficie, con SU color.
 // OJO: el alfa del albedo es la MARCA de "subido": una imagen nueva nace sin limpiar y aqui solo
 // cuenta un albedo con su alfa a 255 (la landmine de siempre).
-layout(binding = 7, rgba8ui) readonly uniform uimage2D fieldAlbedo;
+// [DELTA] LUMINA 2.0 P10b-1 (2026-11-18): el albedo pasa a declararlo el include del tinte (mismo
+// binding 7, mismo uso: el rebote fino lo lee como reflectancia y el cristal como color de filtro).
 
 // [DELTA] LUMINA 2.0 P6-bis (2026-11-18): **LA GI QUE VIAJA** (`field_gi.csh`, el frame anterior).
 // Es la difusion sobre el COMPUESTO: el rebote de F15 leia `fieldA` (la directa) y por eso no podia
@@ -266,9 +270,19 @@ void main() {
             if (i255 > best) {
                 best = i255;
                 uint col = dyn[base + 4];
-                bestR = col & 255u;
-                bestG = (col >> 8) & 255u;
-                bestB = (col >> 16) & 255u;
+                // [DELTA] LUMINA 2.0 P10b-1 (2026-11-18): EL CRISTAL TINE TAMBIEN LA LUZ DINAMICA.
+                //
+                // La antorcha EN LA MANO tiene que atravesar el mismo cristal que la colocada: si la
+                // colocada tine y la de la mano no, el mismo objeto da dos luces distintas (que es
+                // exactamente el defecto que ya costo una corrida con la oclusion). Se paga solo en
+                // el cambio de ganador, y `fieldAlbedo` ya estaba enlazado (binding 7).
+                vec3 tinte = orgTinteRayo(ep, blk, org);
+                uint tr0 = uint(tinte.r * 255.0 + 0.5);
+                uint tg0 = uint(tinte.g * 255.0 + 0.5);
+                uint tb0 = uint(tinte.b * 255.0 + 0.5);
+                bestR = ((col & 255u) * tr0) / 255u;
+                bestG = (((col >> 8) & 255u) * tg0) / 255u;
+                bestB = (((col >> 16) & 255u) * tb0) / 255u;
             }
         }
 
@@ -389,7 +403,7 @@ void main() {
                 // seccion => su slot del anillo es otro). `* LATTICE`, jamas un literal.
                 ivec2 ntx = orgTileTexel(int(nslot),
                         nv.x - nsec.x * LATTICE, nv.y - nsec.y * LATTICE, nv.z - nsec.z * LATTICE);
-                uvec4 alb = imageLoad(fieldAlbedo, ntx);
+                uvec4 alb = imageLoad(orgAlbedo, ntx);
                 if (alb.a == 0u) {
                     continue;               // albedo sin subir (imagen nueva sin limpiar): no cuenta
                 }

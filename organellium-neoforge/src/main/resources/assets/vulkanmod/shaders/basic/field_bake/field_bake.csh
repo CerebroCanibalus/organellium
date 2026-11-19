@@ -136,6 +136,11 @@ layout (push_constant) uniform BakePush {
 // distinta de la de la antorcha colocada. Y la sonda [FieldProbe] compara contra una referencia de
 // CPU (`VoxelOcclusion.occluded`): son tres copias que tienen que decir lo mismo.
 #include "organellium_occlusion.glsl"
+// [DELTA] LUMINA 2.0 P10b-1 (2026-11-18): EL TINTE DEL CRISTAL. El albedo por bloque llega como 5o
+// descriptor (binding 4) y su alfa 254 marca las celdas de color: sin esto el cristal solo atenuaria,
+// que es lo que ya hace vanilla.
+#define ORG_ALBEDO_BINDING 4
+#include "organellium_tinte.glsl"
 
 // [DELTA] P4-fix (2026-10-20): EL TOPE DE EMISORES POR SECCION = 32 (era 8). Con 8, una seccion que
 // ya tenia 8 emisores no admitia mas => una antorcha nueva en esa seccion NUNCA entraba en la lista
@@ -214,6 +219,9 @@ void main() {
         uint maxW = 0u;
     // EL COLOR de la fuente que mas aporta (ver el comentario del bucle).
     uint colMax = 0u;
+    // [DELTA] LUMINA 2.0 P10b-1 (2026-11-18): EL TINTE DEL CAMINO DE LA FUENTE QUE MANDA (1,1,1 =
+    // sin cristal). Se calcula solo cuando una fuente pasa a ser la que mas aporta.
+    vec3 tinteMax = vec3(1.0);
     // [DELTA] LUMINA 2.0 P1 (2026-11-18): EL NIVEL SIN OCLUSION, que hasta hoy se calculaba (`w`
     // abajo) y se TIRABA. Viaja en el ALFA del atlas: con el, la composicion del terreno sabe que
     // brillo daria esta muestra SI no hubiera sombra (`curva(nivel/15)`, la tabla de vanilla) y el
@@ -389,6 +397,12 @@ void main() {
                         if (i255 > maxW) {
                             maxW = i255;
                             colMax = u1;
+                            // [DELTA] LUMINA 2.0 P10b-1 (2026-11-18): EL TINTE DEL QUE MANDA.
+                            //
+                            // Se paga SOLO cuando esta fuente pasa a ser la que mas aporta (unas
+                            // pocas veces por muestra) y solo donde `tr > 0` (la luz llega). Es el
+                            // cristal que hay entre el emisor y esta muestra: rojo, azul, verde.
+                            tinteMax = orgTinteRayo(ep, blk, org);
                         }
                     }
                 }
@@ -400,9 +414,18 @@ void main() {
         uint b = 0u;
         if (sumW > 0u) {
             // La intensidad es el MAXIMO aporte y el COLOR el de ESA fuente (ver el bucle).
+            // [DELTA] P10b-1: y ese color pasa por el TINTE del camino (1,1,1 si no hay cristal).
+            // El tinte se aplica EN PUNTO FIJO (0..255) para no meter floats en un camino que es
+            // entero de punta a punta y que la sonda compara al bit.
+            uint tr0 = uint(tinteMax.r * 255.0 + 0.5);
+            uint tg0 = uint(tinteMax.g * 255.0 + 0.5);
+            uint tb0 = uint(tinteMax.b * 255.0 + 0.5);
             r = (maxW * (colMax & 255u)) / 255u;
             g = (maxW * ((colMax >> 8) & 255u)) / 255u;
             b = (maxW * ((colMax >> 16) & 255u)) / 255u;
+            r = (r * tr0) / 255u;
+            g = (g * tg0) / 255u;
+            b = (b * tb0) / 255u;
         }
 
         // [DELTA] (2026-11-14) EL TEXEL DEL TILE: `ly * LATTICE + lx`, como el splat y la subida.

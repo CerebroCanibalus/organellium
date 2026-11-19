@@ -223,6 +223,32 @@ elseif ($Escena -eq 'dinamica') {
         'fill 0 200 -1 1 200 1 minecraft:lava;wait 3;organellium shot din8-frente4')
     Write-Host '[captura] escena=dinamica (9x5x9 a oscuras; la lava entra, se asienta, se va, y un FRENTE de 4 pasos para G9)'
 }
+elseif ($Escena -eq 'cristal') {
+    # ================== G15: EL CRISTAL TINE LA LUZ QUE LO CRUZA ==================
+    # Un pasillo de 3x4x11 con UNA antorcha al fondo y una PARED DE CRISTAL ROJO de pared a pared
+    # entre la antorcha y la camara: todo lo que ilumina el suelo DELANTE del cristal lo ha cruzado.
+    # Con `organellium.light.cristal=true` el suelo sale ROJO; con `=false` sale del color de la
+    # antorcha (ambar). Es un A/B de UNA variable en la MISMA sesion y el MISMO mundo: si los dos
+    # brazos salen iguales, el tinte no existe (landmine 131: el valor del flag tiene que estar en el
+    # log antes de mirar la foto).
+    $Cmds = ('gamerule sendCommandFeedback false;gamerule doDaylightCycle false;' +
+        'gamemode spectator;wait 20;' +
+        'fill -8 195 -8 8 208 12 minecraft:air;wait 6;' +
+        'fill -2 199 -2 2 199 8 minecraft:smooth_stone;wait 4;' +
+        'fill -2 200 -2 -2 204 8 minecraft:smooth_stone;wait 3;' +
+        'fill 2 200 -2 2 204 8 minecraft:smooth_stone;wait 3;' +
+        'fill -1 204 -2 1 204 8 minecraft:smooth_stone;wait 3;' +
+        'fill -2 200 8 2 204 8 minecraft:smooth_stone;wait 3;' +
+        'fill -2 200 -2 2 204 -2 minecraft:smooth_stone;wait 3;' +
+        # LA PARED DE CRISTAL ROJO (3 de ancho x 4 de alto, de pared a pared)
+        'fill -1 200 3 1 203 3 minecraft:red_stained_glass;wait 6;' +
+        # LA FUENTE, DETRAS del cristal. Y una SEGUNDA igual a la vista (al otro lado del cristal),
+        # para poder comparar en LA MISMA FOTO el suelo tintado y el suelo directo.
+        'setblock 0 200 6 minecraft:torch;wait 2;' +
+        'setblock 1 200 -1 minecraft:torch;wait 2;' +
+        'tp @s 0 202 -1 0 14;wait 160;organellium shot cr1-cristal')
+    Write-Host '[captura] escena=cristal (pasillo con pared de cristal rojo: G15, dE del suelo)'
+}
 elseif ($Escena -eq 'dimension') {
     # ================== G16/G19: EL CAMBIO DE DIMENSION NO SE HEREDA ==================
     # DOS SALAS IDENTICAS, a las MISMAS coordenadas absolutas: una en el Overworld y otra en el Nether.
@@ -280,7 +306,7 @@ elseif ($Escena -eq 'noche') {
     Write-Host '[captura] escena=noche (meseta 25x25 a medianoche: entidades, tintes, horizonte)'
 }
 elseif ($Escena -ne 'ninguna') {
-    throw ("escena desconocida: '" + $Escena + "' (sala|pasillo|dinamica|noche|dimension|ninguna)")
+    throw ("escena desconocida: '" + $Escena + "' (sala|pasillo|dinamica|noche|dimension|cristal|ninguna)")
 }
 
 # 4-ter-bis) LAS CUATRO MAGNITUDES, EN LA MISMA SESION. El equilibrio fisico de una sala de piedra es

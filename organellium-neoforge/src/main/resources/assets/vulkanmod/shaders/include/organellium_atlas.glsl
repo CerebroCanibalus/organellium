@@ -1,3 +1,5 @@
+#ifndef ORG_ATLAS_GLSL
+#define ORG_ATLAS_GLSL
 // [DELTA] P4 (2026-10-20): EL LAYOUT DEL ATLAS Y EL ANILLO, COMPARTIDOS.
 //
 // QUE ES: las constantes del atlas del campo (el near tier) + la formula del ANILLO (que slot del atlas
@@ -125,3 +127,4 @@ ivec2 orgTileTexel(int slot, int lx, int ly, int lz) {
     int tileY = slot / TILES_PER_ROW;
     return ivec2(tileX * TILE_W + ly * LATTICE + lx, tileY * TILE_H + lz);
 }
+#endif

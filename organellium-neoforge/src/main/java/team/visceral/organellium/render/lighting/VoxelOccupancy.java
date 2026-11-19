@@ -108,6 +108,17 @@ public final class VoxelOccupancy {
             Integer.getInteger("organellium.light.occupancy.budget", 2048);
 
     /** Kill-switch (patron del proyecto: prefijo `?` = default TRUE, `-D...=false` lo apaga). */
+    /**
+     * [DELTA] LUMINA 2.0 P10b-1 (2026-11-18): EL CRISTAL TINE (default ON).
+     *
+     * <p>Gobierna las DOS mitades de la misma idea: el codigo de ocupacion del cristal (para que el
+     * rayo lo vea) y la marca del albedo (para que el color viaje). Apagado, el motor vuelve al
+     * comportamiento de antes -el cristal es aire y no tine nada- y eso es el brazo de A/B.</p>
+     */
+    public static final boolean CRISTAL =
+            team.visceral.organellium.glue.config.OrganelliumFlags.getBoolean(
+                    "organellium.light.cristal", true);
+
     public static final boolean ENABLED =
             !"false".equalsIgnoreCase(System.getProperty("organellium.light.occupancy", "true"));
 
@@ -297,6 +308,29 @@ public final class VoxelOccupancy {
         if (state.is(net.minecraft.world.level.block.Blocks.WATER)) {
             return FINO;
         }
+        // [DELTA] LUMINA 2.0 P10b-1 (2026-11-18): **EL CRISTAL ATENUA Y TINE.**
+        //
+        // POR QUE HACE FALTA UN CODIGO Y NO SOLO EL COLOR: el march solo mira las celdas que
+        // ATENUAN. El cristal (y el hielo, y el slime) son `HalfTransparentBlock`: no ocluyen, asi
+        // que caian en el `return NADA` de abajo y el rayo los CRUZABA SIN VERLOS. Sin codigo no hay
+        // donde colgar el tinte. FINO (232/255, ~9 %) es el escalon que ya existe; fisicamente un
+        // vidrio no es el vacio (dos hojas de vidrio ya cuestan un 17 %), y no cabe un quinto codigo
+        // en un voxel de 2 bits.
+        //
+        // EL VIDRIO TEÑIDO ES LA EXCEPCION Y VA A OPACO: en vanilla NO deja pasar la luz (es su
+        // unica razon de ser) y hasta hoy aqui se colaba entera, porque `noOcclusion()` lo dejaba en
+        // NADA. Se arregla de paso.
+        //
+        // INTERRUPTOR: `organellium.light.cristal=false` deja el comportamiento de antes (NADA y sin
+        // tinte) y es el brazo del A/B. Sin el, "el cristal tine" no se puede comparar contra nada.
+        if (CRISTAL) {
+            if (state.is(net.minecraft.world.level.block.Blocks.TINTED_GLASS)) {
+                return OPACO;
+            }
+            if (state.getBlock() instanceof net.minecraft.world.level.block.HalfTransparentBlock) {
+                return FINO;
+            }
+        }
         // El mismo primer filtro de antes: vidrio, hojas y plantas no son oclusores.
         if (!state.canOcclude()) {
             return NADA;
@@ -314,6 +348,29 @@ public final class VoxelOccupancy {
         int codigo = codigoPorVolumen(volumenDeForma(state.getOcclusionShape(level, POS)));
         CODIGOS.put(state, codigo);
         return codigo;
+    }
+
+    /**
+     * [DELTA] LUMINA 2.0 P10b-1 (2026-11-18): **¿ESTE BLOQUE TINE LA LUZ QUE LO CRUZA?**
+     *
+     * <p>La respuesta se guarda en el alfa del albedo ({@link SectionAlbedo#ALFA_TINTE}) porque el
+     * color ya viaja ahi: el {@code MapColor} del cristal de color ES su color de tinte
+     * ({@code Blocks.stainedGlass} se registra con {@code .mapColor(DyeColor)}).</p>
+     *
+     * <p>Las TRES condiciones, y cada una tiene su motivo: (1) el cristal tiene que dejar pasar la luz
+     * ({@code HalfTransparentBlock}; un cubo opaco no tiñe porque la luz muere antes); (2) tiene que
+     * tener color propio -el VIDRIO normal devuelve {@code MapColor.NONE}, que es 0, y pintar de negro
+     * la luz que lo cruza seria peor que no hacer nada-; y (3) el vidrio teñido queda fuera, que es
+     * opaco en vanilla. (o_-)</p>
+     */
+    public static boolean tineLaLuz(BlockState state, net.minecraft.world.level.material.MapColor color) {
+        if (!CRISTAL || color == null || color.col == 0) {
+            return false;
+        }
+        if (state.is(net.minecraft.world.level.block.Blocks.TINTED_GLASS)) {
+            return false;
+        }
+        return state.getBlock() instanceof net.minecraft.world.level.block.HalfTransparentBlock;
     }
 
     /**

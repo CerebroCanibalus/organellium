@@ -2918,9 +2918,13 @@ public final class OrganelliumField {
             // fallar fuerte y temprano es mejor que escribir fuera de rango en silencio.
             throw new IllegalStateException("SLOTS=" + SLOTS + " pero field_bake.csh hardcodea 256");
         }
+        // [DELTA] LUMINA 2.0 P10b-1 (2026-11-18): EL HORNEADO LEE EL ALBEDO (binding 2) para TIRAR
+        // el color a traves del cristal. Es el MISMO albedo que sube `SectionAlbedo` y que ya lee el
+        // rebote fino: no hay imagen nueva, hay un descriptor mas.
         bakePipeline = new ComputePipeline("basic/field_bake/field_bake",
                 new int[]{VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE,
-                        VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER}, PUSH_SIZE);
+                        VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,
+                        VK_DESCRIPTOR_TYPE_STORAGE_IMAGE}, PUSH_SIZE);
         // [DELTA] P2 (2026-10-20): EL SPLAT (la luz dinamica al mismo volumen). Los mismos 4 tipos:
         // A (se lee), B (se escribe), las fuentes (SSBO) y la ocupacion (SSBO).
         splatPipeline = new ComputePipeline("basic/field_splat/field_splat",
@@ -3298,7 +3302,10 @@ public final class OrganelliumField {
                         new ComputePipeline.StorageImageResource(image.getImageView()),
                         new ComputePipeline.StorageImageResource(composite.getImageView()),
                         new ComputePipeline.BufferResource(emitterBuffer.getId(), 0, VK_WHOLE_SIZE),
-                        new ComputePipeline.BufferResource(occupancyBuffer.getId(), 0, VK_WHOLE_SIZE));
+                        new ComputePipeline.BufferResource(occupancyBuffer.getId(), 0, VK_WHOLE_SIZE),
+                        // [DELTA] P10b-1: el albedo (el tinte del cristal). Sin este binding el
+                        // descriptor queda sin escribir y el dispatch es invalido en Vulkan.
+                        new ComputePipeline.StorageImageResource(albedoImage.getImageView()));
                 bakePipeline.dispatch(cb, 1, 1, 1);
                 bakesTotal++;
                 bakesEsteFrame++;

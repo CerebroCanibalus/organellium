@@ -45,6 +45,17 @@ public final class SectionAlbedo {
     }
 
     /**
+     * [DELTA] LUMINA 2.0 P10b-1 (2026-11-18): **EL ALFA QUE DICE "ESTA CELDA TINE"** (ESPEJO de
+     * {@code ORG_ALFA_TINTE} en `organellium_occlusion.glsl`).
+     *
+     * <p>El alfa ya era la marca de "subido" (0 = no, 255 = si y neutro). 254 es la misma marca de
+     * "subido" con un significado mas: el bloque es TRANSPARENTE Y DE COLOR (el cristal), asi que la
+     * luz que lo cruza sale con SU color. El dato no necesita un buffer nuevo: el {@code MapColor} ya
+     * viaja aqui, y el shader solo tenia que saber cuando mirarlo.</p>
+     */
+    public static final int ALFA_TINTE = 254;
+
+    /**
      * Escribe el albedo de UNA muestra y marca su seccion sucia (para la subida).
      *
      * @param rslot el slot del ANILLO de la seccion (el mismo que los emisores)
@@ -52,7 +63,20 @@ public final class SectionAlbedo {
      * @param argb  el {@code MapColor.col} del bloque
      */
     public static void pon(int rslot, int s, int argb) {
-        DATA[rslot * SAMPLES + s] = (argb & 0x00FFFFFF) | 0xFF000000;
+        pon(rslot, s, argb, false);
+    }
+
+    /**
+     * [DELTA] P10b-1 (2026-11-18): la misma escritura, diciendo si el bloque TINE la luz que lo cruza.
+     *
+     * <p>{@code tinte} solo tiene sentido para un bloque que deja pasar la luz y tiene color propio
+     * (ver {@code VoxelOccupancy.tineLaLuz}): el cristal de color, y de paso el hielo y el slime, que
+     * tambien son medios con color. Un cubo opaco no llega aqui con tinte porque la luz muere antes
+     * (ponerlo no haria dano, pero seria un dato que miente).</p>
+     */
+    public static void pon(int rslot, int s, int argb, boolean tinte) {
+        int alfa = tinte ? ALFA_TINTE : 0xFF;
+        DATA[rslot * SAMPLES + s] = (argb & 0x00FFFFFF) | (alfa << 24);
         if (!SUCIA[rslot]) {
             SUCIA[rslot] = true;
             QUEUE[(colaHead + colaCount) % SECTIONS] = rslot;

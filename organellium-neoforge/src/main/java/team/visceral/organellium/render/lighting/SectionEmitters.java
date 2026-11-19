@@ -365,8 +365,13 @@ public final class SectionEmitters {
                         // estos 4096 bloques: una lectura mas no abre una segunda vuelta por la seccion.
                         // El indice de muestra es el del atlas: `lx | (lz << 4) | (ly << 8)`.
                         MAP_POS.set(bx0 + x, by0 + y, bz0 + z);
-                        SectionAlbedo.pon(rslot, x | (z << 4) | (y << 8),
-                                state.getMapColor(level, MAP_POS).col);
+                        // [DELTA] P10b-1 (2026-11-18): el MISMO color, y ademas si TINE. La
+                        // condicion es `VoxelOccupancy.tineLaLuz` (cristal transparente con MapColor
+                        // propio) y viaja en el ALFA del albedo: 254 = tine, 255 = neutro.
+                        net.minecraft.world.level.material.MapColor mapa =
+                                state.getMapColor(level, MAP_POS);
+                        SectionAlbedo.pon(rslot, x | (z << 4) | (y << 8), mapa.col,
+                                VoxelOccupancy.tineLaLuz(state, mapa));
                         // [DELTA] LUMINA (2026-10-21): LAS REGLAS DE LORE.
                         //
                         // Hay bloques que DEBERIAN iluminar y vanilla no les da luz porque su estado no
@@ -1048,6 +1053,9 @@ public final class SectionEmitters {
         traced = true;
         Initializer.LOGGER.info("[SectionEmitters] emisores por seccion: tope={} uints/seccion={} bytes={}",
                 MAX_PER_SECTION, UINTS_PER_SECTION, BYTES);
+        Initializer.LOGGER.info("[SectionEmitters] cristal: tine={} (el alfa {} del albedo marca las "
+                        + "celdas de color; apagado con -Dorganellium.light.cristal=false)",
+                VoxelOccupancy.CRISTAL ? "on" : "off", SectionAlbedo.ALFA_TINTE);
         Initializer.LOGGER.info("[SectionEmitters] seleccion: tope={} crudos={} "
                 + "(extendidos=lava/fuego -> 8 octantes SIEMPRE; puntuales -> todos si caben en {},"
                 + " y si no, el mas fuerte de cada celda de 4^3 hasta {}; octantes YA NO para puntuales)",
