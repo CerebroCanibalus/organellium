@@ -2319,21 +2319,26 @@ public final class OrganelliumField {
                 // el rango, el campo sigue igual => `orgTinteDeBloque` no encuentra el alfa en la
                 // celda que visita. Era este decode. (x_x)
                 //
-                // La seccion que ocupa un slot AHORA es la unica de la caja con esas mascaras:
-                // se despeja restando la mascara del origen y normalizando el resultado.
-                int mx = slot % VoxelOccupancyBuffer.BOX_X;
-                int resto = slot / VoxelOccupancyBuffer.BOX_X;
-                int mz = resto % VoxelOccupancyBuffer.BOX_Z;
-                int my = resto / VoxelOccupancyBuffer.BOX_Z;
-                int rx = (mx - (ox & (VoxelOccupancyBuffer.BOX_X - 1)))
-                        & (VoxelOccupancyBuffer.BOX_X - 1);
-                int ry = (my - (VoxelOccupancyBuffer.originSy()
-                        & (VoxelOccupancyBuffer.BOX_Y - 1))) & (VoxelOccupancyBuffer.BOX_Y - 1);
-                int rz = (mz - (VoxelOccupancyBuffer.originSz()
-                        & (VoxelOccupancyBuffer.BOX_Z - 1))) & (VoxelOccupancyBuffer.BOX_Z - 1);
-                int x = rx;
-                int y = ry;
-                int z = rz;
+                // [DELTA] (2026-11-19, T3-s) **LA SECCION SE LE PREGUNTA AL SELLO, NO SE DEDUCE DEL
+                // SLOT.** El slot es una mascara de las coordenadas de mundo: con el slot y el origen
+                // solo se puede adivinar, y la adivinanza falla justo cuando la seccion ya no esta en
+                // la caja (que es cuando el shader descarta la subida y el tile se queda con el dato
+                // viejo). MEDIDO el 19-11: el array de host tiene la pared del cristal completa (44
+                // celdas con alfa 235 en (0..5, 8..11, 0) de la seccion (0,12,0)) y el tile 0 de la
+                // GPU no tiene nada en la celda (0,8,0) y si 129 tintes en (3..8, 0, 10) -otra
+                // seccion, de otro momento-. El sello dice la verdad y es gratis. (x_x)
+                int[] sec = new int[3];
+                if (!SectionEmitters.seccionDeSlot(slot, sec)) {
+                    continue;                 // slot sin sello: no hay seccion que subir
+                }
+                int x = sec[0] - ox;
+                int y = sec[1] - VoxelOccupancyBuffer.originSy();
+                int z = sec[2] - VoxelOccupancyBuffer.originSz();
+                if (x < 0 || x >= VoxelOccupancyBuffer.BOX_X
+                        || y < 0 || y >= VoxelOccupancyBuffer.BOX_Y
+                        || z < 0 || z >= VoxelOccupancyBuffer.BOX_Z) {
+                    continue;                 // la seccion ya no esta en la caja: el tile es de otra
+                }
                 UPLOAD_STAGING.clear();
                 for (int s = 0; s < SectionAlbedo.SAMPLES; s++) {
                     UPLOAD_STAGING.putInt(SectionAlbedo.muestra(slot, s));
@@ -2352,9 +2357,9 @@ public final class OrganelliumField {
                         VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, 0, null, inBarrier, null);
 
                 UPLOAD_PUSH.clear();
-                UPLOAD_PUSH.putInt(ox + x);
-                UPLOAD_PUSH.putInt(VoxelOccupancyBuffer.originSy() + y);
-                UPLOAD_PUSH.putInt(VoxelOccupancyBuffer.originSz() + z);
+                UPLOAD_PUSH.putInt(sec[0]);
+                UPLOAD_PUSH.putInt(sec[1]);
+                UPLOAD_PUSH.putInt(sec[2]);
                 UPLOAD_PUSH.putInt(ox);
                 UPLOAD_PUSH.putInt(VoxelOccupancyBuffer.originSy());
                 UPLOAD_PUSH.putInt(VoxelOccupancyBuffer.originSz());
@@ -2493,6 +2498,17 @@ public final class OrganelliumField {
     }
 
     /** [DELTA] T3-l: el conteo. Si `conTinte` es 0 y el host dice 44, el viaje esta roto. (x_x) */
+    /** [DELTA] T3-s: la seccion que el sello le asigna al slot 0, para el log de la sonda. (o_-) */
+    private static String seccionSello0() {
+        int[] sec = new int[3];
+        if (!SectionEmitters.seccionDeSlot(0, sec)) {
+            return "sin sello";
+        }
+        return "(" + sec[0] + "," + sec[1] + "," + sec[2] + ") origen=("
+                + VoxelOccupancyBuffer.originSx() + "," + VoxelOccupancyBuffer.originSy()
+                + "," + VoxelOccupancyBuffer.originSz() + ")";
+    }
+
     private static void leerSondaAlbedo() {
         try {
             albedoProbeBuffer.readInto(albedoProbeStaging, TEXELS * Integer.BYTES);
@@ -2566,7 +2582,9 @@ public final class OrganelliumField {
                     + " cromaticos=" + cromaticos + " ejemplo=0x" + Integer.toHexString(ejemplo)
                     + " || TILE0 tinte=" + tileTinte + " noVacio=" + tileNoVacio
                     + " celda(0,200,0)=0x" + Integer.toHexString(celda)
-                    + " donde:" + mapa;
+                    + " donde:" + mapa
+                    + " || SELLO0=" + seccionSello0()
+                    + " hostCelda=" + Integer.toHexString(SectionAlbedo.muestra(0, 8 << 8));
             Initializer.LOGGER.info("[sonda albedo] {} (host dice tenidos={})",
                     albedoProbeResumen, SectionAlbedo.tenidos());
         } catch (Throwable t) {

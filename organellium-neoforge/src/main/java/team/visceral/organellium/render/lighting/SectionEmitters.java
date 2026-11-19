@@ -284,6 +284,43 @@ public final class SectionEmitters {
         return ((long) (sx & 0x1FFFFF) << 42) | ((long) (sy & 0x1FFFFF) << 21) | (sz & 0x1FFFFF);
     }
 
+    /** [DELTA] (2026-11-19, T3-s): 21 bits por eje, con signo. El sello empaqueta con mascara. (o_-) */
+    private static int ejeDeSello(long sello, int desplazamiento) {
+        int v = (int) ((sello >>> desplazamiento) & 0x1FFFFF);
+        return (v ^ 0x100000) - 0x100000;         // extiende el bit 20 (complemento a dos)
+    }
+
+    /**
+     * [DELTA] (2026-11-19, T3-s) **LA SECCION DE UN SLOT, PREGUNTADA AL SELLO. NO DEDUCIDA.**
+     *
+     * <p>El slot del anillo es una MASCARA de las coordenadas de mundo
+     * ({@code ((sy&3)*8 + (sz&7))*8 + (sx&7)}), asi que de un slot NO se puede reconstruir la seccion:
+     * hay infinitas secciones con las mismas mascaras. Hasta hoy `uploadAlbedo` lo intentaba
+     * combinando el slot con el origen de la caja, y funcionaba solo cuando la seccion seguia estando
+     * en la caja y el origen estaba alineado.</p>
+     *
+     * <p>Pero el sello SI la sabe: es lo que se escribe en {@code writeSlot} y lo que usa el barrido
+     * para no repetir trabajo. Esta funcion es el inverso de {@link #sectionStamp}.</p>
+     *
+     * @param rslot el slot del anillo
+     * @param out   recibe (sx, sy, sz); debe tener 3 huecos
+     * @return false si el slot no tiene sello valido (nunca se escribio, o se invalido por cambio de
+     *         mundo): en ese caso no hay seccion que subir. (x_x)
+     */
+    public static boolean seccionDeSlot(int rslot, int[] out) {
+        if (rslot < 0 || rslot >= SECTIONS) {
+            return false;
+        }
+        long sello = slotStamp[rslot];
+        if (sello == SELLO_INVALIDO) {
+            return false;
+        }
+        out[0] = ejeDeSello(sello, 42);
+        out[1] = ejeDeSello(sello, 21);
+        out[2] = ejeDeSello(sello, 0);
+        return true;
+    }
+
     private static int lastOriginSx = Integer.MIN_VALUE;
     private static int lastOriginSy;
     private static int lastOriginSz;
