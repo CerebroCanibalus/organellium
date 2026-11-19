@@ -55,6 +55,9 @@ public final class SectionAlbedo {
      */
     private static long tenidos;
 
+    /** [DELTA] T3-b bis: el log de la primera escritura con tinte (una vez por sesion). */
+    private static boolean testigoPon;
+
     /** Lleva `tenidos` al dia. El alfa de tinte es el rango [224, 239] (ver {@link #ALFA_TINTE_BASE}). (o_-) */
     private static void ajustarTenidos(int antes, int ahora) {
         int a = (antes >>> 24) & 0xFF;
@@ -117,6 +120,17 @@ public final class SectionAlbedo {
         int ahora = (argb & 0x00FFFFFF) | (alfa << 24);
         ajustarTenidos(DATA[idx], ahora);          // (o_-) el contador se lleva al dia en la escritura
         DATA[idx] = ahora;
+        // [DELTA] (2026-11-19, T3-b bis) **EL TESTIGO DE LA ESCRITURA.** Medido: `tinteVistos=1212` (el
+        // indice se calcula) y `tenidos=0` (el contador no sube), asi que el fallo esta ENTRE esas dos
+        // lineas. Este log unico dice el rslot, la muestra, el alfa calculado y lo que habia antes: si
+        // el alfa sale 235 y `antes` sale 235, el que miente es el contador; si `rslot` no es el de la
+        // seccion del cristal, hay una segunda escritura que la pisa. (x_x)
+        if (tinte >= 0 && !testigoPon) {
+            testigoPon = true;
+            net.vulkanmod.Initializer.LOGGER.info("[SectionAlbedo] PRIMER PON TINTE: rslot={} s={} "
+                    + "tinte={} alfa={} antes={} idx={}", rslot, s, tinte, alfa,
+                    (DATA[idx] >>> 24) & 0xFF, idx);
+        }
         if (!SUCIA[rslot]) {
             SUCIA[rslot] = true;
             QUEUE[(colaHead + colaCount) % SECTIONS] = rslot;
