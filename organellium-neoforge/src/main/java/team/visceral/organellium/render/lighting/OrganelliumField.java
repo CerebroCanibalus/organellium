@@ -2509,6 +2509,44 @@ public final class OrganelliumField {
                 + "," + VoxelOccupancyBuffer.originSz() + ")";
     }
 
+    /**
+     * [DELTA] (2026-11-19, T3-u) **EL ARRAY DE HOST CONTRA EL TILE DE LA GPU, MUESTRA A MUESTRA.**
+     *
+     * <p>Las dos preguntas anteriores ya tienen respuesta (el host tiene el dato; la GPU escribe el
+     * tile entero) y sin embargo el tile sale a CERO. Contar coincidencias dice, en una cifra, si el
+     * tile 0 contiene el array o no: 4096 = la subida funciona y el problema es de lectura; 0 = el
+     * tile es de otra seccion u otra epoca.</p>
+     *
+     * <p>Se compara con el ORDEN DEL SHADER (`s = lx | lz<<4 | ly<<8`, texel `(ly*16+lx, lz)`), que
+     * es el mismo que usa `SectionAlbedo.pon`, para no meter una tercera formula. (o_-)</p>
+     */
+    private static String compararTile0(java.nio.IntBuffer ints) {
+        int iguales = 0;
+        int distintos = 0;
+        int primeroS = -1;
+        for (int s = 0; s < SectionAlbedo.SAMPLES; s++) {
+            int lx = s & 15;
+            int lz = (s >> 4) & 15;
+            int ly = (s >> 8) & 15;
+            int texel = lz * ATLAS_W + (ly * 16 + lx);
+            int host = SectionAlbedo.muestra(0, s);
+            int gpu = ints.get(texel);
+            if (host == gpu) {
+                iguales++;
+            } else {
+                distintos++;
+                if (primeroS < 0 && (host & 0x00FFFFFF) != 0) {
+                    primeroS = s;
+                }
+            }
+        }
+        String extra = primeroS < 0 ? "" : " primerDistinto s=" + primeroS
+                + " host=0x" + Integer.toHexString(SectionAlbedo.muestra(0, primeroS))
+                + " gpu=0x" + Integer.toHexString(ints.get((((primeroS >> 4) & 15) * ATLAS_W)
+                        + ((((primeroS >> 8) & 15) * 16) + (primeroS & 15))));
+        return "iguales=" + iguales + " distintos=" + distintos + extra;
+    }
+
     private static void leerSondaAlbedo() {
         try {
             albedoProbeBuffer.readInto(albedoProbeStaging, TEXELS * Integer.BYTES);
@@ -2584,7 +2622,8 @@ public final class OrganelliumField {
                     + " celda(0,200,0)=0x" + Integer.toHexString(celda)
                     + " donde:" + mapa
                     + " || SELLO0=" + seccionSello0()
-                    + " hostCelda=" + Integer.toHexString(SectionAlbedo.muestra(0, 8 << 8));
+                    + " hostCelda=" + Integer.toHexString(SectionAlbedo.muestra(0, 8 << 8))
+                    + " || ARRAYvsGPU " + compararTile0(ints);
             Initializer.LOGGER.info("[sonda albedo] {} (host dice tenidos={})",
                     albedoProbeResumen, SectionAlbedo.tenidos());
         } catch (Throwable t) {
