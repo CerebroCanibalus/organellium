@@ -24,19 +24,26 @@ param(
 $ErrorActionPreference = 'Stop'
 
 if (-not (Test-Path $Wt)) { throw ('no existe el worktree ' + $Wt) }
-if (-not [string]::IsNullOrWhiteSpace($Sha)) {
-    Push-Location $Wt
-    git checkout -q $Sha
-    if ($LASTEXITCODE -ne 0) { Pop-Location; throw ('checkout fallo en ' + $Sha) }
-    $head = (git rev-parse --short HEAD).Trim()
+
+# [DELTA] (2026-11-19) **`-Sha HEAD` ERA EL HEAD DEL WORKTREE, NO EL DEL REPO.** El `checkout` corre
+# DENTRO del worktree, asi que 'HEAD' se resolvia alli -en el commit que ese worktree tuviera
+# aparcado-. Es la MISMA landmine que ya mordio a `luz_captura.ps1`. Se resuelve en el repo principal
+# y despues se COMPRUEBA que el worktree quedo en ese commit. (x_x)
+if ([string]::IsNullOrWhiteSpace($Sha) -or $Sha -eq 'HEAD') {
+    Push-Location $Pri
+    $Sha = (git rev-parse --short HEAD).Trim()
     Pop-Location
-    Write-Host ('[cliente] worktree en ' + $head) -ForegroundColor Cyan
-} else {
-    Push-Location $Wt
-    $head = (git rev-parse --short HEAD).Trim()
-    Pop-Location
-    Write-Host ('[cliente] worktree en ' + $head + ' (su HEAD)') -ForegroundColor Cyan
 }
+Push-Location $Wt
+git checkout -q $Sha
+if ($LASTEXITCODE -ne 0) { Pop-Location; throw ('checkout fallo en ' + $Sha) }
+$head = (git rev-parse HEAD).Trim()
+$want = (git rev-parse ($Sha + '^{commit}')).Trim()
+Pop-Location
+if ($head -ne $want) {
+    throw ('el worktree quedo en ' + $head + ' y se pidio ' + $want)
+}
+Write-Host ('[cliente] worktree en ' + $head.Substring(0, 9)) -ForegroundColor Cyan
 
 $run = Join-Path $Wt 'organellium-neoforge/run'
 . (Join-Path $Pri 'scripts/lib/opciones_juego.ps1')
@@ -49,6 +56,9 @@ $env:ORG_GRADLE_PROJECT_organellium_benchmark_expected = 'false'
 Push-Location $Wt
 $log = Join-Path $Wt 'run-client.log'
 Write-Host ('[cliente] log: ' + $log) -ForegroundColor Cyan
-cmd /c (".\gradlew.bat --offline -Dorganellium.benchmark.expected=false " +
+# [DELTA] (2026-11-19) `--no-daemon`: medido - con daemon compartido, un `runClient` murio con
+# "Gradle build daemon disappeared unexpectedly" y el cliente no llego a arrancar. El daemon no aporta
+# nada aqui (una corrida larga) y su muerte se lleva al juego por delante. (x_x)
+cmd /c (".\gradlew.bat --offline --no-daemon -Dorganellium.benchmark.expected=false " +
     ":organellium-neoforge:runClient > """ + $log + """ 2>&1")
 Pop-Location
