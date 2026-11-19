@@ -295,6 +295,32 @@ public final class SectionEmitters {
      * al mover la caja, todas las secciones cambiaban de slot y habia que re-hornear las 256.
      */
     public static void writeSlot(LevelReader level, int slot, int sx, int sy, int sz) {
+        // [DELTA] (2026-11-19, T3-g) **UNA SECCION FUERA DE LA CAJA NO TIENE SLOT: SU ANILLO ES DE
+        // OTRA.** El slot del anillo es `ringSlot = ((sy&3)*8 + (sz&7))*8 + (sx&7)`, un mapeo POR
+        // MASCARA: solo es biyectivo DENTRO de la caja actual. `refreshSection` valida la caja
+        // (devuelve si esta fuera), pero aqui no habia nada, y `applyPendingBlockChanges` llama a
+        // este metodo con la seccion de CUALQUIER cambio de bloque pendiente.
+        //
+        // MEDIDO el 19-11 (escena del cristal, 4 fotos): la pared de `blue_stained_glass` se leia
+        // BIEN (`SECCION DEL CRISTAL: rslot=0 bloque(0,200,0)=blue_stained_glass`), y 18 s despues
+        // una escritura NEUTRA borraba su alfa 235 en la MISMA muestra (`s=2048`, bloque 0,200,0)
+        // con la pila `applyPendingBlockChanges -> writeSlot -> pon(-1)`. La causa: el banco
+        // teletransporta la camara a (6,232,-2), la caja se mueve a (-3,13,-4) y la seccion del
+        // cristal (0,12,0) -que ya NO esta en la caja- conserva su mascara => rslot 0 => pisaba
+        // la seccion que SI ocupa el slot 0. Resultado: el albedo quedaba a 0 (aire) en toda la
+        // pared y el tinte no tenia color que leer. NO era la GPU ni el shader. (x_x)
+        //
+        // Esto tambien era un bug de LUZ, no solo del color: los emisores de una seccion buena se
+        // borraban por un cambio de bloque ocurrido en otra parte del mundo. (o_-)
+        int ox = VoxelOccupancyBuffer.originSx();
+        if (ox == Integer.MIN_VALUE
+                || sx < ox || sx >= ox + VoxelOccupancyBuffer.BOX_X
+                || sy < VoxelOccupancyBuffer.originSy()
+                || sy >= VoxelOccupancyBuffer.originSy() + VoxelOccupancyBuffer.BOX_Y
+                || sz < VoxelOccupancyBuffer.originSz()
+                || sz >= VoxelOccupancyBuffer.originSz() + VoxelOccupancyBuffer.BOX_Z) {
+            return;                       // fuera de la caja: el slot es de otra seccion
+        }
         int rslot = VoxelOccupancyBuffer.ringSlot(sx, sy, sz);
         int base = rslot * UINTS_PER_SECTION;
         int count = 0;
