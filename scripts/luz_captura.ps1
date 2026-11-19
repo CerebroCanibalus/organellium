@@ -225,64 +225,36 @@ elseif ($Escena -eq 'dinamica') {
 }
 elseif ($Escena -eq 'cristal') {
     # ================== G15: EL CRISTAL TINE LA LUZ QUE LO CRUZA ==================
-    # Un pasillo de 3x4x11 con UNA antorcha al fondo y una PARED DE CRISTAL ROJO de pared a pared
-    # entre la antorcha y la camara: todo lo que ilumina el suelo DELANTE del cristal lo ha cruzado.
-    # Con `organellium.light.cristal=true` el suelo sale ROJO; con `=false` sale del color de la
-    # antorcha (ambar). Es un A/B de UNA variable en la MISMA sesion y el MISMO mundo: si los dos
-    # brazos salen iguales, el tinte no existe (landmine 131: el valor del flag tiene que estar en el
-    # log antes de mirar la foto).
+    # UNA SALA PARTIDA EN DOS POR UNA PARED DE CRISTAL **AZUL**, con UNA antorcha al otro lado y la
+    # camara en LATERAL: en el mismo encuadre se ve el suelo de detras (ambar, luz directa) y el de
+    # delante (que SOLO se ilumina cruzando el cristal).
+    #
+    # POR QUE AZUL Y NO ROJO (idea del General, 19-11): la antorcha YA es ambar. Ambar filtrado por
+    # ROJO sigue pareciendo ambar (el ojo no ve el cambio); ambar filtrado por AZUL da violeta oscuro,
+    # que no se puede confundir con nada de la escena. Un A/B que no cambia la ESCALA del efecto con
+    # el color elegido no esta midiendo el tinte: esta midiendo si el tinte es naranja sobre naranja.
+    #
+    # Y la camara va de lado a proposito: de frente solo se veria un lado del cristal, y sin los dos
+    # lados en la MISMA foto no se puede juzgar (comparar dos fotos deja la duda de si cambio la
+    # escena; landmine 153).
     $Cmds = ('gamerule sendCommandFeedback false;gamerule doDaylightCycle false;' +
         'gamemode spectator;wait 20;' +
-        'fill -8 195 -8 8 208 12 minecraft:air;wait 6;' +
-        'fill -2 199 -2 2 199 8 minecraft:smooth_stone;wait 4;' +
-        'fill -2 200 -2 -2 204 8 minecraft:smooth_stone;wait 3;' +
-        'fill 2 200 -2 2 204 8 minecraft:smooth_stone;wait 3;' +
-        'fill -1 204 -2 1 204 8 minecraft:smooth_stone;wait 3;' +
-        'fill -2 200 8 2 204 8 minecraft:smooth_stone;wait 3;' +
-        'fill -2 200 -2 2 204 -2 minecraft:smooth_stone;wait 3;' +
-        # LA PARED DE CRISTAL ROJO, DE PARED A PARED (el pasillo es de x=-2..2: si el cristal midiera
-        # 3 de ancho, la luz pasaria POR LOS LADOS y el A/B saldria amarillo en las dos versiones).
-        # Medido el 19-11 con el instrumento `w=2`: con el cristal de 3, la imagen entera era ambar.
-        'fill -2 200 3 2 203 3 minecraft:red_stained_glass;wait 6;' +
-        # LA UNICA FUENTE VA DETRAS DEL CRISTAL, y el pasillo de delante NO tiene ninguna otra: si el
-        # tinte no existiera, el suelo de delante estaria AMBAR (la luz de la antorcha) o negro (si la
-        # atenuacion del cristal se lo comiera). Con una segunda antorcha DELANTE (lo que habia en la
-        # primera version de la escena) esa luz directa domina la imagen y el A/B sale identico: se
-        # mide el tinte mirando la parte de la escena cuya UNICA luz ha cruzado el cristal.
-        'setblock 0 200 6 minecraft:torch;wait 2;' +
-        'tp @s 0 202 -1 0 14;wait 160;organellium shot cr1-cristal')
-    Write-Host '[captura] escena=cristal (pasillo con pared de cristal rojo: G15, dE del suelo)'
-}
-elseif ($Escena -eq 'dinamica64') {
-    # ================== G11: 64 LUCES DINAMICAS DE VERDAD ==================
-    # La escena tiene que tener SESENTA Y CUATRO fuentes que NO puedan estar horneadas: un mob con
-    # una antorcha en la mano no es un bloque del mundo, asi que va por el camino dinamico (el splat).
-    # Son 64 zombis en rejilla, sin IA y sin gravedad, con una antorcha en la mano. Con
-    # `organellium.light.splat.max=8` el motor de antes solo veria 8; con 64 (el default) tiene que
-    # iluminar la sala ENTERA. La medida de coste es el medidor de frame:
-    #   -ExtraCfg "organellium.perfil=true|organellium.light.splat.max=8"  (brazo de 8)
-    #   -ExtraCfg "organellium.perfil=true|organellium.light.splat.max=64" (brazo de 64)
-    # sobre el MISMO mundo (-KeepSaves): asi la unica diferencia es el numero de fuentes.
-    $invoca = ''
-    for ($i = 0; $i -lt 64; $i++) {
-        $gx = (($i % 8) * 2.5) - 8.75
-        $gz = ([math]::Floor($i / 8) * 2.5) - 8.75
-        $invoca += ('summon minecraft:zombie ' + $gx.ToString('0.0') + ' 200 ' + $gz.ToString('0.0') +
-            ' {NoAI:1b,Silent:1b,Invulnerable:1b,PersistenceRequired:1b,NoGravity:1b,' +
-            'HandItems:[{id:"minecraft:torch",count:1},{}]};wait 1;')
-    }
-    $Cmds = ('gamerule sendCommandFeedback false;gamerule doDaylightCycle false;' +
-        'gamemode spectator;wait 20;' +
-        'fill -14 195 -14 14 208 14 minecraft:air;wait 6;' +
-        'fill -12 199 -12 12 199 12 minecraft:smooth_stone;wait 4;' +
-        'fill -13 200 -13 -13 204 13 minecraft:smooth_stone;wait 3;' +
-        'fill 13 200 -13 13 204 13 minecraft:smooth_stone;wait 3;' +
-        'fill -12 200 13 12 204 13 minecraft:smooth_stone;wait 3;' +
-        'fill -12 205 -12 12 205 12 minecraft:smooth_stone;wait 4;' +
-        # LAS 64 FUENTES
-        $invoca +
-        'tp @s 0 202 -11 0 10;wait 160;organellium shot d64-rejilla')
-    Write-Host '[captura] escena=dinamica64 (64 zombis con antorcha: G11, el coste de 64 fuentes)'
+        # la sala: 11x11, suelo liso (piedra = albedo neutro)
+        'fill -8 195 -8 8 208 8 minecraft:air;wait 6;' +
+        'fill -5 199 -5 5 199 5 minecraft:smooth_stone;wait 4;' +
+        'fill -6 200 -6 -6 204 6 minecraft:smooth_stone;wait 3;' +
+        'fill 6 200 -6 6 204 6 minecraft:smooth_stone;wait 3;' +
+        'fill -6 200 -6 6 204 -6 minecraft:smooth_stone;wait 3;' +
+        'fill -6 200 6 6 204 6 minecraft:smooth_stone;wait 3;' +
+        'fill -6 205 -6 6 205 6 minecraft:smooth_stone;wait 4;' +
+        # LA PARED DE CRISTAL AZUL: de pared a pared (el error de la primera version fue dejarla de 3
+        # de ancho en un pasillo de 5: la luz pasaba por los lados y los dos brazos salian iguales)
+        'fill -5 200 0 5 203 0 minecraft:blue_stained_glass;wait 6;' +
+        # LA UNICA FUENTE, DETRAS del cristal. Nada mas ilumina la sala.
+        'setblock 0 200 3 minecraft:torch;wait 2;' +
+        # camara LATERAL y baja: el suelo de los dos lados entra en el encuadre
+        'tp @s -3 201 -4 14 20;wait 160;organellium shot cr1-cristal')
+    Write-Host '[captura] escena=cristal (sala partida por cristal AZUL, camara lateral: G15)'
 }
 elseif ($Escena -eq 'dimension') {
     # ================== G16/G19: EL CAMBIO DE DIMENSION NO SE HEREDA ==================
