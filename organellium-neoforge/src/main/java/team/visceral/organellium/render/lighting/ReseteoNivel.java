@@ -92,8 +92,28 @@ public final class ReseteoNivel {
         return true;
     }
 
+    /**
+     * [DELTA] (2026-11-19) **UN REFRESCO A PETICION, CON LAS MISMAS PIEZAS QUE UN CAMBIO DE MUNDO.**
+     *
+     * <p>Lo que cambia el resultado de una seccion sin que cambie el mundo: el interruptor del tinte
+     * del cristal (el color viaja en el alfa del albedo y el campo esta horneado). Tirar lo mismo que
+     * tira un cambio de mundo es lo CORRECTO y no una comodidad: si se dejara el cache de disco o los
+     * tiles, el campo "rehorneado" saldria identico y el A/B diria que el interruptor no hace
+     * nada.</p>
+     *
+     * <p>NO cuenta como reseteo de nivel: el contador {@code reseteos} es el instrumento de G19 y
+     * mezclarlo lo dejaria sin significado. (o_-)</p>
+     */
+    public static void refrescar(String motivo) {
+        aplicar(dimVista, dimVista + " [refresco: " + motivo + "]", false, motivo);
+    }
+
     /** Todo lo que hay que tirar cuando el mundo es otro. (o_-) */
     private static void resetear(String dimAnterior, String dimNueva) {
+        aplicar(dimAnterior, dimNueva, true, null);
+    }
+
+    private static void aplicar(String dimAnterior, String dimNueva, boolean cuenta, String motivo) {
         String dimVieja = dimAnterior.isEmpty() ? "(ninguna)" : dimAnterior;
         // (1) EL DISCO: la carpeta del cache incluye la dimension. Si no se olvida, se sigue leyendo y
         // escribiendo en la del mundo anterior (luz de la dimension equivocada con los mismos numeros
@@ -113,7 +133,9 @@ public final class ReseteoNivel {
         TransientLightSources.reiniciarMundo();
         // (8) LA ESCALERA: columnas, arbol de agregados, alturas y el fichero de SU dimension.
         LadderEmitters.reiniciarMundo();
-        reseteos++;
+        if (cuenta) {
+            reseteos++;
+        }
         // Los contadores son de DESPUES del reseteo: es lo que prueba que quedo a cero (G19).
         String detalle = "emisores=" + SectionEmitters.totalInBox()
                 + " grilla=" + VoxelOccupancy.cachedSections() + " secciones"
@@ -122,13 +144,14 @@ public final class ReseteoNivel {
                 + " " + OrganelliumField.resumenReset()
                 + " bricks=" + BrickPool.ocupados() + "/" + BrickPool.capacidad()
                 + " transitorias=" + TransientLightSources.count();
-        ultimoResumen = "reseteo #" + reseteos + ": " + dimVieja + " -> " + dimNueva + " (" + detalle + ")";
+        ultimoResumen = (motivo == null ? "reseteo #" + reseteos : "refresco")
+                + ": " + dimVieja + " -> " + dimNueva + " (" + detalle + ")";
         // UNA linea por cambio de mundo. No es spam (un jugador cambia de dimension cada mucho) y es
         // el instrumento de G19: sin contadores, "se reseteo" y "no se reseteo nada" se ven igual.
-        Initializer.LOGGER.info("[LUMINA] cambio de nivel: {} -> {} ; {}. "
+        Initializer.LOGGER.info("[LUMINA] {}: {} -> {} ; {}. "
                         + "Siguiente: las 256 secciones se rehornean (presupuesto de P9) y la escalera "
                         + "rebarre sus columnas",
-                dimVieja, dimNueva, detalle);
+                motivo == null ? "cambio de nivel" : "refresco", dimVieja, dimNueva, detalle);
     }
 
     /** El estado del detector, para la telemetria: cuantos reseteos y cual fue el ultimo. (o_-) */

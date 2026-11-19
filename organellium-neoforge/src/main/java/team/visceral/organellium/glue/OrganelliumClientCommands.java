@@ -548,6 +548,39 @@ public final class OrganelliumClientCommands {
                                             "[Luz] modo debug del campo: OFF"), false);
                                     return 1;
                                 })))
+                // [DELTA] (2026-11-19) EL TINTE DEL CRISTAL, EN CALIENTE.
+                //
+                // POR QUE UN COMANDO: el A/B se hacia con DOS ARRANQUES y el primero salia siempre
+                // mas oscuro (mundo recien creado, campo a medio hornear) => el "efecto" que se media
+                // era el orden de las corridas, no el tinte. Con esto las dos fotos se sacan de la
+                // MISMA sesion, con el mismo mundo caliente, y el A/B dura segundos en vez de dos
+                // minutos. Es lo que pide la landmine 138 para efectos finos. (o_-)
+                //
+                // NO basta con cambiar el flag: el color viaja en el alfa del albedo y el campo esta
+                // horneado, asi que se tira lo mismo que un cambio de mundo (`refrescar`).
+                .then(Commands.literal("tinte")
+                        .then(Commands.literal("on")
+                                .executes(ctx -> {
+                                    team.visceral.organellium.render.lighting.VoxelOccupancy
+                                            .setTinte(true);
+                                    team.visceral.organellium.render.lighting.ReseteoNivel
+                                            .refrescar("tinte=on");
+                                    ctx.getSource().sendSuccess(() -> Component.literal(
+                                            "[Luz] tinte del cristal: ON (el campo se rehornea)"),
+                                            false);
+                                    return 1;
+                                }))
+                        .then(Commands.literal("off")
+                                .executes(ctx -> {
+                                    team.visceral.organellium.render.lighting.VoxelOccupancy
+                                            .setTinte(false);
+                                    team.visceral.organellium.render.lighting.ReseteoNivel
+                                            .refrescar("tinte=off");
+                                    ctx.getSource().sendSuccess(() -> Component.literal(
+                                            "[Luz] tinte del cristal: OFF (el campo se rehornea)"),
+                                            false);
+                                    return 1;
+                                })))
                 .then(Commands.literal("info")
                         .executes(ctx -> {
                             String s = team.visceral.organellium.render.lighting.OrganelliumField

@@ -241,43 +241,47 @@ elseif ($Escena -eq 'dinamica') {
 }
 elseif ($Escena -eq 'cristal') {
     # ================== G15: EL CRISTAL TINE LA LUZ QUE LO CRUZA ==================
-    # UNA SALA PARTIDA EN DOS POR UNA PARED DE CRISTAL **AZUL**, con UNA antorcha al otro lado y la
-    # camara en LATERAL: en el mismo encuadre se ve el suelo de detras (ambar, luz directa) y el de
-    # delante (que SOLO se ilumina cruzando el cristal).
+    # UNA SALA PARTIDA EN DOS POR UNA PARED DE CRISTAL **AZUL**, con UNA linterna marina detras y la
+    # camara en LATERAL: en el mismo encuadre se ve el lado de detras (luz directa) y el de delante
+    # (que SOLO se ilumina cruzando el cristal).
     #
-    # POR QUE AZUL Y NO ROJO (idea del General, 19-11): la antorcha YA es ambar. Ambar filtrado por
-    # ROJO sigue pareciendo ambar (el ojo no ve el cambio); ambar filtrado por AZUL da violeta oscuro,
-    # que no se puede confundir con nada de la escena. Un A/B que no cambia la ESCALA del efecto con
-    # el color elegido no esta midiendo el tinte: esta midiendo si el tinte es naranja sobre naranja.
+    # POR QUE AZUL: la antorcha ya es ambar y ambar filtrado por ROJO sigue pareciendo ambar; ambar
+    # filtrado por AZUL da violeta oscuro (landmine 156). Y la fuente es BLANCA (`sea_lantern`) a
+    # proposito: con una fuente sin azul, "el tinte es sutil" y "la fuente no tiene azul que dejar
+    # pasar" son la misma foto.
     #
-    # Y la camara va de lado a proposito: de frente solo se veria un lado del cristal, y sin los dos
-    # lados en la MISMA foto no se puede juzgar (comparar dos fotos deja la duda de si cambio la
-    # escena; landmine 153).
-    $Cmds = ('gamerule sendCommandFeedback false;gamerule doDaylightCycle false;' +
-        'gamemode spectator;wait 20;' +
+    # LAS CUATRO FOTOS EN UNA SESION (2026-11-19): el tinte se conmuta EN CALIENTE
+    # (`/organellium light tinte on|off`), asi que el A/B no paga dos arranques del cliente ni sufre
+    # el efecto de orden -el primer brazo corre con el mundo recien creado y el campo a medio hornear,
+    # y salia "mas oscuro" siempre-. Y dos de las fotos llevan el modo debug del campo (`w = 2`): eso
+    # separa "el horneado no tinta" de "la composicion lo diluye", que son dos averias distintas y
+    # hasta hoy se confundian. (o_-)
+    $Cmds = ('gamerule sendCommandFeedback false;gamerule doDaylightCycle false;time set midnight;' +
+        'gamemode spectator;wait 10;' +
         # la sala: 11x11, suelo liso (piedra = albedo neutro)
-        'fill -8 195 -8 8 208 8 minecraft:air;wait 6;' +
-        'fill -5 199 -5 5 199 5 minecraft:smooth_stone;wait 4;' +
+        'fill -8 195 -8 8 208 8 minecraft:air;wait 4;' +
+        'fill -5 199 -5 5 199 5 minecraft:smooth_stone;wait 3;' +
         'fill -6 200 -6 -6 204 6 minecraft:smooth_stone;wait 3;' +
         'fill 6 200 -6 6 204 6 minecraft:smooth_stone;wait 3;' +
         'fill -6 200 -6 6 204 -6 minecraft:smooth_stone;wait 3;' +
         'fill -6 200 6 6 204 6 minecraft:smooth_stone;wait 3;' +
-        'fill -6 205 -6 6 205 6 minecraft:smooth_stone;wait 4;' +
-        # LA PARED DE CRISTAL AZUL: de pared a pared (el error de la primera version fue dejarla de 3
-        # de ancho en un pasillo de 5: la luz pasaba por los lados y los dos brazos salian iguales)
-        'fill -5 200 0 5 203 0 minecraft:blue_stained_glass;wait 6;' +
-        # LA UNICA FUENTE, DETRAS del cristal: una LINTERNA MARINA, no una antorcha.
-        #
-        # POR QUE (19-11, la observacion del General: "el tintado es demasiado sutil"): la antorcha es
-        # AMBAR (255, 200, 120) y un filtro AZUL tiene que comerse casi todo el rojo => queda un azul
-        # OSCURO, que el ojo lee como "mas oscuro" y no como "azul". Es fisica del filtro, no del
-        # codigo: un gel azul sobre tungsteno cuesta dos diafragmas. Con una fuente BLANCA
-        # (`sea_lantern`) el mismo codigo da azul limpio, y eso separa "el tinte es sutil" de "la
-        # fuente no tiene azul que dejar pasar".
+        'fill -6 205 -6 6 205 6 minecraft:smooth_stone;wait 3;' +
+        # LA PARED DE CRISTAL AZUL, de pared a pared
+        'fill -5 200 0 5 203 0 minecraft:blue_stained_glass;wait 3;' +
+        # LA UNICA FUENTE, DETRAS del cristal
         'setblock 0 200 3 minecraft:sea_lantern;wait 2;' +
         # camara LATERAL y baja: el suelo de los dos lados entra en el encuadre
-        'tp @s -3 201 -4 14 20;wait 160;organellium shot cr1-cristal')
-    Write-Host '[captura] escena=cristal (sala partida por cristal AZUL, camara lateral: G15)'
+        'tp @s -3 201 -4 14 20;wait 30;' +
+        # 1) COMPUESTA, tinte OFF
+        'organellium light tinte off;wait 40;organellium shot cr1-off;' +
+        # 2) COMPUESTA, tinte ON (se rehornea el campo: 256 secciones a 8 por frame)
+        'organellium light tinte on;wait 40;organellium shot cr2-on;' +
+        # 3) CAMPO CRUDO con el tinte ON: si aqui no hay azul, el fallo es del horneado
+        'organellium light debug on;wait 6;organellium shot cr3-crudo-on;' +
+        # 4) CAMPO CRUDO con el tinte OFF (la referencia del crudo)
+        'organellium light tinte off;wait 40;organellium shot cr4-crudo-off;' +
+        'organellium light debug off')
+    Write-Host '[captura] escena=cristal (cristal AZUL + linterna marina + lateral: 4 fotos en UNA sesion)'
 }
 elseif ($Escena -eq 'dimension') {
     # ================== G16/G19: EL CAMBIO DE DIMENSION NO SE HEREDA ==================
@@ -439,5 +443,11 @@ if ($sp) { Write-Host $sp.Line.Trim() } else { Write-Host 'sin linea de spirv' -
 Write-Host '== captura ==' -ForegroundColor Cyan
 $shot = Select-String -Path $log -Pattern 'Saved screenshot' | Select-Object -Last 1
 if ($shot) { Write-Host $shot.Line.Trim() } else { Write-Host 'SIN CAPTURA' -ForegroundColor Red }
-$png = Join-Path $Wt ('build/shots/' + $Tag + '/screenshots/shot.png')
-if (Test-Path $png) { Write-Host ('png: ' + $png) -ForegroundColor Green }
+# [DELTA] (2026-11-19) TODAS las fotos de la corrida, no solo `shot.png`: una escena puede sacar
+# varias en la MISMA sesion (es lo que abarata el A/B a la mitad y quita el efecto de orden). El
+# script solo imprimia `shot.png` y las demas se quedaban en la carpeta sin que nadie las viera. (o_-)
+$carpeta = Join-Path $Wt ('build/shots/' + $Tag + '/screenshots')
+if (Test-Path $carpeta) {
+    Get-ChildItem $carpeta -Filter *.png | Sort-Object LastWriteTime |
+        ForEach-Object { Write-Host ('png: ' + $_.FullName) -ForegroundColor Green }
+}

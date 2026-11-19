@@ -149,9 +149,28 @@ public final class VoxelOccupancy {
      * una ventana de colores a la luz del dia no se tine. Tenerlo para el cielo pide acumular
      * irradiancia POR CANAL (un `sum`, no un `max`): es un cambio del formato del texel (P2/P11).</p>
      */
-    public static final boolean TINTE =
+    public static volatile boolean TINTE =
             team.visceral.organellium.glue.config.OrganelliumFlags.getBoolean(
                     "organellium.light.cristal.tinte", true);
+
+    /**
+     * [DELTA] (2026-11-19) **EL TINTE SE ENCIENDE Y SE APAGA EN CALIENTE.**
+     *
+     * <p>Era {@code static final}: el A/B se hacia con DOS ARRANQUES del cliente y eso, ademas de
+     * costar el doble, metia un efecto de orden que se comio una conclusion entera -el primer brazo
+     * corre con el mundo recien creado y el campo a medio hornear, y salia "mas oscuro" siempre, se
+     * cambiara lo que se cambiara (medido: dos corridas con la MISMA configuracion diferian un 19 %
+     * de luma)-. La landmine 138 ya lo decia: para efectos finos hace falta un interruptor EN
+     * CALIENTE, misma sesion y mismo estado del mundo.</p>
+     *
+     * <p>Cambiar el flag NO basta: el color viaja en el alfa del albedo ({@link SectionAlbedo}) y el
+     * campo esta horneado. El comando llama tambien a {@code ReseteoNivel.refrescar}, que invalida
+     * los sellos (se re-escribe el albedo de las 256 secciones) y tira los tiles y el cache, asi que
+     * el campo se rehornea con el tinte nuevo. (o_-)</p>
+     */
+    public static void setTinte(boolean on) {
+        TINTE = on;
+    }
 
     public static final boolean ENABLED =
             !"false".equalsIgnoreCase(System.getProperty("organellium.light.occupancy", "true"));
