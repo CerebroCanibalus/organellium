@@ -2643,13 +2643,32 @@ public final class OrganelliumField {
         }
         sondaUltimaLuma = luma;
         sondaFijaN++;
+        // [DELTA] (2026-11-19, T2-A2) **EL TECHO DE LA SECCION, EN LA MISMA LECTURA (G8).**
+        // "El charco no supera a la fuente" se puede medir sin foto: el maximo de luma del TILE al
+        // que pertenece la sonda no puede pasar del nivel de la fuente. Se publica el maximo y el
+        // nivel del maximo; el juicio es `maxTileLuma <= lumaDeLaFuente` con la sonda puesta EN la
+        // fuente. Sin esto habria que adivinar en la foto cual pixel es la antorcha. (o_-)
+        int maxLuma255 = -1;
+        int maxNivel = -1;
+        for (int yy = 0; yy < TILE_H; yy++) {
+            for (int xx = 0; xx < TILE_W; xx++) {
+                int vv = ints.get((tileY * TILE_H + yy) * ATLAS_W + tileX * TILE_W + xx);
+                int l = (int) (0.2126f * (vv & 0xFF) + 0.7152f * ((vv >>> 8) & 0xFF)
+                        + 0.0722f * ((vv >>> 16) & 0xFF) + 0.5f);
+                if (l > maxLuma255) {
+                    maxLuma255 = l;
+                    maxNivel = (((vv >>> 24) & 0xFF) * 15 + 127) / 255;
+                }
+            }
+        }
         Initializer.LOGGER.info("[sonda fija] n={} ({},{},{}) slot={} texel=({},{}) v=0x{} nivel={} "
-                        + "luma={} salto={} maxSalto={} cambios={}",
+                        + "luma={} salto={} maxSalto={} cambios={} maxTileLuma={} nivelDelMax={}",
                 sondaFijaN, sondaFijaX, sondaFijaY, sondaFijaZ, slot, texelX, texelY,
                 Integer.toHexString(v), a * 15 / 255,
                 String.format(java.util.Locale.ROOT, "%.5f", luma),
                 String.format(java.util.Locale.ROOT, "%.5f", salto),
-                String.format(java.util.Locale.ROOT, "%.5f", sondaMaxSalto), sondaCambios);
+                String.format(java.util.Locale.ROOT, "%.5f", sondaMaxSalto), sondaCambios,
+                String.format(java.util.Locale.ROOT, "%.5f", maxLuma255 / 255.0f), maxNivel);
     }
 
     /** [DELTA] T3-l: el conteo. Si `conTinte` es 0 y el host dice 44, el viaje esta roto. (x_x) */
