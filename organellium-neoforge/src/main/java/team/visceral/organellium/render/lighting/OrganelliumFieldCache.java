@@ -28,7 +28,7 @@ import net.vulkanmod.Initializer;
  * LLM: el dato ya calculado se guarda y se reutiliza.
  *
  * <p><b>POR QUE ES VALIDO</b>: el near tier es una funcion PURA de (geometria, emisores) del halo de
- * ±1 seccion. Si el hash de ese halo no cambio, el valor horneado sigue siendo exacto. Por eso la
+ * +/-1 seccion. Si el hash de ese halo no cambio, el valor horneado sigue siendo exacto. Por eso la
  * clave del cache es un HASH DE CONTENIDO, no una marca de tiempo: un cambio hecho por otro jugador
  * (o en otra sesion) invalida solo las secciones afectadas.
  *
@@ -107,6 +107,15 @@ public final class OrganelliumFieldCache {
     };
 
     private static int huella = -1;
+
+    /**
+     * [DELTA] (2026-11-19, T3-y): tira la huella memorizada. La llama quien cambia en caliente un
+     * flag que entra en ella (hoy, {@code /organellium light tinte}); si no, el valor viejo se queda
+     * pegado hasta reiniciar y el cache seguiria sirviendose con la ley anterior. (o_-)
+     */
+    public static synchronized void invalidarHuella() {
+        huella = -1;
+    }
     private static int leidos;
 
     /** Las rutas de la ley (para el gate: si una se mueve, la huella dejaria de proteger). (o_-) */
@@ -142,7 +151,20 @@ public final class OrganelliumFieldCache {
         // `medio`, y como el hash de contenido coincide (el mundo no cambio) el cache lo da por bueno.
         // Es exactamente la regla que ya se incumplio tres veces en esta clase: "la version es la de
         // la LEY, no la del mundo". Aqui la ley incluye sus flags. (x_x)
-        int h = (0x811C9DC5 ^ VERSION ^ (OrganelliumField.PENUMBRA_MODO * 0x9E3779B1));
+        // [DELTA] (2026-11-19, T3-y) **EL TINTE DEL CRISTAL ENTRA EN LA HUELLA, Y FALTABA.**
+        //
+        // MEDIDO el 19-11 con la escena del cristal y `-KeepSaves`: el brazo con el tinte OFF salia
+        // AZUL MARINO y el ON salia gris, o sea LO CONTRARIO de lo que predice la fisica. La causa era
+        // esta: el brazo OFF servia 413 secciones del CACHE EN DISCO, horneado en la corrida anterior
+        // con el tinte encendido. La huella no cambiaba porque los kernels son los mismos; lo que
+        // cambia es un FLAG, y el flag cambia el VALOR horneado.
+        //
+        // Es la MISMA regla que ya se incumplio con la penumbra (arriba): "la version es la de la LEY,
+        // no la del mundo". Con mundo nuevo (sin cache) el A/B sale bien: azul +0,0275 -> +0,0412 y
+        // luma 0,3060 -> 0,3020. (x_x)
+        int h = (0x811C9DC5 ^ VERSION ^ (OrganelliumField.PENUMBRA_MODO * 0x9E3779B1)
+                ^ ((VoxelOccupancy.TINTE ? 1 : 0) * 0x85EBCA6B)
+                ^ ((VoxelOccupancy.CRISTAL ? 1 : 0) * 0xC2B2AE35));
         int leidosAhora = 0;
         for (String ruta : LEY) {
             int hr = 0x811C9DC5;
@@ -201,7 +223,7 @@ public final class OrganelliumFieldCache {
      * El hash de 64 bits de la seccion: el plegado de (la ocupacion + los emisores) de su HALO.
      *
      * <p>El halo son las secciones que pueden cambiar el valor horneado: el march de oclusion pasa por
-     * ellas y los emisores de ellas aportan. Con el radio de vanilla (15) el halo es de ±1 seccion
+     * ellas y los emisores de ellas aportan. Con el radio de vanilla (15) el halo es de +/-1 seccion
      * (3x3x3 = 27).
      */
     public static long hash(int sx, int sy, int sz) {

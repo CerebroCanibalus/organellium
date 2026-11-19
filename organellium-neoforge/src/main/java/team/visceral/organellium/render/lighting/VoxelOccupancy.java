@@ -170,6 +170,10 @@ public final class VoxelOccupancy {
      */
     public static void setTinte(boolean on) {
         TINTE = on;
+        // [DELTA] (2026-11-19, T3-y): el flag entra en la huella del cache, asi que la memorizada
+        // deja de valer. Sin esto, el A/B en caliente serviria los tiles del estado anterior y el
+        // efecto medido seria el del brazo de antes (medido: brazo OFF azul marino por el cache). (x_x)
+        team.visceral.organellium.render.lighting.OrganelliumFieldCache.invalidarHuella();
     }
 
     public static final boolean ENABLED =
