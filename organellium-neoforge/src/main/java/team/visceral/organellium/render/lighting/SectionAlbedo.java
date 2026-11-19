@@ -8,7 +8,7 @@
 // el redstone rojo puro.
 //
 // COMO VIAJA: la CPU lo llena EN LA MISMA PASADA que descubre los emisores (`SectionEmitters.writeSlot`
-// ya recorre los 4096 bloques de la seccion; añadir una lectura de MapColor por bloque no abre una
+// ya recorre los 4096 bloques de la seccion; anadir una lectura de MapColor por bloque no abre una
 // segunda pasada), queda en este array de host (4 MB) y sube POR SECCION con el MISMO compute de
 // subida del cache (`field_upload.csh`, que escribe donde le apunten el binding: aqui, la imagen de
 // albedo). Sin imagen nueva de por medio, sin pipeline nuevo, sin tocar el vertex.
@@ -40,6 +40,32 @@ public final class SectionAlbedo {
     private static int colaHead;
     private static int colaCount;
     private static long escrituras;
+
+    /**
+     * [DELTA] (2026-11-19, T3) **CUANTAS MUESTRAS LLEVAN ALFA DE TINTE, EN EL MUNDO REAL.**
+     *
+     * <p>La duda que cierra este contador no es "la formula esta bien" (eso ya lo fija un test): es
+     * <b>si en un mundo de verdad hay celdas marcadas</b>. El test unitario construye un estado con
+     * `indiceDeTinte` a mano; si en la escena del cristal el numero sale 0, el fallo esta en QUIEN
+     * LLAMA (o en el bloque que se lee), no en la GPU, y el readback seria tiempo perdido. Y si sale
+     * &gt; 0, el dato existe en el staging y el siguiente sospechoso es el viaje a la imagen.</p>
+     *
+     * <p>Se lleva INCREMENTAL (en `pon` y en `limpiar`) en vez de recorrer 4 MB cada vez que la
+     * telemetria pide `stats()`: el array es grande y la linea del log se imprime cada segundo. (o_-)</p>
+     */
+    private static long tenidos;
+
+    /** Lleva `tenidos` al dia. El alfa de tinte es el rango [224, 239] (ver {@link #ALFA_TINTE_BASE}). (o_-) */
+    private static void ajustarTenidos(int antes, int ahora) {
+        int a = (antes >>> 24) & 0xFF;
+        int b = (ahora >>> 24) & 0xFF;
+        if (a >= ALFA_TINTE_BASE && a <= ALFA_TINTE_TOPE) {
+            tenidos--;
+        }
+        if (b >= ALFA_TINTE_BASE && b <= ALFA_TINTE_TOPE) {
+            tenidos++;
+        }
+    }
 
     private SectionAlbedo() {
     }
@@ -87,7 +113,10 @@ public final class SectionAlbedo {
      */
     public static void pon(int rslot, int s, int argb, int tinte) {
         int alfa = tinte < 0 ? 0xFF : ALFA_TINTE_BASE + (tinte & 15);
-        DATA[rslot * SAMPLES + s] = (argb & 0x00FFFFFF) | (alfa << 24);
+        int idx = rslot * SAMPLES + s;
+        int ahora = (argb & 0x00FFFFFF) | (alfa << 24);
+        ajustarTenidos(DATA[idx], ahora);          // (o_-) el contador se lleva al dia en la escritura
+        DATA[idx] = ahora;
         if (!SUCIA[rslot]) {
             SUCIA[rslot] = true;
             QUEUE[(colaHead + colaCount) % SECTIONS] = rslot;
@@ -98,6 +127,9 @@ public final class SectionAlbedo {
 
     /** Limpia el albedo de una seccion (la que no tiene chunk: sin datos => sin rebote, no el de otra). */
     public static void limpiar(int rslot) {
+        for (int i = rslot * SAMPLES; i < (rslot + 1) * SAMPLES; i++) {
+            ajustarTenidos(DATA[i], 0);            // (o_-) limpiar tambien descuenta lo que tina
+        }
         java.util.Arrays.fill(DATA, rslot * SAMPLES, (rslot + 1) * SAMPLES, 0);
         if (!SUCIA[rslot]) {
             SUCIA[rslot] = true;
@@ -124,6 +156,17 @@ public final class SectionAlbedo {
     }
 
     public static String stats() {
-        return "albedo[sucias=" + colaCount + " escrituras=" + escrituras + "]";
+        return "albedo[sucias=" + colaCount + " escrituras=" + escrituras
+                + " tenidos=" + tenidos + "]";
+    }
+
+    /**
+     * [DELTA] (2026-11-19, T3): cuantas muestras del albedo llevan alfa de TINTE ahora mismo.
+     *
+     * <p>Es la mitad CPU de la pregunta "el cristal tine": si esto es 0 en una escena con cristal,
+     * no hay nada que subir y el readback de la GPU solo puede dar 0. (o_-)</p>
+     */
+    public static long tenidos() {
+        return tenidos;
     }
 }
