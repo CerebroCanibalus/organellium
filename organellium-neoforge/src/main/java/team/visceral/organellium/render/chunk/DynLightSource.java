@@ -60,12 +60,25 @@ public final class DynLightSource {
     /** Resultado reusado: 7 floats, sin allocaciones por frame. Indices = {x,y,z,int,r,g,b}. */
     private static final float[] OUT = new float[7];
 
+    /** [DELTA] P10: cuantas fuentes quedaron empaquetadas para el SPLAT este frame. (o_-) */
+    private static int splatCount;
+
     /** Scratch de la direccion camara->fuente antes de rotarla a espacio de vista. */
     private static final Vector3f SCRATCH = new Vector3f();
 
-    /** Empaquetado de las K fuentes (4 floats c/u) para {@link DynLightState#setSources}. */
-    private static final float[] POS = new float[DynLightState.MAX_SOURCES * 4];
-    private static final float[] PARAMS = new float[DynLightState.MAX_SOURCES * 4];
+    /**
+     * [DELTA] LUMINA 2.0 P10 (2026-11-18): EL EMPAQUETADO ES DEL SPLAT (64), no del UBO (8).
+     *
+     * <p>La lista es UNA: se calcula una vez por frame y la consumen dos sitios con presupuestos
+     * distintos -el SPLAT del campo (todas, hasta {@code DynLightSplatSources.MAX}) y el UBO del
+     * fragment (las 8 primeras, que son las de mas score)-. Separar el ALMACEN del CONSUMO es lo que
+     * permite 64 fuentes sin tocar 16 shaders ni el layout std140.</p>
+     */
+    public static final int SPLAT_MAX = team.visceral.organellium.render.lighting.DynLightSplatSources.MAX;
+
+    /** Empaquetado de las fuentes (4 floats c/u) para {@link DynLightState#setSources} y el splat. */
+    private static final float[] POS = new float[SPLAT_MAX * 4];
+    private static final float[] PARAMS = new float[SPLAT_MAX * 4];
 
     /**
      * [DELTA] L3 (2026-10-19): kill-switch de los emisores EN ENTIDADES (mob con antorcha, item
@@ -76,7 +89,7 @@ public final class DynLightSource {
             !"false".equalsIgnoreCase(System.getProperty("organellium.light.entitySources", "true"));
 
     /** Scratch del top-K (indices de candidatos, de mayor a menor score). */
-    private static final int[] TOP = new int[DynLightState.MAX_SOURCES];
+    private static final int[] TOP = new int[SPLAT_MAX];
 
     /** Color de un mob ARDIENDO: no lleva nada en la mano y aun asi emite. (^o^) */
     private static final float FLAME_R = 1.0f;
@@ -167,7 +180,7 @@ public final class DynLightSource {
                 // Lo anterior tomaba "los K mas cercanos" (una antorcha a 3 bloques DETRAS de una
                 // pared le robaba la ranura a una al frente) y ademas solo veia la MANO del jugador:
                 // un mob con antorcha no iluminaba. Ver docs/plans/luz-fases.md.
-                if (mc.level != null && n < DynLightState.MAX_SOURCES) {
+                if (mc.level != null && n < SPLAT_MAX) {
                     n = addScoredSources(n, mc, cam, modelView);
                 }
             }
@@ -175,13 +188,31 @@ public final class DynLightSource {
 
         // [DELTA] L2-Vulkan multi-fuente: publica SIEMPRE (tambien con n = 0) para que no quede el
         // frame anterior pegado; las ranuras no usadas quedan en CERO (w = 0 => INERTE).
-        DynLightState.setSources(n, POS, PARAMS);
+        // [DELTA] P10: al UBO del FRAGMENT solo las 8 primeras (las de mas score); el splat lee la
+        // lista entera de `splatPos()`.
+        DynLightState.setSources(Math.min(n, DynLightState.MAX_SOURCES), POS, PARAMS);
+        splatCount = n;
         // [DELTA] L2c: el MISMO dato primario va al estado compartido, que alimenta los shaders de
         // VANILLA (entidad, sombra, particula) desde el mixin de `ShaderInstance#apply` y ahora
         // tambien el par `u_DynLight`/`u_DynLightParams` del UBO de Vulkan. Una sola fuente para los
         // dos backends. Intensidad 0 => apagado (vanilla exacto).
         DynLightState.set(OUT[0], OUT[1], OUT[2], OUT[3], OUT[4], OUT[5], OUT[6]);
         return OUT;
+    }
+
+    /** [DELTA] P10: cuantas fuentes se empaquetaron este frame para el SPLAT (puede ser > 8). (o_-) */
+    public static int splatCount() {
+        return splatCount;
+    }
+
+    /** [DELTA] P10: la lista del SPLAT, en mundo relativo a camara (4 floats por fuente). (o_-) */
+    public static float[] splatPos() {
+        return POS;
+    }
+
+    /** [DELTA] P10: radio + rgb de la lista del SPLAT (4 floats por fuente). (o_-) */
+    public static float[] splatParams() {
+        return PARAMS;
     }
 
     /**
@@ -430,7 +461,7 @@ public final class DynLightSource {
             }
         }
 
-        int got = DynLightCandidates.topK(DynLightState.MAX_SOURCES - n, TOP);
+        int got = DynLightCandidates.topK(SPLAT_MAX - n, TOP);
         for (int i = 0; i < got; i++) {
             int c = TOP[i];
             // El candidato guarda la posicion RELATIVA a la camara => se le vuelve a sumar la camara.

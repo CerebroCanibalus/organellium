@@ -242,12 +242,45 @@ elseif ($Escena -eq 'cristal') {
         'fill -2 200 -2 2 204 -2 minecraft:smooth_stone;wait 3;' +
         # LA PARED DE CRISTAL ROJO (3 de ancho x 4 de alto, de pared a pared)
         'fill -1 200 3 1 203 3 minecraft:red_stained_glass;wait 6;' +
-        # LA FUENTE, DETRAS del cristal. Y una SEGUNDA igual a la vista (al otro lado del cristal),
-        # para poder comparar en LA MISMA FOTO el suelo tintado y el suelo directo.
+        # LA UNICA FUENTE VA DETRAS DEL CRISTAL, y el pasillo de delante NO tiene ninguna otra: si el
+        # tinte no existiera, el suelo de delante estaria AMBAR (la luz de la antorcha) o negro (si la
+        # atenuacion del cristal se lo comiera). Con una segunda antorcha DELANTE (lo que habia en la
+        # primera version de la escena) esa luz directa domina la imagen y el A/B sale identico: se
+        # mide el tinte mirando la parte de la escena cuya UNICA luz ha cruzado el cristal.
         'setblock 0 200 6 minecraft:torch;wait 2;' +
-        'setblock 1 200 -1 minecraft:torch;wait 2;' +
         'tp @s 0 202 -1 0 14;wait 160;organellium shot cr1-cristal')
     Write-Host '[captura] escena=cristal (pasillo con pared de cristal rojo: G15, dE del suelo)'
+}
+elseif ($Escena -eq 'dinamica64') {
+    # ================== G11: 64 LUCES DINAMICAS DE VERDAD ==================
+    # La escena tiene que tener SESENTA Y CUATRO fuentes que NO puedan estar horneadas: un mob con
+    # una antorcha en la mano no es un bloque del mundo, asi que va por el camino dinamico (el splat).
+    # Son 64 zombis en rejilla, sin IA y sin gravedad, con una antorcha en la mano. Con
+    # `organellium.light.splat.max=8` el motor de antes solo veria 8; con 64 (el default) tiene que
+    # iluminar la sala ENTERA. La medida de coste es el medidor de frame:
+    #   -ExtraCfg "organellium.perfil=true|organellium.light.splat.max=8"  (brazo de 8)
+    #   -ExtraCfg "organellium.perfil=true|organellium.light.splat.max=64" (brazo de 64)
+    # sobre el MISMO mundo (-KeepSaves): asi la unica diferencia es el numero de fuentes.
+    $invoca = ''
+    for ($i = 0; $i -lt 64; $i++) {
+        $gx = (($i % 8) * 2.5) - 8.75
+        $gz = ([math]::Floor($i / 8) * 2.5) - 8.75
+        $invoca += ('summon minecraft:zombie ' + $gx.ToString('0.0') + ' 200 ' + $gz.ToString('0.0') +
+            ' {NoAI:1b,Silent:1b,Invulnerable:1b,PersistenceRequired:1b,NoGravity:1b,' +
+            'HandItems:[{id:"minecraft:torch",count:1},{}]};wait 1;')
+    }
+    $Cmds = ('gamerule sendCommandFeedback false;gamerule doDaylightCycle false;' +
+        'gamemode spectator;wait 20;' +
+        'fill -14 195 -14 14 208 14 minecraft:air;wait 6;' +
+        'fill -12 199 -12 12 199 12 minecraft:smooth_stone;wait 4;' +
+        'fill -13 200 -13 -13 204 13 minecraft:smooth_stone;wait 3;' +
+        'fill 13 200 -13 13 204 13 minecraft:smooth_stone;wait 3;' +
+        'fill -12 200 13 12 204 13 minecraft:smooth_stone;wait 3;' +
+        'fill -12 205 -12 12 205 12 minecraft:smooth_stone;wait 4;' +
+        # LAS 64 FUENTES
+        $invoca +
+        'tp @s 0 202 -11 0 10;wait 160;organellium shot d64-rejilla')
+    Write-Host '[captura] escena=dinamica64 (64 zombis con antorcha: G11, el coste de 64 fuentes)'
 }
 elseif ($Escena -eq 'dimension') {
     # ================== G16/G19: EL CAMBIO DE DIMENSION NO SE HEREDA ==================
@@ -306,7 +339,7 @@ elseif ($Escena -eq 'noche') {
     Write-Host '[captura] escena=noche (meseta 25x25 a medianoche: entidades, tintes, horizonte)'
 }
 elseif ($Escena -ne 'ninguna') {
-    throw ("escena desconocida: '" + $Escena + "' (sala|pasillo|dinamica|noche|dimension|cristal|ninguna)")
+    throw ("escena desconocida: '" + $Escena + "' (sala|pasillo|dinamica|dinamica64|noche|dimension|cristal|ninguna)")
 }
 
 # 4-ter-bis) LAS CUATRO MAGNITUDES, EN LA MISMA SESION. El equilibrio fisico de una sala de piedra es

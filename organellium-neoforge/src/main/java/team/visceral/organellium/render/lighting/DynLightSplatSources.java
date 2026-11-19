@@ -37,8 +37,22 @@ import team.visceral.organellium.render.chunk.DynLightState;
  */
 public final class DynLightSplatSources {
 
-    /** Cuantas fuentes caben (las mismas que el UBO del fragment: `DynLightState.MAX_SOURCES`). */
-    public static final int MAX = DynLightState.MAX_SOURCES;
+    /**
+     * [DELTA] LUMINA 2.0 P10 (2026-11-18): **CUANTAS FUENTES CABEN EN EL SPLAT (64), INDEPENDIENTE
+     * DEL UBO DEL FRAGMENT.**
+     *
+     * <p>Antes era `DynLightState.MAX_SOURCES` (8) porque las dos cosas eran la misma lista. Al
+     * separarlas se puede subir el VOLUMEN (el terreno, que son todos los pixeles) sin tocar el UBO
+     * del fragment, que tiene el array `vec4 u_DynLightArray[8]` declarado en <b>16 shaders</b> y un
+     * layout std140 que hay que cambiar en bloque (y ahi el bucle es POR PIXEL, con un DDA por
+     * fuente: 64 seria 8x el coste de cada entidad).</p>
+     *
+     * <p>El limite del fragment queda declarado: las ENTIDADES ven las 8 mas puntuadas; el TERRENO ve
+     * las 64. {@code organellium.light.splat.max} (default 64) es el brazo de A/B y
+     * {@code =8} devuelve el comportamiento de antes al byte.</p>
+     */
+    public static final int MAX = Math.max(1, Math.min(64,
+            Integer.getInteger("organellium.light.splat.max", 64)));
 
     /** 8 uints por fuente (el shader los lee con el mismo stride). */
     public static final int UINTS_PER_SOURCE = 8;
@@ -81,9 +95,11 @@ public final class DynLightSplatSources {
      */
     public static void upload(VkCommandBuffer cb, double camX, double camY, double camZ) {
         STAGING_I.clear();
-        int n = Math.min(DynLightState.sourceCount(), MAX);
-        float[] pos = DynLightState.sourcePos();
-        float[] par = DynLightState.sourceParams();
+        // [DELTA] P10: la lista del SPLAT (hasta 64) sale de `DynLightSource`, no del UBO del
+        // fragment (que se queda en 8 a proposito: ver `MAX`).
+        int n = Math.min(team.visceral.organellium.render.chunk.DynLightSource.splatCount(), MAX);
+        float[] pos = team.visceral.organellium.render.chunk.DynLightSource.splatPos();
+        float[] par = team.visceral.organellium.render.chunk.DynLightSource.splatParams();
         for (int i = 0; i < n; i++) {
             int o = i * 4;
             float inten = pos[o + 3];
