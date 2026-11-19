@@ -247,13 +247,17 @@ elseif ($Escena -ne 'ninguna') {
 # 4-ter-bis) LAS CUATRO MAGNITUDES, EN LA MISMA SESION. El equilibrio fisico de una sala de piedra es
 #            100 (1,79x la luz directa); 40 es 1,32x. Con las cuatro fotos se elige el preset mirando.
 if ($AbEscala) {
+    # esc0 ES LA PRUEBA DECISIVA: la GI encendida con la MAGNITUD a cero. Si esc0 no vuelve a la
+    # referencia (`ab1-gi-off`), la luz que entra no viene de la escala y hay que buscar el termino
+    # (paso el 18-11: se atribuyo a la difusion lo que venia de otro sitio).
     $Cmds = $Cmds + ';' + ('organellium lumina gi on;organellium lumina salto on;' +
-        'organellium lumina escala 40;wait 120;organellium shot esc40;' +
-        'organellium lumina escala 60;wait 120;organellium shot esc60;' +
-        'organellium lumina escala 75;wait 120;organellium shot esc75;' +
-        'organellium lumina escala 100;wait 120;organellium shot esc100;' +
+        'organellium lumina escala 0;wait 140;organellium shot esc0;' +
+        'organellium lumina escala 20;wait 140;organellium shot esc20;' +
+        'organellium lumina escala 40;wait 140;organellium shot esc40;' +
+        'organellium lumina escala 60;wait 140;organellium shot esc60;' +
+        'organellium lumina escala 100;wait 140;organellium shot esc100;' +
         'organellium lumina escala 60;organellium lumina gi off;wait 60')
-    Write-Host '[captura] + las cuatro magnitudes de la GI (40 / 60 / 75 / 100 %)'
+    Write-Host '[captura] + las magnitudes de la GI (0 / 20 / 40 / 60 / 100 %; 0 = control del termino)'
 }
 
 # 4-quater) EL A/B DE LA GI, EN CUALQUIER ESCENA. Cuatro fotos con el MISMO cliente, el MISMO mundo y
