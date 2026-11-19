@@ -1513,7 +1513,7 @@ public final class OrganelliumField {
                                 + "seccionesViejas={} tilesValidos={} hornados={} pendientes={} "
                                 + "apagados={} huerfanos={} grillaRefrescos={} grillaCambios={} "
                                 + "splats={} dormidos={} splatSecciones={}/256 reboteRestante={} "
-                                + "atlasEntero={} albedo={} cache={} bricks={} gi={} "
+                                + "atlasEntero={} albedo={} cache={} ladder={} bricks={} gi={} "
                                 + "horneadoMax={}@{}ms horneadoVentana={} presupuesto={}ms "
                                 + "prioridad={} jugadorEnLaCaja=({},{},{})",
                         SectionEmitters.totalInBox(), SectionEmitters.sectionsWithEmittersInBox(),
@@ -1531,6 +1531,15 @@ public final class OrganelliumField {
                         // solo se publicaba el numerador y el denominador estaba en otro campo de la
                         // misma linea, que es como se publica un 100 % que no lo es.
                         cacheResumen(),
+                        // [DELTA] (2026-11-19) LA ESCALERA, EN LA TELEMETRIA PERIODICA.
+                        //
+                        // POR QUE AQUI: el reporte del 19-11 dice "a la lejania se pierde el color de
+                        // la luz, cosa que ya habiamos arreglado". El tono lejano lo pone la CELDA de
+                        // la rejilla (`orgTonoLuz`), y una celda sin fuente se escribe BLANCA (F10):
+                        // si `n` (nodos) o `conLuz` (secciones con luz del barrido) son 0 a la
+                        // distancia, el color se pierde por AUSENCIA de dato, no por el tinte. Este
+                        // numero solo existia en la linea de `stats()`, que nadie imprime. (o_-)
+                        LadderEmitters.stats(),
                         // [DELTA] LUMINA 2.0 P2 (2026-11-18): EL ESTADO DE LOS BRICKS, EN EL LOG.
                         // Un camino que no dice si esta encendido ni cuanto trabaja es un camino que
                         // miente (landmine 131). `off` = el vertice lee el atlas de secciones; `on

@@ -77,10 +77,18 @@ foreach ($lg in @($logFrio, $logCal)) {
     $foto = Select-String -Path $lg -Pattern 'Saved screenshot' | Select-Object -Last 1
     if (-not $foto) { throw ('la corrida no hizo foto (el arnes no llego al final): ' + $lg) }
 }
+
 Write-Host ''
-Write-Host '== G12: HIT DEL CACHE ==' -ForegroundColor Cyan
-$py = 'python'
-& $py (Join-Path $Pri 'scripts/cache_hit.py') $logFrio $logCal '--gate' $Gate
+Write-Host '== G12: HIT DEL CACHE (las dos corridas) ==' -ForegroundColor Cyan
+python (Join-Path $Pri 'scripts/cache_hit.py') $logFrio $logCal
+
+# [DELTA] (2026-11-19) **LA PUERTA SE JUZGA CON LA CORRIDA CALIENTE, NO CON LA PEOR DE LAS DOS.**
+# La fria es el CONTROL: su hit DEBE ser ~0 (no hay nada que servir) y si la metieramos en el gate,
+# G12 no podria pasar nunca por muy bien que funcione el cache. Se ve en la corrida del 19-11:
+# 3,1 % / 59,9 % y el gate salia "NO PASA" con el 3,1 %.
+Write-Host ''
+Write-Host ('== G12: LA PUERTA (solo la caliente, ' + $caliente + ') ==') -ForegroundColor Cyan
+python (Join-Path $Pri 'scripts/cache_hit.py') $logCal '--gate' $Gate
 $veredicto = $LASTEXITCODE
 if ($veredicto -eq 0) {
     Write-Host '[g12] PASA' -ForegroundColor Green

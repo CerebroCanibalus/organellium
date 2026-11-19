@@ -147,6 +147,14 @@ if (-not [string]::IsNullOrWhiteSpace($ExtraCfg)) {
     }
 }
 
+# 4-quater) LAS OPCIONES DEL JUEGO: 30 FPS, SIN VSYNC, NO PAUSAR AL PERDER EL FOCO Y SIN SONIDO.
+#
+# (pedido del General, 19-11: "el test se pone en pausa cuando minimizo... solo 30 FPS, sin
+# sonido"). La logica vive en `scripts/lib/opciones_juego.ps1` para que el cliente de prueba y el
+# banco no puedan divergir. (o_-)
+. (Join-Path $Pri 'scripts/lib/opciones_juego.ps1')
+Set-OpcionesPrueba -RunDir $run
+
 # 4-ter) LAS CUATRO ESCENAS CANONICAS.
 #
 # POR QUE CUATRO Y NO UNA POR FENOMENO: casi todo lo que hay que mirar de LUMINA convive en la misma
