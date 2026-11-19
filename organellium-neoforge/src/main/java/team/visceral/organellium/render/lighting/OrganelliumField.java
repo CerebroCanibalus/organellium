@@ -2282,6 +2282,22 @@ public final class OrganelliumField {
         }
         int subidas = 0;
         try (MemoryStack stack = stackPush()) {
+            // [DELTA] (2026-11-19, T3-j) **LA IMAGEN DEL ALBEDO TIENE QUE ESTAR EN `GENERAL` O LAS
+            // ESCRITURAS SE DESCARTAN EN SILENCIO.** Aqui no habia NINGUNA transicion: el
+            // `imageStore` de `field_upload.csh` caia sobre el layout que dejara el frame anterior
+            // (`SHADER_READ_ONLY` si el splat la habia leido como sampler) y el vendor lo tiraba sin
+            // error, sin warning y sin contador. Es la landmine 133, que ya costo tres veces lo
+            // mismo (el composito, las cascadas del sol y el atlas de bricks).
+            //
+            // MEDIDO el 19-11 (escena del cristal, instrumento `w = 7`): el array de host tiene 44
+            // muestras con alfa 235 (`enArray=44`, contadas una a una) y el croma del campo sigue
+            // siendo 0,549/0,541 (gris) con el tinte OFF y ON. La CPU entrega el dato y la GPU no lo
+            // ve: el unico eslabon sin layout era este. (x_x)
+            VulkanImage.transitionLayout(stack, cb, albedoImage, 0,
+                    albedoImage.getCurrentLayout(), VK_IMAGE_LAYOUT_GENERAL,
+                    VK_PIPELINE_STAGE_ALL_COMMANDS_BIT,
+                    VK_ACCESS_MEMORY_READ_BIT | VK_ACCESS_MEMORY_WRITE_BIT,
+                    VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_ACCESS_SHADER_WRITE_BIT);
             int slot = SectionAlbedo.tomarSucia();
             while (slot >= 0 && subidas < ALBEDO_UPLOADS_PER_FRAME) {
                 // la posicion de MUNDO de ese slot (la seccion que lo ocupa AHORA)
@@ -2327,6 +2343,17 @@ public final class OrganelliumField {
                 uploadPipeline.dispatch(cb, SectionAlbedo.SAMPLES / 64, 1, 1);
                 subidas++;
                 slot = SectionAlbedo.tomarSucia();
+            }
+            // [DELTA] T3-j: y al terminar, lo escrito queda visible a los que LEEN el albedo en el
+            // mismo frame (el horneado y el splat lo hacen con `imageLoad`). Se deja en GENERAL, que
+            // es el layout que los dos piden. (o_-)
+            if (subidas > 0) {
+                try (MemoryStack stack2 = stackPush()) {
+                    VulkanImage.transitionLayout(stack2, cb, albedoImage, 0,
+                            VK_IMAGE_LAYOUT_GENERAL, VK_IMAGE_LAYOUT_GENERAL,
+                            VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_ACCESS_SHADER_WRITE_BIT,
+                            VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_ACCESS_SHADER_READ_BIT);
+                }
             }
         } catch (Throwable t) {
             Initializer.LOGGER.error("[OrganelliumField] fallo la subida del albedo", t);
