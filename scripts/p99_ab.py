@@ -3,12 +3,15 @@
 Uso:  python scripts/p99_ab.py <log-a> <log-b>
 
 Lee las lineas `[perfil] Xs frames=N ... p50 p95 p99 max ms | tirones=N` y las de reparto
-(`[perfil] PEOR ... campo= splat= blur= terreno= resto=`) y compara las MEDIANAS.
+(`[perfil] PEOR ... campo= splat= ...`) y compara las MEDIANAS.
 
 Se usa la MEDIANA y no la media porque un solo tiron de 300 ms mueve la media y no es "el frame
 tipico"; y se comparan brazos DENTRO de la misma sesion/mundo (regla L6 del proyecto). El reparto
-por pieza es lo que dice si el coste de las 64 luces se paga donde se cree (el SPLAT del campo, que
-ilumina el terreno = todos los pixeles) y no en el fragment (que se queda en 8 a proposito).
+por pieza dice si el coste de las 64 luces se paga donde se cree: en el SPLAT del campo, que ilumina
+el TERRENO (todos los pixeles) y no en el fragment (que se queda en 8 a proposito).
+
+Las claves del reparto se leen GENERICAS (`clave=valor`): el reparto ya cambio de campos una vez y
+un regex con el orden clavado habria dado "sin datos" en silencio (landmine 151). (o_-)
 
 ASCII puro. (o_-)
 """
@@ -20,9 +23,8 @@ PAT = re.compile(
     r'\[perfil\]\s+[\d.]+s\s+frames=(\d+)\s+fps=([\d.]+)\s*\|\s*'
     r'p50=([\d.]+)\s+p95=([\d.]+)\s+p99=([\d.]+)\s+max=([\d.]+)\s*ms\s*\|\s*tirones=(\d+)')
 
-PAT_PEOR = re.compile(
-    r'\[perfil\]\s+PEOR\s+([\d.]+)ms\s*\|\s*campo=([\d.]+)\s+splat=([\d.]+)\s+'
-    r'blur=([\d.]+)\s+terreno=([\d.]+)\s*\|\s*resto=([\d.]+)')
+PAT_PEOR = re.compile(r'\[perfil\]\s+PEOR\s+([\d.]+)ms\s*\|(.*)')
+PAT_PAR = re.compile(r'([a-z]+)=([\d.]+)')
 
 # Las primeras lineas son el arranque (chunks entrando, campo a medio hornear): no son regimen.
 CALENTAMIENTO = 4
@@ -38,7 +40,9 @@ def leer(ruta):
                 continue
             m = PAT_PEOR.search(linea)
             if m:
-                peor.append([float(m.group(i)) for i in range(1, 7)])
+                partes = {k: float(v) for k, v in PAT_PAR.findall(m.group(2))}
+                partes['peor'] = float(m.group(1))
+                peor.append(partes)
     return frames[CALENTAMIENTO:], peor[CALENTAMIENTO:]
 
 
@@ -56,9 +60,11 @@ def resumen(ruta):
         'tirones': statistics.median(x[5] for x in frames),
     }
     if peor:
-        nombres = ('campo', 'splat', 'blur', 'terreno', 'resto')
-        for i, nombre in enumerate(nombres):
-            r[nombre] = statistics.median(x[i + 1] for x in peor)
+        claves = set()
+        for d in peor:
+            claves |= set(d)
+        for k in sorted(claves):
+            r[k] = statistics.median(d.get(k, 0.0) for d in peor)
     return r
 
 
@@ -72,8 +78,9 @@ def main():
         return 1
 
     claves = ['n', 'fps', 'p50', 'p95', 'p99', 'max', 'tirones']
-    if 'splat' in ra and 'splat' in rb:
-        claves += ['campo', 'splat', 'blur', 'terreno', 'resto']
+    reparto = [k for k in ('campo', 'splat', 'blur', 'horneado', 'terreno', 'resto')
+               if k in ra and k in rb]
+    claves += reparto
 
     print('%-10s %10s %10s %10s' % ('', 'A (8)', 'B (64)', 'delta'))
     for k in claves:
