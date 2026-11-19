@@ -187,8 +187,7 @@ public final class OrganelliumField {
      */
     public static boolean SALTO_ENABLED = true;
 
-    /** El tope del salto, en 255 (26/255 = 0,102: el mismo orden que `COLA_MAX`). (o_-) */
-    public static final int SALTO_MAX_255 = 26;
+
 
     /**
      * [DELTA] LUMINA 2.0 (2026-11-18): **LA MAGNITUD DE LA GI, EN PORCENTAJE Y EN CALIENTE.**
@@ -206,7 +205,9 @@ public final class OrganelliumField {
     private static int giFramesRestantes;
     private static VulkanImage giImage;
     private static ComputePipeline giPipeline;
-    private static final int GI_PUSH_UINTS = 7;
+    // [DELTA] LUMINA 2.0 (2026-11-18): 6 OTRA VEZ. El septimo era `saltoMax255` (el tope del salto) y
+    // se fue con la inyeccion: el salto es ahora un termino mas de la misma media, con pesos que suman 1.
+    private static final int GI_PUSH_UINTS = 6;
     private static final int GI_PUSH_SIZE = GI_PUSH_UINTS * Integer.BYTES;
     private static final ByteBuffer GI_PUSH =
             ByteBuffer.allocateDirect(GI_PUSH_SIZE).order(ByteOrder.nativeOrder());
@@ -1411,7 +1412,6 @@ public final class OrganelliumField {
                         GI_ENABLED
                                 ? ("on difusiones=" + gis + " framesRestantes=" + giFramesRestantes
                                         + " salto=" + (SALTO_ENABLED ? "4b" : "off")
-                                        + " tope=" + SALTO_MAX_255
                                         + " escala=" + GI_ESCALA_PCT + "%")
                                 : "off",
                         pxs - VoxelOccupancyBuffer.originSx(),
@@ -3596,7 +3596,13 @@ public final class OrganelliumField {
                 + "sala de piedra es 100 = 1,79x la luz directa)", GI_ESCALA_PCT);
     }
 
-    /** [DELTA] P6-quater (2026-11-18): el salto de 4 bloques, en caliente (para medirlo solo). (o_-) */
+    /**
+     * [DELTA] P6-quater (2026-11-18): el salto de 4 bloques, en caliente (para medirlo solo).
+     *
+     * <p>[DELTA] 2026-11-18 (noche): es un TERMINO MAS de la media de la difusion, no una inyeccion con
+     * tope. Como inyeccion, su punto fijo sumaba ~0,18 al volumen y el color se iba a blanco con
+     * cualquier escala (+132 % de luma y croma 0,028, medido en `sala`). (o_-)</p>
+     */
     public static void setSalto(boolean on) {
         SALTO_ENABLED = on;
         giFramesRestantes = Math.max(giFramesRestantes, GI_FRAMES);
@@ -3658,7 +3664,6 @@ public final class OrganelliumField {
             // Con el salto apagado el kernel queda EXACTAMENTE como el de P6-bis (el mismo camino que
             // se midio), que es lo que hace que la perilla sea un A/B de verdad.
             GI_PUSH.putInt((!limpiar && SALTO_ENABLED) ? 255 : 0);
-            GI_PUSH.putInt(SALTO_MAX_255);
             // LA MAGNITUD (0 = apagada). En el modo "limpiar" va a 0 por construccion: el kernel deja
             // `giImage` a cero y el splat no aporta nada.
             GI_PUSH.putInt(limpiar ? 0 : Math.max(0, Math.min(255, GI_ESCALA_PCT * 255 / 100)));

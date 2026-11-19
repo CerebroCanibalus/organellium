@@ -324,17 +324,14 @@ public final class PaseLuz {
     public static final int GI_ESCALA_PCT = 60;
 
     /**
-     * [DELTA] LUMINA 2.0 (2026-11-18): **EL TOPE PROPORCIONAL DEL SALTO, EN PORCENTAJE (35).**
+     * [DELTA] LUMINA 2.0 (2026-11-18, noche): **EL SALTO VOCACIONAL SE FUE CON LA INYECCION.**
      *
-     * <p>El salto de 4 bloques no puede aportar mas que el 35 % de la luz del vecino mas fuerte al que
-     * salta: es un rebote, no una fuente. Con el tope ABSOLUTO solo (26/255), en una sala oscura el
-     * salto valia 26/255 cuando la luz de la sala era ~25/255 -o sea el 100 % por frame- y la difusion
-     * <b>divergia</b> hasta saturar (medido: +195 % de luma y el color al blanco en la escena `sala`).
-     * En un pasillo iluminado no muerde (el salto es el 7,7 % de un vecino).</p>
-     *
-     * <p>ESPEJO de `SALTO_FRACCION` del kernel.</p>
+     * <p>Aqui vivia `SALTO_FRACCION_PCT` (35 %): el tope PROPORCIONAL del salto de 4 bloques. Era el
+     * parche de un defecto de fondo -el salto se SUMABA como una fuente constante por frame, y su punto
+     * fijo metia ~0,18 de nivel en todo el volumen: medido en `sala`, +132 % de luma y croma 0,028 con
+     * cualquier escala-. Ahora el salto es un termino mas de la MISMA media `(cerca + lejos) / 12`, los
+     * pesos suman 1 y el punto fijo es el fisico (`K*g*d/(1-K*g)`). Sin inyeccion no hace falta tope.</p>
      */
-    public static final int SALTO_FRACCION_PCT = 35;
 
     /**
      * EL ALBEDO DE UN BLOQUE a partir de su {@code MapColor.col} (lo que pinta el mapa de vanilla).

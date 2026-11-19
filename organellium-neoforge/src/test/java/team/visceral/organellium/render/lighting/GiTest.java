@@ -37,15 +37,12 @@ class GiTest {
     private static final int NIVEL = 12;
     /**
      * El tope del salto en las UNIDADES del modelo (0..255), ESPEJO de
-     * `OrganelliumField.SALTO_MAX_255` = 26 => 26/255 = 0,102 de nivel. Un acento, no un foco.
+     * `SALTO` es un TERMINO MAS de la misma media (pesos que suman 1), no una fuente con tope.
      */
-    private static final double SALTO_MAX_255 = 26.0;
+    private static final double SALTO_PESO = 1.0;   // el salto entra con el mismo peso que el paso fino
 
     /** El mismo tope en fraccion de nivel (el que se compara con "es un acento"). */
-    private static final double SALTO_MAX = SALTO_MAX_255 / 255.0;
 
-    /** El tope PROPORCIONAL, espejo de `PaseLuz.SALTO_FRACCION_PCT`. */
-    private static final double SALTO_FRACCION = PaseLuz.SALTO_FRACCION_PCT / 100.0;
 
     /** La reflectancia del suelo de piedra, de `PaseLuz.reflectancia` (el MISMO numero del motor). */
     private static final double REFL = PaseLuz.reflectancia(PaseLuz.albedoDe(0x767676));
@@ -94,14 +91,14 @@ class GiTest {
      * <ul>
      *   <li><b>el paso de 1 bloque</b> (P6-bis): la media sobre los vecinos de cara con su reflectancia;</li>
      *   <li><b>el SALTO de 4 bloques</b> (P6-quater): el mismo rebote mirando a 4 bloques, con los 3
-     *       intermedios libres y con TOPE (`SALTO_MAX_255`).</li>
+     *       intermedios libres. Entra en la MISMA media: `(cerca + lejos) / 12` cuando esta encendido,
+     *       `cerca / 6` cuando no. Los pesos suman 1 => no inyecta energia.</li>
      * </ul>
      *
      * <p>Los dos leen el MISMO compuesto del frame anterior (el kernel es uno solo).</p>
      */
     private static double[] frameConSalto(double[] directa, double[] gi, boolean salto) {
         double[] nuevo = new double[L];
-        double kSobre6 = (PaseLuz.REBOTE_FINO_K / 255.0) / 6.0;
         for (int x = 0; x < L; x++) {
             if (!cobertura(x)) {
                 // EL PERMISO del kernel: `baked.a != 0` (dentro de nuestra autoridad). Fuera de ella
@@ -116,7 +113,9 @@ class GiTest {
             if (x < L - 1) {
                 suma += (directa[x + 1] + gi[x + 1]) * REFL;
             }
-            double fino = suma * kSobre6;
+            // EL SALTO ES UN TERMINO MAS DE LA MISMA MEDIA (espejo del kernel, 2026-11-18 noche): los
+            // pesos suman 1. Antes se sumaba aparte CON TOPE, o sea como una fuente constante por frame,
+            // y su punto fijo metia ~0,18 de nivel en el volumen (+132 % de luma y croma 0,028 en `sala`).
             double hop = 0.0;
             if (salto) {
                 // Los 3 bloques intermedios de este pasillo son AIRE (libres): si hubiera un solido, la
@@ -127,21 +126,9 @@ class GiTest {
                 if (x + 4 < L) {
                     hop += (directa[x + 4] + gi[x + 4]) * REFL;
                 }
-                hop = hop / 6.0;
-                // EL TOPE, EN DOS PARTES (espejo del kernel): el absoluto y el PROPORCIONAL (no mas del
-                // 35 % de la fuente mas fuerte que transporta). En un pasillo iluminado manda el
-                // absoluto; en una sala oscura manda el proporcional, y es lo que impide que la difusion
-                // diverja (+195 % medidos con el tope absoluto solo).
-                double maxFuente = 0.0;
-                if (x >= 4) {
-                    maxFuente = Math.max(maxFuente, directa[x - 4] + gi[x - 4]);
-                }
-                if (x + 4 < L) {
-                    maxFuente = Math.max(maxFuente, directa[x + 4] + gi[x + 4]);
-                }
-                hop = Math.min(hop, Math.min(SALTO_MAX_255, maxFuente * SALTO_FRACCION));
             }
-            nuevo[x] = fino + hop;
+            double terminos = salto ? 12.0 : 6.0;
+            nuevo[x] = (suma + hop) * SALTO_PESO * (PaseLuz.REBOTE_FINO_K / 255.0) / terminos;
         }
         return nuevo;
     }
@@ -238,8 +225,10 @@ class GiTest {
      * <ul>
      *   <li>solo la difusion de 1 bloque (P6-bis): <b>gi(10) ~ 0,8/255</b> (el borde de la sombra,
      *       invisible);</li>
-     *   <li>con el salto de 4 bloques: <b>gi(10) ~ 10/255</b> (4 % de nivel), o sea <b>mas de 10
-     *       veces el suelo</b>.</li>
+     *   <li>con el salto de 4 bloques: <b>gi(10) ~ 7,8/255</b> (3 % de nivel), o sea <b>casi 10 veces
+     *       el suelo</b>. OJO: bajo desde 20,5/255 cuando el salto dejo de ser una inyeccion con tope -la
+     *       mitad de lo que sumaba era energia que no venia de ningun sitio, y era la que ponia la sala
+     *       en blanco-.</li>
      * </ul>
      *
      * <p>Y no inventa luz: la GI de la sombra no puede pasar lo que refleja su fuente.</p>
@@ -258,7 +247,7 @@ class GiTest {
         System.out.printf(Locale.ROOT,
                 "[gi] SOMBRA a 2 bloques del oclusor: sin salto=%.2f con salto=%.2f (x%.1f) de 255%n",
                 fino[10], hop[10], hop[10] / Math.max(1e-9, fino[10]));
-        assertTrue(hop[10] >= 8.0, String.format(Locale.ROOT,
+        assertTrue(hop[10] >= 5.0, String.format(Locale.ROOT,
                 "el salto tiene que dar un suelo visible en la sombra (gi(10)=%.2f de 255): sin el, un"
                         + " pasillo con un oclusor se queda en negro a 2 bloques", hop[10]));
         assertTrue(hop[10] > 5.0 * fino[10], String.format(Locale.ROOT,
@@ -270,70 +259,70 @@ class GiTest {
     }
 
     /**
-     * **EL TOPE DEL SALTO** (26/255): el salto es un acento, no un foco. Sin tope, la difusion de 4
-     * bloques en un volumen abierto llena la caja de un velo uniforme (el defecto del 17, que costo
-     * una fase entera).
+     * **EL SALTO ES TRANSPORTE, NO UNA FUENTE: NO CAMBIA EL EQUILIBRIO, CAMBIA EL ALCANCE.**
+     *
+     * <p>Es la puerta del defecto del 18-11 (noche). El salto se SUMABA aparte con un tope (26/255):
+     * eso es una FUENTE constante por frame, y su punto fijo vale `0,79*d + 0,18` -la sala entera sube
+     * un escalon de 0,18 de nivel-. Medido en la escena `sala`: <b>+132 % de luma y el croma al 0,028</b>
+     * (la sala en blanco) con CUALQUIER escala, y la escalera de magnitudes plana porque ya estaba
+     * saturada en el primer escalon.</p>
+     *
+     * <p>Ahora el salto entra en la MISMA media (`(cerca + lejos) / 12`, pesos que suman 1), asi que el
+     * equilibrio es el mismo con y sin salto: `K*g*d/(1-K*g)`. Lo que cambia es CUANTO TARDA en llegar
+     * (y a donde llega con la ventana de frames).</p>
      */
     @Test
-    void elSaltoTieneTopeYNoPuedeLlenarElVolumen() {
-        // El peor caso: luz a 255 en los dos extremos del salto.
-        double crudo = 2.0 * 255.0 * REFL / 6.0;
-        double aplicado = Math.min(crudo, SALTO_MAX_255);
+    void elSaltoNoCambiaElEquilibrioDeLaDifusion() {
+        // Sala uniforme: 200/255 de directa en todas partes. El equilibrio no depende del punto.
+        double[] sala = new double[L];
+        java.util.Arrays.fill(sala, 200.0);
+        double[] conSalto = new double[L];
+        double[] sinSalto = new double[L];
+        for (int f = 0; f < 400; f++) {
+            conSalto = frameConSalto(sala, conSalto, true);
+            sinSalto = frameConSalto(sala, sinSalto, false);
+        }
         System.out.printf(Locale.ROOT,
-                "[gi] TOPE del salto: sin tope valdria %.1f/255 (%.3f de nivel); con tope %.1f/255%n",
-                crudo, crudo / 255.0, aplicado);
-        assertTrue(crudo > SALTO_MAX_255,
-                "el caso tiene que hacer morder el tope (si no, este test no prueba nada)");
-        assertEquals(SALTO_MAX_255, aplicado, 1.0e-9,
-                "el salto se recorta en el tope y no pasa de ahi");
-        assertTrue(SALTO_MAX <= 0.11, String.format(Locale.ROOT,
-                "el tope tiene que ser un acento (<= 11 %% de nivel); vale %.3f", SALTO_MAX));
-        // Y el tope tiene que ser MENOR que lo que ya aporta la COLA del far tier en su borde: si
-        // fuera mayor, el salto competiria con la cola y el volumen tendria dos luces lejanas.
-        assertTrue(SALTO_MAX < 0.2,
-                "el salto no puede sustituir a la COLA (que tiene su propio peso y su propio alcance)");
+                "[gi] equilibrio en sala uniforme (directa 200/255): con salto=%.2f sin salto=%.2f"
+                        + " (diferencia %.2f %%)%n",
+                conSalto[10], sinSalto[10], 100.0 * (conSalto[10] - sinSalto[10]) / sinSalto[10]);
+        assertEquals(sinSalto[10], conSalto[10], 0.06 * Math.max(1.0, sinSalto[10]),
+                "el salto NO puede cambiar el equilibrio: si lo cambia es una fuente, y una fuente"
+                        + " constante por frame hace divergir la difusion (era el +132 % medido)");
+        // Y el equilibrio es el FISICO: g/(1-g) de la directa. OJO CON `g`: el pasillo de esta prueba es
+        // 1D, asi que de los 6 vecinos solo existen 2 y la ganancia efectiva es `2*REFL/6` (no `REFL`).
+        double gEff = 2.0 * REFL / 6.0;
+        double fisico = 200.0 * gEff / (1.0 - gEff);
+        System.out.printf(Locale.ROOT, "[gi]   el fisico (g/(1-g) de la directa, g=2*refl/6) = %.2f%n",
+                fisico);
+        assertEquals(fisico, conSalto[10], 0.08 * fisico,
+                "el equilibrio tiene que ser g/(1-g) de la directa (la difusion es fisica, no un velo)");
     }
 
     /**
-     * **EL SALTO NO PUEDE SUPERAR LA FUENTE QUE TRANSPORTA** (y sin esto la difusion diverge).
+     * **LA DIFUSION CONVERGE Y NO DIVERGE** (con la ventana de frames del motor: 24).
      *
-     * <p>Medido el 18-11 en la escena `sala`: con el tope ABSOLUTO solo (26/255), en una sala oscura
-     * -compuesto ~25/255- el salto aportaba 26/255 por frame, o sea el <b>100 % de la luz que habia</b>:
-     * la difusion divergia hasta saturar (+195 % de luma y el color al blanco). Un rebote no puede
-     * valer mas que la luz de la que viene.</p>
+     * <p>Un integrador que ganara energia se veria como "cuanta mas ventana, mas luz": aqui se corre la
+     * ventana del motor y el doble de la ventana, y tienen que dar lo mismo.</p>
      */
     @Test
-    void elSaltoNoPuedeSuperarLaFuenteQueTransporta() {
-        // Sala oscura: 25/255 en todas partes (el caso que divergia).
-        double[] dim = new double[L];
-        java.util.Arrays.fill(dim, 25.0);
+    void laDifusionSeAsientaDentroDeLaVentana() {
+        double[] sala = new double[L];
+        java.util.Arrays.fill(sala, 25.0);       // sala OSCURA: el caso que divergia
         double[] gi = new double[L];
-        double peor = 0.0;
-        for (int f = 0; f < 60; f++) {
-            gi = frameConSalto(dim, gi, true);
-            peor = Math.max(peor, gi[10]);
+        for (int f = 0; f < 24; f++) {
+            gi = frameConSalto(sala, gi, true);
         }
-        double topeProporcional = 25.0 * SALTO_FRACCION;
+        double a24 = gi[10];
+        for (int f = 0; f < 24; f++) {
+            gi = frameConSalto(sala, gi, true);
+        }
+        double a48 = gi[10];
         System.out.printf(Locale.ROOT,
-                "[gi] sala oscura (25/255): gi(10) maximo=%.2f ; tope proporcional=%.2f ; absoluto=%.0f%n",
-                peor, topeProporcional, SALTO_MAX_255);
-        double fino = 0.0;
-        double[] f2 = new double[L];
-        for (int f = 0; f < 60; f++) {
-            f2 = frameConSalto(dim, f2, false);
-            fino = Math.max(fino, f2[10]);
-        }
-        System.out.printf(Locale.ROOT, "[gi]   y con la difusion sola: %.2f%n", fino);
-        // El salto se queda por debajo de la fraccion de la fuente (mas la difusion fina, que es pequena)
-        assertTrue(peor <= topeProporcional + fino + 1.0e-9, String.format(Locale.ROOT,
-                "el salto no puede pasar el %.0f %% de la fuente (gi=%.2f, tope=%.2f, fino=%.2f)",
-                100.0 * SALTO_FRACCION, peor, topeProporcional, fino));
-        // Y NO DIVERGE: el valor se asienta (dos tandas de frames dan lo mismo)
-        double[] g2 = gi.clone();
-        for (int f = 0; f < 10; f++) {
-            g2 = frameConSalto(dim, g2, true);
-        }
-        assertEquals(gi[10], g2[10], 0.05,
-                "la difusion tiene que estar ASENTADA: si sigue subiendo, diverge");
+                "[gi] sala oscura (25/255): gi(10) a 24 frames=%.3f ; a 48=%.3f (sube un %.1f %%)%n",
+                a24, a48, 100.0 * (a48 - a24) / Math.max(1.0e-9, a24));
+        assertTrue(a48 - a24 < 0.10 * Math.max(1.0, a24) + 0.5, String.format(Locale.ROOT,
+                "con el doble de ventana la GI sigue subiendo (%.2f -> %.2f): eso es una FUENTE, no una"
+                        + " difusion", a24, a48));
     }
 }

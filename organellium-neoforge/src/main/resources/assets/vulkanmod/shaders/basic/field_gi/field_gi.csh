@@ -57,9 +57,9 @@ layout (push_constant) uniform GiPush {
     // [DELTA] LUMINA 2.0 P6-quater (2026-11-18): EL SALTO DE 4 BLOQUES (255 = 1,00; 0 = apagado: el
     // kernel queda EXACTAMENTE como el de P6-bis, que es lo que hace de la perilla un A/B de verdad).
     uint salto255;
-    // El TOPE del salto en 255 (26 = 0,102). Un acento, no un foco: sin tope, la difusion de 4
-    // bloques llena el volumen de un velo uniforme (el defecto del 17).
-    uint saltoMax255;
+    // [DELTA] LUMINA 2.0 (2026-11-18): AQUI VIVIA `saltoMax255` (el tope del salto, 26/255). Se FUE con
+    // la inyeccion: el salto es ahora un termino mas de la misma media (pesos que suman 1), asi que su
+    // aporte ya no puede superar lo que transporta y un tope solo recortaria el alcance. Un knob menos.
     // [DELTA] LUMINA 2.0 (2026-11-18): **LA MAGNITUD DE LA GI, EN CALIENTE** (255 = 1,00). Es el
     // `GI_ESCALA` de la composicion, pero como PUSH CONSTANT para poder elegir el preset con el OJO en
     // la misma sesion (`/organellium lumina escala 40|60|75|100`) en vez de con un commit y una corrida.
@@ -68,15 +68,6 @@ layout (push_constant) uniform GiPush {
 } pc;
 
 // Los 6 vecinos de CARA, en el MISMO orden que el splat y que `PaseLuz.reboteFino`.
-/**
- * [DELTA] LUMINA 2.0 (2026-11-18): cuanto puede aportar el salto RESPECTO DE LA FUENTE que transporta.
- *
- * <p>0,35 = un tercio: en un pasillo (donde el salto es el 7,7 % de un solo vecino) no muerde nunca, y
- * en una sala oscura impide que el salto valga mas que la luz que hay, que es lo que hacia divergir la
- * difusion (+195 % de luma medidos). ESPEJO del `SALTO_FRACCION_PCT` de Java (`GiTest`).</p>
- */
-const float SALTO_FRACCION = 0.35;
-
 const ivec3 VECINO[6] = ivec3[6](
         ivec3(1, 0, 0), ivec3(-1, 0, 0), ivec3(0, 1, 0),
         ivec3(0, -1, 0), ivec3(0, 0, 1), ivec3(0, 0, -1));
@@ -181,12 +172,6 @@ void main() {
         // EL TOPE: el salto es un ACENTO (26/255). Sin tope, la difusion de 4 bloques en una caja
         // abierta llena el volumen de un velo uniforme.
         vec3 salto = vec3(0.0);
-        // EL BRILLO DEL VECINO MAS FUERTE al que salta: el tope del salto va a ser una FRACCION de esto.
-        // (Medido el 18-11: con el tope ABSOLUTO de 26/255, en una sala oscura -compuesto ~0,1- el salto
-        // aportaba 0,10 POR FRAME, o sea el 100 % de la luz que habia, y la difusion DIVERGIA hasta
-        // saturar la sala: +195 % de luma y el color al blanco. Un rebote no puede superar lo que
-        // transporta.)
-        float maxFuente = 0.0;
         if (pc.salto255 != 0u) {
             for (int n = 0; n < 6; n++) {
                 bool libre = true;
@@ -210,27 +195,28 @@ void main() {
                     continue;                 // la superficie de destino es AIRE: no refleja
                 }
                 uvec4 luzLejos = imageLoad(compuesto, ftx);   // el compuesto del frame ANTERIOR
-                vec3 luzV = vec3(luzLejos.rgb) / 255.0;
-                maxFuente = max(maxFuente, dot(luzV, LUMA));
-                salto += luzV * reflLejos;
-            }
-            salto = salto * float(pc.salto255) / (6.0 * 255.0);
-            // EL TOPE, EN DOS PARTES:
-            //   (a) el ABSOLUTO (`saltoMax255`) = "un acento, no un foco" (el velo del 17);
-            //   (b) el PROPORCIONAL (`SALTO_FRACCION` de la fuente mas fuerte) = "un rebote no puede
-            //       superar lo que transporta". En una sala oscura manda (b), que es lo que impide que
-            //       la difusion diverja; en una iluminada manda (a).
-            float lumaSalto = dot(salto, LUMA);
-            float tope = min(float(pc.saltoMax255) / 255.0, maxFuente * SALTO_FRACCION);
-            if (lumaSalto > tope && lumaSalto > 1.0e-6) {
-                salto *= tope / lumaSalto;
+                salto += vec3(luzLejos.rgb) / 255.0 * reflLejos;
             }
         }
 
-        // La media sobre 6 y el K en punto fijo, igual que `PaseLuz.reboteFino`.
-        // La ESCALA va al final y afecta a las DOS escalas (fina y salto): es "cuanto rebote se permite",
-        // no una parte de la ley.
-        vec3 valor = (suma * float(pc.k255) / (6.0 * 255.0) + salto) * float(pc.escala255) / 255.0;
+        // LA MEDIA, CON LAS DOS ESCALAS EN EL MISMO DENOMINADOR (pesos que suman 1).
+        //
+        // [DELTA] LUMINA 2.0 (2026-11-18, MEDIDO) **EL SALTO ERA UNA INYECCION Y HACIA DIVERGIR LA
+        // DIFUSION.** Antes se sumaba APARTE, con su tope (26/255 = 0,102): o sea una FUENTE constante
+        // por frame. Con una fuente constante el punto fijo de `gi = K*g*(d+gi) + 0,102` es
+        // `0,79*d + 0,18`, asi que la sala subia un escalon de 0,18 y el color se iba a BLANCO: medido
+        // en `sala`, +132 % de luma y croma 0,028 con CUALQUIER escala (y la escalera plana: ya estaba
+        // saturada en el primer escalon).
+        //
+        // Un salto de 4 bloques NO es luz nueva: es la MISMA luz que llega antes. Por eso ahora es un
+        // TERMINO MAS de la media -`(cerca + lejos) / 12` en vez de `cerca/6 + tope`-, los pesos suman 1
+        // y el punto fijo queda `K*g*d/(1-K*g)`: el FISICO, y NO depende del numero de frames ni del
+        // alcance. Lo unico que cambia con el salto es por donde viaja (mas rapido, mas lejos por frame).
+        // Con eso la magnitud (`escala`) recupera su significado y no hace falta tope.
+        float terminos = (pc.salto255 != 0u) ? 12.0 : 6.0;
+        vec3 transporte = suma + salto;
+        vec3 valor = transporte / terminos * (float(pc.k255) / 255.0)
+                * (float(pc.escala255) / 255.0);
         imageStore(giOut, texel,
                 uvec4(uvec3(clamp(valor, vec3(0.0), vec3(1.0)) * 255.0 + 0.5), 255u));
     }

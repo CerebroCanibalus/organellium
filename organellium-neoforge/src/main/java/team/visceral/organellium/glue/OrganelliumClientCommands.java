@@ -125,7 +125,6 @@ public final class OrganelliumClientCommands {
                             b.append(" escala=").append(OrganelliumField.GI_ESCALA_PCT).append("%");
                             b.append(" salto=")
                                     .append(OrganelliumField.SALTO_ENABLED ? "4b" : "off");
-                            b.append(" tope=").append(OrganelliumField.SALTO_MAX_255).append("/255");
                             b.append(" K=").append(team.visceral.organellium.render.lighting.PaseLuz
                                     .REBOTE_FINO_K).append("/255");
                             ctx.getSource().sendSuccess(() -> Component.literal(b.toString()), false);
