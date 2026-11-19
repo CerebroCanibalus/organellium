@@ -118,7 +118,7 @@ public final class OrganelliumField {
      * <p>En vanilla un bloque es solido y tapa: con `strict` una sola celda rozada de cubo lleno corta el
      * paso, que es como se comporta el motor de luz de Minecraft. Y NO oscurece el suelo llano: las
      * celdas rozadas del rayo sobre un suelo estan a la altura del rayo (aire original) -lo fija el test
-     * `laLuzSiTravelsEnDiagonalSobreElSuelo`-. (⌒‿⌒)</p>
+     * `laLuzSiTravelsEnDiagonalSobreElSuelo`-. (o_-)</p>
      */
     public static final boolean STRICT_OCCLUSION =
             team.visceral.organellium.glue.config.OrganelliumFlags.getBoolean(
@@ -640,7 +640,7 @@ public final class OrganelliumField {
      * campo que dibujara una banda de 128 bloques que ademas seguia al jugador: por encima o por debajo de
      * esa banda la cola desaparecia, y eso es literalmente el reporte "la luz aparece solo si me levanto
      * mucho en el aire". Con UNA celda en Y no hay banda, no hay interpolacion en Y y el pase cuesta 8
-     * veces menos (4.096 celdas contra 32.768). (⌒‿⌒)</p>
+     * veces menos (4.096 celdas contra 32.768). (o_-)</p>
      */
     public static final int LADDER_GRID_Y = 1;
     public static final int LADDER_CELLS = LADDER_GRID * LADDER_GRID_Y * LADDER_GRID;
