@@ -170,8 +170,20 @@ public final class SectionAlbedo {
     }
 
     public static String stats() {
+        // [DELTA] (2026-11-19, T3-c) **EL CONTADOR Y LA VERDAD, EN LA MISMA LINEA.** El incremento
+        // dice 0 y la celda que se acaba de escribir lleva alfa 235: o el contador se desincroniza,
+        // o alguien borra el array despues. Contar 1 M de celdas una vez por segundo es gratis y
+        // separa las dos cosas: si `enArray` > 0 y `tenidos` = 0, el contador miente; si los dos son
+        // 0, se borra. (x_x)
+        int enArray = 0;
+        for (int v : DATA) {
+            int al = (v >>> 24) & 0xFF;
+            if (al >= ALFA_TINTE_BASE && al <= ALFA_TINTE_TOPE) {
+                enArray++;
+            }
+        }
         return "albedo[sucias=" + colaCount + " escrituras=" + escrituras
-                + " tenidos=" + tenidos + "]";
+                + " tenidos=" + tenidos + " enArray=" + enArray + "]";
     }
 
     /**
