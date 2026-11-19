@@ -1,43 +1,67 @@
-# [DELTA] LUMINA 2.0 (2026-11-19) - LAS OPCIONES DE UN CLIENTE DE PRUEBA, EN UN SOLO SITIO.
+# [DELTA] LUMINA 2.0 (2026-11-19) - LAS OPCIONES DE UN CLIENTE, EN UN SOLO SITIO.
 #
-# POR QUE EXISTE (pedido del General, 19-11): "el test se pone en pausa cuando minimizo... ponle que
-# solo corra a 30 FPS, no necesita tantos, y sin sonido". Las tres cosas son de `options.txt`, y
-# escribirlas en dos scripts por separado es la forma de que un dia uno se quede atras (la mitad de
-# los A/B de este proyecto se perdieron por eso).
+# POR QUE EXISTE (pedido del General, 19-11): "el test se pone en pausa cuando minimizo... solo 30 FPS,
+# sin sonido" y despues la aclaracion: **eso es para los TESTS AUTOMATIZADOS**; el cliente que el usa
+# para JUGAR va "a 120 FPS normal". Son dos clientes con opciones opuestas, y escribirlas en dos
+# scripts por separado es la forma de que un dia uno se quede atras (la mitad de los A/B de este
+# proyecto se perdieron por eso).
 #
 # CUANDO SE ESCRIBE: antes de lanzar. El juego REESCRIBE `options.txt` al salir, asi que tocarlo con
 # el cliente vivo no sirve de nada.
 #
-#   - `pauseOnLostFocus:false`: sin foco el juego NO se pausa (y el servidor integrado sigue).
-#   - `enableVsync:false`: con vsync, presentar una ventana minimizada puede BLOQUEAR el frame.
-#   - `maxFps:30`: el arnes cuenta en FRAMES (`wait=340`), asi que a 30 fps tarda mas; se acepta.
-#   - `soundCategory_master:0.0`: sin sonido.
-#
-# Si el archivo no existe (primer arranque de un worktree) se crea con SOLO estas claves: el juego lee
-# lo que hay y el resto son sus defaults. ASCII puro. (o_-)
+# ASCII puro. (o_-)
 
-function Set-OpcionesPrueba {
-    param([Parameter(Mandatory = $true)][string]$RunDir)
-
-    $deseadas = [ordered]@{
-        'pauseOnLostFocus'     = 'false'
-        'enableVsync'          = 'false'
-        'maxFps'               = '30'
-        'soundCategory_master' = '0.0'
-    }
+function Set-Opciones {
+    param(
+        [Parameter(Mandatory = $true)][string]$RunDir,
+        [Parameter(Mandatory = $true)]$Valores,
+        [string]$Etiqueta = ''
+    )
     if (-not (Test-Path $RunDir)) { New-Item -ItemType Directory -Force -Path $RunDir | Out-Null }
     $opts = Join-Path $RunDir 'options.txt'
     $lineas = @()
     if (Test-Path $opts) { $lineas = @(Get-Content $opts -Encoding UTF8) }
-    foreach ($k in $deseadas.Keys) {
+    foreach ($k in $Valores.Keys) {
         $patron = '^' + [regex]::Escape($k) + ':'
         $pos = -1
         for ($j = 0; $j -lt $lineas.Count; $j++) {
             if ($lineas[$j] -match $patron) { $pos = $j; break }
         }
-        if ($pos -ge 0) { $lineas[$pos] = $k + ':' + $deseadas[$k] }
-        else { $lineas += ($k + ':' + $deseadas[$k]) }
+        if ($pos -ge 0) { $lineas[$pos] = $k + ':' + $Valores[$k] }
+        else { $lineas += ($k + ':' + $Valores[$k]) }
     }
     Set-Content -Path $opts -Value $lineas -Encoding UTF8
-    Write-Host ('[opciones] ' + $opts + ' -> maxFps=30 vsync=off pauseOnLostFocus=false sonido=0')
+    Write-Host ('[opciones] ' + $opts + ' -> ' + $Etiqueta)
+}
+
+# EL BANCO (tests automatizados): 30 FPS, sin vsync, sin pausa al perder el foco y sin sonido.
+#   - `pauseOnLostFocus:false`: sin foco el juego NO se pausa (y el servidor integrado sigue); si se
+#     pausa, el arnes se queda esperando frames que no llegan ("el test se pone en pausa").
+#   - `enableVsync:false`: con vsync, presentar una ventana minimizada puede BLOQUEAR el frame.
+#   - `maxFps:30`: el arnes cuenta en FRAMES (`wait=340`), asi que a 30 fps tarda mas; se acepta.
+#   - `soundCategory_master:0.0`: sin sonido.
+function Set-OpcionesPrueba {
+    param([Parameter(Mandatory = $true)][string]$RunDir)
+    $v = [ordered]@{
+        'pauseOnLostFocus'     = 'false'
+        'enableVsync'          = 'false'
+        'maxFps'               = '30'
+        'soundCategory_master' = '0.0'
+    }
+    Set-Opciones -RunDir $RunDir -Valores $v -Etiqueta 'maxFps=30 vsync=off pauseOnLostFocus=false sonido=0 (BANCO)'
+}
+
+# EL CLIENTE DE JUEGO (el que prueba el General): 120 FPS y todo lo demas de vanilla.
+#   - `maxFps:120`: "normal" para el ojo; 30 es solo del banco.
+#   - sonido y vsync como vienen de fabrica (1.0 / true).
+#   - `pauseOnLostFocus:true`: es el comportamiento normal de un cliente de juego.
+function Set-OpcionesJuego {
+    param([Parameter(Mandatory = $true)][string]$RunDir)
+    $v = [ordered]@{
+        'pauseOnLostFocus'     = 'true'
+        'enableVsync'          = 'true'
+        'maxFps'               = '120'
+        'soundCategory_master' = '1.0'
+    }
+    Set-Opciones -RunDir $RunDir -Valores $v -Etiqueta 'maxFps=120 vsync=on sonido=on (JUEGO)'
 }

@@ -152,6 +152,37 @@
       "command": "gradlew.bat --offline --no-daemon -Dorganellium.benchmark.expected=false -Dorganellium.voxeldedup.enabled=false :organellium-neoforge:runServer",
       "timeoutSec": 120,
       "gate": "memDeltaPositive"
+    },
+    "luz-unit": {
+      "description": "LUMINA: tests JUnit del paquete de luz (sin GPU) - campo, cache, emisores, penumbra, ley, reseteo",
+      "command": "gradlew.bat --offline --no-daemon :organellium-neoforge:test --tests \"team.visceral.organellium.render.lighting.*\"",
+      "timeoutSec": 600,
+      "gate": "allTestsPass"
+    },
+    "luz-escena": {
+      "description": "LUMINA: una captura canonica (escena sala) en el worktree del banco; el veredicto lo da el arnes (rotos=0 + foto escrita)",
+      "command": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts\\luz_captura.ps1 -Tag master-escena -Sha HEAD -Wt <neoforge-workspace>/organellium-luz2 -Escena sala",
+      "postScript": "Verify-LuzEscena",
+      "ignoreExitCode": true,
+      "timeoutSec": 900,
+      "gate": "luzEscenaOk"
+    },
+    "luz-g12": {
+      "description": "LUMINA G12: acierto del cache de disco (corrida FRIA + CALIENTE sobre el MISMO mundo). LENTO: dos corridas",
+      "command": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts\\lumina_g12.ps1 -Sha HEAD -Tag master-g12",
+      "ignoreExitCode": true,
+      "postScript": "Verify-LuzG12",
+      "timeoutSec": 2400,
+      "gate": "luzG12Ok"
+    },
+    "luz-all": {
+      "description": "LUMINA: unit + escena + G12 (secuencial)",
+      "sequence": [
+        "luz-unit",
+        "luz-escena",
+        "luz-g12"
+      ],
+      "timeoutSec": 4200
     }
   },
   "gates": {
@@ -192,6 +223,14 @@
     "memDeltaPositive": {
       "type": "custom",
       "check": "MemDeltaPositive"
+    },
+    "luzEscenaOk": {
+      "type": "custom",
+      "check": "Verify-LuzEscena"
+    },
+    "luzG12Ok": {
+      "type": "custom",
+      "check": "Verify-LuzG12"
     }
   },
   "cleanup": {

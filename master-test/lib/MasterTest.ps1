@@ -490,3 +490,60 @@ function Verify-Perfil {
     Write-Host ("  tabla => {0}" -f $destino) -ForegroundColor Cyan
     return $true
 }
+
+# ---------------------------------------------------------------------------------------------------
+# [DELTA] LUMINA 2.0 (2026-11-19) LAS PUERTAS DE LA LUZ DENTRO DEL MASTER-TEST.
+#
+# POR QUE: "todo test debe ser parte del master-test" (el General). Las puertas de LUMINA viven en
+# scripts sueltos (`luz_captura.ps1`, `lumina_g12.ps1`, `cache_hit.py`) y un script que no esta en el
+# master-test es un script que un dia deja de correr y nadie se entera.
+#
+# LAS TRES COSAS QUE SE PUEDEN GATEAR HOY, y ninguna exige el OJO:
+#   - `luz-unit`: los tests JUnit del paquete de luz (sin GPU, ~1 min).
+#   - `luz-escena`: una captura canonica (`-Escena sala`) y el veredicto del propio arnes: shaders
+#     compilados sin rotos y foto escrita. Es el gate de "el motor arranca y dibuja".
+#   - `luz-g12`: el acierto del cache de disco (fria + caliente sobre el MISMO mundo). Es LENTO
+#     (dos corridas) y por eso no esta en `luz-all` por defecto... esta SI: es la puerta que mas veces
+#     se ha creido medida sin medirse.
+# ---------------------------------------------------------------------------------------------------
+
+# El worktree de las corridas del banco (NO el del jugador): ver `luz_captura.ps1 -Wt`.
+$LuzWorktree = "<neoforge-workspace>\organellium-luz2"
+
+function Verify-LuzEscena {
+    param([string]$Tag = "master-escena")
+    $log = Join-Path $LuzWorktree ("build/" + $Tag + ".log")
+    if (-not (Test-Path $log)) {
+        Write-Host ("[luz-escena] FALLO: no hay log " + $log) -ForegroundColor Red
+        return $false
+    }
+    $roto = Select-String -Path $log -Pattern 'rotos=([1-9]\d*)' | Select-Object -Last 1
+    if ($roto) {
+        Write-Host ("[luz-escena] FALLO: shaders ROTOS -> " + $roto.Line.Trim()) -ForegroundColor Red
+        return $false
+    }
+    $sp = Select-String -Path $log -Pattern 'spirv. pedidos' | Select-Object -Last 1
+    if ($sp) { Write-Host ("  " + $sp.Line.Trim()) }
+    $foto = Select-String -Path $log -Pattern 'Saved screenshot' | Select-Object -Last 1
+    if (-not $foto) {
+        Write-Host "[luz-escena] FALLO: la corrida no escribio la foto" -ForegroundColor Red
+        return $false
+    }
+    Write-Host ("  " + $foto.Line.Trim()) -ForegroundColor Green
+    return $true
+}
+
+function Verify-LuzG12 {
+    param([string]$Tag = "master-g12", [double]$Gate = 95)
+    $logCal = Join-Path $LuzWorktree ("build/" + $Tag + "-h3.log")
+    if (-not (Test-Path $logCal)) {
+        Write-Host ("[luz-g12] FALLO: no hay log de la corrida caliente " + $logCal) -ForegroundColor Red
+        return $false
+    }
+    $out = & python (Join-Path $MasterTestRoot "scripts/cache_hit.py") $logCal '--gate' $Gate 2>&1
+    $out | ForEach-Object { Write-Host ("  " + $_) }
+    $codigo = $LASTEXITCODE
+    if ($codigo -eq 0) { Write-Host "[luz-g12] PASA" -ForegroundColor Green; return $true }
+    Write-Host "[luz-g12] NO PASA (o sin linea de cache)" -ForegroundColor Red
+    return $false
+}

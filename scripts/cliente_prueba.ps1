@@ -40,7 +40,7 @@ if (-not [string]::IsNullOrWhiteSpace($Sha)) {
 
 $run = Join-Path $Wt 'organellium-neoforge/run'
 . (Join-Path $Pri 'scripts/lib/opciones_juego.ps1')
-Set-OpcionesPrueba -RunDir $run
+Set-OpcionesJuego -RunDir $run
 
 # El harness de benchmark NO se activa: este cliente es para JUGAR (no se cierra solo).
 Remove-Item (Join-Path $run 'benchmark-request.txt') -ErrorAction SilentlyContinue
