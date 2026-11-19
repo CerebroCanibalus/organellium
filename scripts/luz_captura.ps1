@@ -370,6 +370,20 @@ if ($AbGi) {
 }
 
 
+# [DELTA] (2026-11-19, T3-k) **LA CAMARA DE LA ESCENA, AL REQUEST.** El arnes, cuando el request no
+# trae `cam`, la calcula como SUPERFICIE + 30 con pitch 89: para una sala CERRADA eso es mirar el
+# TECHO desde arriba, y el cristal de la escena `cristal` no esta en el camino de la luz desde ahi.
+# El `tp` que cada escena pone al final NUNCA se aplicaba: el arnes lo pisaba en el estado 2.
+# MEDIDO el 19-11: las cuatro fotos del cristal salian como un degradado liso sobre el techo, y por
+# eso el tinte parecia "sutil" en todas las corridas anteriores.
+# Se extrae el ULTIMO `tp @s` de la escena y se pasa tal cual (posicion y, si los lleva, yaw/pitch).
+$camEscena = ''
+$tp = [regex]::Matches($Cmds, 'tp @s (-?\d+(?:\.\d+)? -?\d+(?:\.\d+)? -?\d+(?:\.\d+)?(?: -?\d+(?:\.\d+)?){0,2})')
+if ($tp.Count -gt 0) {
+    $camEscena = $tp[$tp.Count - 1].Groups[1].Value
+    Write-Host ('[captura] camara de la escena: ' + $camEscena)
+}
+
 $lineas = @(
     ('name=' + $Tag),
     'mode=screenshot',
@@ -383,6 +397,9 @@ $lineas = @(
     ('outdir=' + $outdir),
     ('cmds=' + $Cmds)
 )
+if (-not [string]::IsNullOrWhiteSpace($camEscena)) {
+    $lineas += ('cam=' + $camEscena)
+}
 Set-Content -Path $req -Value $lineas -Encoding ASCII
 
 # 5) LOS SAVES: se APARTAN (nunca se borran): el mundo de la escena se regenera de la seed y mover el
