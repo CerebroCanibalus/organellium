@@ -4,6 +4,12 @@
 // nivel de luz no lleva color, asi que un cristal rojo y uno azul dan la MISMA luz. Aqui el color es
 // el invariante (L27) y el dato ya estaba en la GPU (`SectionAlbedo` sube el MapColor de cada bloque).
 //
+// OJO AL ESTADO, que es lo que esta puerta tiene que dejar claro: lo que va ENCENDIDO por defecto es
+// la ATENUACION (una correccion: el cristal no es el vacio y el vidrio tenido no deja pasar la luz).
+// El TINTE nace APAGADO porque no esta demostrado en una foto, y la razon es de diseno, no de codigo:
+// el campo guarda UN color por muestra (manda la fuente que mas aporta) y la luz del sol es el
+// lightmap de vanilla, que no pasa por este camino. Ver `docs/plans/lumina-2.0.md` 36.2.
+//
 // LO QUE FIJA ESTA PUERTA, y por que cada mitad es necesaria:
 //   1. EL CRISTAL TIENE QUE ATENUAR (codigo FINO). El march solo mira las celdas que atenuan: si el
 //      cristal sigue siendo "aire" (lo que era hasta hoy: `noOcclusion()` => NADA) el rayo lo cruza

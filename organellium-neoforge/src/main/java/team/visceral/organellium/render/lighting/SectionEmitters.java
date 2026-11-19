@@ -371,7 +371,7 @@ public final class SectionEmitters {
                         net.minecraft.world.level.material.MapColor mapa =
                                 state.getMapColor(level, MAP_POS);
                         SectionAlbedo.pon(rslot, x | (z << 4) | (y << 8), mapa.col,
-                                VoxelOccupancy.tineLaLuz(state, mapa));
+                                VoxelOccupancy.TINTE && VoxelOccupancy.tineLaLuz(state, mapa));
                         // [DELTA] LUMINA (2026-10-21): LAS REGLAS DE LORE.
                         //
                         // Hay bloques que DEBERIAN iluminar y vanilla no les da luz porque su estado no
@@ -1053,9 +1053,11 @@ public final class SectionEmitters {
         traced = true;
         Initializer.LOGGER.info("[SectionEmitters] emisores por seccion: tope={} uints/seccion={} bytes={}",
                 MAX_PER_SECTION, UINTS_PER_SECTION, BYTES);
-        Initializer.LOGGER.info("[SectionEmitters] cristal: tine={} (el alfa {} del albedo marca las "
-                        + "celdas de color; apagado con -Dorganellium.light.cristal=false)",
-                VoxelOccupancy.CRISTAL ? "on" : "off", SectionAlbedo.ALFA_TINTE);
+        Initializer.LOGGER.info("[SectionEmitters] cristal: atenuacion={} tinte={} (el alfa {} del "
+                        + "albedo marca las celdas de color; atenuacion=-Dorganellium.light.cristal, "
+                        + "tinte=-Dorganellium.light.cristal.tinte)",
+                VoxelOccupancy.CRISTAL ? "on" : "off", VoxelOccupancy.TINTE ? "on" : "off",
+                SectionAlbedo.ALFA_TINTE);
         Initializer.LOGGER.info("[SectionEmitters] seleccion: tope={} crudos={} "
                 + "(extendidos=lava/fuego -> 8 octantes SIEMPRE; puntuales -> todos si caben en {},"
                 + " y si no, el mas fuerte de cada celda de 4^3 hasta {}; octantes YA NO para puntuales)",

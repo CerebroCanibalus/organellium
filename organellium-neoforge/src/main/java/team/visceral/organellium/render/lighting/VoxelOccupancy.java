@@ -119,6 +119,30 @@ public final class VoxelOccupancy {
             team.visceral.organellium.glue.config.OrganelliumFlags.getBoolean(
                     "organellium.light.cristal", true);
 
+    /**
+     * [DELTA] LUMINA 2.0 P10b-1 (2026-11-18, noche): **EL TINTE ES OTRA COSA QUE LA ATENUACION, Y
+     * NACE APAGADO.**
+     *
+     * <p>La atenuacion (arriba) es una CORRECCION y va encendida: el cristal no es el vacio, y el
+     * vidrio teñido de vanilla no deja pasar la luz (aqui se colaba entera). Se puede defender con
+     * una puerta y con el codigo.</p>
+     *
+     * <p>El TINTE es una MEJORA y esta <b>apagado</b> porque no esta demostrado en una foto. Y no es
+     * un pesimismo: la razon es de diseno, no de implementacion (ver `docs/plans/lumina-2.0.md`
+     * 36.2). El campo guarda UN color por muestra (manda la fuente que mas aporta, L27); si en un
+     * punto entra luz por el cristal rojo Y luz directa, la directa gana por magnitud y el tinte se
+     * descarta. Ademas la luz del SOL es el lightmap de vanilla, que no pasa por aqui: la ventana de
+     * colores a la luz del dia -el caso bonito- no la puede teñir este motor tal como esta.</p>
+     *
+     * <p>Para verlo hace falta una escena donde la UNICA luz que llega haya cruzado el cristal, y aun
+     * asi queda un factor sin explicar (medido el 19-11: con el cristal de pared a pared en un
+     * pasillo a oscuras el campo crudo -instrumento `w = 2`- seguia ambar). Se deja escrito en vez de
+     * vendido. (x_x)</p>
+     */
+    public static final boolean TINTE =
+            team.visceral.organellium.glue.config.OrganelliumFlags.getBoolean(
+                    "organellium.light.cristal.tinte", false);
+
     public static final boolean ENABLED =
             !"false".equalsIgnoreCase(System.getProperty("organellium.light.occupancy", "true"));
 
@@ -364,7 +388,9 @@ public final class VoxelOccupancy {
      * opaco en vanilla. (o_-)</p>
      */
     public static boolean tineLaLuz(BlockState state, net.minecraft.world.level.material.MapColor color) {
-        if (!CRISTAL || color == null || color.col == 0) {
+        // [DELTA] P10b-1 (noche): la REGLA, sin interruptores. Quien la enciende es el llamador
+        // (`VoxelOccupancy.TINTE`), para que esta funcion se pueda probar sin depender de una flag.
+        if (color == null || color.col == 0) {
             return false;
         }
         if (state.is(net.minecraft.world.level.block.Blocks.TINTED_GLASS)) {
