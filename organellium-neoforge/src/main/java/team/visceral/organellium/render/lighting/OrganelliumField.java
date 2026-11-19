@@ -2793,10 +2793,42 @@ public final class OrganelliumField {
         // verificar no es un instrumento.
         Initializer.LOGGER.info("[OrganelliumField] debug: campo={} sombra={} crudos={} terminos={} "
                         + "bricks={} color={} => w={}", debug, shadowDebug, nivelDebug, terminosDebug,
-                bricksDebug, colorDebug,
-                colorDebug ? 7 : (bricksDebug ? 6 : (terminosDebug ? 5 : (nivelDebug ? 4
-                        : (shadowDebug ? 3 : (debug ? 2 : (ENABLED ? 1 : 0)))))));
+                bricksDebug, colorDebug, wInstrumento(ENABLED));
         return true;
+    }
+
+    /**
+     * [DELTA] (2026-11-19, T5) **UN SOLO CALCULO DEL `w` DEL INSTRUMENTO, Y DE AQUI BEBEN LOS DOS
+     * CONSUMIDORES.**
+     *
+     * <p>Este ternario estaba escrito DOS veces: una en la linea del log y otra en el {@code putFloat}
+     * que manda el valor a la GPU. Al anadir el modo 7 solo se toco el del log: imprimio {@code w=7}
+     * mientras la GPU recibia {@code 1}, la foto salio como una escena normal y el instrumento parecio
+     * no existir (landmine 158, hermana de la 151). Un numero que se calcula dos veces es una promesa
+     * de que algun dia se desincronizan. (x_x)</p>
+     *
+     * @param enabled si el campo esta encendido (1) o apagado (0); los modos de debug mandan sobre eso
+     */
+    private static int wInstrumento(boolean enabled) {
+        if (colorDebug) {
+            return 7;
+        }
+        if (bricksDebug) {
+            return 6;
+        }
+        if (terminosDebug) {
+            return 5;
+        }
+        if (nivelDebug) {
+            return 4;
+        }
+        if (shadowDebug) {
+            return 3;
+        }
+        if (debug) {
+            return 2;
+        }
+        return enabled ? 1 : 0;
     }
 
     /**
@@ -2891,15 +2923,12 @@ public final class OrganelliumField {
         // 4 = los CRUDOS de LUMINA 2.0 (alfa = nivel, rgb = brillo, azul = nivel de `Position.a`).
         // 5 = los TERMINOS, 6 = la cobertura de bricks, 7 = el COLOR (autoridad / tono / propio).
         //
-        // [DELTA] (2026-11-19) **EL `w` SE CALCULA EN DOS SITIOS Y ESTE ES EL QUE MANDA.** La linea del
-        // log (`debug: ... => w=`) tiene su PROPIA copia del ternario; al anadir el 7 solo alli, el log
-        // imprimio `=> w=7` mientras la GPU recibia `1` y la captura salia como una escena normal. Es la
-        // landmine 151 en otra forma: un numero creible en el sitio equivocado. Mientras no se unifiquen
-        // en una sola funcion, LOS DOS ternarios se tocan a la vez. (x_x)
-        ORG.putFloat(12, colorDebug ? 7.0f
-                : (bricksDebug ? 6.0f : (terminosDebug ? 5.0f
-                : (nivelDebug ? 4.0f
-                : (shadowDebug ? 3.0f : (debug ? 2.0f : (enabled ? 1.0f : 0.0f)))))));
+        // [DELTA] (2026-11-19) **EL `w` SE CALCULA EN UN SOLO SITIO (`wInstrumento`).**
+        //
+        // Estaba escrito dos veces y al anadir el 7 solo se toco el del log: imprimio `=> w=7` mientras
+        // la GPU recibia `1`, y la captura salio como una escena normal (landmine 158). Ahora el log y
+        // este uniform llaman a la MISMA funcion, asi que no pueden desincronizarse. (o_-)
+        ORG.putFloat(12, wInstrumento(enabled));
         // [DELTA] F0 (2026-10-19): la MISMA origen, en SECCIONES DE MUNDO (exacta). Es lo que usa el
         // shader para calcular el ANILLO del atlas. Los offsets van en BYTES (0, 4, 8, 12): el mismo
         // bug medido que arriba (el `putFloat` toma el offset en bytes, no el indice de float).
