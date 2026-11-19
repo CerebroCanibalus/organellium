@@ -61,7 +61,15 @@ if ($vivos) {
 }
 
 # 2) EL SHA: el del repo principal si no se pasa. Se ABREVIA (el worktree resuelve el prefijo).
-if ([string]::IsNullOrWhiteSpace($Sha)) {
+#
+# [DELTA] (2026-11-19) **`-Sha HEAD` ERA EL HEAD DEL WORKTREE, NO EL DEL REPO.** El checkout de abajo
+# corre DENTRO del worktree, asi que 'HEAD' se resolvia alli -en el commit que ese worktree tuviera
+# aparcado- y la corrida media CODIGO VIEJO sin avisar: `[captura] worktree en 130ceb946` con el repo
+# principal en otro commit, y los dos brazos del A/B saliendo identicos porque el flag que se probaba
+# ni existia en ese arbol. Se costo dos corridas. Ahora 'HEAD' (y vacio) significan SIEMPRE el HEAD del
+# repo principal, y despues del checkout se COMPRUEBA que el worktree quedo en el commit pedido (el
+# script ya exigia "el SHA se verifica en el log"; esto lo convierte en un aborto, no en una nota). (x_x)
+if ([string]::IsNullOrWhiteSpace($Sha) -or $Sha -eq 'HEAD') {
     Push-Location $Pri
     $Sha = (git rev-parse --short HEAD).Trim()
     Pop-Location
@@ -72,8 +80,16 @@ Write-Host ("[captura] sha=" + $Sha + " tag=" + $Tag) -ForegroundColor Cyan
 Push-Location $Wt
 git checkout -q $Sha
 if ($LASTEXITCODE -ne 0) { Pop-Location; throw ("checkout fallo en " + $Sha) }
-$head = (git rev-parse --short HEAD).Trim()
-Write-Host ("[captura] worktree en " + $head)
+$head = (git rev-parse HEAD).Trim()
+Write-Host ("[captura] worktree en " + $head.Substring(0, 9))
+# [DELTA] (2026-11-19) la comprobacion, no la nota: si el worktree no quedo en el commit pedido, el
+# resultado no es del codigo que se cree y la corrida se tira ANTES de gastar 3 minutos de cliente. (!)
+# Se compara el SHA COMPLETO: `--short` puede dar 7 caracteres y el prefijo pedido 9.
+$want = (git rev-parse ($Sha + '^{commit}')).Trim()
+if ($head -ne $want) {
+    Pop-Location
+    throw ("el worktree quedo en " + $head + " y se pidio " + $want + ": la medida NO seria de ese codigo")
+}
 $cache = Join-Path $Wt 'organellium-neoforge/run/organellium-cache/spirv'
 if (Test-Path $cache) {
     Remove-Item $cache -Recurse -Force
