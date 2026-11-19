@@ -213,8 +213,15 @@ elseif ($Escena -eq 'dinamica') {
         'tp @s 0 203 -4 0 28;wait 60;organellium shot din1-oscuro;' +
         'fill -2 200 -2 2 200 2 minecraft:lava;wait 4;organellium shot din2-lava-4t;' +
         'wait 40;organellium shot din3-lava;' +
-        'fill -2 200 -2 2 200 2 minecraft:smooth_stone;wait 10;organellium shot din4-fuera')
-    Write-Host '[captura] escena=dinamica (9x5x9 a oscuras; la lava entra, se asienta y se va)'
+        'fill -2 200 -2 2 200 2 minecraft:smooth_stone;wait 10;organellium shot din4-fuera;' +
+        # EL FRENTE (G9): una colada que AVANZA en cuatro pasos hacia +X, 6 bloques por paso y 3 ticks
+        # entre pasos. Es lo que una foto unica no puede decir: si el frente de LUZ va detras del frente
+        # del FLUIDO, se ve en din6/din7 (el suelo de la derecha todavia apagado con la lava ya puesta).
+        'fill -6 200 -1 -5 200 1 minecraft:lava;wait 3;organellium shot din5-frente1;' +
+        'fill -4 200 -1 -3 200 1 minecraft:lava;wait 3;organellium shot din6-frente2;' +
+        'fill -2 200 -1 -1 200 1 minecraft:lava;wait 3;organellium shot din7-frente3;' +
+        'fill 0 200 -1 1 200 1 minecraft:lava;wait 3;organellium shot din8-frente4')
+    Write-Host '[captura] escena=dinamica (9x5x9 a oscuras; la lava entra, se asienta, se va, y un FRENTE de 4 pasos para G9)'
 }
 elseif ($Escena -eq 'noche') {
     # Meseta de 25x25 a medianoche. Cuatro antorchas (union de charcos), alma azul y linterna blanca,
