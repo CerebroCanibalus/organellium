@@ -470,6 +470,49 @@ public final class OrganelliumField {
     private static final int BAKES_PER_FRAME =
             Integer.getInteger("organellium.light.field.bakesPerFrame", 8);
 
+    // ================== [DELTA] LUMINA 2.0 L2-P9 (2026-11-18) EL PRESUPUESTO ES EN MILISEGUNDOS ==================
+    //
+    // QUE ARREGLA (G9: "lava que fluye 128 bloques, 0 frames por encima del presupuesto"). El presupuesto era
+    // un NUMERO DE BAKES (8, con escaladas ciegas a 16/32/128 segun la cola). Un bake cuesta lo que cuesta
+    // -depende del marcado de ocupacion y de la penumbra, y no es constante-, asi que un numero fijo de
+    // dispatches NO es un presupuesto: con la cola llena (una colada de lava, o la caja moviendose) el
+    // mismo 128 puede costar 1 ms o 6. Y la escalada era ciega: bastaba tener >32 pendientes para pedir 128
+    // dispatches, todos los frames, mientras durase el evento.
+    //
+    // AHORA: se hornea mientras queden secciones Y el tiempo gastado no pase de `bakeBudgetMs`, con
+    // BAKES_PER_FRAME como MINIMO (para no quedarse en 0 si el primer bake ya pasa del presupuesto: el
+    // progreso tiene que ser monotono o la cola no se vacia nunca) y un tope duro (la rafaga del movimiento
+    // de caja sigue existiendo, pero acotada por tiempo).
+    //
+    // EL CRITERIO NO ES "MENOS TRABAJO", ES "EL MISMO TRABAJO REPARTIDO": el trabajo total no cambia, solo
+    // cambia cuantos frames lo pagan. Lo que se compra es que NINGUN frame se pase del techo (el tiron que
+    // el General ve como "lag" cuando fluye la lava).
+    private static final double BAKE_BUDGET_MS =
+            Double.parseDouble(System.getProperty("organellium.light.field.bakeMs", "2.0"));
+    /** Techo duro de dispatches por frame (la rafaga de la caja moviendose). */
+    private static final int BAKE_MAX =
+            Integer.getInteger("organellium.light.field.bakeMax", 128);
+
+    /**
+     * [DELTA] LUMINA 2.0 L2-P9: **EL ORDEN DE LA COLA ES POR CERCANIA AL JUGADOR** (default ON;
+     * {@code -Dorganellium.light.field.prioridad=false} deja el LIFO de antes, que es el brazo de A/B).
+     *
+     * <p>Por que: la cola se consumia del FONDO (LIFO). Eso da prioridad a lo ultimo marcado, que casi
+     * siempre esta bien... salvo en el caso que importa: una COLADA DE LAVA marca cientos de secciones a la
+     * vez y el LIFO hornea en orden arbitrario, asi que el frente de luz puede quedar detras del frente del
+     * fluido justo al lado de la camara (lo que G9 mide). Lo mas cercano al jugador es lo que mas area de
+     * pantalla ocupa, y para un FOV fijo eso es una aproximacion suficiente (no hace falta proyectar).</p>
+     */
+    private static final boolean PRIORIDAD_CERCANIA =
+            !"false".equalsIgnoreCase(System.getProperty("organellium.light.field.prioridad", "true"));
+
+    // ---- el instrumento del presupuesto (lo que G9 necesita medir) ----
+    /** El bake mas caro de la ULTIMA ventana de telemetria (frames) y su coste en ms. */
+    private static int bakesVentanaMax;
+    private static double bakeMsVentanaMax;
+    private static int bakesVentana;
+    private static long bakeVentanaInicioNs;
+
     public static final int BOX_X = VoxelOccupancyBuffer.BOX_X;
     public static final int BOX_Y = VoxelOccupancyBuffer.BOX_Y;
     public static final int BOX_Z = VoxelOccupancyBuffer.BOX_Z;
@@ -1051,6 +1094,13 @@ public final class OrganelliumField {
      * primer log trajo los numeros del primer tick y despues silencio).
      */
     private static long lastTelemetryNs;
+
+    /** [DELTA] L2-P9: se llama al publicar la telemetria: la ventana empieza de cero. */
+    private static void reiniciarVentanaBakes() {
+        bakesVentanaMax = 0;
+        bakeMsVentanaMax = 0.0;
+        bakesVentana = 0;
+    }
     /** Traza de `u_OrgField`: se loguea cuando CAMBIA (bounded), para poder verificarlo en el momento
      * de la foto y no solo en el primer frame. */
     private static int originLogs;
@@ -1380,6 +1430,12 @@ public final class OrganelliumField {
             long nowNs = System.nanoTime();
             if (nowNs - lastTelemetryNs > 3_000_000_000L) {
                 lastTelemetryNs = nowNs;
+                // [DELTA] L2-P9: los numeros del presupuesto que se imprimen son los de ESTA ventana;
+                // la siguiente empieza a contar de cero.
+                int bakesMaxImp = bakesVentanaMax;
+                double msMaxImp = bakeMsVentanaMax;
+                int bakesImp = bakesVentana;
+                reiniciarVentanaBakes();
                 // [DELTA] P6 (2026-10-20): EL INDICE DEL JUGADOR DENTRO DE LA CAJA. Es EL numero que
                 // demuestra si el campo lo cubre: si sale fuera (o negativo), el campo NO existe para el
                 // jugador (su luz y sus sombras son 0) y el mundo se ve 100% vanilla. La caja es de
@@ -1391,13 +1447,19 @@ public final class OrganelliumField {
                                 + "seccionesViejas={} tilesValidos={} hornados={} pendientes={} "
                                 + "apagados={} huerfanos={} grillaRefrescos={} grillaCambios={} "
                                 + "splats={} dormidos={} splatSecciones={}/256 reboteRestante={} "
-                                + "atlasEntero={} albedo={} cache={} bricks={} gi={} jugadorEnLaCaja=({},{},{})",
+                                + "atlasEntero={} albedo={} cache={} bricks={} gi={} "
+                                + "horneadoMax={}@{}ms horneadoVentana={} presupuesto={}ms "
+                                + "prioridad={} jugadorEnLaCaja=({},{},{})",
                         SectionEmitters.totalInBox(), SectionEmitters.sectionsWithEmittersInBox(),
                         staleSections(), tilesValidos(), bakes, queueCount,
                         invalidosEnCaja(), huerfanos(),
                         VoxelOccupancyBuffer.refreshCalls(), VoxelOccupancyBuffer.solidityChanges(),
                         splats, splatsSaltados, splatBits, OrganelliumFarField.restantes(),
                         campoListo(), SectionAlbedo.stats(),
+                        // [DELTA] L2-P9 (2026-11-18): el presupuesto medido (G9).
+                        bakesMaxImp, String.format(java.util.Locale.ROOT, "%.2f", msMaxImp),
+                        bakesImp, String.format(java.util.Locale.ROOT, "%.1f", BAKE_BUDGET_MS),
+                        PRIORIDAD_CERCANIA ? "cerca" : "lifo",
                         // [DELTA] LUMINA 2.0 P2b (2026-11-18): LAS SECCIONES QUE VINIERON DEL CACHE.
                         // Sin este numero, "el cache no se nota" no distingue "no hay cache" de "hay
                         // cache y no aporta" -que es exactamente lo que paso desde P1 con el alfa-.
@@ -3041,17 +3103,14 @@ public final class OrganelliumField {
             // trabajo TOTAL es el mismo (solo se reparte en menos frames), asi que el costo promedio no
             // sube.
             int budget = BAKES_PER_FRAME;
-            if (pending() > BAKES_PER_FRAME * 4) {
-                budget = BAKES_PER_FRAME * 2;
-            }
             // [DELTA] P4-fix (2026-10-20): CON LA CAJA EN MOVIMIENTO (volando) el presupuesto sube
             // mas: la cola se LLENA de secciones que entran (96-192 por movimiento) y mientras no se
             // horneen, su tile es oscuro => se ve un parche que aparece y desaparece (el reporte del
             // General: "en ciertas posiciones da pura sombra, pero justo despues da luz"). El trabajo
             // TOTAL es el mismo (solo se reparte en menos frames) => el costo promedio no sube.
-            if (pending() > BAKES_PER_FRAME * 8) {
-                budget = BAKES_PER_FRAME * 4;
-            }
+            //
+            // [DELTA] L2-P9 (2026-11-18): el numero ya NO se sube a ojo. La rafaga de la caja sigue
+            // teniendo su techo (BAKE_MAX), pero quien manda es el RELOJ: `bakeBudgetMs`. Ver arriba.
             // [DELTA] P7-fix (2026-10-20): LA RAFAJA (el movimiento de caja se hornea ENTERO).
             //
             // POR QUE: cuando la caja se mueve, la capa que ENTRA tiene el tile de otra seccion =>
@@ -3069,13 +3128,22 @@ public final class OrganelliumField {
             // frame). Lo que NO entra en la rafaja (la cascada de los vecinos) se drena al ritmo
             // normal: esas secciones NO se apagan (su tile sigue siendo su luz) => no se ven.
             if (pending() > 32) {
-                budget = Math.min(pending(), 128);
+                budget = Math.min(pending(), BAKE_MAX);
             }
+            // El RELOJ manda: se para al pasar del presupuesto, con BAKES_PER_FRAME como minimo.
+            long bakeInicioNs = System.nanoTime();
+            long bakePresupuestoNs = (long) (BAKE_BUDGET_MS * 1_000_000.0);
+            int bakesEsteFrame = 0;
+            double bakeMsEsteFrame = 0.0;
             // [DELTA] F0 (2026-10-19): la origen de la caja en secciones de MUNDO (para el push constant).
             int orgX = VoxelOccupancyBuffer.originSx();
             int orgY = VoxelOccupancyBuffer.originSy();
             int orgZ = VoxelOccupancyBuffer.originSz();
             for (int i = 0; i < budget; i++) {
+                if (i >= BAKES_PER_FRAME
+                        && System.nanoTime() - bakeInicioNs > bakePresupuestoNs) {
+                    break;                    // el presupuesto del frame ya esta gastado
+                }
                 int wx;
                 int wy;
                 int wz;
@@ -3083,7 +3151,40 @@ public final class OrganelliumField {
                     if (queueCount == 0) {
                         break;
                     }
-                    // La cola se consume del FONDO: si una seccion se vuelve a marcar mientras se
+                    // (1) CUAL se hornea. Por defecto el MAS CERCANO al jugador (el centro de la caja
+                    // es el jugador): mas area de pantalla = mas se nota si su tile esta viejo. Con
+                    // `prioridad=false` se queda el LIFO de antes.
+                    int elegido = queueCount - 1;
+                    if (PRIORIDAD_CERCANIA && queueCount > 1) {
+                        // El centro de la caja, en SECCIONES (la caja es 8x4x8 secciones).
+                        int cx = orgX + BOX_X / 2;
+                        int cy = orgY + BOX_Y / 2;
+                        int cz = orgZ + BOX_Z / 2;
+                        long mejor = Long.MAX_VALUE;
+                        for (int q = 0; q < queueCount; q++) {
+                            long dx = QUEUE[q * 3] - cx;
+                            long dy = QUEUE[q * 3 + 1] - cy;
+                            long dz = QUEUE[q * 3 + 2] - cz;
+                            long d2 = dx * dx + dy * dy + dz * dz;
+                            if (d2 < mejor) {
+                                mejor = d2;
+                                elegido = q;
+                            }
+                        }
+                        // Se lleva al FONDO (donde el pop lo saca) para no desplazar la cola entera.
+                        if (elegido != queueCount - 1) {
+                            int tx = QUEUE[elegido * 3];
+                            int ty = QUEUE[elegido * 3 + 1];
+                            int tz = QUEUE[elegido * 3 + 2];
+                            QUEUE[elegido * 3] = QUEUE[(queueCount - 1) * 3];
+                            QUEUE[elegido * 3 + 1] = QUEUE[(queueCount - 1) * 3 + 1];
+                            QUEUE[elegido * 3 + 2] = QUEUE[(queueCount - 1) * 3 + 2];
+                            QUEUE[(queueCount - 1) * 3] = tx;
+                            QUEUE[(queueCount - 1) * 3 + 1] = ty;
+                            QUEUE[(queueCount - 1) * 3 + 2] = tz;
+                        }
+                    }
+                    // (2) Se consume del FONDO: si una seccion se vuelve a marcar mientras se
                     // hornea, entra de nuevo y se re-hornea (no se pierde).
                     queueCount--;
                     wx = QUEUE[queueCount * 3];
@@ -3120,6 +3221,7 @@ public final class OrganelliumField {
                         new ComputePipeline.BufferResource(occupancyBuffer.getId(), 0, VK_WHOLE_SIZE));
                 bakePipeline.dispatch(cb, 1, 1, 1);
                 bakesTotal++;
+                bakesEsteFrame++;
                 // [DELTA] (2026-11-15) LUMINA DISPERSA: dar de alta los 8 bricks de esta seccion.
                 //
                 // POR QUE AQUI Y NO EN `pushDirty`: `markDirtyOnBoxMove` encola escribiendo QUEUE/BAKED
@@ -3177,6 +3279,15 @@ public final class OrganelliumField {
                 }
             }
 
+            // [DELTA] L2-P9 (2026-11-18): EL INSTRUMENTO DEL PRESUPUESTO. Lo que G9 mide es "ningun frame
+            // por encima del techo", asi que hay que publicar lo que de verdad costo: bakes del frame,
+            // ms del frame y el peor de la ventana de telemetria.
+            double msFrame = (System.nanoTime() - bakeInicioNs) / 1_000_000.0;
+            if (bakesEsteFrame > bakesVentanaMax) {
+                bakesVentanaMax = bakesEsteFrame;
+                bakeMsVentanaMax = msFrame;
+            }
+            bakesVentana += bakesEsteFrame;
             // OJO: NO se deja la imagen lista para el fragment aca. La deja `publishToShaders`, que
             // corre DESPUES de la sonda del campo -- la sonda tambien es un compute y necesita la
             // imagen en GENERAL (su descriptor de storage image lo exige).
