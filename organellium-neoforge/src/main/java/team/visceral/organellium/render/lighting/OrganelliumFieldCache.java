@@ -558,7 +558,7 @@ public final class OrganelliumFieldCache {
      * <p>Se llama DESPUES del readback (o sea, con el dato ya en la CPU). La escritura al disco va en
      * un hilo aparte (el que llama decide): el render no puede bloquear por un archivo.
      */
-    public static synchronized void save(int sx, int sy, int sz, long hash, int[] samples) {
+    public static void save(int sx, int sy, int sz, long hash, int[] samples) {
         if (!ENABLED || samples == null) {
             return;
         }
@@ -566,7 +566,9 @@ public final class OrganelliumFieldCache {
             // [DELTA] P2b-1: una seccion horneada sin clave fiable NO se guarda. Guardarla con un hash
             // de basura no rompe nada hoy, pero ocupa una entrada que nunca acertara y hace que el
             // `hit` mienta al reves (mas "guardadas" no es mejor). (o_-)
-            sinClave++;
+            synchronized (OrganelliumFieldCache.class) {
+                sinClave++;
+            }
             return;
         }
         int cx = sx >> 4;
@@ -579,37 +581,63 @@ public final class OrganelliumFieldCache {
         if (f == null) {
             return;
         }
-        try {
-            byte[] raw = new byte[samples.length * 4];
-            ByteBuffer bb = ByteBuffer.wrap(raw).order(ByteOrder.LITTLE_ENDIAN);
-            for (int i = 0; i < samples.length; i++) {
-                bb.putInt(i * 4, samples[i]);
-            }
+        byte[] raw = new byte[samples.length * 4];
+        ByteBuffer bb = ByteBuffer.wrap(raw).order(ByteOrder.LITTLE_ENDIAN);
+        for (int i = 0; i < samples.length; i++) {
+            bb.putInt(i * 4, samples[i]);
+        }
+        byte[] bytes;
+        int packedLen;
+        // [DELTA] P2b-2: EL LOCK SOLO CUBRE LA MEMORIA (el MEMO y los contadores). El `Files.write`
+        // va fuera: el hilo de RENDER llama a `load()` (que es synchronized) desde el horneado y no
+        // puede quedarse esperando a un disco. (o_-)
+        synchronized (OrganelliumFieldCache.class) {
             Chunk c = chunkOf(cx, cz);
             Entry e = new Entry();
             e.hash = hash;
             e.packed = compress(raw);
             c.entries.put(secY, e);
-            writeChunk(f, cx, cz, c);
+            bytes = construirBytes(cx, cz, c);
+            packedLen = e.packed.length;
             saved++;
             if (saved <= 2) {
                 net.vulkanmod.Initializer.LOGGER.info("[cache-trace] SAVE sec=({},{},{}) secY={} "
-                        + "packed={} total={}", sx, sy, sz, secY, e.packed.length, saved);
+                        + "packed={} total={}", sx, sy, sz, secY, packedLen, saved);
             }
+        }
+        try {
+            escribir(f, bytes);
         } catch (Exception t) {
             // [DELTA] P4-fix (2026-10-20): el error se rate-limita. Antes se logueaba en cada
             // intento (y el intento es por frame) => miles de lineas de stack trace por segundo:
             // eso solo ya era lag. Ahora: el primero, y luego uno cada 200.
-            writeErrors++;
-            if (writeErrors == 1 || (writeErrors % 200) == 0) {
-                Initializer.LOGGER.warn("[OrganelliumFieldCache] no se pudo guardar la seccion ({} veces): {}",
-                        writeErrors, t.toString());
+            synchronized (OrganelliumFieldCache.class) {
+                writeErrors++;
+                if (writeErrors == 1 || (writeErrors % 200) == 0) {
+                    Initializer.LOGGER.warn("[OrganelliumFieldCache] no se pudo guardar la seccion "
+                            + "({} veces): {}", writeErrors, t.toString());
+                }
             }
         }
     }
 
-    /** Escribe el archivo del chunk: cabecera + 16 entradas + los datos. */
+    /** Escribe el archivo del chunk: cabecera + 16 entradas + los datos. (o_-) */
     static void writeChunk(Path f, int cx, int cz, Chunk c) throws IOException {
+        escribir(f, construirBytes(cx, cz, c));
+    }
+
+    /**
+     * [DELTA] LUMINA 2.0 P2b-2 (2026-11-19): **LOS BYTES SE ARMAN BAJO EL LOCK; EL DISCO NO.**
+     *
+     * <p>Antes `save()` era `synchronized` y escribia el fichero DENTRO del lock. El hilo que escribe
+     * (`CACHE_WRITER`) bloquea entonces al hilo de RENDER, que es quien llama a `load()` desde el
+     * horneado: un `Files.write` de 1 KB cada pocos frames, pero con la cola del render detras. Con
+     * P2b-2 el guardado deja de esperar a que el mundo se pare => hay MUCHAS mas escrituras => ese
+     * bloqueo pasa de raro a normal. Aqui se separa: el chunk serializado se arma bajo el lock (es
+     * memoria) y el `Files.write` va FUERA. La unica escritora es un solo hilo, asi que dos escrituras
+     * del mismo fichero no se pisan. (o_-)</p>
+     */
+    static byte[] construirBytes(int cx, int cz, Chunk c) {
         int dataSize = 0;
         for (Entry e : c.entries.values()) {
             dataSize += e.packed.length;
@@ -658,6 +686,11 @@ public final class OrganelliumFieldCache {
                 out.put(e.packed);
             }
         }
+        return out.array();
+    }
+
+    /** El disco, SIN el lock de la clase (ver `construirBytes`). (o_-) */
+    static void escribir(Path f, byte[] bytes) throws IOException {
         // [DELTA] P4-fix (2026-10-20): la carpeta se (re)crea en cada escritura. Si alguien borra la
         // carpeta del cache con el juego corriendo, `dir()` la devuelve cacheada y TODAS las
         // escrituras fallaban con NoSuchFileException (una por frame => el log Filling up).
@@ -670,20 +703,21 @@ public final class OrganelliumFieldCache {
         // empieza por un flujo zlib (sin la cabecera). Las dos cosas no pueden ser el mismo fichero:
         // o la ruta resuelve a otro sitio, o algo lo reescribe despues. Se imprime la ruta ABSOLUTA y
         // el tamano leido del disco justo despues de escribir. (x_x)
-        if (traceEscrituras <= 4) {
+        boolean traza = traceEscrituras <= 4;
+        if (traza) {
             net.vulkanmod.Initializer.LOGGER.info("[cache-trace] writeChunk {} abs={} bytes={} "
                             + "head={} existeAntes={}", f.getFileName(),
-                    f.toAbsolutePath(), out.array().length,
-                    Integer.toHexString(ByteBuffer.wrap(out.array())
+                    f.toAbsolutePath(), bytes.length,
+                    Integer.toHexString(ByteBuffer.wrap(bytes)
                             .order(ByteOrder.LITTLE_ENDIAN).getInt(0)),
                     Files.isRegularFile(f) ? Files.size(f) : -1);
         }
         // [DELTA] T2-A5: TRUNCATE_EXISTING. Sin el, un chunk que encoge deja el rabo del anterior y
         // el fichero sigue midiendo lo que media (medido: 435 bytes escritos sobre 3659, tamano final
         // 3659). (x_x)
-        Files.write(f, out.array(), StandardOpenOption.CREATE, StandardOpenOption.TRUNCATE_EXISTING,
+        Files.write(f, bytes, StandardOpenOption.CREATE, StandardOpenOption.TRUNCATE_EXISTING,
                 StandardOpenOption.WRITE);
-        if (traceEscrituras <= 4) {
+        if (traza) {
             traceEscrituras++;
             net.vulkanmod.Initializer.LOGGER.info("[cache-trace] DESPUES {} enDisco={} bytes",
                     f.getFileName(), Files.size(f));
