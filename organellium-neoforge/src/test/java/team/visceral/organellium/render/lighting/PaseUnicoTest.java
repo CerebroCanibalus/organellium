@@ -248,14 +248,27 @@ class PaseUnicoTest {
             // (2) LA AUTORIDAD, CONTINUA
             assertTrue(s.contains("float autoridad = smoothstep(0.0, 0.10, nivelN);"),
                     ruta + ": la autoridad tiene que ser una rampa (un `step` dibuja el canto de 1 bloque)");
-            // (3) LA LEY DE VANILLA, del vertice
-            assertTrue(s.contains("orgBloqueAmbar(") && s.contains("ORG_LEY_GANANCIA"),
-                    ruta + ": fuera de la autoridad el brillo tiene que ser la LEY (curva + ganancia)");
-            assertTrue(s.contains("bitfieldExtract(uint(Position.a), 4, 4)"),
-                    ruta + ": el nivel de vanilla sale de los bits 4..7 de `Position.a`"
-                            + " (ver `sample_lightmap2` y `VertexBuilder`); es el camino que ya existia");
-            assertTrue(s.contains("vec3 brillo = mix(leyVanilla, vec3(propio), autoridad);"),
-                    ruta + ": la composicion es un `mix` por autoridad entre la ley y nuestro brillo");
+            // (3) LA LEY DE VANILLA, LEIDA DEL VERTICE Y NO RECONSTRUIDA.
+            //
+            // [DELTA] LUMINA 2.0 (2026-11-18): aqui se exigia `orgBloqueAmbar(curva(nivel) * 1,5)`, o
+            // sea reconstruir la ley de bloque -SIN el acabado de vanilla (dos pasos a gris + opcion de
+            // brillo)-. Con `autoridad = 0` el vertice NO daba lo que daba vanilla: daba 2,9x menos a 10
+            // bloques de una antorcha, y el charco moria a 4-5 bloques (medido en `sala` con la GI
+            // apagada). `blockTerm` es `lightmap(bloque,cielo) - lightmap(0,cielo)`: la parte de bloque
+            // del TEXEL, con su acabado y su opcion de brillo ya aplicadas. Con `skyTerm` al lado, la
+            // composicion reproduce vanille al bit fuera de nuestra autoridad.
+            assertTrue(s.contains("vec3 leyVanilla = blockTerm;"),
+                    ruta + ": la pata de vanilla es `blockTerm`, LEIDA del lightmap del vertice"
+                            + " (reconstruirla se deja fuera el acabado: fue el factor 3)");
+            assertTrue(s.contains("vec3 blockTerm = max(vec3(0.0), full - skyTerm);"),
+                    ruta + ": `blockTerm` tiene que salir de los DOS ejes de `Position.a`"
+                            + " (ver `sample_lightmap2` y `VertexBuilder`)");
+            assertTrue(s.contains("vec3 propio = orgPropio(fld.rgb);"),
+                    ruta + ": nuestro aporte pasa por `orgPropio` (ganancia + acabado - suelo) y"
+                            + " conserva el COLOR del horneado, no solo su luma");
+            assertTrue(s.contains("vec3 brillo = mix(leyVanilla * tono, propio, autoridad);"),
+                    ruta + ": la composicion es un `mix` por autoridad entre la ley (tenida) y nuestro"
+                            + " brillo, que ya trae su propio color");
             // (4) EL COLOR: el tono de la fuente, y la cola fuera de la autoridad
             assertTrue(s.contains("vec3 tono = orgTinte(orgTonoLuz(fld, colaLuz), LADDER_TONO_FUERZA);"),
                     ruta + ": el tono sale del campo de 1 muestra/bloque (la caja) y no de la rejilla de 16");
@@ -276,6 +289,8 @@ class PaseUnicoTest {
                     ruta + ": la autoridad por `cobertura` sustituia el brillo de vanilla (banda blanca)");
             assertFalse(s.contains("min(nucleo * ORG_GANANCIA"), // no es textual, se deja por claridad
                     ruta + ": el recorte contra 1 era la banda blanca plana");
+            assertFalse(s.contains("luma(fld.rgb) * ORG_LEY_GANANCIA") || s.contains("dot(fld.rgb, LADDER_LUM) * ORG_LEY_GANANCIA"),
+                    ruta + ": la tabla PURA (sin acabado) es el factor 3 de la landmine 145");
             assertFalse(s.contains("orgRampaAutoridad("),
                     ruta + ": la rampa sobre la LUMA borraba la sombra (0 en el muro => manda vanilla)");
             assertFalse(s.contains("orgHueco("),

@@ -32,10 +32,59 @@ public final class Ley {
     public static final float DESATURACION = 0.04f;
 
     /**
+     * [DELTA] LUMINA 2.0 (2026-11-18): **LA OPCION DE BRILLO DEL JUGADOR** (`LightTexture:151`), con su
+     * valor por defecto (0,5: el juego arranca en el centro del deslizador).
+     *
+     * <p><b>POR QUE ESTA AQUI Y NO FUERA</b>: durante un dia esta constante no existio -"notGamma es la
+     * opcion de gamma, no la ley"- y el resultado fue medir un factor 3. Vanilla NO entrega la tabla
+     * pura al shader: entrega la tabla <b>acabada</b>, y ese acabado incluye
+     * {@code lerp(c, notGamma(c), brillo)}. Medido en la escena {@code sala} con la GI apagada: a 10
+     * bloques de una antorcha de nivel 14 vanilla renderiza 0,408 y nuestro campo daba 0,139.</p>
+     *
+     * <p><b>LIMITE DECLARADO</b>: es una constante, no el valor vivo de la opcion (no hay uniform libre
+     * y anadir uno obliga a tocar las 14 pipelines). Nuestro termino, dentro de su cobertura, se queda
+     * con el brillo del DEFAULT; fuera de la cobertura manda el lightmap y el deslizador si funciona.</p>
+     */
+    public static final float BRILLO = 0.5f;
+
+    /** {@code notGamma(x) = 1-(1-x)^4} (`LightTexture:175`): la curva de la opcion de BRILLO. (o_-) */
+    public static float noGamma(float x) {
+        float f = 1.0f - clamp01(x);
+        return 1.0f - f * f * f * f;
+    }
+
+    /**
+     * EL ACABADO COMPLETO DE UN CANAL, EN EL ORDEN DE VANILLA (`LightTexture:124`, `:148`, `:152`, `:154`):
+     * paso a gris, clamp, <b>opcion de brillo</b>, paso a gris, clamp.
+     *
+     * <p>El orden no es un detalle: con la opcion de brillo AL FINAL el suelo sale 0,1371 en vez de
+     * 0,0995 y los niveles medios un 3 % de mas. Se comprobo contra la fuente. (o_-)</p>
+     */
+    public static float acabadoCanal(float x) {
+        float c = clamp01(x);
+        c = c + (0.75f - c) * DESATURACION;
+        c = clamp01(c);
+        c = c + (noGamma(c) - c) * BRILLO;
+        c = c + (0.75f - c) * DESATURACION;
+        return clamp01(c);
+    }
+
+    /**
+     * El SUELO del acabado, o sea el valor del texel con CERO luz (`orgLey_SUELO` en el GLSL).
+     *
+     * <p>0,0588 tras los dos pasos a gris y <b>0,0995</b> (25/255) con la opcion de brillo: es lo que vanilla
+     * deja en el sitio mas oscuro del mundo. Nuestro aporte lo RESTA porque el suelo ya viaja en el
+     * termino de cielo del lightmap; sin la resta se contaria dos veces y la sombra no seria negra. (o_-)</p>
+     */
+    public static float sueloAcabado() {
+        return acabadoCanal(0.0f);
+    }
+
+    /**
      * Sube cuando cambia la LEY (no cuando cambia un comentario). Es la mitad de la huella del cache:
      * la otra mitad es el hash del texto del shader SIN comentarios. (o_-)
      */
-    public static final int LEY_VERSION = 1;
+    public static final int LEY_VERSION = 2;   // 2: entro la opcion de brillo en el acabado (18-11)
 
     private Ley() {
     }
@@ -134,8 +183,14 @@ public final class Ley {
         salida[0] += bloqueR(f9);
         salida[1] += bloqueG(f9);
         salida[2] += bloqueB(f9);
+        // [DELTA] LUMINA 2.0 (2026-11-18): EL ACABADO, EN EL ORDEN DE LA FUENTE
+        // (`LightTexture:124`, `:148`, `:152`, `:154`): gris -> clamp -> OPCION DE BRILLO -> gris ->
+        // clamp. Antes faltaba la opcion de brillo y la ley terminaba dos pasos antes que el lightmap.
         desaturar(salida);
         clamps(salida);
+        for (int i = 0; i < 3; i++) {
+            salida[i] = salida[i] + (noGamma(salida[i]) - salida[i]) * BRILLO;
+        }
         desaturar(salida);
         clamps(salida);
     }

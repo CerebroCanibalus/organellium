@@ -36,13 +36,28 @@ class LeyGlslTest {
                 "la desaturacion del shader no es la de `Ley`: " + texto(Ley.DESATURACION));
     }
 
-    /** La curva: la del juego, y NO la de la opcion de gamma. (o_-) */
+    /**
+     * La curva del juego `f/(4-3f)` Y la de la OPCION DE BRILLO `notGamma`, que son DOS COSAS DISTINTAS.
+     *
+     * <p>[DELTA] LUMINA 2.0 (2026-11-18): esta puerta exigia lo contrario -que `1-(1-f)^4` NO estuviera en
+     * la ley- y ese "no puede estar" costo un factor 3. Vanilla no entrega al shader la tabla pura:
+     * entrega la tabla <b>acabada</b>, y el acabado termina en {@code lerp(c, notGamma(c), brillo)}
+     * (`LightTexture:151-155`). La curva de nivel sigue siendo `f/(4-3f)`; la de brillo se aplica
+     * ENCIMA. Las dos tienen que estar, cada una en su sitio. (x_x)</p>
+     */
     @Test
-    void laCurvaEsLaDelJuegoYNoLaDeGamma() throws Exception {
+    void laCurvaDelJuegoYLaDeLaOpcionDeBrilloEstanLasDos() throws Exception {
         String s = fuente();
         assertTrue(s.contains("f / (4.0 - 3.0 * f)"), "falta la curva de nivel f/(4-3f)");
-        assertTrue(!s.contains("1.0 - f * f * f * f"),
-                "eso es `notGamma` (la opcion de GAMMA): no puede estar en la ley");
+        assertTrue(s.contains("1.0 - f * f * f * f"),
+                "falta `notGamma` (la opcion de BRILLO, LightTexture:175): sin ella la ley termina dos"
+                        + " pasos antes que el texel y el error crece al bajar el nivel (2,9x a 10 bloques"
+                        + " de una antorcha, medido en la escena `sala`)");
+        assertTrue(s.contains("#define ORG_LEY_BRILLO " + texto(Ley.BRILLO)),
+                "la opcion de brillo del shader no es la de `Ley`");
+        // y la de brillo NO puede aplicarse antes de la rampa ambar: el orden es rampa -> acabado
+        assertTrue(s.indexOf("orgBloqueAmbar") < s.indexOf("orgAcabadoBrillo"),
+                "el acabado va DESPUES de la rampa ambar (primero se compone la luz, luego se acaba)");
     }
 
     /** La rampa ambar del bloque y el color del cielo, con sus coeficientes. (o_-) */
@@ -69,18 +84,29 @@ class LeyGlslTest {
         assertTrue(!lineaF8.contains("occlusion"), "la oclusion NO puede tocar el cielo");
     }
 
-    /** El suelo de la luz: el acabado deja 0,0588 y el Java lo dice igual. (o_-) */
+    /**
+     * El SUELO de la luz: el acabado deja 0,0588 tras los dos pasos a gris y <b>0,0995</b> (25/255)
+     * con la opcion de brillo. El segundo es el que se ve (y el que nuestro aporte RESTA, porque ya viaja en el
+     * termino de cielo del lightmap).
+     */
     @Test
     void elAcabadoDejaElMismoSueloQueLaLibreria() throws Exception {
         float[] c = { 0.0f, 0.0f, 0.0f };
         Ley.luzDeNiveles(0, 0, 0.0f, 0.0f, false, 1.0f, c);
-        // el shader hace exactamente los mismos dos pasos a gris; se recalcula aqui con sus constantes
-        float esperado = 0.0f;
-        for (int i = 0; i < 2; i++) {
-            esperado = esperado + (0.75f - esperado) * 0.04f;
-        }
+        // el shader hace exactamente los mismos pasos; se recalcula aqui con sus constantes
+        float c1 = 0.0f + (0.75f - 0.0f) * Ley.DESATURACION;
+        float ng = 1.0f - (1.0f - c1) * (1.0f - c1) * (1.0f - c1) * (1.0f - c1);
+        float c2 = c1 + (ng - c1) * Ley.BRILLO;
+        float esperado = c2 + (0.75f - c2) * Ley.DESATURACION;
         assertEquals(esperado, c[0], 1.0e-6f, "el suelo del shader y el de `Ley` no coinciden");
+        assertEquals(0.0995f, c[0], 2.0e-4f, "y es 0,0995 con la opcion de brillo por defecto (el 0,0588"
+                + " de los dos pasos a gris es ANTES de la opcion: ese era el numero de antes)");
         assertTrue(fuente().contains("orgAcabado"), "falta el acabado (los dos pasos a gris)");
+        assertTrue(fuente().contains("vec3 orgAcabadoBrillo"), "falta el acabado CON la opcion de brillo");
+        // y el literal del suelo del GLSL es el que calcula `Ley`
+        assertTrue(fuente().contains("#define ORG_LEY_SUELO " + texto(0.0995f)),
+                "el `ORG_LEY_SUELO` del shader no es el que da `Ley.sueloAcabado()`");
+        assertEquals(0.0995f, Ley.sueloAcabado(), 2.0e-4f, "`Ley.sueloAcabado()` tiene que dar 0,0995");
     }
 
     /** El GLSL tiene guarda de include: no puede duplicarse al incluirlo dos veces. (o_-) */

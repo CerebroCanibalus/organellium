@@ -98,11 +98,12 @@ void main() {
         // porque de cada linea y de las UNIDADES: `fld.a` YA es nivel/15, jamas se divide por 255).
         float nivelN = clamp(fld.a, 0.0, 1.0);
         float autoridad = smoothstep(0.0, 0.10, nivelN);
-        float propio = dot(fld.rgb, LADDER_LUM) * ORG_LEY_GANANCIA;
+        // LA MISMA composicion que `terrain.vsh` (alli esta el porque de cada pieza): `orgPropio` trae
+        // el acabado y `blockTerm` es la pata de vanilla LEIDA del vertice, no reconstruida.
+        vec3 propio = orgPropio(fld.rgb);
         propio *= orgEntityShadow(preWavePos);
-        vec3 leyVanilla = orgBloqueAmbar(
-                orgCurvaNivel(float(bitfieldExtract(uint(Position.a), 4, 4)) / 15.0) * ORG_LEY_GANANCIA);
-        vec3 brillo = mix(leyVanilla, vec3(propio), autoridad);
+        vec3 leyVanilla = blockTerm;
+        vec3 brillo = mix(leyVanilla * tono, propio, autoridad);
         vec3 tinte = mix(vec3(1.0), Color.rgb, mix(1.0, 0.5, autoridad));
         // [DELTA] LUMINA 2.0 P1-fix (2026-11-18): **EL RECORTE VA AQUI, NO EN EL FRAMEBUFFER.**
         //
@@ -112,7 +113,7 @@ void main() {
         // escena de 49 antorchas: luma media 0,717 contra 0,499 de vanilla (1,44x), y 24 % de la
         // plataforma saturada. El factor es exactamente el exceso, y por eso el defecto solo aparecia
         // con MUCHAS luces: con una, `lightCol` pasa de 1 en un charco pequeno.
-        vec3 total = Color.rgb * skyTerm + brillo * tono * tinte + cola * (1.0 - autoridad);
+        vec3 total = Color.rgb * skyTerm + brillo * tinte + cola * (1.0 - autoridad);
         // `min` canal a canal es el MISMO `clampColor` de vanilla (que tambien recorta por canal y
         // despues pasa a gris al 4 %, cosa que `orgAcabado` haria y aqui no hace falta: `leyVanilla`
         // YA viene del lightmap con su acabado hecho).

@@ -83,17 +83,40 @@ class LeyTest {
     }
 
     /**
-     * LA COMPOSICION. Sin cielo y sin bloque, vanilla NO da negro: los dos `lerp(0,75,0,04)` dejan un suelo
-     * de 0,0588 (15/255). Es el "el mundo nunca es negro del todo" del juego, y hay que reproducirlo.
-     * (o_-)
+     * LA COMPOSICION. Sin cielo y sin bloque, vanilla NO da negro: los dos `lerp(0,75,0,04)` dejan 0,0588
+     * y la opcion de brillo (`LightTexture:151-155`) lo sube a <b>0,1371</b>. Es el "el mundo nunca es
+     * negro del todo" del juego, y hay que reproducirlo ENTERO: quedarse en 0,0588 era terminar dos pasos
+     * antes que el texel. (o_-)
      */
     @Test
     void elSueloDeLaLuzEsElDeVanillaYNoCero() {
         float[] c = new float[3];
         Ley.luzDeNiveles(0, 0, 0.0f, 0.0f, false, 1.0f, c);
-        assertEquals(0.0588f, c[0], 2.0e-4f, "el suelo es la desaturacion doble, no 0");
+        assertEquals(0.0995f, c[0], 2.0e-4f, "el suelo es el paso a gris + la opcion de brillo + paso a gris");
         assertEquals(c[0], c[1], EPS);
         assertEquals(c[0], c[2], EPS);
+        assertEquals(c[0], Ley.sueloAcabado(), 1.0e-6f, "y es el mismo `sueloAcabado()` que resta el campo");
+    }
+
+    /**
+     * **LA OPCION DE BRILLO ES PARTE DEL TEXEL, Y NO ES MONOTONA EN LA FORMA QUE PARECE.**
+     *
+     * <p>Sin ella, el TERMINO de bloque valia entre el 48 % y el 60 % del de vanilla (medido en la
+     * escena `sala` con la GI apagada) y el charco se apagaba antes de su radio. Aqui se fija el numero,
+     * no la intencion: a nivel 6 el texel de vanilla es 0,459 y la tabla pura 0,214.</p>
+     */
+    @Test
+    void laOpcionDeBrilloLlevaElTexelDondeEstaVanilla() {
+        float[] c = new float[3];
+        Ley.luzDeNiveles(6, 0, 0.0f, 0.0f, false, 1.0f, c);
+        System.out.printf(Locale.ROOT, "[ley] nivel 6: texel=%.4f (tabla+ganancia=%.4f)%n",
+                c[0], Math.min(1.0f, Math.min(1.0f, Ley.brilloDeNivel(6, 0.0f) * Ley.GANANCIA)));
+        assertEquals(0.4594f, c[0], 2.0e-3f,
+                "el rojo del texel a nivel 6: 0,459 (con la opcion de brillo), no 0,214 (la tabla pura)");
+        // y el nivel 0 NO es cero: el suelo
+        float[] z = new float[3];
+        Ley.luzDeNiveles(0, 0, 0.0f, 0.0f, false, 1.0f, z);
+        assertTrue(z[0] > 0.09f, "el suelo tiene que estar (0,0995), no 0,0588 ni 0");
     }
 
     /** La oclusion solo puede quitar luz del termino de bloque, y es monotona. (o_-) */

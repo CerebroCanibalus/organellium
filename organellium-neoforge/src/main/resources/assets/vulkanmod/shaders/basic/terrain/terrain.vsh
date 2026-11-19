@@ -130,17 +130,27 @@ void main() {
     // AHORA: el vertex pinta el MISMO valor que aplica (el `fld` de la rama normal) y el fragment
     // lo muestra tal cual => lo que se ve ES la luz que se va a aplicar.
     if (u_OrgField.w > 4.5) {
-        // [DELTA] LUMINA 2.0 (2026-11-18): LOS TRES TERMINOS DE LA COMPOSICION, CRUDOS.
-        //   R = autoridad (0 = manda vanilla; 1 = manda el volumen)
-        //   G = clamp(cola * 4)  -> si HAY G donde hay luz, la rejilla de 16 esta entrando
-        //   B = propio           -> el brillo que aporta el volumen
-        // Con la escena de 49 antorchas esto dice en UNA imagen de donde salen las manchas. (o_-)
+        // [DELTA] LUMINA 2.0 (2026-11-18) **EL INSTRUMENTO DE LOS TRES TERMINOS, REHECHO: SE LEE.**
+        //
+        // ANTES era `vec3(aut, cola*4, propio)` y pintaba **MAGENTA en todo el charco** (autoridad 1 +
+        // propio 1, cola 0): tres cantidades en tres canales crudos se SUMAN en el ojo y no se puede
+        // decir cual es cual. Medido el 18-11: inutilizable para diagnosticar.
+        //
+        // AHORA es un alfabeto, no una suma (un color = un estado, nada se mezcla salvo la cola, que va
+        // con intensidad):
+        //   ROJO  = manda el VOLUMEN (autoridad > 0,5)  -> "aqui poseemos la luz"
+        //   VERDE = manda vanilla y HAY COLA, con brillo proporcional (0..1 = 0..LADDER_COLA_MAX)
+        //   GRIS  = manda vanilla, sin cola -> la geometria, para situarse
+        // Si sale un color que no sea rojo/verde/gris, el instrumento esta mal, no la luz. (o_-)
         vec4 fldC = orgFieldMaskTerreno(preWavePos);
-        float nivC = clamp(fldC.a, 0.0, 1.0);
-        float autC = smoothstep(0.0, 0.10, nivC);
+        float autC = smoothstep(0.0, 0.10, clamp(fldC.a, 0.0, 1.0));
         vec4 colaC = orgColaLuz(preWavePos);
-        float proC = dot(fldC.rgb, LADDER_LUM) * ORG_LEY_GANANCIA;
-        lightCol = vec3(autC, clamp(length(orgColaRgb(colaC)) * 4.0, 0.0, 1.0), clamp(proC, 0.0, 1.0));
+        float colaC1 = clamp(dot(orgColaRgb(colaC), LADDER_LUM) / LADDER_COLA_MAX, 0.0, 1.0);
+        float vanC = dot(sample_lightmap2(Sampler2, Position.a).rgb, vec3(0.299, 0.587, 0.114));
+        vec3 grisC = vec3(vanC * 0.6);
+        lightCol = (autC > 0.5)
+                ? vec3(1.0, 0.0, 0.0)
+                : (colaC1 > 0.02 ? mix(grisC, vec3(0.0, 1.0, 0.0), colaC1) : grisC);
     } else if (u_OrgField.w > 3.5) {
         // [DELTA] LUMINA 2.0 P1 (2026-11-18): LOS TRES CRUDOS, EN LOS TRES CANALES.
         //   R = el alfa del COMPOSITO (nivel/15)  -> 0 = el nivel no llega
@@ -314,22 +324,25 @@ void main() {
         // LA AUTORIDAD ES CONTINUA: una rampa de dos niveles evita el canto de un bloque en el borde
         // euclidiano del alcance (el "parche" con la forma del radio del emisor). En nivel 0, nada.
         float autoridad = smoothstep(0.0, 0.10, nivelN);
-        // NUESTRA LUZ, en las MISMAS unidades que la tabla de vanilla (`getBrightness * f7`, con
-        // f7 = 1,5): la luma del volumen es ya `curva(nivel/15)*transmitancia`, asi que multiplicarla
-        // por 1,5 la deja identica a vanilla donde no hay sombra. El COLOR va en `tono`, no aqui:
-        // teñir el brillo ademas lavaba las fuentes azules ("la linterna de alma iluminaba poquisimo").
-        float propio = dot(fld.rgb, LADDER_LUM) * ORG_LEY_GANANCIA;
+        // NUESTRA LUZ, en las MISMAS unidades que el TEXEL de vanilla (`orgPropio`: curva + ganancia
+        // 1,5 + acabado, menos el suelo). [DELTA] 2026-11-18: antes esto era
+        // `luma(fld.rgb) * 1.5`, o sea la tabla PURA: 2,9x menos que lo que vanilla renderiza en los
+        // niveles bajos (medido en `sala` con la GI apagada), y el motivo de que el charco muriera a
+        // 4-5 bloques. El COLOR ya viene dentro de `fld.rgb` (es el de la fuente dominante del
+        // horneado), asi que ahora se conserva el vector entero y no solo su luma.
+        vec3 propio = orgPropio(fld.rgb);
         // LA SOMBRA DE LAS ENTIDADES: solo a nuestro aporte (el cielo no lo tapa un mob).
         propio *= orgEntityShadow(preWavePos);
-        // LA LEY DE VANILLA LEIDA DEL VERTICE: `Position.a` lleva el nivel de bloque en los bits 4..7
-        // (`sample_lightmap2`, y el empaquetado esta en `VertexBuilder.CompressedVertexBuilder`).
-        // Fuera de nuestra autoridad el vertice tiene que dar EXACTAMENTE lo que daba antes.
-        vec3 leyVanilla = orgBloqueAmbar(
-                orgCurvaNivel(float(bitfieldExtract(uint(Position.a), 4, 4)) / 15.0) * ORG_LEY_GANANCIA);
-        // EL AMBAR SOLO DONDE NO HAY COLOR PROPIO: dentro del volumen manda el color de la FUENTE
-        // (una llama de alma es azul, y el ambar de vanilla la volveria violeta); fuera, `leyVanilla`
-        // es la tabla de vanilla tal cual, que es lo que habia antes de LUMINA.
-        vec3 brillo = mix(leyVanilla, vec3(propio), autoridad);
+        // LA LEY DE VANILLA LEIDA DEL VERTICE, SIN RECONSTRUIRLA: `blockTerm` es
+        // `lightmap(bloque,cielo) - lightmap(0,cielo)`, o sea EXACTAMENTE la parte de bloque del texel
+        // con su acabado y su opcion de brillo ya aplicados. Antes se reconstruia con
+        // `orgBloqueAmbar(curva(nivel) * 1,5)` y se dejaba fuera el acabado: con `autoridad = 0` el
+        // vertice NO daba lo que daba vanilla. Ahora `Color*skyTerm + blockTerm*tono` = vanilla al bit.
+        vec3 leyVanilla = blockTerm;
+        // EL AMBAR/COLOR SOLO DONDE NO HAY COLOR PROPIO: dentro del volumen manda el color de la
+        // FUENTE (una llama de alma es azul, y el ambar de vanilla la volveria violeta); fuera,
+        // `leyVanilla` es la tabla de vanilla tal cual, tenida con el tono de las fuentes de aqui.
+        vec3 brillo = mix(leyVanilla * tono, propio, autoridad);
         // EL TINTE DEL BLOQUE, con la misma fuerza de siempre en el campo (50 %: al 100 % el agua se
         // apagaba, ver el comentario de abajo) y al 100 % donde manda vanilla. Continuo en el borde.
         vec3 tinte = mix(vec3(1.0), Color.rgb, mix(1.0, 0.5, autoridad));
@@ -341,7 +354,9 @@ void main() {
         // escena de 49 antorchas: luma media 0,717 contra 0,499 de vanilla (1,44x), y 24 % de la
         // plataforma saturada. El factor es exactamente el exceso, y por eso el defecto solo aparecia
         // con MUCHAS luces: con una, `lightCol` pasa de 1 en un charco pequeno.
-        vec3 total = Color.rgb * skyTerm + brillo * tono * tinte + cola * (1.0 - autoridad);
+        // OJO: `tono` ya va dentro de `brillo` (en la pata de vanilla). Multiplicarlo otra vez aqui
+        // teñia dos veces nuestro aporte, que ya trae su color del horneado.
+        vec3 total = Color.rgb * skyTerm + brillo * tinte + cola * (1.0 - autoridad);
         // `min` canal a canal es el MISMO `clampColor` de vanilla (que tambien recorta por canal y
         // despues pasa a gris al 4 %, cosa que `orgAcabado` haria y aqui no hace falta: `leyVanilla`
         // YA viene del lightmap con su acabado hecho).

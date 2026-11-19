@@ -35,6 +35,13 @@
 // de cada etapa). `u_OrgField` = la origen de la caja en BLOQUES relativa a la camara (los limites y el
 // fade); `u_OrgFieldSec` = la misma origen en SECCIONES DE MUNDO (el indice del anillo).
 
+// [DELTA] LUMINA 2.0 (2026-11-18): LA LEY VIAJA CON EL CAMPO. `orgPropio` entrega nuestro aporte en
+// las unidades del TEXEL de vanilla y para eso necesita el acabado (`orgAcabadoBrillo`), que vive en
+// `organellium_ley.glsl`. Las doce variantes de ENTIDAD incluyen SOLO este fichero, asi que la ley tiene
+// que venir de aqui o `orgPropio` no compila (paso: tres shaders rotos con "no matching overloaded
+// function found"). La ley tiene guarda de include, asi que quien ya la incluye no la duplica. (o_-)
+#include "organellium_ley.glsl"
+
 const int ORG_BOX_X = 8;
 const int ORG_BOX_Y = 4;
 const int ORG_BOX_Z = 8;
@@ -608,9 +615,23 @@ vec3 orgScaleToBudget(vec3 v, vec3 budget) {
  */
 const float ORG_GANANCIA = 1.5;
 
-/** Nuestro aporte de bloque, en las unidades de vanilla (curva + ganancia) y sin pasarse de 1. (o_-) */
+/**
+ * Nuestro aporte de bloque **EN LAS UNIDADES DEL TEXEL DE VANILLA**: curva x ganancia x acabado.
+ *
+ * <p>[DELTA] LUMINA 2.0 (2026-11-18) **AQUI FALTABA EL ACABADO, Y COSTABA UN FACTOR 3.** Esto devolvia
+ * `min(nucleo*1.5, 1)`, o sea la tabla PURA, mientras que lo que se ve en pantalla es la tabla **con los
+ * dos pasos a gris y la opcion de brillo** (`orgAcabadoBrillo`, `LightTexture:151-155`). Vanilla no
+ * entrega la tabla: entrega la tabla acabada. MEDIDO en la escena `sala` (GI apagada, antorcha de nivel
+ * 14): a 10 bloques vanilla 0,408 contra nuestros 0,139, y en el borde de la luz 6x de diferencia, que es
+ * el charco que "muere a 4-5 bloques".</p>
+ *
+ * <p><b>Y SE LE RESTA EL SUELO</b>: el suelo de gris (0,1371 con el brillo por defecto) YA viene en el
+ * termino de cielo del lightmap, que viaja aparte. Sin la resta, el suelo se contaria dos veces y una
+ * sombra no seria negra: la sala entera subiria un escalon de ambiente que vanilla no tiene.</p>
+ */
 vec3 orgPropio(vec3 nucleo) {
-    return min(nucleo * ORG_GANANCIA, vec3(1.0));
+    vec3 c = min(max(nucleo, vec3(0.0)) * ORG_GANANCIA, vec3(1.0));
+    return max(orgAcabadoBrillo(c) - vec3(ORG_LEY_SUELO), vec3(0.0));
 }
 
 // [DELTA] LUMINA 2.0 P1 (2026-11-18): AQUI VIVIA orgRampaAutoridad (luma/(luma + 0,02)) Y SE

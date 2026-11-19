@@ -190,10 +190,11 @@ elseif ($Escena -eq 'pasillo') {
         'fill -1 204 0 1 204 16 minecraft:smooth_stone;wait 3;' +
         'fill -1 199 16 1 204 16 minecraft:smooth_stone;wait 3;' +
         'fill -1 199 -1 1 204 -1 minecraft:smooth_stone;wait 3;' +
-        # EL OCLUSOR: DOS bloques de alto y de pared a pared. Con UNO la luz pasaba por encima y la
-        # sombra era un matiz; con dos el pasillo queda CORTADO y el hueco de 9..11 solo lo puede
-        # rellenar la GI (que es lo que se viene a ver aqui).
-        'fill -1 200 8 1 201 8 minecraft:smooth_stone;wait 3;' +
+        # EL OCLUSOR: DOS bloques de alto y de pared a pared, y de OTRO MATERIAL (`stone_bricks`): con
+        # `smooth_stone` su silueta se leia solo por la luz y no se sabia donde acababa la pared. Con UN
+        # bloque de alto la luz pasaba por encima y la sombra era un matiz; con dos el pasillo queda
+        # CORTADO y el hueco de z 9..11 solo lo puede rellenar la GI (que es lo que se viene a ver).
+        'fill -1 200 8 1 201 8 minecraft:stone_bricks;wait 3;' +
         'setblock 0 201 10 minecraft:smooth_stone_slab;wait 2;' +
         'setblock 0 201 15 minecraft:sea_lantern;wait 2;' +
         'setblock 0 200 2 minecraft:torch;wait 2;' +

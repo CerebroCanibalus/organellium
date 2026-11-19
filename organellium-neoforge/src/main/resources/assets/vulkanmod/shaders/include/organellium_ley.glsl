@@ -10,8 +10,21 @@
 //   cielo          : lerp((f,f,1),(1,1,1),0.35) * f8   con f = skyDarken
 //   acabado        : dos lerp a (0.75) de 0.04 y clamp
 //
-// NO CONFUNDIR: `notGamma(x) = 1-(1-x)^4` es la curva de la OPCION DE GAMMA (LightTexture:152), no la ley.
-// Llamar `notGamma` a `x/(4-3x)` fue el error de origen. (o_-)
+// NO CONFUNDIR: `notGamma(x) = 1-(1-x)^4` es la curva de la OPCION DE BRILLO (LightTexture:152) y NO la
+// de `getBrightness`. Llamar `notGamma` a `x/(4-3x)` fue el error de origen.
+//
+// [DELTA] LUMINA 2.0 (2026-11-18) **PERO LA OPCION DE BRILLO SI ES PARTE DEL TEXEL, Y OLVIDARLA COSTO UN
+// FACTOR 3.** Aqui se decia "notGamma es la opcion de gamma, no la ley" y se dejaba fuera de la
+// composicion. Medido en la escena `sala` con la GI APAGADA (globo de una antorcha de nivel 14 en 11x11):
+// a 10 bloques de la antorcha vanilla renderiza **0,408** de luma y nuestro campo daba **0,139** -2,9x
+// menos- => el charco MORIA a 4-5 bloques en vez de 14 y la sala entera salia a 0,099. El "la GI es
+// demasiado fuerte" (+350 %) era la GI TAPANDO esto. La ley tiene que acabar en el MISMO bit que el
+// lightmap, y el lightmap acaba aqui (`LightTexture:151-155`):
+//     f14 = opcion de brillo (0 = Moody, 0.5 = el DEFAULT, 1 = Bright)
+//     c   = lerp(c, notGamma(c), max(0, f14))
+//     c   = lerp(c, (0.75), 0.04) ; clamp
+// El default 0.5 queda como CONSTANTE (no hay uniform libre y anadir uno obliga a tocar 14 pipelines);
+// es la unica pieza de la ley que no sigue al jugador, y esta escrito. (x_x)
 
 #ifndef ORG_LEY_GLSL
 #define ORG_LEY_GLSL
@@ -20,6 +33,12 @@
 #define ORG_LEY_GANANCIA 1.5
 #define ORG_LEY_DESATURACION 0.04
 #define ORG_LEY_GRIS 0.75
+/** La OPCION DE BRILLO del jugador (LightTexture:151). 0,5 es el DEFAULT del juego. (o_-) */
+#define ORG_LEY_BRILLO 0.5
+/* El suelo del acabado, o sea el valor del texel con CERO luz: 0,0995 (25/255). Es lo que vanilla deja
+ * en el sitio mas oscuro del mundo, y `LeyGlslTest` comprueba que este numero es el que da
+ * `Ley.sueloAcabado()`. (Los dos pasos a gris solos dan 0,0588; la opcion de brillo lo sube a 0,0995.) */
+#define ORG_LEY_SUELO 0.0995
 
 /** La curva de nivel de vanilla: f/(4-3f). Se aplica al nivel NORMALIZADO (0..1). (o_-) */
 float orgCurvaNivel(float x) {
@@ -56,6 +75,41 @@ vec3 orgAcabado(vec3 c) {
     return clamp(c, 0.0, 1.0);
 }
 
+/** `notGamma(x) = 1-(1-x)^4` (LightTexture:175): la curva de la opcion de BRILLO. (o_-) */
+float orgNoGamma(float x) {
+    float f = 1.0 - clamp(x, 0.0, 1.0);
+    return 1.0 - f * f * f * f;
+}
+
+/**
+ * El acabado COMPLETO de un canal, EN EL ORDEN DE VANILLA (`LightTexture:124`, `:148`, `:152`, `:154`):
+ *
+ * <pre>
+ *   c = lerp(c, 0.75, 0.04)      // :124
+ *   c = clamp(c)                 // :148
+ *   c = lerp(c, notGamma(c), b)  // :152 (la opcion de brillo)
+ *   c = lerp(c, 0.75, 0.04)      // :154
+ *   c = clamp(c)                 // :155
+ * </pre>
+ *
+ * <p><b>EL ORDEN NO ES UN DETALLE</b>: la opcion de brillo va ENTRE los dos pasos a gris, no despues.
+ * Ponerla al final da 0,1371 de suelo en vez de 0,0995 y un 3 % de mas en los niveles medios; se
+ * comprobo contra la fuente antes de fijar el numero. (o_-)</p>
+ */
+float orgAcabadoCanal(float x) {
+    float c = clamp(x, 0.0, 1.0);
+    c = c + (ORG_LEY_GRIS - c) * ORG_LEY_DESATURACION;
+    c = clamp(c, 0.0, 1.0);
+    c = mix(c, orgNoGamma(c), ORG_LEY_BRILLO);
+    c = c + (ORG_LEY_GRIS - c) * ORG_LEY_DESATURACION;
+    return clamp(c, 0.0, 1.0);
+}
+
+/** `orgAcabado` + la opcion de brillo: el acabado del TEXEL, que es lo que se ve. (o_-) */
+vec3 orgAcabadoBrillo(vec3 c) {
+    return vec3(orgAcabadoCanal(c.r), orgAcabadoCanal(c.g), orgAcabadoCanal(c.b));
+}
+
 /**
  * LA COMPOSICION de un vertice. `occlusion` es lo unico nuestro: entra SOLO en el termino de bloque y
  * ANTES del ambar (una antorcha tenue sigue siendo naranja). (o_-)
@@ -65,7 +119,7 @@ vec3 orgLuzDeNiveles(int nivelBloque, int nivelCielo, float ambiente, float skyD
     float f9 = orgBrilloDeNivel(nivelBloque, ambiente) * ORG_LEY_GANANCIA * clamp(occlusion, 0.0, 1.0);
     float sol = rayo ? 1.0 : (skyDarken * 0.95 + 0.05);
     float f8 = orgBrilloDeNivel(nivelCielo, ambiente) * sol;
-    return orgAcabado(orgBloqueAmbar(f9) + orgCieloColor(skyDarken, f8));
+    return orgAcabadoBrillo(orgBloqueAmbar(f9) + orgCieloColor(skyDarken, f8));
 }
 
 #endif
