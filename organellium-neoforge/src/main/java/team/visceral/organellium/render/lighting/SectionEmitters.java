@@ -554,15 +554,23 @@ public final class SectionEmitters {
                         int r = clamp255(Math.round(c[0] * 255.0f));
                         int g = clamp255(Math.round(c[1] * 255.0f));
                         int b = clamp255(Math.round(c[2] * 255.0f));
-                        // [DELTA] (2026-11-17, noche 8) **EL COLOR ENTRA CON LA LUMINANCIA COMPENSADA.**
+                        // [DELTA] LUMINA 2.0 (2026-11-19, T5) **EL COLOR VIAJA PURO: LA ENERGIA SE
+                        // DEVUELVE EN LA COMPOSICION, NO AQUI.**
                         //
-                        // MEDIDO: el charco entregaba el 70 % de la luz de vanilla en todo su radio, y la
-                        // causa era el color -la antorcha tiene luma 0,70 y la luz de bloque de vanilla es
-                        // casi blanca (0,975)-. Compensar aqui, UNA vez y en el empaquetado, hace que el
-                        // kernel, el espejo de CPU (`referenceChecksum`) y el splat hereden el mismo
-                        // color SIN duplicar la cuenta (y sin poder divergir). `PaseLuz.tonoCompensado`
-                        // es el mismo calculo que la cola ya hace en `orgTinte`. (o_-)
-                        int[] tn = PaseLuz.tonoCompensado255(r, g, b);
+                        // Aqui vivia `PaseLuz.tonoCompensado255` (2026-11-17, noche 8): dividia el color
+                        // por su luminancia para devolverle la energia de vanilla -la antorcha tiene
+                        // luma 0,70 y la luz de bloque es casi blanca (0,975), asi que el charco
+                        // entregaba el 70 %-. En FLOTANTE eso es un escalar y no toca el tono; en 8
+                        // BITS es un recorte por canal: (384,238,46) -> (255,238,46) y la antorcha sale
+                        // con el verde al 93 % del rojo => "las antorchas son casi verdosas" (reporte
+                        // del General, 19-11). MEDIDO en su cliente: `torch -> rgb=(1.0, 0.619,
+                        // 0.1197)` y lo que llegaba al shader era (1.0, 0.93, 0.18).
+                        //
+                        // Ahora: `tonoSaturado` (la perilla `organellium.luz.croma`, IDENTIDAD en 1,0)
+                        // empieza del color de la fuente y solo puede BAJAR los canales no dominantes,
+                        // y la energia la reparte `orgPropio` en el shader con un escalar
+                        // `k = max(canal)/luma` (1,0 a 2,0). Mismo brillo, sin cambio de matiz. (⌒‿⌒)
+                        int[] tn = PaseLuz.tonoSaturado255(r, g, b);
                         r = tn[0];
                         g = tn[1];
                         b = tn[2];
@@ -1266,7 +1274,8 @@ public final class SectionEmitters {
         // [DELTA] (2026-11-19) EL VALOR EFECTIVO DEL CROMA: es la perilla de saturacion de la luz y,
         // sin esta linea, "se ve mas saturado" y "el flag no llego" son la misma foto (landmine 131).
         Initializer.LOGGER.info("[LUMINA] croma={} (organellium.luz.croma: 1,0 = color de la fuente "
-                + "intacto; 0,8 = la energia de vanilla; >1 compensa el 20 % de blanco de orgTinte)",
+                + "intacto; <1 lo acerca al blanco; >1 lo profundiza. NO toca la energia: el brillo lo"
+                + " reparte el escalar k = max/luma de orgPropio)",
                 PaseLuz.CROMA);
     }
 

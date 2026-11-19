@@ -643,7 +643,29 @@ const float ORG_GANANCIA = 1.5;
  * sombra no seria negra: la sala entera subiria un escalon de ambiente que vanilla no tiene.</p>
  */
 vec3 orgPropio(vec3 nucleo) {
-    vec3 c = min(max(nucleo, vec3(0.0)) * ORG_GANANCIA, vec3(1.0));
+    // [DELTA] LUMINA 2.0 (2026-11-19, T5) **EL ESCALAR DE ENERGIA: AQUI, NO EN EL COLOR.**
+    //
+    // EL DEFECTO (reporte del General, 19-11): "las antorchas son casi verdosas, no anaranjadas".
+    // La compensacion de luminancia vivia en el COLOR EMPAQUETADO (`PaseLuz.tonoCompensado255`), que
+    // divide el color por su luma para devolverle la energia de vanilla. En FLOTANTE eso es un escalar
+    // y no toca el tono, pero el color viaja en 8 BITS: la antorcha (255,158,31) compensada pide
+    // (384,238,46) y el recorte por canal deja (255,238,46) => el verde sube del 62 % al 93 % del rojo
+    // y la luz sale AMARILLA (matiz 31 grados -> 55). Medido en el log del cliente: `torch ->
+    // rgb=(1.0, 0.619, 0.1197)` y lo que llegaba al shader era `(1.0, 0.93, 0.18)`. Ningun grado de
+    // libertad del color puede subir su energia Y conservar sus proporciones dentro de un byte.
+    //
+    // LA FORMA CORRECTA: el color del emisor viaja PURO (es la cromaticidad de su textura, el 100 % del
+    // color de la fuente) y la energia se devuelve con un ESCALAR en la composicion, donde hay rango de
+    // sobra: `k = max(canal) / luma` es exactamente `1/luma(color)` (el `i` de la muestra se cancela) y
+    // multiplica los TRES canales por lo mismo, asi que el tono no se mueve. El tope 2,0 es el mismo
+    // suelo de 0,5 de `PaseLuz.compensa`: una fuente casi monocromatica no se amplifica sin freno.
+    //
+    // Y NO se duplica con `ORG_GANANCIA`: aquella es el 1,5 de vanilla (`blockLightRedFlicker + 1.5`),
+    // un factor del LIGHTMAP que va despues; esta es la energia que el color se llevaba por delante.
+    float lum = dot(max(nucleo, vec3(0.0)), LADDER_LUM);
+    float mx = max(nucleo.r, max(nucleo.g, nucleo.b));
+    float k = (lum > 1e-5) ? clamp(mx / lum, 1.0, 2.0) : 1.0;
+    vec3 c = min(max(nucleo, vec3(0.0)) * (k * ORG_GANANCIA), vec3(1.0));
     return max(orgAcabadoBrillo(c) - vec3(ORG_LEY_SUELO), vec3(0.0));
 }
 

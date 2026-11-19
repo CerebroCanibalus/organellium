@@ -247,70 +247,62 @@ public final class PaseLuz {
     /**
      * [DELTA] LUMINA 2.0 (2026-11-19) **EL CROMA: CUANTO COLOR LLEVA LA LUZ (perilla de JUEGO).**
      *
-     * <p><b>EL DEFECTO QUE ABRE</b> (reportado por el General el 19-11 tras jugar): "algo que extraño
+     * <p><b>EL DEFECTO QUE ABRE</b> (reportado por el General el 19-11 tras jugar): "algo que extrano
      * del anterior sistema es que era mas saturado: la lava ahora es como muy apagada cuando antes era
-     * muy naranja rojiza, o la redstone era full rojo". Y tiene razon y la causa es esta clase: para
-     * devolver la ENERGIA que la luz de vanilla tiene y la nuestra no (luma 0,70 contra 0,975, medido),
-     * `compensa` divide el color por su luminancia y lo mezcla con blanco al 80 %. En un rojo puro eso
-     * deja (1, 0; 0,2; 0,2) en 8 bits: salmon, no rojo. La energia volvio; el color se pago.</p>
+     * muy naranja rojiza, o la redstone era full rojo".</p>
      *
-     * <p><b>POR QUE ES UNA PERILLA Y NO UN NUMERO NUEVO</b>: el compromiso es real y no tiene un valor
-     * "correcto". Con 8 bits por canal, un rojo saturado y brillante no cabe: o se le da energia
-     * (blanqueandolo) o se le da color (y sale mas oscuro que vanilla). `croma = 1,0` = el color de la
-     * fuente intacto (como LUMINA 1.0); `0,8` = el default que midio la energia de vanilla; mas de 1
-     * compensa ademas el 20 % de blanco que mete `orgTinte` en el shader (que no se toca aqui porque es
-     * GLSL y hay que recompilar).</p>
+     * <p><b>[DELTA] 2026-11-19 (T5): `croma` YA NO COMPENSA ENERGIA, SATURA.** Hasta hoy esta constante
+     * escalaba `compensa`, que dividia el color por su luminancia para devolverle la energia de vanilla
+     * (luma 0,70 contra 0,975). Eso es correcto en FLOTANTE y roto en 8 BITS: la antorcha (255,158,31)
+     * pide (384,238,46) y el recorte por canal deja (255,238,46) -el verde al 93 % del rojo, matiz 55
+     * grados- => "las antorchas son casi verdosas". MEDIDO en el log del cliente: `torch ->
+     * rgb=(1.0, 0.619, 0.1197)` y al shader llegaba (1.0, 0.93, 0.18). Y MEDIDO con la perilla: subir
+     * `croma` de 0,8 a 1,0 movia el verde de 241 a 238, o sea que no hacia nada, porque el dano ya
+     * estaba hecho en el empaquetado. La energia se devuelve ahora con un ESCALAR en la composicion
+     * (`orgPropio`: `k = max/luma`), que no puede cambiar el tono porque multiplica los tres canales
+     * por lo mismo.</p>
+     *
+     * <p><b>QUE ES AHORA</b>: una saturacion alrededor de la luminancia -`lum + croma*(canal - lum)`-
+     * renormalizada al canal mas fuerte, asi que NO toca la energia (el maximo se queda en 1). `1,0` =
+     * el color de la fuente INTACTO (la cromaticidad de su textura: `torch -> (1.0, 0.619, 0.1197)`);
+     * `<1` lo acerca al blanco; `>1` lo profundiza y de paso compensa el 20 % de blanco que mete
+     * `orgTinte` en el shader. El canal dominante nunca se mueve, asi que esta perilla no puede volver a
+     * amarillear una antorcha por mucho que se suba: solo puede bajar los otros dos.</p>
      *
      * <p><b>EL VALOR EFECTIVO SALE EN EL LOG</b> (`[LUMINA] croma=`): sin el, "mas saturado" y "el flag
      * no llego" son la misma foto (landmine 131). (o_-)</p>
      */
     public static final float CROMA =
             team.visceral.organellium.glue.config.OrganelliumFlags
-                    .getFloat("organellium.luz.croma", 0.8f);
+                    .getFloat("organellium.luz.croma", 1.0f);
 
     /**
-     * [DELTA] (2026-11-17, noche 8) **EL TONO DE LA FUENTE CON LA LUMINANCIA COMPENSADA** (0..1).
+     * [DELTA] LUMINA 2.0 (2026-11-19, T5) **LA SATURACION DEL COLOR DE UNA FUENTE** (0..1 por canal,
+     * canal mas fuerte = 1).
      *
-     * <p><b>EL DEFECTO QUE CIERRA</b>: la luz de bloque de vanilla es casi BLANCA -`LightTexture` la
-     * construye como `(f9, 0.97 f9, 0.92 f9)`, luma 0,975 del brillo-; la nuestra era el naranja real de
-     * la antorcha, `(1.0, 0.667, 0.2)`, luma 0,70. Resultado medido en el arnes: **el charco entregaba el
-     * 70 % de la luz de vanilla en todo su radio**, con el mismo nivel y la misma curva. El control lo
-     * demuestra sin ambiguedad: la misma escena con una antorcha y una linterna de mar da un cociente de
-     * 0,72-0,74 a 4-8 bloques, o sea que el color -no la energia- era lo que faltaba.</p>
+     * <p>Se aplica al EMPAQUETAR el color del emisor (`SectionEmitters` y `LadderEmitters`), asi que el
+     * horneado, el espejo de CPU y la cola lejana heredan el mismo color sin poder divergir.</p>
      *
-     * <p><b>LA FORMA</b>: dividir el color por su luminancia conserva la cromaticidad (es un escalar) y
-     * devuelve la energia; y se mezcla con blanco al 80 % para que el canal dominante no se dispare a
-     * infinito en una fuente muy saturada. Es la MISMA cuenta que la cola ya hace en `orgTinte` del
-     * include (y que `PaseLuzTest.elTinteConservaElTonoYElBrillo` fija): si se cambia una, hay que
-     * cambiar la otra.</p>
-     *
-     * <p><b>EL LIMITE, DECLARADO</b>: una fuente casi monocromatica no puede llegar a luma 1 sin
-     * volverse rosa (la lava se queda en 0,74, medido en ese mismo test). El canal dominante satura y
-     * ahi el color se aclara, igual que hace vanilla en el centro de un charco (que se quema a blanco).
-     * (⌒‿⌒)</p>
-     *
-     * @return el color compensado, en las mismas unidades (0..1); puede pasar de 1 (satura al aplicarse)
+     * <p>La forma es la de siempre para saturar sin tocar la energia: se lleva cada canal hacia su lado
+     * respecto a la luminancia y se renormaliza al maximo. Con `croma = 1` es la IDENTIDAD (el color de
+     * la fuente tal cual), y por construccion el canal dominante se queda en 1: el recorte por canal que
+     * volvia amarilla la antorcha ya no puede ocurrir. (^_^)</p>
      */
-    public static float[] tonoCompensado(float r, float g, float b) {
+    public static float[] tonoSaturado(float r, float g, float b) {
         float lum = 0.2126f * r + 0.7152f * g + 0.0722f * b;
-        return new float[]{
-                compensa(r, lum), compensa(g, lum), compensa(b, lum)};
+        float r2 = lum + CROMA * (r - lum);
+        float g2 = lum + CROMA * (g - lum);
+        float b2 = lum + CROMA * (b - lum);
+        float m = Math.max(r2, Math.max(g2, b2));
+        if (m <= 1e-5f) {
+            return new float[]{1.0f, 1.0f, 1.0f};      // negro no es un color de luz (o_-)
+        }
+        return new float[]{r2 / m, g2 / m, b2 / m};
     }
 
-    /**
-     * Un canal del tono compensado. `max(lum, 0.5)`: con un color oscuro no se amplifica sin freno. (o_-)
-     *
-     * <p>[DELTA] (2026-11-19) **EL 0,8 ES AHORA {@link #CROMA}**: es la mezcla con blanco que devolvia
-     * la energia de vanilla a costa del color. La cuenta es la misma; la perilla esta en el javadoc de
-     * la constante. (o_-)</p>
-     */
-    private static float compensa(float canal, float lum) {
-        return 1.0f + CROMA * (canal / Math.max(lum, 0.5f) - 1.0f);
-    }
-
-    /** El mismo tono, en 0..255 (el empaquetado de `SectionEmitters`). */
-    public static int[] tonoCompensado255(int r, int g, int b) {
-        float[] t = tonoCompensado(r / 255.0f, g / 255.0f, b / 255.0f);
+    /** El mismo tono, en 0..255 (el empaquetado de `SectionEmitters`). (o_-) */
+    public static int[] tonoSaturado255(int r, int g, int b) {
+        float[] t = tonoSaturado(r / 255.0f, g / 255.0f, b / 255.0f);
         return new int[]{
                 Math.max(0, Math.min(255, Math.round(t[0] * 255.0f))),
                 Math.max(0, Math.min(255, Math.round(t[1] * 255.0f))),

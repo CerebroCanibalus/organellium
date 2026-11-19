@@ -140,7 +140,9 @@ if (-not [string]::IsNullOrWhiteSpace($ExtraCfg)) {
         $tmp0 = $destino + '.tmp'
         $lineas0 = @(Get-Content $destino -Encoding UTF8)
         $lineas0 += $kv
-        Set-Content -Path $tmp0 -Value $lineas0 -Encoding UTF8
+        # [DELTA] (2026-11-19) SIN BOM: `Properties.load` de Java se comeria el primer key
+        # (`\ufefforganellium...`) y el flag de la primera linea no llegaria NUNCA.
+        [System.IO.File]::WriteAllLines($tmp0, [string[]]$lineas0, (New-Object System.Text.UTF8Encoding($false)))
         Move-Item $tmp0 $destino -Force
         $puestas += ($kv + '@@' + $destino)
         Write-Host ('[captura] cfg -> ' + (Split-Path $destino -Leaf) + ': ' + $kv)
@@ -566,7 +568,8 @@ if ($puestas.Count -gt 0) {
         $quitar = $porArchivo[$destino]
         $tmp = $destino + '.tmp'
         $lineasCfg = Get-Content $destino -Encoding UTF8 | Where-Object { $quitar -notcontains $_ }
-        Set-Content -Path $tmp -Value $lineasCfg -Encoding UTF8
+        # [DELTA] (2026-11-19) SIN BOM (idem: el primer key del .properties se perderia).
+        [System.IO.File]::WriteAllLines($tmp, [string[]]$lineasCfg, (New-Object System.Text.UTF8Encoding($false)))
         Move-Item $tmp $destino -Force
     }
     Write-Host '[captura] flags retirados'

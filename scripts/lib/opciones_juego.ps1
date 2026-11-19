@@ -30,7 +30,19 @@ function Set-Opciones {
         if ($pos -ge 0) { $lineas[$pos] = $k + ':' + $Valores[$k] }
         else { $lineas += ($k + ':' + $Valores[$k]) }
     }
-    Set-Content -Path $opts -Value $lineas -Encoding UTF8
+    # [DELTA] LUMINA 2.0 (2026-11-19) **SIN BOM, O EL JUEGO TIRA EL ARCHIVO ENTERO.**
+    #
+    # MEDIDO el 19-11: `Set-Content -Encoding UTF8` de PowerShell 5.1 escribe los tres bytes EF BB BF
+    # al principio. El juego lee la primera linea como `\ufeffversion:3955`, no reconoce la version del
+    # archivo y **descarta TODAS las opciones** (se queda con los defaults: 120 FPS, vsync on, pausa al
+    # perder el foco y sonido a 1.0). Por eso "los tests se ponian en pausa al minimizar y salian con
+    # musica": el archivo estaba bien escrito y el juego no lo estaba leyendo. Se comprobo con los
+    # bytes: `ef bb bf 76 65 72 73 69` = BOM + "versio".
+    #
+    # `.NET UTF8Encoding($false)` no escribe BOM y el archivo queda como el que escribe el propio juego.
+    # (x_x)
+    $utf8SinBom = New-Object System.Text.UTF8Encoding($false)
+    [System.IO.File]::WriteAllLines($opts, [string[]]$lineas, $utf8SinBom)
     Write-Host ('[opciones] ' + $opts + ' -> ' + $Etiqueta)
 }
 

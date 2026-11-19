@@ -411,6 +411,15 @@ public final class LadderEmitters {
                         int r = clamp255(Math.round(c[0] * 255.0f));
                         int g = clamp255(Math.round(c[1] * 255.0f));
                         int b = clamp255(Math.round(c[2] * 255.0f));
+                        // [DELTA] LUMINA 2.0 (2026-11-19, T5) EL MISMO COLOR QUE LA CAJA: la
+                        // saturacion de la perilla `organellium.luz.croma` se aplica tambien aqui, o el
+                        // charco de cerca y el resplandor de lejos saldrian de colores distintos (el de
+                        // cerca con perilla y el de lejos sin ella). Con croma = 1,0 es la identidad.
+                        // (⌒‿⌒)
+                        int[] sat = PaseLuz.tonoSaturado255(r, g, b);
+                        r = sat[0];
+                        g = sat[1];
+                        b = sat[2];
                         int u0 = x | (z << 4) | ((wy + Y_BIAS) << 8) | ((emision & 15) << 24);
                         int u1 = r | (g << 8) | (b << 16);
                         // La energia de la COLUMNA (todas, no solo las del top-K): lo que no cabe se

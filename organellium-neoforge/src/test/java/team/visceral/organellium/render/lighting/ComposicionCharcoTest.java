@@ -35,15 +35,14 @@ class ComposicionCharcoTest {
     /** La luna de noche, en unidades de lightmap (`skyTerm`). Medido en el arnes: suelo sin antorcha. */
     private static final double CIELO = 0.40;
     /**
-     * El color de una antorcha **YA COMPENSADO** (`PaseLuz.tonoCompensado255(255, 170, 51)` = 255,244,109).
+     * El color de una antorcha **PURO**, que es lo que viaja al shader desde 2026-11-19 (T5).
      *
-     * <p>La compensacion es lo que cierra el "el charco se ve apagado": el naranja crudo tiene luma 0,70
-     * frente al 0,975 de la luz de bloque casi blanca de vanilla, asi que el charco entregaba el 70 %.
-     * El tercera prueba de esta clase fija que el crudo NO se puede volver a usar. (⌒‿⌒)</p>
+     * <p>Antes viajaba "compensado" (`255,244,109`), que es lo que ponia el verde al 93 % del rojo y
+     * sacaba la luz amarilla: con 8 bits por canal no se puede subir la energia sin cambiar el matiz
+     * (el canal dominante se recorta y los otros no). La energia la devuelve ahora el escalar `K` de
+     * `orgPropio`, que multiplica los TRES canales por lo mismo. (⌒‿⌒)</p>
      */
-    private static final double[] ANTORCHA = {1.0, 244.0 / 255.0, 109.0 / 255.0};
-    /** El naranja CRUDO de la antorcha (sin compensar): el que daba el 70 %. */
-    private static final double[] ANTORCHA_CRUDA = {1.0, 170.0 / 255.0, 51.0 / 255.0};
+    private static final double[] ANTORCHA = {1.0, 170.0 / 255.0, 51.0 / 255.0};
     /** La nieve (el bloque de la escena de medida): casi blanca. */
     private static final double[] BLOQUE = {0.93, 0.95, 1.0};
     /** `ORG_GANANCIA`: la de vanilla (`f7 = 1.5` en `LightTexture`). */
@@ -80,10 +79,14 @@ class ComposicionCharcoTest {
      */
     private static double[] nuestro(int d) {
         double n = PaseLuz.brilloDeUnaFuente(NIVEL, d);        // la ley: notGamma((nivel-d)/15)
+        // [DELTA] T5: el escalar de energia de `orgPropio` (k = max/luma, tope 2). Es el mismo
+        // numero para los tres canales, asi que el matiz no se mueve: es lo que la compensacion
+        // por canal hacia mal en 8 bits.
+        double k = Math.max(1.0, Math.min(2.0, 1.0 / luma(ANTORCHA[0], ANTORCHA[1], ANTORCHA[2])));
         double[] c = new double[3];
         for (int i = 0; i < 3; i++) {
             double tinte = (1.0 + BLOQUE[i]) / 2.0;            // mix(1, colorBloque, 0.5)
-            c[i] = Math.min(1.0, n * ANTORCHA[i] * GANANCIA * tinte);
+            c[i] = Math.min(1.0, n * k * ANTORCHA[i] * GANANCIA * tinte);
         }
         return c;
     }
@@ -115,8 +118,8 @@ class ComposicionCharcoTest {
         }
         assertTrue(peor >= 0.93, String.format(Locale.ROOT,
                 "el charco entrega un %.0f %% de la luz de vanilla a %d bloques: o volvio el recorte"
-                        + " `orgPropio(..., room)` (vanilla SUMA y satura, no recorta) o se perdio la"
-                        + " compensacion de luminancia del color", peor * 100.0, peorD));
+                        + " `orgPropio(..., room)` (vanilla SUMA y satura, no recorta) o se perdio el"
+                        + " escalar de energia `k = max/luma` de `orgPropio`", peor * 100.0, peorD));
         System.out.printf(Locale.ROOT, "[charco] peor punto: %d bloques al %.1f %% de vanilla%n",
                 peorD, peor * 100.0);
     }
@@ -157,28 +160,39 @@ class ComposicionCharcoTest {
     }
 
     /**
-     * **EL COLOR ENTRA COMPENSADO, Y ESO ES LO QUE DEVUELVE EL BRILLO.** El naranja crudo de una
-     * antorcha tiene luma 0,70; compensado llega a 0,93 y el tono se conserva (la cromaticidad es la de
-     * la fuente porque dividir por la luminancia es un escalar). Si alguien vuelve a empaquetar el
-     * color crudo, el charco baja al 70 % y esta puerta lo dice.
+     * **EL COLOR DE LA FUENTE VIAJA PURO; LA ENERGIA VA EN UN ESCALAR Y EL MATIZ NO SE MUEVE.**
+     *
+     * <p>Esta puerta antes bendecia el defecto (landmine 85): exigia `tonoCompensado255(255,170,51) =
+     * (255,244,109)` y lo llamaba "conservar el tono". No lo conservaba: la cromaticidad de esa antorcha
+     * es (1, 0,667, 0,2) y (244,109) es (0,957, 0,427), o sea el verde al 93 % del rojo. El General lo
+     * vio en pantalla antes que ningun test: "las antorchas son casi verdosas".</p>
+     *
+     * <p>Lo que se exige ahora: (1) el canal dominante NO se mueve con la perilla, porque la saturacion
+     * se renormaliza al maximo; (2) con `croma = 1` el color es la IDENTIDAD; (3) el verde no puede
+     * volver a 244, que es el numero del defecto; y (4) el escalar devuelve la luma que el color se
+     * llevaba por delante. (o_-)</p>
      */
     @Test
-    void elColorDeLaAntorchaSeCompensaConservandoElTono() {
-        int[] t = PaseLuz.tonoCompensado255(255, 170, 51);
-        System.out.printf(Locale.ROOT, "[charco] antorcha (255,170,51) -> compensado (%d,%d,%d)%n",
-                t[0], t[1], t[2]);
-        assertEquals(255, t[0], "el rojo satura (una fuente casi monocromatica no llega a luma 1 "
-                + "sin volverse rosa: limite declarado, el mismo de la cola)");
-        assertEquals(244, t[1], "el verde compensado");
-        assertEquals(109, t[2], "el azul compensado");
-        double lumaCruda = luma(ANTORCHA_CRUDA[0], ANTORCHA_CRUDA[1], ANTORCHA_CRUDA[2]);
-        double lumaComp = luma(t[0] / 255.0, t[1] / 255.0, t[2] / 255.0);
-        System.out.printf(Locale.ROOT, "[charco] luma del color: crudo %.3f, compensado %.3f%n",
-                lumaCruda, lumaComp);
-        assertTrue(lumaComp > lumaCruda * 1.25, String.format(Locale.ROOT,
-                "la compensacion tiene que subir la luma un 25 %% como minimo (crudo %.3f, compensado"
-                        + " %.3f): si no, sigue siendo el color el que apaga el charco",
-                lumaCruda, lumaComp));
+    void elColorDeLaFuenteViajaPuroYLaEnergiaVaEnElEscalar() {
+        int[] t = PaseLuz.tonoSaturado255(255, 170, 51);
+        System.out.printf(Locale.ROOT, "[charco] antorcha (255,170,51) -> (%d,%d,%d) croma=%.2f%n",
+                t[0], t[1], t[2], PaseLuz.CROMA);
+        assertEquals(255, t[0], "el canal dominante SIEMPRE se queda en 255: la perilla no toca la"
+                + " energia (se renormaliza al maximo)");
+        if (PaseLuz.CROMA == 1.0f) {
+            assertEquals(170, t[1], "con croma=1,0 el color es la IDENTIDAD de la fuente");
+            assertEquals(51, t[2], "idem el azul");
+        }
+        assertTrue(t[1] <= 210, "el verde no puede pasar de 210: 244 era el defecto que volvia amarilla"
+                + " la antorcha (matiz 31 grados -> 55)");
+        double lumaColor = luma(t[0] / 255.0, t[1] / 255.0, t[2] / 255.0);
+        double k = Math.max(1.0, Math.min(2.0, 1.0 / lumaColor));
+        System.out.printf(Locale.ROOT, "[charco] luma del color %.3f, escalar k=%.3f, luma final %.3f%n",
+                lumaColor, k, lumaColor * k);
+        assertTrue(lumaColor * k >= 0.95, String.format(Locale.ROOT,
+                "el escalar tiene que devolver la luma que el color se lleva (color %.3f x k %.3f ="
+                        + " %.3f): si no, vuelve el 'charco mas apagado que vanilla'", lumaColor, k,
+                lumaColor * k));
     }
 
     /**

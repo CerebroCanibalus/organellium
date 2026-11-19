@@ -262,13 +262,17 @@ public final class DynLightSource {
      */
     private static int addSourceRaw(int n, double srcX, double srcY, double srcZ, float intensity,
                                     float colR, float colG, float colB, Vec3 cam, Matrix4fc modelView) {
-        // [DELTA] (2026-11-17, noche 8) **LA MISMA COMPENSACION DE LUMINANCIA QUE LOS COLOCADOS.**
+        // [DELTA] LUMINA 2.0 (2026-11-19, T5) **EL MISMO COLOR QUE LOS COLOCADOS: PURO, SIN
+        // COMPENSAR POR CANAL.**
         //
-        // Este es el UNICO punto de entrada de la luz dinamica (mano, colocados, entidades, llama) =>
-        // compensar aqui cubre los cuatro. Y tiene que ser la misma cuenta que `SectionEmitters` o la
-        // antorcha en la MANO se veria mas apagada que la colocada en el suelo, que es justo el reporte
-        // que ya costo una ronda ("la luz que sale de la mano se ve pesima comparada a la del mundo").
-        float[] tn = PaseLuz.tonoCompensado(colR, colG, colB);
+        // Aqui vivia `PaseLuz.tonoCompensado` (2026-11-17, noche 8) porque la antorcha en la MANO se veia
+        // mas apagada que la colocada en el suelo. La razon sigue siendo buena, la cuenta no: dividir el
+        // color por su luminancia hay que hacerlo como ESCALAR y en la composicion (`orgPropio`), no
+        // canal a canal en el color, porque el color acaba en 8 bits y el recorte por canal pone el
+        // verde de una antorcha al 93 % del rojo ("casi verdosas", el reporte del 19-11). Este es el
+        // UNICO punto de entrada de la luz dinamica (mano, colocados, entidades, llama), asi que la
+        // perilla `organellium.luz.croma` se aplica aqui y los cuatro se ven igual. (⌒‿⌒)
+        float[] tn = PaseLuz.tonoSaturado(colR, colG, colB);
         colR = tn[0];
         colG = tn[1];
         colB = tn[2];
