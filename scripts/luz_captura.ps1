@@ -273,13 +273,13 @@ elseif ($Escena -eq 'cristal') {
         # camara LATERAL y baja: el suelo de los dos lados entra en el encuadre
         'tp @s -3 201 -4 14 20;wait 30;' +
         # 1) COMPUESTA, tinte OFF
-        'organellium light tinte off;wait 40;organellium shot cr1-off;' +
+        'organellium light tinte off;wait 80;organellium light albedo campo;wait 10;organellium shot cr1-off;' +
         # 2) COMPUESTA, tinte ON (se rehornea el campo: 256 secciones a 8 por frame)
-        'organellium light tinte on;wait 40;organellium light albedo;wait 10;organellium light albedo campo;wait 10;organellium shot cr2-on;' +
+        'organellium light tinte on;wait 80;organellium light albedo;wait 10;organellium light albedo campo;wait 10;organellium shot cr2-on;' +
         # 3) CAMPO CRUDO con el tinte ON: si aqui no hay azul, el fallo es del horneado
         'organellium light debug on;wait 6;organellium shot cr3-crudo-on;' +
         # 4) CAMPO CRUDO con el tinte OFF (la referencia del crudo)
-        'organellium light tinte off;wait 40;organellium shot cr4-crudo-off;' +
+        'organellium light tinte off;wait 80;organellium light albedo campo;wait 10;organellium shot cr4-crudo-off;' +
         'organellium light debug off')
     Write-Host '[captura] escena=cristal (cristal AZUL + linterna marina + lateral: 4 fotos en UNA sesion)'
 }
