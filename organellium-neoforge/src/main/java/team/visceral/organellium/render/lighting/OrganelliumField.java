@@ -2383,9 +2383,19 @@ public final class OrganelliumField {
     private static java.nio.ByteBuffer albedoProbeStaging;
     private static String albedoProbeResumen = "sin sonda";
 
+    /** [DELTA] T3-m: true = la sonda lee el CAMPO HORNEADO (`fieldA`) en vez del albedo. (o_-) */
+    private static boolean albedoProbeCampo;
+
     /** [DELTA] T3-l: pide una lectura del albedo de la GPU (la paga el proximo frame). (o_-) */
     public static void pedirSondaAlbedo() {
         albedoProbePedido = true;
+        albedoProbeCampo = false;
+    }
+
+    /** [DELTA] T3-m: lo mismo, pero sobre el CAMPO que escribio el horneado (`fieldA`). */
+    public static void pedirSondaCampo() {
+        albedoProbePedido = true;
+        albedoProbeCampo = true;
     }
 
     /** [DELTA] T3-l: el ultimo resultado, para la telemetria. */
@@ -2418,8 +2428,9 @@ public final class OrganelliumField {
                         .order(java.nio.ByteOrder.LITTLE_ENDIAN);
             }
             // La imagen tiene que estar en GENERAL: es la misma leccion de `uploadAlbedo` (landmine 133).
-            VulkanImage.transitionLayout(stack, cb, albedoImage, 0,
-                    albedoImage.getCurrentLayout(), VK_IMAGE_LAYOUT_GENERAL,
+            VulkanImage imgSonda = albedoProbeCampo ? image : albedoImage;
+            VulkanImage.transitionLayout(stack, cb, imgSonda, 0,
+                    imgSonda.getCurrentLayout(), VK_IMAGE_LAYOUT_GENERAL,
                     VK_PIPELINE_STAGE_ALL_COMMANDS_BIT,
                     VK_ACCESS_MEMORY_READ_BIT | VK_ACCESS_MEMORY_WRITE_BIT,
                     VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_ACCESS_SHADER_READ_BIT);
@@ -2436,7 +2447,8 @@ public final class OrganelliumField {
             readbackPipeline.bind(cb);
             readbackPipeline.pushConstants(cb, READBACK_PUSH);
             readbackPipeline.bindResources(cb,
-                    new ComputePipeline.StorageImageResource(albedoImage.getImageView()),
+                    new ComputePipeline.StorageImageResource(
+                            albedoProbeCampo ? image.getImageView() : albedoImage.getImageView()),
                     new ComputePipeline.BufferResource(albedoProbeBuffer.getId(), 0, VK_WHOLE_SIZE));
             readbackPipeline.dispatch(cb, TEXELS / 64, 1, 1);
             VkBufferMemoryBarrier.Buffer outBarrier = VkBufferMemoryBarrier.calloc(1, stack);
@@ -2460,21 +2472,32 @@ public final class OrganelliumField {
             java.nio.IntBuffer ints = albedoProbeStaging.asIntBuffer();
             int conTinte = 0;
             int vacios = 0;
+            int cromaticos = 0;
             int ejemplo = 0;
             for (int i = 0; i < TEXELS; i++) {
                 int v = ints.get(i);
                 int a = (v >>> 24) & 0xFF;
-                if (a == 0) {
+                int r = v & 0xFF;
+                int g = (v >>> 8) & 0xFF;
+                int bl = (v >>> 16) & 0xFF;
+                if (a == 0 && r == 0 && g == 0 && bl == 0) {
                     vacios++;
-                } else if (a >= SectionAlbedo.ALFA_TINTE_BASE && a <= SectionAlbedo.ALFA_TINTE_TOPE) {
-                    if (conTinte == 0) {
+                }
+                int maxc = Math.max(r, Math.max(g, bl));
+                int minc = Math.min(r, Math.min(g, bl));
+                if (maxc >= 24 && maxc - minc >= 10) {
+                    if (cromaticos == 0) {
                         ejemplo = v;
                     }
+                    cromaticos++;
+                }
+                if (a >= SectionAlbedo.ALFA_TINTE_BASE && a <= SectionAlbedo.ALFA_TINTE_TOPE) {
                     conTinte++;
                 }
             }
-            albedoProbeResumen = "texeles=" + TEXELS + " conTinte=" + conTinte + " alfa0=" + vacios
-                    + " ejemplo=0x" + Integer.toHexString(ejemplo);
+            albedoProbeResumen = (albedoProbeCampo ? "CAMPO" : "ALBEDO") + " texeles=" + TEXELS
+                    + " conTinte=" + conTinte + " vacios=" + vacios
+                    + " cromaticos=" + cromaticos + " ejemplo=0x" + Integer.toHexString(ejemplo);
             Initializer.LOGGER.info("[sonda albedo] {} (host dice tenidos={})",
                     albedoProbeResumen, SectionAlbedo.tenidos());
         } catch (Throwable t) {

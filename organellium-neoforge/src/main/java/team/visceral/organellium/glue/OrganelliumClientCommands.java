@@ -592,6 +592,14 @@ public final class OrganelliumClientCommands {
                                     "[Luz] sonda del albedo pedida (se lee en 2 frames)"), false);
                             return 1;
                         })
+                        .then(Commands.literal("campo")
+                                .executes(ctx -> {
+                                    team.visceral.organellium.render.lighting.OrganelliumField
+                                            .pedirSondaCampo();
+                                    ctx.getSource().sendSuccess(() -> Component.literal(
+                                            "[Luz] sonda del CAMPO pedida (2 frames)"), false);
+                                    return 1;
+                                }))
                         .then(Commands.literal("leer")
                                 .executes(ctx -> {
                                     ctx.getSource().sendSuccess(() -> Component.literal(
