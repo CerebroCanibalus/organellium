@@ -495,11 +495,9 @@ public final class OrganelliumFieldCache {
             c.entries.put(secY, e);
             writeChunk(f, cx, cz, c);
             saved++;
-            if (traceEscrituras < 2) {
-                traceEscrituras++;
-                net.vulkanmod.Initializer.LOGGER.info("[cache-trace] ESCRIBE {} sec=({},{},{}) "
-                        + "secY={} bytes={} total={}", f.getFileName(), sx, sy, sz, secY,
-                        e.packed.length, saved);
+            if (saved <= 2) {
+                net.vulkanmod.Initializer.LOGGER.info("[cache-trace] SAVE sec=({},{},{}) secY={} "
+                        + "packed={} total={}", sx, sy, sz, secY, e.packed.length, saved);
             }
         } catch (Exception t) {
             // [DELTA] P4-fix (2026-10-20): el error se rate-limita. Antes se logueaba en cada
@@ -558,7 +556,25 @@ public final class OrganelliumFieldCache {
         if (parent != null) {
             Files.createDirectories(parent);
         }
+        // [DELTA] (2026-11-19, T2-A4) **LA RUTA ABSOLUTA Y EL PRIMER INT, ANTES Y DESPUES.**
+        // MEDIDO: la traza dice `ESCRIBE 0.0.bin bytes=95` y el fichero del disco mide 3659 bytes y
+        // empieza por un flujo zlib (sin la cabecera). Las dos cosas no pueden ser el mismo fichero:
+        // o la ruta resuelve a otro sitio, o algo lo reescribe despues. Se imprime la ruta ABSOLUTA y
+        // el tamano leido del disco justo despues de escribir. (x_x)
+        if (traceEscrituras <= 4) {
+            net.vulkanmod.Initializer.LOGGER.info("[cache-trace] writeChunk {} abs={} bytes={} "
+                            + "head={} existeAntes={}", f.getFileName(),
+                    f.toAbsolutePath(), out.array().length,
+                    Integer.toHexString(ByteBuffer.wrap(out.array())
+                            .order(ByteOrder.LITTLE_ENDIAN).getInt(0)),
+                    Files.isRegularFile(f) ? Files.size(f) : -1);
+        }
         Files.write(f, out.array(), StandardOpenOption.CREATE, StandardOpenOption.WRITE);
+        if (traceEscrituras <= 4) {
+            traceEscrituras++;
+            net.vulkanmod.Initializer.LOGGER.info("[cache-trace] DESPUES {} enDisco={} bytes",
+                    f.getFileName(), Files.size(f));
+        }
     }
     // ------------------------------------------------------------------ LA COMPRESION
 
