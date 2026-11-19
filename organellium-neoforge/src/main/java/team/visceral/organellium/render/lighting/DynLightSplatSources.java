@@ -67,6 +67,18 @@ public final class DynLightSplatSources {
 
     public static final int BYTES = MAX * UINTS_PER_SOURCE * Integer.BYTES;
 
+    /** [DELTA] (2026-11-19): el valor EFECTIVO, una vez, en el log (landmine 131). (o_-) */
+    private static boolean traceOnce;
+
+    static void traceOnce() {
+        if (traceOnce) {
+            return;
+        }
+        traceOnce = true;
+        net.vulkanmod.Initializer.LOGGER.info("[DynLight] splat.max={} ({} B de buffer; el UBO del "
+                + "fragment sigue en 8)", MAX, BYTES);
+    }
+
     private static StorageBuffer buffer;
 
     private static final ByteBuffer STAGING =
@@ -105,7 +117,8 @@ public final class DynLightSplatSources {
         STAGING_I.clear();
         // [DELTA] P10: la lista del SPLAT (hasta 64) sale de `DynLightSource`, no del UBO del
         // fragment (que se queda en 8 a proposito: ver `MAX`).
-        int n = Math.min(team.visceral.organellium.render.chunk.DynLightSource.splatCount(), MAX);
+        traceOnce();
+    int n = Math.min(team.visceral.organellium.render.chunk.DynLightSource.splatCount(), MAX);
         float[] pos = team.visceral.organellium.render.chunk.DynLightSource.splatPos();
         float[] par = team.visceral.organellium.render.chunk.DynLightSource.splatParams();
         for (int i = 0; i < n; i++) {
