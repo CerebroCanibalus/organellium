@@ -128,6 +128,19 @@ public final class SectionEmitters {
     /** [DELTA] T3-f: un unico vistazo a la seccion del cristal en writeSlot. */
     private static boolean testigoSeccion;
 
+    /** [DELTA] T3-h: el contexto de la ultima writeSlot (para leerlo desde una pisada). */
+    public static volatile int ctxSx;
+    public static volatile int ctxSy;
+    public static volatile int ctxSz;
+    public static volatile int ctxRslot;
+    public static volatile String ctxBloque = "?";
+
+    /** [DELTA] T3-h: el contexto en una linea, para el log de la pisada. (o_-) */
+    public static String ctx() {
+        return "seccion(" + ctxSx + "," + ctxSy + "," + ctxSz + ") rslot=" + ctxRslot
+                + " bloque(0,8,0)=" + ctxBloque;
+    }
+
     public static final int UINTS_PER_SECTION = 1 + 2 * MAX_PER_SECTION;
 
     /**
@@ -322,6 +335,14 @@ public final class SectionEmitters {
             return;                       // fuera de la caja: el slot es de otra seccion
         }
         int rslot = VoxelOccupancyBuffer.ringSlot(sx, sy, sz);
+        // [DELTA] (2026-11-19, T3-h) **EL CONTEXTO DE LA ULTIMA ESCRITURA.** Cuando `pon` detecta
+        // una pisada hay que saber QUE seccion la produce y QUE bloque ve en la celda testigo, y
+        // `pon` no lo sabe. Se guarda aqui (mismo hilo, barato) y se imprime desde alli. (x_x)
+        ctxSx = sx;
+        ctxSy = sy;
+        ctxSz = sz;
+        ctxRslot = rslot;
+        ctxBloque = "?";
         int base = rslot * UINTS_PER_SECTION;
         int count = 0;
         // [DELTA] (2026-11-17, noche 10): los PUNTUALES de esta seccion, sin colapsar (ver MAX_RAW).
@@ -411,6 +432,9 @@ public final class SectionEmitters {
                         // bioma, redstone rojo puro). AQUI y no en otra pasada porque writeSlot ya lee
                         // estos 4096 bloques: una lectura mas no abre una segunda vuelta por la seccion.
                         // El indice de muestra es el del atlas: `lx | (lz << 4) | (ly << 8)`.
+                        if (x == 0 && y == 8 && z == 0) {
+                            ctxBloque = state.getBlock().toString();
+                        }
                         MAP_POS.set(bx0 + x, by0 + y, bz0 + z);
                         // [DELTA] P10b-1 (2026-11-18): el MISMO color, y ademas si TINE. La
                         // condicion es `VoxelOccupancy.tineLaLuz` (cristal transparente con MapColor

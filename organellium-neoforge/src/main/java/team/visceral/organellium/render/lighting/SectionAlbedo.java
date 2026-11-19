@@ -134,7 +134,8 @@ public final class SectionAlbedo {
         if (tinte < 0 && previo >= ALFA_TINTE_BASE && previo <= ALFA_TINTE_TOPE && !testigoPisada) {
             testigoPisada = true;
             net.vulkanmod.Initializer.LOGGER.warn("[SectionAlbedo] PISADA: alfa {} borrado por una "
-                    + "escritura neutra en rslot={} s={}", previo, rslot, s);
+                    + "escritura neutra en rslot={} s={} | contexto: {}", previo, rslot, s,
+                    SectionEmitters.ctx());
             new Throwable("quien pisa").printStackTrace();
         }
         ajustarTenidos(DATA[idx], ahora);          // (o_-) el contador se lleva al dia en la escritura
