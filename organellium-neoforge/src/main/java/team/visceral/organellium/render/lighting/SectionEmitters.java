@@ -125,6 +125,9 @@ public final class SectionEmitters {
      */
     private static long tinteVistos;
 
+    /** [DELTA] T3-f: un unico vistazo a la seccion del cristal en writeSlot. */
+    private static boolean testigoSeccion;
+
     public static final int UINTS_PER_SECTION = 1 + 2 * MAX_PER_SECTION;
 
     /**
@@ -340,6 +343,17 @@ public final class SectionEmitters {
             int bx0 = sx * 16;
             int by0 = sy * 16;
             int bz0 = sz * 16;
+            // [DELTA] (2026-11-19, T3-f) **QUE LEE CUANDO PISA.** El testigo de la pisada dice
+            // `applyPendingBlockChanges -> writeSlot -> pon(-1)` en rslot=0 s=2048, que es el
+            // bloque (0,200,0): la pared de cristal. Aqui se ve el punto de vista de writeSlot:
+            // que seccion cree que esta leyendo y que bloque ve en esa celda. Si ve AIRE, el
+            // `level` que le llega esta desactualizado (o es otra seccion con el mismo rslot). (x_x)
+            if (sx == 0 && sy == 12 && sz == 0 && !testigoSeccion) {
+                testigoSeccion = true;
+                Initializer.LOGGER.warn("[SectionEmitters] SECCION DEL CRISTAL: rslot={} "
+                        + "bloque(0,200,0)={} level={}", rslot, section.getBlockState(0, 8, 0),
+                        level.getClass().getSimpleName());
+            }
             // [DELTA] (2026-11-15) EL TOPE YA NO ES "LOS PRIMEROS 32 EN ORDEN DE BARRIDO".
             //
             // EL BUG (reportado por el General: "en lagos de lava a partir de cierta altura no se
