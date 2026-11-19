@@ -378,8 +378,11 @@ public final class OrganelliumField {
     // `-Dorganellium.light.field.debug=true` al arrancar => para verlo habia que relanzar el juego
     // entero cada vez (y el General prueba en juego normal: pedirle un reinicio por cada prueba es
     // justo lo que hace que el instrumento no se use).
+    // [DELTA] LUMINA 2.0 (2026-11-18): se lee con `flagString` (como la sombra y los terminos), asi que
+    // TAMBIEN vale la clave en `config/organellium-engine.properties`: el arnes lo enciende con
+    // `-ExtraCfg` sin tocar la lista blanca del `.kts` (landmine 143). El `-D` sigue mandando.
     private static volatile boolean debug =
-            Boolean.getBoolean("organellium.light.field.debug");
+            "true".equalsIgnoreCase(flagString("organellium.light.field.debug"));
 
     /**
      * [DELTA] P8-bis (2026-10-21): EL MODO DEBUG DE LA SOMBRA (pinta la mascara de sombra).
