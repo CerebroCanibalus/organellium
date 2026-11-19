@@ -4,11 +4,16 @@
 // nivel de luz no lleva color, asi que un cristal rojo y uno azul dan la MISMA luz. Aqui el color es
 // el invariante (L27) y el dato ya estaba en la GPU (`SectionAlbedo` sube el MapColor de cada bloque).
 //
-// OJO AL ESTADO, que es lo que esta puerta tiene que dejar claro: lo que va ENCENDIDO por defecto es
-// la ATENUACION (una correccion: el cristal no es el vacio y el vidrio tenido no deja pasar la luz).
-// El TINTE nace APAGADO porque no esta demostrado en una foto, y la razon es de diseno, no de codigo:
-// el campo guarda UN color por muestra (manda la fuente que mas aporta) y la luz del sol es el
-// lightmap de vanilla, que no pasa por este camino. Ver `docs/plans/lumina-2.0.md` 36.2.
+// ESTADO (19-11): las DOS cosas encendidas y MEDIDAS. La atenuacion es una correccion (el cristal no
+// es el vacio; el vidrio tenido no deja pasar la luz y aqui se colaba entera). El tinte se midio con
+// cristal AZUL y camara lateral: la luz que lo cruza pierde el ambar y gana azul (luma -55,3 %,
+// dominancia azul +0,0507). Dos lecciones que costaron dos corridas y estan en las landmines 153 y
+// 156: (a) la escena no puede tener una segunda fuente que domine, y (b) el COLOR del A/B tiene que
+// cambiar la escala del efecto -ambar filtrado por rojo sigue pareciendo ambar-.
+//
+// LO QUE NO HACE, declarado: el campo guarda UN color por muestra (manda la fuente que mas aporta) y
+// el CIELO es el lightmap de vanilla, que no pasa por este camino => una ventana de colores a la luz
+// del dia no se tine. Para eso hay que acumular irradiancia POR CANAL (P2/P11). Ver el doc 36.2.
 //
 // LO QUE FIJA ESTA PUERTA, y por que cada mitad es necesaria:
 //   1. EL CRISTAL TIENE QUE ATENUAR (codigo FINO). El march solo mira las celdas que atenuan: si el

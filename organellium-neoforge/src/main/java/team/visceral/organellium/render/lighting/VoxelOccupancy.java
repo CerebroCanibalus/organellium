@@ -120,28 +120,38 @@ public final class VoxelOccupancy {
                     "organellium.light.cristal", true);
 
     /**
-     * [DELTA] LUMINA 2.0 P10b-1 (2026-11-18, noche): **EL TINTE ES OTRA COSA QUE LA ATENUACION, Y
-     * NACE APAGADO.**
+     * [DELTA] LUMINA 2.0 P10b-1 (2026-11-18, noche): **EL TINTE, MEDIDO Y ENCENDIDO.**
      *
-     * <p>La atenuacion (arriba) es una CORRECCION y va encendida: el cristal no es el vacio, y el
-     * vidrio teñido de vanilla no deja pasar la luz (aqui se colaba entera). Se puede defender con
-     * una puerta y con el codigo.</p>
+     * <p>La ATENUACION de arriba es una correccion (el cristal no es el vacio; el vidrio tenido de
+     * vanilla no deja pasar la luz y aqui se colaba entera). El TINTE es la mejora: la luz que cruza
+     * un cristal de color sale con SU color.</p>
      *
-     * <p>El TINTE es una MEJORA y esta <b>apagado</b> porque no esta demostrado en una foto. Y no es
-     * un pesimismo: la razon es de diseno, no de implementacion (ver `docs/plans/lumina-2.0.md`
-     * 36.2). El campo guarda UN color por muestra (manda la fuente que mas aporta, L27); si en un
-     * punto entra luz por el cristal rojo Y luz directa, la directa gana por magnitud y el tinte se
-     * descarta. Ademas la luz del SOL es el lightmap de vanilla, que no pasa por aqui: la ventana de
-     * colores a la luz del dia -el caso bonito- no la puede teñir este motor tal como esta.</p>
+     * <p><b>MEDIDO el 19-11</b> (sala partida en dos por una pared de cristal AZUL, UNA antorcha
+     * detras, camara lateral para tener los dos lados en el mismo encuadre):</p>
+     * <pre>
+     *            luma     dominancia AZUL   dominancia ROJA
+     *  tinte ON   0,0703      -0,0281           0,0128
+     *  tinte OFF  0,1572      -0,0789           0,0406
+     *             -55,3 %     +0,0507           -0,0278
+     * </pre>
      *
-     * <p>Para verlo hace falta una escena donde la UNICA luz que llega haya cruzado el cristal, y aun
-     * asi queda un factor sin explicar (medido el 19-11: con el cristal de pared a pared en un
-     * pasillo a oscuras el campo crudo -instrumento `w = 2`- seguia ambar). Se deja escrito en vez de
-     * vendido. (x_x)</p>
+     * <p>O sea: la luz que cruza el cristal <b>pierde el ambar y gana azul</b>, y el cuarto se
+     * oscurece a la mitad. Las dos cosas son fisica de filtro: un cristal de color ABSORBE lo que no
+     * deja pasar. El oscurecimiento NO es un defecto.</p>
+     *
+     * <p><b>POR QUE EL PRIMER INTENTO (cristal ROJO) NO LO DEMOSTRO</b>: la antorcha ya es ambar, y
+     * ambar filtrado por rojo sigue pareciendo ambar. El color del A/B tiene que cambiar la ESCALA
+     * del efecto (landmine 156). Y hacia falta la camara lateral: de frente solo se ve un lado.</p>
+     *
+     * <p><b>LO QUE ESTE TINTE NO HACE, y hay que decirlo</b>: el campo guarda UN color por muestra y
+     * manda la fuente que mas aporta (L27), asi que donde la luz viene de una fuente DIRECTA esa luz
+     * gana y el tinte no se ve; y el cielo es el lightmap de vanilla, que no pasa por este camino =>
+     * una ventana de colores a la luz del dia no se tine. Tenerlo para el cielo pide acumular
+     * irradiancia POR CANAL (un `sum`, no un `max`): es un cambio del formato del texel (P2/P11).</p>
      */
     public static final boolean TINTE =
             team.visceral.organellium.glue.config.OrganelliumFlags.getBoolean(
-                    "organellium.light.cristal.tinte", false);
+                    "organellium.light.cristal.tinte", true);
 
     public static final boolean ENABLED =
             !"false".equalsIgnoreCase(System.getProperty("organellium.light.occupancy", "true"));
