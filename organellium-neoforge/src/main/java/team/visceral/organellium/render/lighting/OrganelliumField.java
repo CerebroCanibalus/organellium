@@ -1456,10 +1456,6 @@ public final class OrganelliumField {
                         VoxelOccupancyBuffer.refreshCalls(), VoxelOccupancyBuffer.solidityChanges(),
                         splats, splatsSaltados, splatBits, OrganelliumFarField.restantes(),
                         campoListo(), SectionAlbedo.stats(),
-                        // [DELTA] L2-P9 (2026-11-18): el presupuesto medido (G9).
-                        bakesMaxImp, String.format(java.util.Locale.ROOT, "%.2f", msMaxImp),
-                        bakesImp, String.format(java.util.Locale.ROOT, "%.1f", BAKE_BUDGET_MS),
-                        PRIORIDAD_CERCANIA ? "cerca" : "lifo",
                         // [DELTA] LUMINA 2.0 P2b (2026-11-18): LAS SECCIONES QUE VINIERON DEL CACHE.
                         // Sin este numero, "el cache no se nota" no distingue "no hay cache" de "hay
                         // cache y no aporta" -que es exactamente lo que paso desde P1 con el alfa-.
@@ -1476,6 +1472,11 @@ public final class OrganelliumField {
                                         + " salto=" + (SALTO_ENABLED ? "4b" : "off")
                                         + " escala=" + GI_ESCALA_PCT + "%")
                                 : "off",
+                        // [DELTA] L2-P9 (2026-11-18): EL PRESUPUESTO MEDIDO (G9). Va al final a
+                        // proposito: el orden de los argumentos de un log de 30 numeros se rompe solo.
+                        bakesMaxImp, String.format(java.util.Locale.ROOT, "%.2f", msMaxImp),
+                        bakesImp, String.format(java.util.Locale.ROOT, "%.1f", BAKE_BUDGET_MS),
+                        PRIORIDAD_CERCANIA ? "cerca" : "lifo",
                         pxs - VoxelOccupancyBuffer.originSx(),
                         pys - VoxelOccupancyBuffer.originSy(),
                         pzs - VoxelOccupancyBuffer.originSz());
