@@ -907,6 +907,16 @@ public final class OrganelliumField {
             java.nio.ByteBuffer.allocateDirect(LADDER_PUSH_SIZE).order(java.nio.ByteOrder.LITTLE_ENDIAN);
     /** El buffer de la subida: los valores de UNA seccion (16 KB con lattice 16). */
     private static StorageBuffer uploadBuffer;
+
+    /**
+     * [DELTA] (2026-11-19, T3-w) **EL ALBEDO TIENE SU PROPIO BUFFER.**
+     *
+     * <p>{@code uploadBuffer} lo comparten la subida del CACHE (una seccion, offset 0) y la del
+     * ALBEDO (hasta {@code ALBEDO_UPLOADS_PER_FRAME} secciones, un trozo cada una). Compartirlo
+     * significa que el {@code reset()} de uno tira los offsets del otro y que una redimension del
+     * albedo puede mover el buffer debajo de un dispatch del cache. Dos consumidores, dos buffers.</p>
+     */
+    private static StorageBuffer uploadBufferAlbedo;
     private static final ByteBuffer UPLOAD_STAGING =
             ByteBuffer.allocateDirect(OrganelliumField.SAMPLES_PER_SECTION * Integer.BYTES)
                     .order(ByteOrder.nativeOrder());
@@ -2299,12 +2309,12 @@ public final class OrganelliumField {
                     VK_PIPELINE_STAGE_ALL_COMMANDS_BIT,
                     VK_ACCESS_MEMORY_READ_BIT | VK_ACCESS_MEMORY_WRITE_BIT,
                     VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_ACCESS_SHADER_WRITE_BIT);
-            if (uploadBuffer == null) {
-                uploadBuffer = new StorageBuffer(SectionAlbedo.SAMPLES * Integer.BYTES
+            if (uploadBufferAlbedo == null) {
+                uploadBufferAlbedo = new StorageBuffer(SectionAlbedo.SAMPLES * Integer.BYTES
                         * ALBEDO_UPLOADS_PER_FRAME,
                         net.vulkanmod.vulkan.memory.MemoryTypes.HOST_MEM);
             }
-            uploadBuffer.reset();          // un solo reset por FRAME: cada subida va a su trozo (T3-v)
+            uploadBufferAlbedo.reset();    // un solo reset por FRAME: cada subida va a su trozo (T3-v)
             int slot = SectionAlbedo.tomarSucia();
             while (slot >= 0 && subidas < ALBEDO_UPLOADS_PER_FRAME) {
                 // la posicion de MUNDO de ese slot (la seccion que lo ocupa AHORA)
@@ -2362,10 +2372,10 @@ public final class OrganelliumField {
                 //
                 // `recordCopyCmd` es APPEND y deja el offset de esta copia en `getOffset()`, asi que
                 // basta con resetear el buffer UNA vez por frame y pasar ese offset al binding.
-                long offsetCopia = uploadBuffer.getUsedBytes();
-                uploadBuffer.recordCopyCmd(UPLOAD_STAGING);
+                long offsetCopia = uploadBufferAlbedo.getUsedBytes();
+                uploadBufferAlbedo.recordCopyCmd(UPLOAD_STAGING);
                 VkBufferMemoryBarrier.Buffer inBarrier = VkBufferMemoryBarrier.calloc(1, stack);
-                fillBarrier(inBarrier.get(0), uploadBuffer.getId(), 0L, VK_WHOLE_SIZE,
+                fillBarrier(inBarrier.get(0), uploadBufferAlbedo.getId(), 0L, VK_WHOLE_SIZE,
                         VK_ACCESS_TRANSFER_WRITE_BIT, VK_ACCESS_SHADER_READ_BIT);
                 vkCmdPipelineBarrier(cb, VK_PIPELINE_STAGE_TRANSFER_BIT,
                         VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, 0, null, inBarrier, null);
@@ -2387,7 +2397,7 @@ public final class OrganelliumField {
                 uploadPipeline.pushConstants(cb, UPLOAD_PUSH);
                 uploadPipeline.bindResources(cb,
                         new ComputePipeline.StorageImageResource(albedoImage.getImageView()),
-                        new ComputePipeline.BufferResource(uploadBuffer.getId(), offsetCopia,
+                        new ComputePipeline.BufferResource(uploadBufferAlbedo.getId(), offsetCopia,
                                 SectionAlbedo.SAMPLES * Integer.BYTES));
                 uploadPipeline.dispatch(cb, SectionAlbedo.SAMPLES / 64, 1, 1);
                 subidas++;
@@ -2571,6 +2581,7 @@ public final class OrganelliumField {
             int vacios = 0;
             int cromaticos = 0;
             int ejemplo = 0;
+            int primeroTinte = -1;
             for (int i = 0; i < TEXELS; i++) {
                 int v = ints.get(i);
                 int a = (v >>> 24) & 0xFF;
@@ -2587,6 +2598,12 @@ public final class OrganelliumField {
                         ejemplo = v;
                     }
                     cromaticos++;
+                }
+                // [DELTA] (2026-11-19, T3-x): el TILE del primer tinte. Los 40 texeles del cristal
+                // estan en un atlas de 1 M: sin el tile no se sabe si llegaron al suyo. (o_-)
+                if (primeroTinte < 0 && a >= SectionAlbedo.ALFA_TINTE_BASE
+                        && a <= SectionAlbedo.ALFA_TINTE_TOPE) {
+                    primeroTinte = i;
                 }
                 if (a >= SectionAlbedo.ALFA_TINTE_BASE && a <= SectionAlbedo.ALFA_TINTE_TOPE) {
                     conTinte++;
@@ -2638,7 +2655,13 @@ public final class OrganelliumField {
                     + " donde:" + mapa
                     + " || SELLO0=" + seccionSello0()
                     + " hostCelda=" + Integer.toHexString(SectionAlbedo.muestra(0, 8 << 8))
-                    + " || ARRAYvsGPU " + compararTile0(ints);
+                    + " || ARRAYvsGPU " + compararTile0(ints)
+                    + (primeroTinte < 0 ? "" : " || primerTinte idx=" + primeroTinte
+                            + " slot=" + (((primeroTinte / ATLAS_W) / 16) * 16
+                                    + ((primeroTinte % ATLAS_W) / 256))
+                            + " lx=" + (((primeroTinte % ATLAS_W) % 256) % 16)
+                            + " ly=" + ((((primeroTinte % ATLAS_W) % 256)) / 16)
+                            + " lz=" + ((primeroTinte / ATLAS_W) % 16));
             Initializer.LOGGER.info("[sonda albedo] {} (host dice tenidos={})",
                     albedoProbeResumen, SectionAlbedo.tenidos());
         } catch (Throwable t) {
