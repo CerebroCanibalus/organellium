@@ -231,13 +231,13 @@ public final class OrganelliumFieldCache {
     }
 
     /** Una entrada: el hash del contenido y los datos comprimidos de la seccion. */
-    private static final class Entry {
+    static final class Entry {
         long hash;
         byte[] packed;
     }
 
     /** Un chunk: las 16 entradas (por secY local, 0..15). */
-    private static final class Chunk {
+    static final class Chunk {
         final Map<Integer, Entry> entries = new HashMap<>();
     }
 
@@ -347,7 +347,13 @@ public final class OrganelliumFieldCache {
         }
         int cx = sx >> 4;
         int cz = sz >> 4;
-        int secY = sy & 15;
+        // [DELTA] T2-A5: `sy & 15` COLISIONA. Un mundo de -64 a 320 tiene secciones de sy -4 a 19, y
+        // -4 & 15 == 12 & 15 == 12: la luz de una seccion se servia a otra. El fichero tiene 16
+        // entradas (no 24), asi que fuera de 0..15 no se guarda nada y se dice, en vez de mentir. (x_x)
+        if (sy < 0 || sy > 15) {
+            return null;
+        }
+        int secY = sy;
         Chunk chunk = chunkOf(cx, cz);
         if (chunk == null) {
             return null;
@@ -407,7 +413,11 @@ public final class OrganelliumFieldCache {
     private static int traceEscrituras;
 
     private static Chunk readChunk(int cx, int cz) {
-        Path f = fileOf(cx, cz);
+        return readChunkFrom(fileOf(cx, cz));
+    }
+
+    /** La lectura de un fichero ya resuelto (lo usa la puerta del formato, sin mundo). (o_-) */
+    static Chunk readChunkFrom(Path f) {
         boolean traza = traceLecturas < 3;
         if (traza) {
             traceLecturas++;
@@ -439,6 +449,12 @@ public final class OrganelliumFieldCache {
                 return null;                   // version vieja, otra ley o archivo raro: se ignora
             }
             for (int i = 0; i < 16; i++) {
+                // [DELTA] (2026-11-19, T2-A5) **LA POSICION DEL LECTOR.** El `seek` a los datos de una
+                // entrada movia el puntero, y la SIGUIENTE entrada se leia desde donde acabaron los
+                // datos => EOF y `catch (IOException) => null`. Solo funcionaba si la unica entrada con
+                // datos era la ultima. MEDIDO con la puerta del formato: cabecera correcta en disco y
+                // `readChunkFrom` devolvia null. Cada entrada se lee en su OFFSET ABSOLUTO. (x_x)
+                raf.seek(HEADER_BYTES + (long) i * ENTRY_BYTES);
                 byte[] eb = new byte[ENTRY_BYTES];
                 raf.readFully(eb);
                 ByteBuffer bb = ByteBuffer.wrap(eb).order(ByteOrder.LITTLE_ENDIAN);
@@ -477,7 +493,10 @@ public final class OrganelliumFieldCache {
         }
         int cx = sx >> 4;
         int cz = sz >> 4;
-        int secY = sy & 15;
+        if (sy < 0 || sy > 15) {
+            return;                        // ver `load`: el formato tiene 16 entradas, no 24 (T2-A5)
+        }
+        int secY = sy;
         Path f = fileOf(cx, cz);
         if (f == null) {
             return;
@@ -512,7 +531,7 @@ public final class OrganelliumFieldCache {
     }
 
     /** Escribe el archivo del chunk: cabecera + 16 entradas + los datos. */
-    private static void writeChunk(Path f, int cx, int cz, Chunk c) throws IOException {
+    static void writeChunk(Path f, int cx, int cz, Chunk c) throws IOException {
         int dataSize = 0;
         for (Entry e : c.entries.values()) {
             dataSize += e.packed.length;
@@ -543,6 +562,18 @@ public final class OrganelliumFieldCache {
             }
             pos += ENTRY_BYTES;
         }
+        // [DELTA] (2026-11-19, T2-A5) **EL BUG QUE DEJO EL CACHE SIN FICHEROS LEGIBLES: LA POSICION.**
+        //
+        // `putInt(indice, valor)` es ABSOLUTO: escribe en `indice` y NO mueve `position`. Asi que
+        // despues de escribir la cabecera y las 16 entradas por indice, `position` seguia en 0 y este
+        // bucle appendaba los datos comprimidos ENCIMA DE LA CABECERA.
+        //
+        // MEDIDO el 19-11 con la traza: `writeChunk bytes=435 head=d0ed0178` -- el primer int del
+        // buffer que se iba a escribir era el `78 01` de un flujo zlib, no `OBGL`. Y en disco, el
+        // tamano no cambiaba (3659 -> 3659) porque `Files.write` con opciones explicitas NO trunca.
+        // Consecuencia: NINGUNA sesion pudo leer un tile del disco jamas; lo que parecia "el cache
+        // acierta" era el MEMO en RAM de la MISMA sesion. Es la landmine 135 otra vez y peor.
+        out.position(HEADER_BYTES + 16 * ENTRY_BYTES);
         for (int i = 0; i < 16; i++) {
             Entry e = c.entries.get(i);
             if (e != null) {
@@ -569,7 +600,11 @@ public final class OrganelliumFieldCache {
                             .order(ByteOrder.LITTLE_ENDIAN).getInt(0)),
                     Files.isRegularFile(f) ? Files.size(f) : -1);
         }
-        Files.write(f, out.array(), StandardOpenOption.CREATE, StandardOpenOption.WRITE);
+        // [DELTA] T2-A5: TRUNCATE_EXISTING. Sin el, un chunk que encoge deja el rabo del anterior y
+        // el fichero sigue midiendo lo que media (medido: 435 bytes escritos sobre 3659, tamano final
+        // 3659). (x_x)
+        Files.write(f, out.array(), StandardOpenOption.CREATE, StandardOpenOption.TRUNCATE_EXISTING,
+                StandardOpenOption.WRITE);
         if (traceEscrituras <= 4) {
             traceEscrituras++;
             net.vulkanmod.Initializer.LOGGER.info("[cache-trace] DESPUES {} enDisco={} bytes",
