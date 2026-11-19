@@ -51,8 +51,16 @@ public final class DynLightSplatSources {
      * las 64. {@code organellium.light.splat.max} (default 64) es el brazo de A/B y
      * {@code =8} devuelve el comportamiento de antes al byte.</p>
      */
+    // [DELTA] (2026-11-19, T3-z) **EL FLAG SE LEE CON EL LECTOR CANONICO, NO CON `Integer.getInteger`.**
+    //
+    // POR QUE: la puerta G11 es un A/B de `splat.max` (8 contra 64) y la unica via de pasar un flag
+    // fuera de la lista blanca del `.kts` es el ARCHIVO del motor (`-ExtraCfg` del arnes). Un
+    // `Integer.getInteger` solo ve system properties: el brazo `=8` se habria quedado en 64 y el A/B
+    // habria medido DOS VECES EL MISMO CAMINO (la landmine 72, en su version de entero). El lector
+    // canonico mira primero la propiedad y despues el archivo. (x_x)
     public static final int MAX = Math.max(1, Math.min(64,
-            Integer.getInteger("organellium.light.splat.max", 64)));
+            team.visceral.organellium.glue.config.OrganelliumFlags.getInt(
+                    "organellium.light.splat.max", 64)));
 
     /** 8 uints por fuente (el shader los lee con el mismo stride). */
     public static final int UINTS_PER_SOURCE = 8;
