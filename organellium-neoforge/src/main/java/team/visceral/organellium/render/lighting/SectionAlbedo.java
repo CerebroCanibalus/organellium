@@ -61,6 +61,9 @@ public final class SectionAlbedo {
     /** [DELTA] T3-d: el log de la primera limpieza que se lleva celdas tintadas por delante. */
     private static boolean testigoLimpieza;
 
+    /** [DELTA] T3-e: el log de la primera escritura NEUTRA que borra una celda tintada. */
+    private static boolean testigoPisada;
+
     /** Lleva `tenidos` al dia. El alfa de tinte es el rango [224, 239] (ver {@link #ALFA_TINTE_BASE}). (o_-) */
     private static void ajustarTenidos(int antes, int ahora) {
         int a = (antes >>> 24) & 0xFF;
@@ -121,6 +124,19 @@ public final class SectionAlbedo {
         int alfa = tinte < 0 ? 0xFF : ALFA_TINTE_BASE + (tinte & 15);
         int idx = rslot * SAMPLES + s;
         int ahora = (argb & 0x00FFFFFF) | (alfa << 24);
+        // [DELTA] (2026-11-19, T3-e) **LA PISADA.** `enArray=0` y la limpieza no toca nada:
+        // entonces la celda tintada se escribe y OTRA escritura con -1 (alfa 255) la pisa en el
+        // mismo barrido. Aqui se caza la primera: dice el rslot y la muestra, y de donde viene.
+        // Si la pisada existe, el problema NO es la GPU ni el shader: es que dos secciones del
+        // mundo comparten slot del anillo (mapeo por mascara) y la segunda borra el tinte de la
+        // primera. (x_x)
+        int previo = (DATA[idx] >>> 24) & 0xFF;
+        if (tinte < 0 && previo >= ALFA_TINTE_BASE && previo <= ALFA_TINTE_TOPE && !testigoPisada) {
+            testigoPisada = true;
+            net.vulkanmod.Initializer.LOGGER.warn("[SectionAlbedo] PISADA: alfa {} borrado por una "
+                    + "escritura neutra en rslot={} s={}", previo, rslot, s);
+            new Throwable("quien pisa").printStackTrace();
+        }
         ajustarTenidos(DATA[idx], ahora);          // (o_-) el contador se lleva al dia en la escritura
         DATA[idx] = ahora;
         // [DELTA] (2026-11-19, T3-b bis) **EL TESTIGO DE LA ESCRITURA.** Medido: `tinteVistos=1212` (el
