@@ -447,10 +447,26 @@ void main() {
         // y desatura): por eso es un escalar.
         //
         // LA MAGNITUD NO VIVE AQUI: es `pc.escala255` del kernel `field_gi.csh`
-        // (`/organellium lumina escala 40|60|75|100`), para poder elegir el preset en la misma sesion.
-        // Este shader solo pone el PRESUPUESTO, que es una ley (no cabe mas de lo que hay).
+        // (`/organellium lumina escala 20|40|60|100`), para poder elegir el preset en la misma sesion.
+        // Este shader pone el PRESUPUESTO (no cabe mas de lo que hay) y el TONO (el rebote lleva el
+        // color de la luz que lo produce, no el promedio de todas).
         float hueco = clamp(1.0 - max(chosen.r, max(chosen.g, chosen.b)), 0.0, 1.0);
-        vec3 total = chosen + bounce + reboteFino + giVal * hueco;
+        // [DELTA] LUMINA 2.0 (2026-11-18, MEDIDO) **EL COLOR DEL REBOTE ES EL DE LA FUENTE, NO SU
+        // PROMEDIO.** La difusion es una SUMA sobre vecinos, asi que en una sala con tres fuentes de
+        // colores distintos el rebote sale GRIS (ambar + azul + rojo, la landmine 144 otra vez). Medido
+        // en `sala` con el A/B en caliente: la GI ponia la sala en blanco -croma 0,555 -> 0,027- aunque
+        // solo subiera la luma. Y no es que el rebote este mal: es que el rebote es una MAGNITUD, y el
+        // tono es de la luz que la produce (la misma regla que el horneado, el far tier y la cola).
+        //
+        // LA REGLA: se difunde el BRILLO y se tinta con la CROMATICIDAD de la luz directa de esta misma
+        // muestra (`chosen`), que es la de la fuente dominante de aqui. Donde no hay luz directa que
+        // votar (sombra profunda sin transmitancia) el rebote va blanco: es un caso de borde y teñirlo
+        // de lo que hubiera al lado seria inventar la fuente.
+        float giLuma = dot(giVal, LUMA);
+        float maxC = max(chosen.r, max(chosen.g, chosen.b));
+        vec3 tonoLocal = (maxC > 0.02) ? (chosen / maxC) : vec3(1.0);
+        vec3 giTintado = tonoLocal * giLuma;
+        vec3 total = chosen + bounce + reboteFino + giTintado * hueco;
         // [DELTA] P8-bis (2026-10-21): aqui YA NO se recorta la luz con la sombra de las entidades: la
         // aplica el VERTEX del terreno, con el atlas de 1 byte por BLOQUE (aqui era por muestra de
         // 2x2x2 => la silueta del mob salia gruesa). Mismo termino y misma semantica.

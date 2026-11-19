@@ -214,9 +214,12 @@ void main() {
         // alcance. Lo unico que cambia con el salto es por donde viaja (mas rapido, mas lejos por frame).
         // Con eso la magnitud (`escala`) recupera su significado y no hace falta tope.
         float terminos = (pc.salto255 != 0u) ? 12.0 : 6.0;
-        vec3 transporte = suma + salto;
-        vec3 valor = transporte / terminos * (float(pc.k255) / 255.0)
-                * (float(pc.escala255) / 255.0);
+        // OJO CON LAS UNIDADES (esto costo una corrida): suma esta en 0..255 -viene de luz.rgb, que es
+        // un uvec4- y salto ya esta en 0..1 (se divide al acumular). Se normaliza AQUI, una vez, y el
+        // /255 de la suma NO se puede perder: sin el, el aporte sale 255x y CUALQUIER escala satura
+        // (medido: esc20 y esc100 daban la misma luma).
+        vec3 transporte = (suma / 255.0 + salto) / terminos;
+        vec3 valor = transporte * (float(pc.k255) / 255.0) * (float(pc.escala255) / 255.0);
         imageStore(giOut, texel,
                 uvec4(uvec3(clamp(valor, vec3(0.0), vec3(1.0)) * 255.0 + 0.5), 255u));
     }
