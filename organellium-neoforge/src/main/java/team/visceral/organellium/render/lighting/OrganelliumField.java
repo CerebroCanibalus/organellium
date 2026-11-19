@@ -2302,10 +2302,38 @@ public final class OrganelliumField {
             int slot = SectionAlbedo.tomarSucia();
             while (slot >= 0 && subidas < ALBEDO_UPLOADS_PER_FRAME) {
                 // la posicion de MUNDO de ese slot (la seccion que lo ocupa AHORA)
-                int x = slot % VoxelOccupancyBuffer.BOX_X;
-                int rest = slot / VoxelOccupancyBuffer.BOX_X;
-                int z = rest % VoxelOccupancyBuffer.BOX_Z;
-                int y = rest / VoxelOccupancyBuffer.BOX_Z;
+                //
+                // [DELTA] (2026-11-19, T3-o) **EL SLOT ES UNA MASCARA, NO UNA POSICION EN LA
+                // CAJA.** Aqui se decodificaba `slot` como si fuera `(x, y, z)` DENTRO de la caja y
+                // se le sumaba el origen. Pero `ringSlot` es
+                // `((sy&3)*BOX_Z + (sz&7))*BOX_X + (sx&7)`: el slot guarda las coordenadas de MUNDO
+                // modulo la caja, no la posicion relativa. Con el origen alineado (multiplo de 8)
+                // las dos cosas coinciden y el bug no se ve; con el origen en -3 (el caso de la
+                // escena del cristal) la seccion reconstruida era OTRA, `field_upload.csh`
+                // recalculaba el slot con ella y el tile del albedo aterrizaba en un slot ajeno.
+                //
+                // MEDIDO el 19-11, cuatro pasos: (a) el array de host tiene 44 celdas con alfa 235
+                // (`enArray=44`); (b) la sonda de GPU del albedo ve 1209 texeles con alfa de tinte
+                // (el dato LLEGA); (c) el campo horneado es IDENTICO con el tinte ON y OFF
+                // (777 cromaticos en los dos); (d) con el shader forzado a devolver AZUL PURO en
+                // el rango, el campo sigue igual => `orgTinteDeBloque` no encuentra el alfa en la
+                // celda que visita. Era este decode. (x_x)
+                //
+                // La seccion que ocupa un slot AHORA es la unica de la caja con esas mascaras:
+                // se despeja restando la mascara del origen y normalizando el resultado.
+                int mx = slot % VoxelOccupancyBuffer.BOX_X;
+                int resto = slot / VoxelOccupancyBuffer.BOX_X;
+                int mz = resto % VoxelOccupancyBuffer.BOX_Z;
+                int my = resto / VoxelOccupancyBuffer.BOX_Z;
+                int rx = (mx - (ox & (VoxelOccupancyBuffer.BOX_X - 1)))
+                        & (VoxelOccupancyBuffer.BOX_X - 1);
+                int ry = (my - (VoxelOccupancyBuffer.originSy()
+                        & (VoxelOccupancyBuffer.BOX_Y - 1))) & (VoxelOccupancyBuffer.BOX_Y - 1);
+                int rz = (mz - (VoxelOccupancyBuffer.originSz()
+                        & (VoxelOccupancyBuffer.BOX_Z - 1))) & (VoxelOccupancyBuffer.BOX_Z - 1);
+                int x = rx;
+                int y = ry;
+                int z = rz;
                 UPLOAD_STAGING.clear();
                 for (int s = 0; s < SectionAlbedo.SAMPLES; s++) {
                     UPLOAD_STAGING.putInt(SectionAlbedo.muestra(slot, s));
