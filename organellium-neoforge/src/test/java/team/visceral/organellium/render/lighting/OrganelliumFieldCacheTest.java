@@ -51,4 +51,29 @@ class OrganelliumFieldCacheTest {
         assertEquals(a, b, "la huella tiene que ser la misma en toda la sesion (se cachea)");
         assertNotEquals(0, a, "0 es el valor reservado de las cabeceras viejas");
     }
+
+    /**
+     * [DELTA] (2026-11-19, T3-y) **EL TINTE DEL CRISTAL CAMBIA LA HUELLA.**
+     *
+     * <p>Es la puerta del bug medido: con el tinte OFF el banco servia 413 secciones del cache en
+     * disco horneadas con el tinte ON, y el brazo "sin tinte" salia AZUL MARINO. La huella tiene que
+     * cambiar con el flag ESTE o el cache miente. Y al volver al valor de partida, la huella tambien
+     * vuelve: si no volviera, el cache quedaria invalidado para siempre.</p>
+     */
+    @Test
+    void elTinteDelCristalEntraEnLaHuellaDelCache() {
+        boolean original = team.visceral.organellium.render.lighting.VoxelOccupancy.TINTE;
+        int conTinteOn = OrganelliumFieldCache.huellaLey();
+        try {
+            team.visceral.organellium.render.lighting.VoxelOccupancy.setTinte(!original);
+            int conTinteCambiado = OrganelliumFieldCache.huellaLey();
+            assertNotEquals(conTinteOn, conTinteCambiado,
+                    "un tile horneado con el tinte encendido NO puede servirse al arrancar con el "
+                            + "apagado (fue el brazo que salio azul marino)");
+        } finally {
+            team.visceral.organellium.render.lighting.VoxelOccupancy.setTinte(original);
+        }
+        assertEquals(conTinteOn, OrganelliumFieldCache.huellaLey(),
+                "al volver al estado de partida la huella tiene que volver, o el cache queda muerto");
+    }
 }
