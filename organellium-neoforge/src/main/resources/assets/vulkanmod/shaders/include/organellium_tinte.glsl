@@ -50,7 +50,16 @@ vec3 orgTinteDeBloque(ivec3 blk, ivec3 org) {
     if (a.a != ORG_ALFA_TINTE) {
         return vec3(1.0);                 // 0 = sin subir ; 255 = subido y neutro
     }
-    vec3 c = vec3(a.rgb);
+    // [DELTA] LUMINA 2.0 P10b-1 (2026-11-18): **EL ALBEDO VIAJA BGR, NO RGB.**
+    //
+    // `SectionAlbedo.pon` empaqueta un int `0x00RRGGBB` y `field_upload.csh` lo escribe canal a canal
+    // de MENOR a mayor byte (`v & 255`, `(v >> 8) & 255`, ...) en una imagen `rgba8ui` => el canal 0
+    // (la R de la textura) recibe el AZUL del bloque. Medido con el instrumento `w = 2`: el cristal
+    // rojo teñia de AZUL. Se lee `bgr` y el tono sale con su color.
+    //
+    // (El `luma` del rebote fino lee `rgb` del mismo albedo: tiene el MISMO cambio pendiente, y esta
+    // anotado en `docs/plans/lumina-2.0.md` 36.2. No se toca aqui porque cambiaria el rebote.)
+    vec3 c = vec3(a.bgr);
     float m = max(c.r, max(c.g, c.b));
     return (m > 0.0) ? (c / m) : vec3(1.0);
 }

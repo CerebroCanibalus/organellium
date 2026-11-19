@@ -240,8 +240,10 @@ elseif ($Escena -eq 'cristal') {
         'fill -1 204 -2 1 204 8 minecraft:smooth_stone;wait 3;' +
         'fill -2 200 8 2 204 8 minecraft:smooth_stone;wait 3;' +
         'fill -2 200 -2 2 204 -2 minecraft:smooth_stone;wait 3;' +
-        # LA PARED DE CRISTAL ROJO (3 de ancho x 4 de alto, de pared a pared)
-        'fill -1 200 3 1 203 3 minecraft:red_stained_glass;wait 6;' +
+        # LA PARED DE CRISTAL ROJO, DE PARED A PARED (el pasillo es de x=-2..2: si el cristal midiera
+        # 3 de ancho, la luz pasaria POR LOS LADOS y el A/B saldria amarillo en las dos versiones).
+        # Medido el 19-11 con el instrumento `w=2`: con el cristal de 3, la imagen entera era ambar.
+        'fill -2 200 3 2 203 3 minecraft:red_stained_glass;wait 6;' +
         # LA UNICA FUENTE VA DETRAS DEL CRISTAL, y el pasillo de delante NO tiene ninguna otra: si el
         # tinte no existiera, el suelo de delante estaria AMBAR (la luz de la antorcha) o negro (si la
         # atenuacion del cristal se lo comiera). Con una segunda antorcha DELANTE (lo que habia en la
