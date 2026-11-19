@@ -581,6 +581,24 @@ public final class OrganelliumClientCommands {
                                             false);
                                     return 1;
                                 })))
+                // [DELTA] (2026-11-19, T3-l): LA SONDA DEL ALBEDO EN LA GPU. El array de host
+                // tiene las celdas tintadas y el campo sigue gris: esta lectura dice si el dato
+                // llego a la IMAGEN. Se paga 2 frames despues (no bloquea el frame del comando).
+                .then(Commands.literal("albedo")
+                        .executes(ctx -> {
+                            team.visceral.organellium.render.lighting.OrganelliumField
+                                    .pedirSondaAlbedo();
+                            ctx.getSource().sendSuccess(() -> Component.literal(
+                                    "[Luz] sonda del albedo pedida (se lee en 2 frames)"), false);
+                            return 1;
+                        })
+                        .then(Commands.literal("leer")
+                                .executes(ctx -> {
+                                    ctx.getSource().sendSuccess(() -> Component.literal(
+                                            "[Luz] " + team.visceral.organellium.render.lighting
+                                                    .OrganelliumField.albedoProbeResumen()), false);
+                                    return 1;
+                                })))
                 .then(Commands.literal("info")
                         .executes(ctx -> {
                             String s = team.visceral.organellium.render.lighting.OrganelliumField

@@ -1391,6 +1391,7 @@ public final class OrganelliumField {
             // quieto): el readback del atlas es un STALL (la CPU espera a la GPU) y hacerlo mientras
             // se camina costaria FPS. La escritura al disco va en un hilo aparte.
             saveToCache(cb);
+            probeAlbedo(cb);            // [DELTA] T3-l: la sonda del albedo, a peticion
             // El fragment lo lee como sampler: el binding tiene que estar puesto CADA frame (el
             // selector puede rebindearse, y `bindShaderTextures` corre antes de cada dibujo del
             // terreno). `bindOwnedTexture` marca el slot para que ese rebind NO lo pise con blanco.
@@ -2359,6 +2360,127 @@ public final class OrganelliumField {
             Initializer.LOGGER.error("[OrganelliumField] fallo la subida del albedo", t);
         }
         albedoUploads += subidas;
+    }
+
+    // ---- [DELTA] (2026-11-19, T3-l) LA SONDA DEL ALBEDO: LO QUE HAY EN LA IMAGEN DE LA GPU ----
+
+    /**
+     * **LEER EL ALBEDO DE VUELTA, PORQUE EL ARRAY DE HOST NO ES LA IMAGEN.**
+     *
+     * <p>Medido el 19-11: el array de host tiene las 44 muestras de la pared con alfa 235 (contadas una
+     * a una, `enArray=44`) y el campo horneado sigue gris (`w = 7`: croma 0,549 OFF y 0,541 ON, o sea
+     * 0,5 = blanco). La CPU entrega el dato; la duda es si la GPU lo recibe. Esta sonda contesta esa
+     * pregunta y ninguna otra: cuantos texeles de `albedoImage` caen en el rango de tinte.</p>
+     *
+     * <p>Se reutiliza el pipeline del cache (`field_readback`, imagen + buffer) apuntandolo a
+     * `albedoImage`: el shader copia `r | g<<8 | b<<16 | a<<24` tal cual, que es exactamente el dato
+     * que necesita el conteo. Buffers PROPIOS para no pisar el readback del cache (que guarda a
+     * disco). (o_-)</p>
+     */
+    private static boolean albedoProbePedido;
+    private static int albedoProbeWait = -1;
+    private static net.vulkanmod.vulkan.memory.StorageBuffer albedoProbeBuffer;
+    private static java.nio.ByteBuffer albedoProbeStaging;
+    private static String albedoProbeResumen = "sin sonda";
+
+    /** [DELTA] T3-l: pide una lectura del albedo de la GPU (la paga el proximo frame). (o_-) */
+    public static void pedirSondaAlbedo() {
+        albedoProbePedido = true;
+    }
+
+    /** [DELTA] T3-l: el ultimo resultado, para la telemetria. */
+    public static String albedoProbeResumen() {
+        return albedoProbeResumen;
+    }
+
+    private static void probeAlbedo(VkCommandBuffer cb) {
+        if (readbackPipeline == null || albedoImage == null || TEXELS <= 0) {
+            return;
+        }
+        // La lectura va 2 frames despues del dispatch: la GPU puede no haberlo ejecutado todavia
+        // (el mismo truco de `saveToCache` y de la sonda [FieldProbe]).
+        if (albedoProbeWait > 0) {
+            albedoProbeWait--;
+            if (albedoProbeWait == 0) {
+                leerSondaAlbedo();
+            }
+            return;
+        }
+        if (!albedoProbePedido) {
+            return;
+        }
+        albedoProbePedido = false;
+        try (MemoryStack stack = stackPush()) {
+            if (albedoProbeBuffer == null) {
+                albedoProbeBuffer = new net.vulkanmod.vulkan.memory.StorageBuffer(
+                        TEXELS * Integer.BYTES, net.vulkanmod.vulkan.memory.MemoryTypes.HOST_MEM);
+                albedoProbeStaging = java.nio.ByteBuffer.allocateDirect(TEXELS * Integer.BYTES)
+                        .order(java.nio.ByteOrder.LITTLE_ENDIAN);
+            }
+            // La imagen tiene que estar en GENERAL: es la misma leccion de `uploadAlbedo` (landmine 133).
+            VulkanImage.transitionLayout(stack, cb, albedoImage, 0,
+                    albedoImage.getCurrentLayout(), VK_IMAGE_LAYOUT_GENERAL,
+                    VK_PIPELINE_STAGE_ALL_COMMANDS_BIT,
+                    VK_ACCESS_MEMORY_READ_BIT | VK_ACCESS_MEMORY_WRITE_BIT,
+                    VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_ACCESS_SHADER_READ_BIT);
+            READBACK_PUSH.clear();
+            READBACK_PUSH.putInt(ATLAS_W);
+            READBACK_PUSH.putInt(ATLAS_H);      // solo las filas de secciones (la escalera va aparte)
+            READBACK_PUSH.putInt(0);
+            READBACK_PUSH.putInt(0);
+            READBACK_PUSH.putInt(0);
+            READBACK_PUSH.putInt(0);
+            READBACK_PUSH.putInt(0);
+            READBACK_PUSH.putInt(0);
+            READBACK_PUSH.flip();
+            readbackPipeline.bind(cb);
+            readbackPipeline.pushConstants(cb, READBACK_PUSH);
+            readbackPipeline.bindResources(cb,
+                    new ComputePipeline.StorageImageResource(albedoImage.getImageView()),
+                    new ComputePipeline.BufferResource(albedoProbeBuffer.getId(), 0, VK_WHOLE_SIZE));
+            readbackPipeline.dispatch(cb, TEXELS / 64, 1, 1);
+            VkBufferMemoryBarrier.Buffer outBarrier = VkBufferMemoryBarrier.calloc(1, stack);
+            fillBarrier(outBarrier.get(0), albedoProbeBuffer.getId(), 0L, VK_WHOLE_SIZE,
+                    VK_ACCESS_SHADER_WRITE_BIT, VK_ACCESS_HOST_READ_BIT);
+            vkCmdPipelineBarrier(cb, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
+                    VK_PIPELINE_STAGE_HOST_BIT, 0, null, outBarrier, null);
+        } catch (Throwable t) {
+            Initializer.LOGGER.error("[OrganelliumField] fallo la sonda del albedo", t);
+            albedoProbeResumen = "fallo";
+            return;
+        }
+        albedoProbeWait = 2;
+    }
+
+    /** [DELTA] T3-l: el conteo. Si `conTinte` es 0 y el host dice 44, el viaje esta roto. (x_x) */
+    private static void leerSondaAlbedo() {
+        try {
+            albedoProbeBuffer.readInto(albedoProbeStaging, TEXELS * Integer.BYTES);
+            albedoProbeStaging.rewind();
+            java.nio.IntBuffer ints = albedoProbeStaging.asIntBuffer();
+            int conTinte = 0;
+            int vacios = 0;
+            int ejemplo = 0;
+            for (int i = 0; i < TEXELS; i++) {
+                int v = ints.get(i);
+                int a = (v >>> 24) & 0xFF;
+                if (a == 0) {
+                    vacios++;
+                } else if (a >= SectionAlbedo.ALFA_TINTE_BASE && a <= SectionAlbedo.ALFA_TINTE_TOPE) {
+                    if (conTinte == 0) {
+                        ejemplo = v;
+                    }
+                    conTinte++;
+                }
+            }
+            albedoProbeResumen = "texeles=" + TEXELS + " conTinte=" + conTinte + " alfa0=" + vacios
+                    + " ejemplo=0x" + Integer.toHexString(ejemplo);
+            Initializer.LOGGER.info("[sonda albedo] {} (host dice tenidos={})",
+                    albedoProbeResumen, SectionAlbedo.tenidos());
+        } catch (Throwable t) {
+            Initializer.LOGGER.error("[OrganelliumField] fallo la lectura de la sonda del albedo", t);
+            albedoProbeResumen = "fallo al leer";
+        }
     }
 
     /**
