@@ -920,9 +920,43 @@ public final class OrganelliumField {
     private static final ByteBuffer UPLOAD_STAGING =
             ByteBuffer.allocateDirect(OrganelliumField.SAMPLES_PER_SECTION * Integer.BYTES)
                     .order(ByteOrder.nativeOrder());
-    /** El buffer del readback: el atlas entero (1.048.576 uints = 4 MB), legible por la CPU. */
-    private static StorageBuffer readbackBuffer;
-    private static ByteBuffer readbackStaging;
+    /**
+     * [DELTA] LUMINA 2.0 P2b-2 (2026-11-19): **EL READBACK ES UN ANILLO DE `framesNum` BUFFERS.**
+     *
+     * <p>EL DEFECTO QUE CIERRA (defecto 1 de la seccion 15.2): el readback se despachaba **solo con la
+     * cola de horneado VACIA**, o sea solo con el jugador quieto. Andando la cola casi nunca esta
+     * vacia => el cache casi no se escribe, y G12 mide un acierto sobre un cache que nunca se lleno.
+     *
+     * <p>POR QUE ES SEGURO LEERLO SIN ESPERAR: `Renderer.beginFrame` ya hace `vkWaitForFences` sobre
+     * el fence de la ranura que va a reescribir, asi que al empezar el frame N el command buffer de
+     * `framesNum` frames antes esta TERMINADO. Con un anillo de `framesNum` buffers, el slot `s` se
+     * lee `framesNum` frames despues de haberse escrito: su fence ya se espero y el dato es el de la
+     * GPU, sin ningun `vkWaitForFences` nuevo en el hilo de render (es el mismo patron que
+     * `LodCulling.prepareAabbFrame`). (o_-)</p>
+     *
+     * <p>Y LO QUE NO PUEDE PASAR: guardar un tile que ya NO es el que se horneo con esa clave. Por eso
+     * cada seccion del anillo se CANCELA (hash centinela) si se vuelve a hornear, si se sube del cache
+     * o si la caja se mueve (el slot del anillo puede pasar a otra seccion). Un valor guardado con la
+     * clave equivocada no da error: da luz equivocada al reabrir, que es peor. (x_x)</p>
+     */
+    private static final int RING_MAX = 4;
+    private static int ringReadback;
+    private static StorageBuffer[] readbackBuffers;
+    private static ByteBuffer[] readbackStages;
+    private static final int[][] RB_QUEUE = new int[RING_MAX][SLOTS * 3];
+    private static final long[][] RB_HASH = new long[RING_MAX][SLOTS * 3];
+    private static final int[] RB_COUNT = new int[RING_MAX];
+    private static final long[] RB_FRAME = new long[RING_MAX];
+    private static int rbNext;
+    /** [DELTA] P2b-2: el ultimo frame que despacho un readback y cada cuantos se despacha uno. (o_-) */
+    private static long rbUltimoFrame = -1;
+    private static final int RB_CADA_FRAMES = 2;
+    /** Las secciones del anillo que se cancelaron (su tile pudo cambiar antes de leerlo). (o_-) */
+    private static long cacheDescartadas;
+
+    static {
+        java.util.Arrays.fill(RB_FRAME, -1L);
+    }
     /** Las secciones que se suben desde el cache (no se hornean). */
     private static final int[] CACHED_QUEUE = new int[SLOTS * 3];
     private static int cachedCount;
@@ -940,11 +974,6 @@ public final class OrganelliumField {
     private static final int[] SAVE_QUEUE = new int[SLOTS * 3];
     private static final long[] SAVE_HASH = new long[SLOTS * 3];
     private static int saveCount;
-    /** [DELTA] P4: los frames que faltan para leer el readback (la GPU necesita tiempo). */
-    private static int readbackFrames = -1;
-    /** [DELTA] P4: cuantas secciones havia en la cola cuando se despacho el readback (las que se
-     * leen son esas: las que se anadieron despues todavia no estan en el buffer). */
-    private static int readbackSaveCount;
     private static long cacheUploads;
     private static long cacheSaves;
     private static boolean pipelineFailed;
@@ -1202,6 +1231,10 @@ public final class OrganelliumField {
             boolean originMoved = (sx != lastOriginSx || sy != lastOriginSy || sz != lastOriginSz);
             boolean rangeMoved = (range != lastRange);
             if (originMoved || rangeMoved) {
+                // [DELTA] P2b-2: LA CAJA SE MOVIO => los slots del ANILLO de guardado pueden pasar a
+                // otra seccion (el slot es una mascara) y los tiles de los que salen se sobrescriben.
+                // Se cancela lo que este en vuelo: se pierde un guardado, no se guarda una mentira. (x_x)
+                cancelarAnilloEntero();
                 int oldX = lastOriginSx;
                 int oldY = lastOriginSy;
                 int oldZ = lastOriginSz;
@@ -1827,7 +1860,7 @@ public final class OrganelliumField {
      *       luz de otro sitio leida como si fuera de aqui (el far tier la transporta).</li>
      *   <li><b>la cola de horneado</b> ({@code QUEUE}/{@link #DIRTY}): secciones de mundo que ya no
      *       existen para este campo. Se tiran en vez de hornear basura.</li>
-     *   <li><b>la cache EN VUELO</b> ({@code cachedCount}, {@code saveCount}, {@link #readbackFrames}):
+     *   <li><b>la cache EN VUELO</b> ({@code cachedCount}, {@code saveCount}, el ANILLO de readback):
      *       un readback lanzado antes del cambio escribiria tiles del Overworld en la carpeta del
      *       Nether, que es justo la contaminacion que este reset existe para impedir. El directorio se
      *       olvida al mismo tiempo ({@code OrganelliumFieldCache.olvidarDirectorio}).</li>
@@ -1857,8 +1890,11 @@ public final class OrganelliumField {
         // ---- la cache: la de este mundo se tira ENTERA (incluido lo que esta en vuelo) ----
         cachedCount = 0;
         saveCount = 0;
-        readbackFrames = -1;
-        readbackSaveCount = 0;
+        // [DELTA] P2b-2: el anillo entero. Lo que estuviera en vuelo es de OTRO mundo: sus claves no
+        // valen y sus tiles tampoco (`RB_FRAME[s] = -1` = slot libre, se puede reusar).
+        java.util.Arrays.fill(RB_FRAME, -1L);
+        java.util.Arrays.fill(RB_COUNT, 0);
+        rbUltimoFrame = -1;
         java.util.Arrays.fill(CACHED_DATA, null);
         // ---- el atlas: la proxima pasada lo marca todo y `campoListo` espera ----
         lastOriginSx = Integer.MIN_VALUE;
@@ -1891,7 +1927,7 @@ public final class OrganelliumField {
                 + " pendientes=" + pending()
                 + " cacheEnVuelo=" + cachedCount
                 + " guardados=" + saveCount
-                + " readback=" + readbackFrames;
+                + " readback=" + readbackEnVuelo() + "/" + ringDeReadback();
     }
 
     /**
@@ -2261,6 +2297,9 @@ public final class OrganelliumField {
                 // jugado -donde casi todo viene del cache- la tabla se quedaria casi vacia y el vertice
                 // no encontraria nada. `wx/wy/wz` son SECCIONES (misma convencion que el horneado).
                 BrickPool.altaSeccion(wx, wy, wz);
+                // [DELTA] P2b-2: esta subida TAMBIEN escribe el tile => si la seccion estaba en el
+                // anillo de guardado, su dato ya no es el que se iba a guardar. (x_x)
+                cancelarEnAnillo(wx, wy, wz);
             }
             cachedTotal += cachedCount;
         cachedCount = 0;
@@ -2839,29 +2878,59 @@ public final class OrganelliumField {
      * los tiles de las secciones horneadas y se guardan (en un hilo aparte: el disco no puede bloquear
      * el render).
      */
+    /**
+     * [DELTA] P4 (2026-10-20): GUARDAR EL CACHE (el near tier ya horneado, en disco).
+     *
+     * <p>[DELTA] LUMINA 2.0 P2b-2 (2026-11-19): **YA NO EXIGE LA COLA VACIA.** El readback del atlas
+     * llevaba un `pending() > 0 => return`: solo se guardaba con el jugador QUIETO, y andando la cola
+     * casi nunca se vacia => el cache casi no se llenaba y G12 media el acierto de un cache vacio
+     * (defecto 1 de la seccion 15.2). Ahora hay un anillo de `framesNum` buffers: se despacha el
+     * readback del frame N y se lee en el N+`framesNum`, cuando `beginFrame` ya espero el fence de esa
+     * ranura (`LodCulling.prepareAabbFrame` hace exactamente lo mismo con sus buffers). Cero
+     * `vkWaitForFences` nuevos en el hilo de render. (o_-)</p>
+     */
     private static void saveToCache(VkCommandBuffer cb) {
         if (!OrganelliumFieldCache.ENABLED || readbackPipeline == null) {
             return;
         }
-        // [DELTA] P4: LA LECTURA VA CON RETRASO. El dispatch del readback se encola AHORA, pero la
-        // GPU puede no haberlo ejecutado todavia => leer en el mismo frame devolveria el dato viejo
-        // (o bloquearia hasta que la GPU llegue). Por eso la lectura se hace 2 frames despues (el
-        // mismo truco que la sonda [FieldProbe], que espera 3 frames).
-        if (readbackFrames > 0) {
-            readbackFrames--;
-            if (readbackFrames == 0) {
-                readReadback();
+        int ring = ringDeReadback();
+        // (1) LEER lo que ya vencio. `frame - RB_FRAME[s] >= ring`: el fence de ese frame ya se
+        // espero, asi que la GPU TERMINO de escribir el buffer. Nada de "2 frames y a ver". (o_-)
+        for (int s = 0; s < ring; s++) {
+            if (RB_FRAME[s] >= 0 && frame - RB_FRAME[s] >= ring) {
+                leerReadback(s);
             }
+        }
+        // (2) DESPACHAR el siguiente, si hay algo que guardar y el slot esta LIBRE.
+        if (saveCount == 0) {
             return;
         }
-        if (saveCount == 0 || pending() > 0) {
-            return;                     // no hay nada que guardar, o hay trabajo pendiente: se espera
+        // El readback es una copia del atlas ENTERO (512 KB): no hace falta uno por frame. Con uno
+        // cada RB_CADA_FRAMES el caudal ya sobra (cada uno lleva hasta SLOTS secciones). (o_-)
+        if (rbUltimoFrame >= 0 && frame - rbUltimoFrame < RB_CADA_FRAMES) {
+            return;
         }
+        int slot = rbNext % ring;
+        if (RB_FRAME[slot] >= 0) {
+            return;                     // su readback aun no se ha leido: no se pisa el buffer
+        }
+        rbNext = (rbNext + 1) % ring;
+        // EL SNAPSHOT: lo que se guarda son las secciones de ESTE instante. `saveCount` vuelve a cero
+        // para que el horneado siga apuntando las suyas mientras este readback esta en vuelo. (o_-)
+        int n = saveCount;
+        System.arraycopy(SAVE_QUEUE, 0, RB_QUEUE[slot], 0, n * 3);
+        System.arraycopy(SAVE_HASH, 0, RB_HASH[slot], 0, n);
+        RB_COUNT[slot] = n;
+        saveCount = 0;
         try (MemoryStack stack = stackPush()) {
-            if (readbackBuffer == null) {
-                readbackBuffer = new StorageBuffer(TEXELS * Integer.BYTES,
+            if (readbackBuffers == null) {
+                readbackBuffers = new StorageBuffer[RING_MAX];
+                readbackStages = new ByteBuffer[RING_MAX];
+            }
+            if (readbackBuffers[slot] == null) {
+                readbackBuffers[slot] = new StorageBuffer(TEXELS * Integer.BYTES,
                         net.vulkanmod.vulkan.memory.MemoryTypes.HOST_MEM);
-                readbackStaging = java.nio.ByteBuffer.allocateDirect(TEXELS * Integer.BYTES)
+                readbackStages[slot] = java.nio.ByteBuffer.allocateDirect(TEXELS * Integer.BYTES)
                         .order(java.nio.ByteOrder.LITTLE_ENDIAN);
             }
             READBACK_PUSH.clear();
@@ -2878,39 +2947,116 @@ public final class OrganelliumField {
             readbackPipeline.pushConstants(cb, READBACK_PUSH);
             readbackPipeline.bindResources(cb,
                     new ComputePipeline.StorageImageResource(image.getImageView()),
-                    new ComputePipeline.BufferResource(readbackBuffer.getId(), 0, VK_WHOLE_SIZE));
+                    new ComputePipeline.BufferResource(readbackBuffers[slot].getId(), 0,
+                            VK_WHOLE_SIZE));
             // 131.072 texeles = 2048 grupos de 64 hilos.
             readbackPipeline.dispatch(cb, TEXELS / 64, 1, 1);
 
             // LA BARRERA DE LA SALIDA (despues del dispatch, no antes): lo que escriba el compute
             // tiene que ser visible a la CPU (que la lee con un memcpy del buffer mapeado).
             VkBufferMemoryBarrier.Buffer outBarrier = VkBufferMemoryBarrier.calloc(1, stack);
-            fillBarrier(outBarrier.get(0), readbackBuffer.getId(), 0L, VK_WHOLE_SIZE,
+            fillBarrier(outBarrier.get(0), readbackBuffers[slot].getId(), 0L, VK_WHOLE_SIZE,
                     VK_ACCESS_SHADER_WRITE_BIT, VK_ACCESS_HOST_READ_BIT);
             vkCmdPipelineBarrier(cb, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
                     VK_PIPELINE_STAGE_HOST_BIT, 0, null, outBarrier, null);
         } catch (Throwable t) {
+            RB_COUNT[slot] = 0;
+            RB_FRAME[slot] = -1;
             Initializer.LOGGER.error("[OrganelliumField] fallo el readback del cache", t);
             return;
         }
-        // La lectura se hara dentro de 2 frames (cuando la GPU ya termino).
-        readbackSaveCount = saveCount;
-        readbackFrames = 2;
+        RB_FRAME[slot] = frame;
+        rbUltimoFrame = frame;
     }
 
     /**
-     * [DELTA] P4: LA LECTURA DEL READBACK (el stall) y la escritura al disco (en un hilo aparte).
+     * [DELTA] P2b-2: CUANTOS BUFFERS TIENE EL ANILLO. Es el `framesNum` del renderer: esa es la
+     * unica cantidad de frames con la que se puede afirmar que un command buffer ya termino (su fence
+     * se espera al empezar el frame siguiente de la MISMA ranura). Se acota a {@link #RING_MAX} por
+     * VRAM (cada buffer son 512 KB). (o_-)
      */
-    private static void readReadback() {
+    private static int ringDeReadback() {
+        if (ringReadback <= 0) {
+            int n = 3;
+            try {
+                n = Math.max(1, Math.min(RING_MAX, net.vulkanmod.vulkan.Renderer.getFramesNum()));
+            } catch (Throwable t) {
+                n = 3;                  // sin renderer (un test): 3 frames es de sobra
+            }
+            ringReadback = n;
+        }
+        return ringReadback;
+    }
+
+    /** [DELTA] P2b-2: cuantos readbacks estan EN VUELO (la telemetria del anillo). (o_-) */
+    private static int readbackEnVuelo() {
+        int n = 0;
+        int ring = ringReadback <= 0 ? 0 : ringReadback;
+        for (int s = 0; s < ring; s++) {
+            if (RB_FRAME[s] >= 0) {
+                n++;
+            }
+        }
+        return n;
+    }
+
+    /**
+     * [DELTA] P2b-2: **CANCELAR UNA SECCION DEL ANILLO.**
+     *
+     * <p>Se llama cuando el tile de esa seccion puede cambiar ANTES de que su readback se lea: al
+     * volver a hornearla y al subirla del cache. Si no se cancelara, se guardaria el tile NUEVO con la
+     * clave VIEJA, y al reabrir el mundo esa luz seria la de otro momento... sin un solo error. Es el
+     * fallo mas caro de esta pieza, y por eso el hash centinela es la marca de cancelado (un hash real
+     * nunca vale {@link OrganelliumFieldCache#HASH_INDECIDIBLE}). (x_x)</p>
+     */
+    private static void cancelarEnAnillo(int wx, int wy, int wz) {
+        int ring = ringReadback <= 0 ? 0 : ringReadback;
+        for (int s = 0; s < ring; s++) {
+            int n = RB_COUNT[s];
+            int[] q = RB_QUEUE[s];
+            long[] hs = RB_HASH[s];
+            for (int i = 0; i < n; i++) {
+                if (hs[i] != OrganelliumFieldCache.HASH_INDECIDIBLE
+                        && q[i * 3] == wx && q[i * 3 + 1] == wy && q[i * 3 + 2] == wz) {
+                    hs[i] = OrganelliumFieldCache.HASH_INDECIDIBLE;
+                    cacheDescartadas++;
+                }
+            }
+        }
+    }
+
+    /** [DELTA] P2b-2: la caja se movio => los slots del anillo pueden pasar a otras secciones. (o_-) */
+    private static void cancelarAnilloEntero() {
+        int ring = ringReadback <= 0 ? 0 : ringReadback;
+        for (int s = 0; s < ring; s++) {
+            int n = RB_COUNT[s];
+            for (int i = 0; i < n; i++) {
+                if (RB_HASH[s][i] != OrganelliumFieldCache.HASH_INDECIDIBLE) {
+                    RB_HASH[s][i] = OrganelliumFieldCache.HASH_INDECIDIBLE;
+                    cacheDescartadas++;
+                }
+            }
+        }
+    }
+
+    /**
+     * [DELTA] P4: LA LECTURA DEL READBACK de un slot (memcpy, sin espera: el fence ya se espero) y la
+     * escritura al disco en un hilo aparte. (o_-)
+     */
+    private static void leerReadback(int slot) {
+        int n = RB_COUNT[slot];
         try {
-            readbackBuffer.readInto(readbackStaging, TEXELS * Integer.BYTES);
-            readbackStaging.rewind();
-            java.nio.IntBuffer ints = readbackStaging.asIntBuffer();
-            for (int i = 0; i < readbackSaveCount; i++) {
-                int wx = SAVE_QUEUE[i * 3];
-                int wy = SAVE_QUEUE[i * 3 + 1];
-                int wz = SAVE_QUEUE[i * 3 + 2];
-                long hash = SAVE_HASH[i];
+            readbackBuffers[slot].readInto(readbackStages[slot], TEXELS * Integer.BYTES);
+            readbackStages[slot].rewind();
+            java.nio.IntBuffer ints = readbackStages[slot].asIntBuffer();
+            for (int i = 0; i < n; i++) {
+                long hash = RB_HASH[slot][i];
+                if (hash == OrganelliumFieldCache.HASH_INDECIDIBLE) {
+                    continue;           // cancelada: su tile ya no es el de esa clave
+                }
+                int wx = RB_QUEUE[slot][i * 3];
+                int wy = RB_QUEUE[slot][i * 3 + 1];
+                int wz = RB_QUEUE[slot][i * 3 + 2];
                 int[] samples = extractTile(ints, wx, wy, wz);
                 if (samples == null) {
                     continue;
@@ -2925,7 +3071,8 @@ public final class OrganelliumField {
         } catch (Throwable t) {
             Initializer.LOGGER.error("[OrganelliumField] fallo la lectura del cache", t);
         } finally {
-            saveCount = 0;
+            RB_COUNT[slot] = 0;
+            RB_FRAME[slot] = -1;
         }
     }
 
@@ -3847,6 +3994,11 @@ public final class OrganelliumField {
                         }
                     }
                 }
+
+                // [DELTA] P2b-2: esta seccion se va a re-hornear => su tile puede cambiar ANTES de que
+                // su readback se lea. Sin esta cancelacion se guardaria el tile NUEVO con la clave
+                // VIEJA (luz equivocada al reabrir, sin un solo error). (x_x)
+                cancelarEnAnillo(wx, wy, wz);
 
                 // [DELTA] (2026-11-15) esta seccion se hornea => su tile hay que recomponerlo.
                 marcarMascara(VoxelOccupancyBuffer.ringSlot(wx, wy, wz));
@@ -5032,7 +5184,10 @@ public final class OrganelliumField {
                 + " rechazadas=" + OrganelliumFieldCache.rejectedTotal()
                 // [DELTA] P2b-1: los intentos que no se pudieron decidir. Sin este numero, "el cache no
                 // acierta" y "la clave no se pudo calcular" son la misma foto (L131). (o_-)
-                + " indecidibles=" + OrganelliumFieldCache.indecidiblesTotal();
+                + " indecidibles=" + OrganelliumFieldCache.indecidiblesTotal()
+                // [DELTA] P2b-2: las secciones que se cancelaron del anillo de guardado (su tile pudo
+                // cambiar antes de leerlo). Si sube mucho, el anillo no esta sirviendo de nada. (o_-)
+                + " sinGuardar=" + cacheDescartadas;
     }
 
     public static String stats() {        return "campo: atlas=" + ATLAS_W + "x" + ATLAS_H + " muestras=" + TOTAL_SAMPLES

@@ -1,0 +1,77 @@
+# [DELTA] LUMINA 2.0 P2b-1 (2026-11-19) - LA PUERTA G12 EN UN COMANDO (dos corridas + veredicto).
+#
+# POR QUE EXISTE: G12 no es UNA foto, son DOS sobre el MISMO mundo. La primera escribe el cache
+# (`servidas` debe ser ~0: no hay nada que servir) y la segunda lo lee (`hit` alto). Eso eran dos
+# invocaciones de `luz_captura.ps1` con `-KeepSaves` en la segunda, mas `cache_hit.py` a mano; y el
+# 19-11 se publico "G12 medido" con una sola corrida, que no mide el acierto sino el arranque.
+#
+# LO QUE PUBLICA, y en este orden: el `servidas/horneadas/indecidibles` de la corrida FRIA (control)
+# y el de la CALIENTE (el acierto), y el GATE. Un `indecidibles` grande en la caliente significa que
+# la clave no se pudo decidir (el staging no tenia el halo): eso NO es el disco, es el momento.
+#
+# USO:
+#   scripts\lumina_g12.ps1                       <- HEAD del repo principal, worktree de medidas
+#   scripts\lumina_g12.ps1 -Sha 5072be4e0 -Tag p2b1
+#   scripts\lumina_g12.ps1 -Gate 90              <- criterio mas laxo (el de G12 es 95)
+#
+# OJO: el worktree por defecto es `organellium-luz2` justamente para NO pisar la sesion del jugador
+# (que corre en `organellium-luz`). `luz_captura.ps1` aborta si hay un java de organellium vivo.
+#
+# ASCII puro. (o_-)
+
+param(
+    [string]$Sha = 'HEAD',
+    [string]$Tag = 'g12',
+    [double]$Gate = 95,
+    [string]$ExtraCfg = 'organellium.light.cache=true',
+    [string]$Pri = '<neoforge-workspace>/organellium',
+    [string]$Wt = '<neoforge-workspace>/organellium-luz2'
+)
+
+$ErrorActionPreference = 'Stop'
+
+if ([string]::IsNullOrWhiteSpace($Sha) -or $Sha -eq 'HEAD') {
+    Push-Location $Pri
+    $Sha = (git rev-parse --short HEAD).Trim()
+    Pop-Location
+}
+Write-Host ("[g12] sha=" + $Sha + " tag=" + $Tag + " gate=" + $Gate + "%") -ForegroundColor Cyan
+
+$cap = Join-Path $Pri 'scripts/luz_captura.ps1'
+if (-not (Test-Path $cap)) { throw ("no encuentro " + $cap) }
+if (-not (Test-Path $Wt)) { throw ("no existe el worktree " + $Wt + " (git worktree add --detach " + $Wt + " HEAD)") }
+
+$fria = $Tag + '-h1'
+$caliente = $Tag + '-h3'
+$cfgArg = @()
+if (-not [string]::IsNullOrWhiteSpace($ExtraCfg)) { $cfgArg = @('-ExtraCfg', $ExtraCfg) }
+
+# (1) LA FRIA: mundo nuevo (los saves se apartan) => el cache esta vacio y `servidas` es el control.
+Write-Host ''
+Write-Host ('[g12] 1/2 corrida FRIA (' + $fria + '): escribe el cache') -ForegroundColor Yellow
+& $cap -Tag $fria -Sha $Sha -Wt $Wt -Pri $Pri @cfgArg
+if ($LASTEXITCODE -ne 0) { throw ('la corrida fria fallo (exit ' + $LASTEXITCODE + ')') }
+
+# (2) LA CALIENTE: MISMO mundo (no se toca saves) => lo que se sirve viene del disco.
+Write-Host ''
+Write-Host ('[g12] 2/2 corrida CALIENTE (' + $caliente + '): lo lee') -ForegroundColor Yellow
+& $cap -Tag $caliente -Sha $Sha -Wt $Wt -Pri $Pri -KeepSaves @cfgArg
+if ($LASTEXITCODE -ne 0) { throw ('la corrida caliente fallo (exit ' + $LASTEXITCODE + ')') }
+
+# (3) EL VEREDICTO, del LOG (no de la memoria). El hit es servidas/(servidas+horneadas).
+$logFrio = Join-Path $Wt ('build/' + $fria + '.log')
+$logCal = Join-Path $Wt ('build/' + $caliente + '.log')
+Write-Host ''
+Write-Host '== G12: HIT DEL CACHE ==' -ForegroundColor Cyan
+$py = 'python'
+& $py (Join-Path $Pri 'scripts/cache_hit.py') $logFrio $logCal '--gate' $Gate
+$veredicto = $LASTEXITCODE
+if ($veredicto -eq 0) {
+    Write-Host '[g12] PASA' -ForegroundColor Green
+} else {
+    Write-Host '[g12] NO PASA (o sin linea de cache)' -ForegroundColor Red
+}
+# El segundo criterio de G12 (0 frames de convergencia en secciones ya visitadas) NO se mide aqui:
+# necesita el reloj por seccion (P4), que todavia no existe. Se dice, no se calla. (x_x)
+Write-Host '[g12] convergencia (0 frames en secciones visitadas): SIN MEDIR (necesita el reloj por seccion, P4)'
+exit $veredicto

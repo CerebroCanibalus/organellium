@@ -116,10 +116,15 @@ class ReseteoNivelTest {
         assertEquals(0L, sumas[0], "la grilla subida a la GPU queda a cero (sin geometria fantasma)");
         assertEquals(0L, sumas[1], "ni un solo bit solido del mundo anterior");
 
-        assertEquals("tiles=0/256 pendientes=0 cacheEnVuelo=0 guardados=0 readback=-1",
-                OrganelliumField.resumenReset(),
+        // [DELTA] P2b-2: `readback` es ahora `enVuelo/ring` (el anillo de buffers), asi que el numero
+        // del ring depende del renderer (en un test, 3). Lo que la puerta exige es lo de siempre: CERO
+        // en vuelo. (o_-)
+        String reset = OrganelliumField.resumenReset();
+        assertTrue(reset.startsWith(
+                        "tiles=0/256 pendientes=0 cacheEnVuelo=0 guardados=0 readback=0/"),
                 "el campo no puede quedarse con tiles validos ni con cache EN VUELO (un readback de"
-                        + " antes del cambio escribiria tiles del Overworld en la carpeta del Nether)");
+                        + " antes del cambio escribiria tiles del Overworld en la carpeta del Nether);"
+                        + " resumen=" + reset);
 
         TransientLightSources.explosion(0, 64, 0, 4.0f);
         assertTrue(TransientLightSources.count() > 0, "la explosion entra");
