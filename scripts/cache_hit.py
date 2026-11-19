@@ -15,7 +15,8 @@ ASCII puro. (o_-)
 import re
 import sys
 
-SERV = re.compile(r'cache=servidas=(\d+) horneadas=(\d+) hit=(s/d|[\d.]+%)')
+SERV = re.compile(r'cache=servidas=(\d+) horneadas=(\d+) hit=(s/d|[\d.]+%)'
+                   r'(?: guardadas=(\d+) rechazadas=(\d+))?')
 ESTADO = re.compile(r'cache: (ON|OFF) guardadas=(\d+) cargadas=(\d+) rechazadas=(\d+)')
 
 
@@ -26,7 +27,8 @@ def leer(ruta):
         for linea in f:
             m = SERV.search(linea)
             if m:
-                ultimo = (int(m.group(1)), int(m.group(2)), m.group(3))
+                ultimo = (int(m.group(1)), int(m.group(2)), m.group(3),
+                          int(m.group(4) or -1), int(m.group(5) or -1))
             m = ESTADO.search(linea)
             if m:
                 estado = m.groups()
@@ -43,11 +45,10 @@ def main():
         if ultimo is None:
             print('%-24s SIN LINEA DE CACHE (el campo no llego a telemetria)' % nombre)
             continue
-        servidas, horneadas, hit = ultimo
-        print('%-24s servidas=%-5d horneadas=%-5d hit=%-9s cache=%s'
-              % (nombre, servidas, horneadas, hit,
-                 (estado[0] + ' guardadas=' + estado[1] + ' rechazadas=' + estado[3])
-                 if estado else 'sin estado'))
+        servidas, horneadas, hit, guardadas, rechazadas = ultimo
+        print('%-24s servidas=%-5d horneadas=%-5d hit=%-9s guardadas=%-5d rechazadas=%-4d cache=%s'
+              % (nombre, servidas, horneadas, hit, guardadas, rechazadas,
+                 estado[0] if estado else '?'))
     return 0
 
 
