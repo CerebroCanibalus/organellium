@@ -154,4 +154,50 @@ class OrganelliumFieldCacheTest {
         assertEquals(conTinteOn, OrganelliumFieldCache.huellaLey(),
                 "al volver al estado de partida la huella tiene que volver, o el cache queda muerto");
     }
+
+    /**
+     * [DELTA] LUMINA 2.0 P2b-1 (2026-11-19) **LA PUERTA DE LA CLAVE: SIN STAGING NO SE INVENTA.**
+     *
+     * <p>EL DEFECTO QUE FIJA (medido, G12): `hash` leia el anillo del staging, que es una MASCARA de la
+     * seccion. Sin caja -o con el slot ocupado por otra seccion- devolvia el hash de los CEROS o el de
+     * otra seccion, y ese valor se comparaba con el guardado en disco. Al abrir un mundo se piden las
+     * 256 claves en el frame en que la caja se acaba de anclar: el staging estaba a cero, ninguna
+     * coincidia y el cache no servia nada (`servidas=12 horneadas=894 rechazadas=894`).</p>
+     *
+     * <p>La clave ahora contesta "no lo se" ({@link OrganelliumFieldCache#HASH_INDECIDIBLE}) y quien
+     * llama HORNEA. Y ese "no lo se" tampoco se sirve ni se guarda.</p>
+     */
+    @Test
+    void sinStagingLaClaveNoSeInventaYNoSeSirveNiSeGuarda() {
+        VoxelOccupancyBuffer.reiniciarMundo();
+        SectionEmitters.reiniciarMundo();
+        assertEquals(Integer.MIN_VALUE, VoxelOccupancyBuffer.originSx(), "el punto de partida del test");
+
+        assertEquals(OrganelliumFieldCache.HASH_INDECIDIBLE, OrganelliumFieldCache.hash(0, 0, 0),
+                "sin caja anclada no hay anillo: la clave NO puede ser un numero (era el hash de cero)");
+
+        long cargadasAntes = OrganelliumFieldCache.savedTotal();
+        long indecidiblesAntes = OrganelliumFieldCache.indecidiblesTotal();
+        assertEquals(null, OrganelliumFieldCache.load(0, 0, 0, OrganelliumFieldCache.HASH_INDECIDIBLE),
+                "un 'no lo se' no puede servir una seccion");
+        assertTrue(OrganelliumFieldCache.indecidiblesTotal() > indecidiblesAntes,
+                "el intento indecidible se tiene que CONTAR (si no, 'no lo se' y 'no vale' se ven igual)");
+        OrganelliumFieldCache.save(0, 0, 0, OrganelliumFieldCache.HASH_INDECIDIBLE,
+                new int[OrganelliumField.SAMPLES_PER_SECTION]);
+        assertEquals(cargadasAntes, OrganelliumFieldCache.savedTotal(),
+                "una seccion sin clave fiable NO se guarda: ocuparia una entrada que nunca acertaria");
+
+        // Y con la caja anclada pero SIN sellos (el caso del arranque), tampoco: el anillo es de otra
+        // seccion hasta que el barrido la escriba.
+        VoxelOccupancyBuffer.ensureAnchor(0, 0, 0);
+        assertEquals(OrganelliumFieldCache.HASH_INDECIDIBLE, VoxelOccupancyBuffer.sectionHash(0, 0, 0),
+                "un slot sin sello es el dato de OTRA seccion: su hash no vale como clave");
+        assertEquals(OrganelliumFieldCache.HASH_INDECIDIBLE, SectionEmitters.sectionHash(0, 0, 0),
+                "idem para los emisores");
+        // Un vecino fuera de la caja es AUSENTE (constante), no "indecidible": el horneado no lo lee.
+        assertTrue(!VoxelOccupancyBuffer.enCaja(999, 999, 999), "fuera de la caja, sin dato");
+
+        VoxelOccupancyBuffer.reiniciarMundo();
+        SectionEmitters.reiniciarMundo();
+    }
 }

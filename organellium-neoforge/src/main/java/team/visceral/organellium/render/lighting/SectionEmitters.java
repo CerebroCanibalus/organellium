@@ -1153,11 +1153,22 @@ public final class SectionEmitters {
      * <p>Es la otra mitad de la invalidacion del cache de la iluminacion: si los emisores de una
      * seccion (o de su halo) cambian, el valor horneado cambia y la entrada del cache se descarta.
      * Se calcula sobre el STAGING (lo que se subio a la GPU).
+     *
+     * <p><b>[DELTA] LUMINA 2.0 P2b-1 (2026-11-19): EL SELLO MANDA.</b> Igual que en
+     * {@link VoxelOccupancyBuffer#sectionHash}: el slot es una mascara y, si el sello no dice que es de
+     * ESTA seccion, su contenido es el de otra. Se devuelve
+     * {@link OrganelliumFieldCache#HASH_INDECIDIBLE} y el llamante hornea. (x_x)</p>
      */
     public static long sectionHash(int sx, int sy, int sz) {
+        if (!VoxelOccupancyBuffer.enCaja(sx, sy, sz)) {
+            return OrganelliumFieldCache.HASH_INDECIDIBLE;
+        }
         int slot = VoxelOccupancyBuffer.ringSlot(sx, sy, sz);
         if (slot < 0 || slot >= SECTIONS) {
-            return 0L;
+            return OrganelliumFieldCache.HASH_INDECIDIBLE;
+        }
+        if (slotStamp[slot] != sectionStamp(sx, sy, sz)) {
+            return OrganelliumFieldCache.HASH_INDECIDIBLE;   // ese slot es de otra seccion
         }
         long h = 0x9E3779B97F4A7C15L;
         int n = Math.min(count(slot), MAX_PER_SECTION);

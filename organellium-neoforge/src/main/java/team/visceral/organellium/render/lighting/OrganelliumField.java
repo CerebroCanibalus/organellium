@@ -2985,30 +2985,12 @@ public final class OrganelliumField {
                 return;
             }
             DIRTY[slot] = true;
-            // [DELTA] P4 (2026-10-20): EL CACHE. Si la seccion esta en el cache Y su hash de
-            // contenido coincide con el del mundo de ahora, NO se hornea: se sube tal cual (la luz
-            // aparece al instante). El hash cubre el HALO (geometria + emisores): si alguien
-            // toco un bloque, el hash cambia y la entrada se descarta => se hornea normal.
-            if (OrganelliumFieldCache.ENABLED && cachedCount < SLOTS) {
-                long h = OrganelliumFieldCache.hash(wx, wy, wz);
-                int[] samples = OrganelliumFieldCache.load(wx, wy, wz, h);
-                if (samples != null) {
-                    CACHED_QUEUE[cachedCount * 3] = wx;
-                    CACHED_QUEUE[cachedCount * 3 + 1] = wy;
-                    CACHED_QUEUE[cachedCount * 3 + 2] = wz;
-                    CACHED_DATA[cachedCount] = samples;
-                    cachedCount++;
-                    // [DELTA] P3-fix: la seccion viene DEL CACHE (no se hornea) => su tile va a
-                    // quedar valido (lo sube el compute de subida) => el far tier puede usarlo.
-                    BAKED[slot] = true;
-                    // [DELTA] P7-fix (2026-10-20): LA BANDERA SE BAJA. La seccion NO esta esperando un
-                    // horneado (la sube el compute de subida) => si la bandera se quedaba levantada,
-                    // esta seccion NUNCA MAS podria volver a encolarse => su luz se CONGELABA para
-                    // siempre (un cambio de bloque en ella no se veria nunca mas).
-                    DIRTY[slot] = false;
-                    return;                  // no hace falta hornear: ya esta
-                }
-            }
+            // [DELTA] LUMINA 2.0 P2b-1 (2026-11-19): **EL INTENTO DEL CACHE YA NO VIVE AQUI.**
+            //
+            // Aqui se pedia la clave al staging en el instante del MARCADO, que es justo el frame en
+            // que la caja se acaba de anclar: el anillo estaba a cero y la clave de las 256 secciones
+            // era "hash de vacio" => `servidas=12, rechazadas=894` (G12). El intento se hace ahora en
+            // `bake`, cuando la seccion va a hornearse y el staging de su halo YA es el del mundo. (x_x)
             QUEUE[queueCount * 3] = wx;
             QUEUE[queueCount * 3 + 1] = wy;
             QUEUE[queueCount * 3 + 2] = wz;
@@ -3833,6 +3815,39 @@ public final class OrganelliumField {
                     DIRTY[VoxelOccupancyBuffer.ringSlot(wx, wy, wz)] = false;
                 }
 
+                // [DELTA] LUMINA 2.0 P2b-1 (2026-11-19): **EL CACHE, EN EL INSTANTE EN QUE EL DATO ES VERDAD.**
+                //
+                // ANTES se intentaba en `pushDirty` (al marcar) y alli el staging todavia era el de
+                // cero o el de la seccion anterior: la clave salia mal y el cache no servia NADA
+                // (`servidas=12 horneadas=894`, G12). Aqui la seccion ya lleva su turno en la cola (y
+                // el barrido de la caja lleva hecha su capa), asi que `OrganelliumFieldCache.hash`
+                // puede contestar "coincide" / "no coincide" / "no lo se".
+                //
+                // El "no lo se" (halo sin sello) HORNEA, que es lo correcto: un "no lo se" no es un
+                // "no vale", y ademas asi la seccion no se queda sin luz esperando un dato que puede
+                // no llegar nunca (una seccion del borde de la caja tiene vecinos fuera para siempre).
+                // La seccion servida del cache se sube al atlas en el `uploadCached` del frame
+                // siguiente (un frame, no un horneado). (o_-)
+                if (OrganelliumFieldCache.ENABLED) {
+                    long clave = OrganelliumFieldCache.hash(wx, wy, wz);
+                    if (clave != OrganelliumFieldCache.HASH_INDECIDIBLE && cachedCount < SLOTS) {
+                        int[] delCache = OrganelliumFieldCache.load(wx, wy, wz, clave);
+                        if (delCache != null) {
+                            CACHED_QUEUE[cachedCount * 3] = wx;
+                            CACHED_QUEUE[cachedCount * 3 + 1] = wy;
+                            CACHED_QUEUE[cachedCount * 3 + 2] = wz;
+                            CACHED_DATA[cachedCount] = delCache;
+                            cachedCount++;
+                            // El tile va a quedar valido en cuanto la subida corra (el far tier puede
+                            // usarlo) y la seccion NO esta esperando horneado (la bandera ya bajo). (o_-)
+                            synchronized (DIRTY_LOCK) {
+                                BAKED[VoxelOccupancyBuffer.ringSlot(wx, wy, wz)] = true;
+                            }
+                            continue;          // no se hornea: ya esta
+                        }
+                    }
+                }
+
                 // [DELTA] (2026-11-15) esta seccion se hornea => su tile hay que recomponerlo.
                 marcarMascara(VoxelOccupancyBuffer.ringSlot(wx, wy, wz));
 
@@ -3897,11 +3912,17 @@ public final class OrganelliumField {
                 // AQUI (despues del horneado) => corresponde al contenido que se horneo => el cache
                 // guarda el dato CON SU HASH, y al cargar se comprueba que el mundo no haya cambiado.
                 if (OrganelliumFieldCache.ENABLED && saveCount < SLOTS) {
-                    SAVE_QUEUE[saveCount * 3] = wx;
-                    SAVE_QUEUE[saveCount * 3 + 1] = wy;
-                    SAVE_QUEUE[saveCount * 3 + 2] = wz;
-                    SAVE_HASH[saveCount] = OrganelliumFieldCache.hash(wx, wy, wz);
-                    saveCount++;
+                    long clave = OrganelliumFieldCache.hash(wx, wy, wz);
+                    // [DELTA] P2b-1: si la clave no se puede decidir, la seccion NO se guarda. El
+                    // valor horneado sale bien (lo unico indecidible era el halo del CACHE), pero un
+                    // hash de basura ocuparia una entrada que nunca acertaria. (o_-)
+                    if (clave != OrganelliumFieldCache.HASH_INDECIDIBLE) {
+                        SAVE_QUEUE[saveCount * 3] = wx;
+                        SAVE_QUEUE[saveCount * 3 + 1] = wy;
+                        SAVE_QUEUE[saveCount * 3 + 2] = wz;
+                        SAVE_HASH[saveCount] = clave;
+                        saveCount++;
+                    }
                 }
                 // [DELTA] 2026-10-19: LA LATENCIA, MEDIDA. Cuando se hornea la seccion que cambio,
                 // se mide cuantos frames tardo el cambio en verse. Es el numero que responde
@@ -5008,7 +5029,10 @@ public final class OrganelliumField {
         return "servidas=" + cachedTotal + " horneadas=" + bakesTotal + " hit="
                 + OrganelliumFieldCache.hit(bakesTotal)
                 + " guardadas=" + OrganelliumFieldCache.savedTotal()
-                + " rechazadas=" + OrganelliumFieldCache.rejectedTotal();
+                + " rechazadas=" + OrganelliumFieldCache.rejectedTotal()
+                // [DELTA] P2b-1: los intentos que no se pudieron decidir. Sin este numero, "el cache no
+                // acierta" y "la clave no se pudo calcular" son la misma foto (L131). (o_-)
+                + " indecidibles=" + OrganelliumFieldCache.indecidiblesTotal();
     }
 
     public static String stats() {        return "campo: atlas=" + ATLAS_W + "x" + ATLAS_H + " muestras=" + TOTAL_SAMPLES

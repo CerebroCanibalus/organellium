@@ -224,6 +224,10 @@ public final class OrganelliumFieldCache {
     private static long saved;
     private static long loaded;
     private static long rejected;
+    /** [DELTA] P2b-1: los intentos que no se pudieron decidir (el staging no tenia el halo). (o_-) */
+    private static long indecidibles;
+    /** [DELTA] P2b-1: las secciones que se HORNEARON sin clave (no se guardan: el valor sale con basura). */
+    private static long sinClave;
     /** [DELTA] P4-fix (2026-10-20): los errores de escritura (para el log rate-limitado). */
     private static long writeErrors;
 
@@ -244,13 +248,62 @@ public final class OrganelliumFieldCache {
     // ------------------------------------------------------------------ EL HASH DE CONTENIDO
 
     /**
+     * [DELTA] LUMINA 2.0 P2b-1 (2026-11-19): **"ESTA CLAVE NO SE PUEDE DECIDIR (TODAVIA)".**
+     *
+     * <p>No es un hash: es un centinela que dice "el staging no tiene el dato de esta seccion (o el de
+     * su halo), asi que no se puede afirmar ni que coincide ni que no". El que llama tiene que
+     * HORNEAR, no descartar: un "no lo se" no es un "no vale". Y ademas NO se puede guardar: una seccion
+     * horneada con el staging a medias produce un valor con basura, y su clave tampoco serviria.
+     * (o_-)</p>
+     */
+    public static final long HASH_INDECIDIBLE = Long.MIN_VALUE;
+
+    /**
+     * La contribucion al hash de un vecino del halo que cae FUERA de la caja.
+     *
+     * <p>Constante a proposito: el horneado no lo lee (lo declara "sin dato"), asi que para la clave
+     * vale lo mismo que no exista. Y es lo que hace la clave REPRODUCIBLE entre sesiones: no depende de
+     * que secciones haya visitado el jugador antes, solo de lo que el horneado miro. (o_-)</p>
+     */
+    private static final long HASH_FUERA = 0x5EED5EED5EED5EEDL;
+
+    /**
      * El hash de 64 bits de la seccion: el plegado de (la ocupacion + los emisores) de su HALO.
      *
      * <p>El halo son las secciones que pueden cambiar el valor horneado: el march de oclusion pasa por
      * ellas y los emisores de ellas aportan. Con el radio de vanilla (15) el halo es de +/-1 seccion
      * (3x3x3 = 27).
+     *
+     * <p><b>[DELTA] LUMINA 2.0 P2b-1 (2026-11-19) LA CLAVE AHORA ES FIEL AL HORNEADO. ANTES MENTIA.</b>
+     *
+     * <p>MEDIDO (G12, 19-11 con el formato ya arreglado): `servidas=12 horneadas=894 rechazadas=894`.
+     * El formato estaba bien y el cache seguia sin servir NADA, y la causa era esta funcion: leia el
+     * STAGING, que es un ANILLO indexado por la mascara de la seccion. Si la seccion de la consulta no
+     * estaba en la caja -o el anillo todavia tenia la seccion anterior-, `sectionHash` devolvia el hash
+     * del contenido de OTRA seccion y el de los ceros, no el del mundo. Al abrir un mundo se piden las
+     * claves de las 256 secciones en el frame en que la caja se acaba de anclar: el staging estaba a
+     * CERO, asi que la clave de todo era "hash de vacio", ninguna coincidia con la guardada, y las 256
+     * se horneaban como si no hubiera cache. No era el disco ni la huella: era preguntarle al anillo
+     * por secciones que el anillo no tenia.
+     *
+     * <p>La regla que lo cierra: <b>la clave tiene que ser funcion de lo que el horneado LEE.</b> Lo
+     * que lee es el halo RECORTADO A LA CAJA (fuera de la caja `opacidadRel` devuelve "sin dato" y el
+     * barrido de emisores del compute se salta la seccion), asi que:
+     * <ul>
+     *   <li>vecino FUERA de la caja =&gt; una constante ({@link #HASH_FUERA});</li>
+     *   <li>vecino dentro y con su sello =&gt; su hash de contenido;</li>
+     *   <li>vecino dentro SIN sello (el anillo tiene a otra seccion) =&gt; {@link #HASH_INDECIDIBLE}:
+     *       el horneado tambien leeria basura, asi que ni se sirve ni se guarda.</li>
+     * </ul>
+     * Es lo que hace que la clave sea la MISMA antes y despues de reabrir el mundo (G12). (x_x)</p>
      */
     public static long hash(int sx, int sy, int sz) {
+        int ox = VoxelOccupancyBuffer.originSx();
+        if (ox == Integer.MIN_VALUE) {
+            return HASH_INDECIDIBLE;       // sin caja no hay anillo: no hay nada que comparar
+        }
+        int oy = VoxelOccupancyBuffer.originSy();
+        int oz = VoxelOccupancyBuffer.originSz();
         long h = HASH_SEED;
         // El alcance (el falloff) tambien cambia el valor: va en el hash.
         h = mix(h, OrganelliumField.range());
@@ -261,8 +314,21 @@ public final class OrganelliumFieldCache {
                     int nsx = sx + dx;
                     int nsy = sy + dy;
                     int nsz = sz + dz;
-                    h = mix(h, VoxelOccupancyBuffer.sectionHash(nsx, nsy, nsz));
-                    h = mix(h, SectionEmitters.sectionHash(nsx, nsy, nsz));
+                    if (!VoxelOccupancyBuffer.enCaja(nsx, nsy, nsz)) {
+                        if (dx == 0 && dy == 0 && dz == 0) {
+                            return HASH_INDECIDIBLE;   // la propia seccion fuera de la caja
+                        }
+                        h = mix(h, HASH_FUERA);
+                        continue;
+                    }
+                    long g = VoxelOccupancyBuffer.sectionHash(nsx, nsy, nsz);
+                    long e = SectionEmitters.sectionHash(nsx, nsy, nsz);
+                    if (g == HASH_INDECIDIBLE || e == HASH_INDECIDIBLE) {
+                        // El propio dato O un vecino que el horneado leeria con datos de otra seccion.
+                        return HASH_INDECIDIBLE;
+                    }
+                    h = mix(h, g);
+                    h = mix(h, e);
                 }
             }
         }
@@ -343,6 +409,11 @@ public final class OrganelliumFieldCache {
      */
     public static synchronized int[] load(int sx, int sy, int sz, long hash) {
         if (!ENABLED) {
+            return null;
+        }
+        // [DELTA] P2b-1: "no lo se" NO es "no vale": se cuenta aparte y se hornea (ver `hash`).
+        if (hash == HASH_INDECIDIBLE) {
+            indecidibles++;
             return null;
         }
         int cx = sx >> 4;
@@ -489,6 +560,13 @@ public final class OrganelliumFieldCache {
      */
     public static synchronized void save(int sx, int sy, int sz, long hash, int[] samples) {
         if (!ENABLED || samples == null) {
+            return;
+        }
+        if (hash == HASH_INDECIDIBLE) {
+            // [DELTA] P2b-1: una seccion horneada sin clave fiable NO se guarda. Guardarla con un hash
+            // de basura no rompe nada hoy, pero ocupa una entrada que nunca acertara y hace que el
+            // `hit` mienta al reves (mas "guardadas" no es mejor). (o_-)
+            sinClave++;
             return;
         }
         int cx = sx >> 4;
@@ -672,6 +750,11 @@ public final class OrganelliumFieldCache {
         return rejected;
     }
 
+    /** [DELTA] P2b-1: los intentos sin clave decidible (el halo no estaba en el staging). (o_-) */
+    public static long indecidiblesTotal() {
+        return indecidibles;
+    }
+
     public static String hit(long horneadas) {
         long servidas = loaded;
         long total = servidas + horneadas;
@@ -687,7 +770,8 @@ public final class OrganelliumFieldCache {
         // [DELTA] (2026-11-16) la HUELLA va en el log: si `leidos` baja de 5, la huella dejo de
         // proteger (un kernel se movio) y hay que verlo aqui, no dentro de una sesion rara. (o_-)
         return "cache: " + (ENABLED ? "ON" : "OFF") + " guardadas=" + saved + " cargadas=" + loaded
-                + " rechazadas=" + rejected + " chunksEnMemoria=" + MEMO.size()
+                + " rechazadas=" + rejected + " sinClave=" + sinClave
+                + " indecidibles=" + indecidibles + " chunksEnMemoria=" + MEMO.size()
                 + " ley=" + Integer.toHexString(huellaLey()) + "/" + kernelsLeidos();
     }
 }

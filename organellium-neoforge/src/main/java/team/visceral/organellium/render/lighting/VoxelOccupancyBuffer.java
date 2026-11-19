@@ -407,14 +407,23 @@ public final class VoxelOccupancyBuffer {
      * (geometria, emisores), asi que si este hash no cambio, el valor horneado sigue siendo exacto.
      * Se calcula sobre el STAGING (lo que se subio a la GPU), no sobre la grilla de CPU: lo que hay que
      * comparar es lo que la GPU tiene.
+     *
+     * <p><b>[DELTA] LUMINA 2.0 P2b-1 (2026-11-19): SE PREGUNTA AL SELLO ANTES DE LEER.</b> El slot del
+     * anillo es una MASCARA de la seccion: si el sello no dice que ese slot es de ESTA seccion, lo que
+     * hay dentro es el dato de OTRA (la caja se movio y aun no se refresco). Devolver ese hash era el
+     * bug de G12: la clave del cache describia otra seccion y el mundo de otra sesion. Sin sello se
+     * devuelve {@link OrganelliumFieldCache#HASH_INDECIDIBLE} y quien llama decide (hornear). (x_x)</p>
      */
     public static long sectionHash(int sx, int sy, int sz) {
         if (originSx == Integer.MIN_VALUE) {
-            return 0L;
+            return OrganelliumFieldCache.HASH_INDECIDIBLE;
         }
         int slot = ringSlot(sx, sy, sz);
         if (slot < 0 || slot >= SLOTS) {
-            return 0L;
+            return OrganelliumFieldCache.HASH_INDECIDIBLE;
+        }
+        if (slotStamp[slot] != SectionEmitters.sectionStamp(sx, sy, sz)) {
+            return OrganelliumFieldCache.HASH_INDECIDIBLE;   // ese slot es de otra seccion
         }
         long h = 0x9E3779B97F4A7C15L;
         int base = slot * INTS_PER_SLOT;
@@ -422,6 +431,21 @@ public final class VoxelOccupancyBuffer {
             h = (h ^ (STAGING.get(base + i) & 0xFFFFFFFFL)) * 0x100000001B3L;
         }
         return h;
+    }
+
+    /**
+     * [DELTA] LUMINA 2.0 P2b-1 (2026-11-19): esta seccion cae dentro de la CAJA.
+     *
+     * <p>Fuera de la caja el horneado no lee nada (sin dato = no ocluye), asi que la clave del cache
+     * tiene que tratar el vecino como ausente y no como "no lo se". (o_-)</p>
+     */
+    public static boolean enCaja(int sx, int sy, int sz) {
+        if (originSx == Integer.MIN_VALUE) {
+            return false;
+        }
+        return sx >= originSx && sx < originSx + BOX_X
+                && sy >= originSy && sy < originSy + BOX_Y
+                && sz >= originSz && sz < originSz + BOX_Z;
     }
 
     /**
