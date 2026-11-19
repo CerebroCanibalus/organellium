@@ -221,7 +221,18 @@ vec4 fieldSample(ivec3 worldSec, ivec3 ls) {
  *
  * <p>El TONO se interpola NORMALIZADO por el peso (asi en el borde de la rejilla se conserva el color y
  * lo que se desvanece es la magnitud); la MAGNITUD se interpola SIN normalizar, a proposito, para que el
- * borde de la ventana se apague en vez de acabar en una pared de luz.</p>
+ * borde de la ventana se apague en vez de acabar en una pared de luz.
+ *
+ * <p>[DELTA] (2026-11-19, T4-a) **EL PESO DEL TONO ES LA MAGNITUD: UNA CELDA VACIA NO TIENE COLOR, Y
+ * CONTARLA ES LAVARLO.** El kernel escribe `orgTono` = BLANCO `(1,1,1)` cuando la celda no tiene ninguna
+ * fuente (o su aporte es menor de 1e-6), porque el blanco es el neutro que no debe tinir nada. Pero esa
+ * celda blanca SI entraba en el promedio del muestreo bilineal con el mismo peso que una celda naranja, y
+ * entonces el color se iba al blanco justo donde el campo lejano importa: alrededor de una fuente aislada
+ * (1 celda encendida de 4 => 3 blancas) y en el borde de la ventana. Con una antorcha `(1,0.62,0.12)` y 3
+ * vecinas vacias el tono interpolado sale `(1,0.905,0.78)` -croma 0,18- en vez de `(1,0.62,0.12)`
+ * -croma 0,75 despues de `orgTinte`: **4,2x menos color**. Es el "a la lejania se pierde el color" del
+ * reporte. La interpolacion tiene que ponderar por lo que la celda APORTA (`w * magnitud`), que ademas es
+ * la mezcla correcta entre dos fuentes: manda la que mas ilumina el punto. (x_x)</p>
  */
 vec4 orgLadderSample(vec3 local) {
     const int lado = 16;
@@ -251,13 +262,15 @@ vec4 orgLadderSample(vec3 local) {
             int slot = LADDER_CELL_INDEX(ivec3(c.x, 0, c.y));
             int idx = LADDER_BASE + slot;
             uvec4 t = texelFetch(Sampler6, ivec2(idx % FIELD_ATLAS_W, idx / FIELD_ATLAS_W), 0);
-            tono += w * (vec3(t.rgb) / 255.0);
-            mag += w * (float(t.a) / 255.0);
-            peso += w;
+            // [DELTA] (2026-11-19, T4-a) EL PESO DEL TONO ES LA MAGNITUD (ver la cabecera).
+            float mi = float(t.a) / 255.0;
+            tono += (w * mi) * (vec3(t.rgb) / 255.0);
+            mag += w * mi;
+            peso += w * mi;
         }
     }
-    if (peso <= 0.0) {
-        return vec4(1.0, 1.0, 1.0, 0.0);         // sin dato: negro y tono NEUTRO (no tiñe nada)
+    if (peso <= 1e-6) {
+        return vec4(1.0, 1.0, 1.0, mag);         // sin aporte: tono NEUTRO (no tiñe nada)
     }
     return vec4(tono / peso, mag);
 }

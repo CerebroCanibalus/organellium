@@ -127,9 +127,22 @@ void main() {
     // COMPACTA (la antorcha en la mano, alcance de 4-6 bloques) perdia un tercio => "la luz se ve mucho
     // menos potente" (reportado). Con 4/1/1 el centro se queda con dos tercios y el borde se sigue
     // ablandando (que es lo unico que se busca). Division entera: el campo es de bytes.
-    uint r = (centro.r * 4u + va.r + vb.r) / 6u;
-    uint g = (centro.g * 4u + va.g + vb.g) / 6u;
-    uint bch = (centro.b * 4u + va.b + vb.b) / 6u;
+    //
+    // [DELTA] (2026-11-19, T4-b) **EL DIFUMINADO NO PUEDE RESTAR AL PICO: `max(centro, difuminado)`.**
+    //
+    // El defecto que quedaba del reporte -"cerca del bloque antes iluminaba bastante mas; ahora es mas
+    // uniforme"- era la ARITMETICA del kernel, no la curva del horneado: 4/1/1 deja el centro en 4/6 =
+    // 0,667 por pasada y el difuminado son DOS pasadas, asi que un pico aislado (una muestra brillante
+    // con las vecinas casi apagadas -el centro del charco de una antorcha, la superficie de un charco de
+    // lava-) llega al vertex con 0,444 de su valor: **-56 %**, y la caida se reparte en 2 bloques, que es
+    // exactamente "mas uniforme". El kernel no puede devolver el pico porque promedia; lo que SI puede es
+    // no restarlo. `max` por canal conserva el valor del texel y deja que el difuminado solo ANADA en los
+    // vecinos: el borde de la sombra se sigue ablandando (el vecino oscuro sube igual que antes) y el
+    // interior de la sombra sigue a 0 (ahi no hay vecino brillante que sumar). Es monotono: el blur
+    // unicamente puede subir un texel, nunca bajarlo, asi que no hay halo negativo. (⌒‿⌒)
+    uint r = max(centro.r, (centro.r * 4u + va.r + vb.r) / 6u);
+    uint g = max(centro.g, (centro.g * 4u + va.g + vb.g) / 6u);
+    uint bch = max(centro.b, (centro.b * 4u + va.b + vb.b) / 6u);
     // El ALFA (la cobertura) NO se filtra: se copia el del centro.
     imageStore(dstField, p, uvec4(r, g, bch, centro.a));
 }
