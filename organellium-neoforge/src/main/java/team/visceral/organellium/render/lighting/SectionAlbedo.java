@@ -55,9 +55,6 @@ public final class SectionAlbedo {
      */
     private static long tenidos;
 
-    /** [DELTA] T3-b bis: el log de la primera escritura con tinte (una vez por sesion). */
-    private static boolean testigoPon;
-
     /** [DELTA] T3-d: el log de la primera limpieza que se lleva celdas tintadas por delante. */
     private static boolean testigoLimpieza;
 
@@ -124,33 +121,18 @@ public final class SectionAlbedo {
         int alfa = tinte < 0 ? 0xFF : ALFA_TINTE_BASE + (tinte & 15);
         int idx = rslot * SAMPLES + s;
         int ahora = (argb & 0x00FFFFFF) | (alfa << 24);
-        // [DELTA] (2026-11-19, T3-e) **LA PISADA.** `enArray=0` y la limpieza no toca nada:
-        // entonces la celda tintada se escribe y OTRA escritura con -1 (alfa 255) la pisa en el
-        // mismo barrido. Aqui se caza la primera: dice el rslot y la muestra, y de donde viene.
-        // Si la pisada existe, el problema NO es la GPU ni el shader: es que dos secciones del
-        // mundo comparten slot del anillo (mapeo por mascara) y la segunda borra el tinte de la
-        // primera. (x_x)
+        // [DELTA] (2026-11-19, T3-e) LA PISADA, quedandose con el ULTIMO contexto: si el alfa se borra
+        // despues de escribirse, el log lo dice una vez por sesion (fue el testigo que encontro la
+        // colision de slots). Sin stacktrace: en un mundo normal no debe salir nunca. (o_-)
         int previo = (DATA[idx] >>> 24) & 0xFF;
         if (tinte < 0 && previo >= ALFA_TINTE_BASE && previo <= ALFA_TINTE_TOPE && !testigoPisada) {
             testigoPisada = true;
             net.vulkanmod.Initializer.LOGGER.warn("[SectionAlbedo] PISADA: alfa {} borrado por una "
                     + "escritura neutra en rslot={} s={} | contexto: {}", previo, rslot, s,
                     SectionEmitters.ctx());
-            new Throwable("quien pisa").printStackTrace();
         }
         ajustarTenidos(DATA[idx], ahora);          // (o_-) el contador se lleva al dia en la escritura
         DATA[idx] = ahora;
-        // [DELTA] (2026-11-19, T3-b bis) **EL TESTIGO DE LA ESCRITURA.** Medido: `tinteVistos=1212` (el
-        // indice se calcula) y `tenidos=0` (el contador no sube), asi que el fallo esta ENTRE esas dos
-        // lineas. Este log unico dice el rslot, la muestra, el alfa calculado y lo que habia antes: si
-        // el alfa sale 235 y `antes` sale 235, el que miente es el contador; si `rslot` no es el de la
-        // seccion del cristal, hay una segunda escritura que la pisa. (x_x)
-        if (tinte >= 0 && !testigoPon) {
-            testigoPon = true;
-            net.vulkanmod.Initializer.LOGGER.info("[SectionAlbedo] PRIMER PON TINTE: rslot={} s={} "
-                    + "tinte={} alfa={} antes={} idx={}", rslot, s, tinte, alfa,
-                    (DATA[idx] >>> 24) & 0xFF, idx);
-        }
         if (!SUCIA[rslot]) {
             SUCIA[rslot] = true;
             QUEUE[(colaHead + colaCount) % SECTIONS] = rslot;
@@ -169,16 +151,12 @@ public final class SectionAlbedo {
                 enTramo++;
             }
         }
-        // [DELTA] (2026-11-19, T3-d) **QUIEN BORRA LAS CELDAS TINTADAS.** Medido: `enArray=0` y
-        // `tenidos=0` mientras `pon` escribe alfa 235 (rslot=0, s=2048). O sea: las celdas se
-        // BORRAN despues de escribirse. El unico sitio que las borra es este, y hay que saber
-        // desde donde se llama: si es el barrido normal, limpiar una seccion con chunk seria un
-        // error de orden; si es un reset, el reset esta tirando trabajo bueno. (x_x)
+        // [DELTA] (2026-11-19, T3-d) Si una limpieza se lleva celdas tintadas por delante, el log lo
+        // dice UNA vez por sesion (sin stacktrace: fue el testigo del diagnostico, no una alarma). (o_-)
         if (enTramo > 0 && !testigoLimpieza) {
             testigoLimpieza = true;
             net.vulkanmod.Initializer.LOGGER.warn("[SectionAlbedo] LIMPIEZA que borra {} celdas "
                     + "TINTADAS (rslot={})", enTramo, rslot);
-            new Throwable("quien llama a limpiar").printStackTrace();
         }
         java.util.Arrays.fill(DATA, rslot * SAMPLES, (rslot + 1) * SAMPLES, 0);
         if (!SUCIA[rslot]) {
