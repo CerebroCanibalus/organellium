@@ -223,6 +223,38 @@ elseif ($Escena -eq 'dinamica') {
         'fill 0 200 -1 1 200 1 minecraft:lava;wait 3;organellium shot din8-frente4')
     Write-Host '[captura] escena=dinamica (9x5x9 a oscuras; la lava entra, se asienta, se va, y un FRENTE de 4 pasos para G9)'
 }
+elseif ($Escena -eq 'dimension') {
+    # ================== G16/G19: EL CAMBIO DE DIMENSION NO SE HEREDA ==================
+    # DOS SALAS IDENTICAS, a las MISMAS coordenadas absolutas: una en el Overworld y otra en el Nether.
+    # Es la forma de que el bug sea VISIBLE y no una teoria: las claves del motor son coordenadas (el
+    # sello del anillo, la clave del brick), asi que si el reset no existe, la sala del Nether hereda
+    # los emisores y la geometria de la del Overworld SIN QUE NADIE LOS PONGA en el Nether.
+    # La foto `dim2-nether` se juzga CONTRA `dim1-overworld`: tienen que salir iguales porque las dos
+    # tienen la misma lava y la misma antorcha. Lo que NO puede pasar es que la del Nether salga
+    # iluminada antes de que se construya (o con la luz de otra parte de la sala).
+    $Cmds = ('gamerule sendCommandFeedback false;gamerule doDaylightCycle false;' +
+        'gamemode spectator;wait 20;' +
+        # ---- el Overworld ----
+        'fill -10 196 -10 10 207 10 minecraft:air;wait 6;' +
+        'fill -4 199 -4 4 199 4 minecraft:smooth_stone;wait 4;' +
+        'fill -5 200 -5 5 204 5 minecraft:smooth_stone;wait 3;' +
+        'fill -4 200 -4 4 203 4 minecraft:air;wait 3;' +
+        'setblock 0 200 0 minecraft:lava;wait 2;' +
+        'setblock 3 200 3 minecraft:torch;wait 2;' +
+        'tp @s 0 203 -4 0 28;wait 140;organellium shot dim1-overworld;' +
+        # ---- EL CAMBIO: la misma camara y la MISMA sala, en el Nether ----
+        'execute in minecraft:the_nether run tp @s 0 203 -4 0 28;wait 30;' +
+        'fill -10 196 -10 10 207 10 minecraft:air;wait 6;' +
+        'fill -4 199 -4 4 199 4 minecraft:smooth_stone;wait 4;' +
+        'fill -5 200 -5 5 204 5 minecraft:smooth_stone;wait 3;' +
+        'fill -4 200 -4 4 203 4 minecraft:air;wait 3;' +
+        'setblock 0 200 0 minecraft:lava;wait 2;' +
+        'setblock 3 200 3 minecraft:torch;wait 2;' +
+        'wait 140;organellium shot dim2-nether;' +
+        # ---- y VOLVER: el cambio inverso tambien tiene que resetear ----
+        'execute in minecraft:overworld run tp @s 0 203 -4 0 28;wait 140;organellium shot dim3-vuelta')
+    Write-Host '[captura] escena=dimension (misma sala en Overworld y Nether: G16/G19)'
+}
 elseif ($Escena -eq 'noche') {
     # Meseta de 25x25 a medianoche. Cuatro antorchas (union de charcos), alma azul y linterna blanca,
     # agua y hierba (tintes), un muro para la penumbra y dos bichos (sombra de entidad y N.L).
@@ -248,7 +280,7 @@ elseif ($Escena -eq 'noche') {
     Write-Host '[captura] escena=noche (meseta 25x25 a medianoche: entidades, tintes, horizonte)'
 }
 elseif ($Escena -ne 'ninguna') {
-    throw ("escena desconocida: '" + $Escena + "' (sala|pasillo|dinamica|noche|ninguna)")
+    throw ("escena desconocida: '" + $Escena + "' (sala|pasillo|dinamica|noche|dimension|ninguna)")
 }
 
 # 4-ter-bis) LAS CUATRO MAGNITUDES, EN LA MISMA SESION. El equilibrio fisico de una sala de piedra es

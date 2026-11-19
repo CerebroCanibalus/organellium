@@ -167,6 +167,20 @@ public final class OrganelliumFarField {
         return bounceRestantes <= 0;
     }
 
+    /**
+     * [DELTA] LUMINA 2.0 P10b-2 (2026-11-18): EL REBOTE DEL MUNDO ANTERIOR NO SE HEREDA.
+     *
+     * <p>La luz transportada de una celda es un ACUMULADO de 24 frames (el rebote es un ping-pong de
+     * imagenes). Al cambiar de mundo, si no se rearma, el composito sigue sumando durante 24 frames la
+     * luz lejana del mundo anterior -que ya no corresponde a nada-. Se rearma SIN el freno de
+     * {@code REARME_MIN_MS}: un cambio de mundo no es "un cambio de bloque", es el caso que el freno no
+     * tenia que frenar. (o_-)</p>
+     */
+    public static void reiniciarMundo() {
+        ultimoRearmeMs = 0L;
+        bounceRestantes = BOUNCE_SETTLE;
+    }
+
     /** Cuantos frames de rebote quedan (telemetria). (o_-) */
     public static int restantes() {
         return bounceRestantes;

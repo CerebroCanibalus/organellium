@@ -115,8 +115,7 @@ public final class LadderEmitters {
     private static float totalSg;
     private static float totalSb;
 
-    private static Object nivelVisto;
-    private static String dimVista;
+    // [DELTA] P10b-2: `nivelVisto`/`dimVista` se fueron con el detector: lo lleva `ReseteoNivel`.
     private static long ultimoGuardadoMs;
     private static final int[] CACHE_EMISORES = new int[MAX * INTS];
 
@@ -236,13 +235,14 @@ public final class LadderEmitters {
             return;
         }
         LevelReader level = mc.level;
-        String dim = mc.level.dimension().location().toString();
-        if (mc.level != nivelVisto || !dim.equals(dimVista)) {
-            nivelVisto = mc.level;
-            dimVista = dim;
-            OrganelliumFieldCache.olvidarDirectorio();
-            alCambiarMundo();
-        }
+        // [DELTA] LUMINA 2.0 P10b-2 (2026-11-18): EL DETECTOR ES UNO SOLO ({@link ReseteoNivel}).
+        //
+        // ANTES: cada pieza comparaba el `Level` (o la dimension) por su cuenta, y solo las que tenian
+        // ese codigo se vaciaban. Esta vaciaba SUS columnas; el campo (emisores por seccion, sellos del
+        // anillo, tiles horneados, bricks, GI) NO tenia detector ninguno => seguia con la luz y la
+        // geometria del mundo anterior. Y como el sello de una seccion son solo sus coordenadas, la
+        // (0,0,0) del Nether se daba por "fresca" con los datos de la (0,0,0) del Overworld.
+        ReseteoNivel.comprobar(mc.level);
         int cx = net.minecraft.core.SectionPos.blockToSectionCoord(
                 net.minecraft.util.Mth.floor(mc.player.getX()));
         int cz = net.minecraft.core.SectionPos.blockToSectionCoord(
@@ -270,14 +270,26 @@ public final class LadderEmitters {
         }
     }
 
-    /** Al entrar a un mundo / cambiar de dimension: vaciar las columnas (son de mundo) y traer alturas. */
-    private static void alCambiarMundo() {
+    /**
+     * [DELTA] LUMINA 2.0 P10b-2 (2026-11-18): **EL RESETEO DE LA ESCALERA EN EL CAMBIO DE MUNDO.**
+     *
+     * <p>Lo llama {@link ReseteoNivel} (el unico detector). Vacia las columnas de emisores (son de
+     * mundo: la columna (0,0) del Nether no tiene nada que ver con la del Overworld), tira el arbol de
+     * agregados y trae del disco las ALTURAS de la dimension nueva (el mapa de alturas se guarda por
+     * mundo y dimension, ver {@link LadderCache}).</p>
+     */
+    public static void reiniciarMundo() {
         for (int i = 0; i < INTS_TOTAL; i++) {
             BUCK.put(i, 0);
         }
         dirty = true;
         versiones++;
+        cursor = 0;
+        chunksEscaneados = 0;
         ArbolLuz.vaciarTodo();
+        // [DELTA] P10b-2: las ALTURAS tambien son de mundo (y de dimension: el techo del Nether no es
+        // el del Overworld). Se vacian antes de importar, o un fichero ausente dejaria las del anterior.
+        LadderHeights.limpiar();
         cargarDelDisco();
     }
 

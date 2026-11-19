@@ -89,6 +89,18 @@ public final class TransientLightSources {
         offer(x, y, z, 1.0f, 0.65f, 0.30f, 1.0f, 1.2f, radius);
     }
 
+    /**
+     * [DELTA] LUMINA 2.0 P10b-2 (2026-11-18): LA EXPLOSION DE UN MUNDO NO ILUMINA EL OTRO.
+     *
+     * <p>Una TNT del Overworld deja una fuente con 1,2 s de vida en coordenadas de MUNDO. Al cambiar de
+     * dimension esas coordenadas caen en el sitio del Nether donde estuvo la explosion -y ahi se ve un
+     * destello sin explosion-. Se vacia la lista en el cambio de mundo. (o_-)</p>
+     */
+    public static void reiniciarMundo() {
+        count = 0;
+        lastNanos = 0L;
+    }
+
     /** Pasa el tiempo: descuenta la vida y compacta la lista. Se llama una vez por frame. */
     public static void tick() {
         long now = System.nanoTime();

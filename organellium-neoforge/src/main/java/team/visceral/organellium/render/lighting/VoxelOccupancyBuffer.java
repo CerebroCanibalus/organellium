@@ -168,6 +168,16 @@ public final class VoxelOccupancyBuffer {
         ensureAnchor(anchorSx, anchorSy, anchorSz);
         int n = Math.max(1, Math.min(slotsPerFrame, SLOTS));
         int done = 0;
+        if (rebuildCompleto) {
+            // [DELTA] P10b-2 (2026-11-18): EL MUNDO ES OTRO. Las 256 secciones, de golpe, en este
+            // frame. Despues de esto el staging describe el mundo NUEVO y los dos presupuestos
+            // incrementales (viejas + barrido) siguen como siempre.
+            rebuildCompleto = false;
+            for (int pos = 0; pos < SLOTS; pos++) {
+                writeSlot(level, pos);
+                done++;
+            }
+        }
         // [DELTA] P6 (2026-10-20): LAS SECCIONES VIEJAS PRIMERO (las que ENTRARON en la caja: su slot
         // del anillo tiene la grilla de la seccion que salio). Es lo que hace que la grilla (y por
         // tanto la SOMBRA de bloques) sea correcta en las secciones nuevas sin releer las 256.
@@ -472,6 +482,42 @@ public final class VoxelOccupancyBuffer {
         dirty = true;
         originSx = Integer.MIN_VALUE;
     }
+
+    /**
+     * [DELTA] LUMINA 2.0 P10b-2 (2026-11-18): EL RESETEO DEL CAMBIO DE MUNDO (G16/G19).
+     *
+     * <p><b>QUE ESTABA MAL</b>: igual que en {@link SectionEmitters}, el sello de un slot del anillo son
+     * SOLO las coordenadas de la seccion. Al cambiar de mundo, la seccion (0,0,0) del Nether hereda el
+     * sello -y la grilla- de la (0,0,0) del Overworld => las SOMBRAS del mundo anterior tapaban (o
+     * dejaban pasar) la luz del nuevo, y el barrido no refrescaba nada porque "no habia viejas".</p>
+     *
+     * <p><b>LA CURA</b>: staging a CERO (la GPU lee "sin dato", que es la verdad hasta que se relea),
+     * sellos invalidados y {@link #rebuildCompleto} para que el proximo tick relea las 256 secciones de
+     * golpe. Se relee el mundo entero UNA vez (~7 ms medidos en el javadoc de {@link #tick}) en vez de
+     * arrastrar geometria fantasma durante medio segundo. (x_x)</p>
+     */
+    public static void reiniciarMundo() {
+        // IntBuffer con put ABSOLUTO: no mueve la posicion (la usa `refreshSection`).
+        int enteros = SLOTS * INTS_PER_SLOT;
+        for (int i = 0; i < enteros; i++) {
+            STAGING.put(i, 0);
+        }
+        java.util.Arrays.fill(slotStamp, SectionEmitters.SELLO_INVALIDO);
+        originSx = Integer.MIN_VALUE;
+        originSy = 0;
+        originSz = 0;
+        dirty = true;
+        rebuildCursor = 0;
+        staleCursor = 0;
+        subidaPendiente = true;
+        rebuildCompleto = true;
+    }
+
+    /**
+     * [DELTA] P10b-2: hay que releer la caja ENTERA en el proximo tick. Lo enciende
+     * {@link #reiniciarMundo} y lo consume {@link #tick} una sola vez.
+     */
+    private static boolean rebuildCompleto;
 
     public static String stats() {
         return "ssbo grilla: origen=(" + originSx + "," + originSy + "," + originSz + ")"

@@ -237,6 +237,14 @@ public final class SectionEmitters {
      * VIEJAS (las que entraron) y despues sigue con el resto.
      */
     private static final long[] slotStamp = new long[SECTIONS];
+
+    /**
+     * [DELTA] P10b-2 (2026-11-18): EL SELLO IMPOSIBLE. {@link #sectionStamp} empaqueta 21 bits por eje
+     * = 63 bits (0..62), asi que el bit 63 NUNCA se enciende: {@code Long.MIN_VALUE} no lo produce
+     * ninguna seccion del mundo. Se usa para invalidar todos los sellos en el cambio de mundo sin
+     * tocar el formato del sello (que es el mismo en el shader y en la CPU). (o_-)
+     */
+    public static final long SELLO_INVALIDO = Long.MIN_VALUE;
     /** Cursor de la busqueda de secciones viejas (recorre las 256 posiciones de la caja). */
     private static int staleCursor;
 
@@ -714,6 +722,42 @@ public final class SectionEmitters {
         if (retryCursor > retryCount) {
             retryCursor = 0;
         }
+    }
+
+    /**
+     * [DELTA] LUMINA 2.0 P10b-2 (2026-11-18): **EL RESETEO DEL CAMBIO DE MUNDO (G16/G19).**
+     *
+     * <p><b>EL BUG LATENTE QUE CIERRA</b>: el sello de un slot del anillo es
+     * {@link #sectionStamp}{@code (sx, sy, sz)} -SOLO coordenadas, sin mundo ni dimension-. La seccion
+     * (0,0,0) del Overworld y la (0,0,0) del Nether dan el MISMO sello, asi que al cambiar de dimension
+     * el barrido las daba por frescas y <b>el campo horneaba con los emisores del OTRO mundo</b>: luz
+     * que no existe, en el sitio donde en el mundo nuevo hay una pared. Eso no es "un poco peor que
+     * vanilla", es una mentira visible.</p>
+     *
+     * <p><b>LA CURA</b>: los sellos se INVALIDAN a un valor que {@code sectionStamp} no puede producir
+     * (bit 63; la estampa ocupa 63 bits), el staging se pone a CERO (lo que la GPU va a leer es "esta
+     * seccion no tiene emisores", no los del mundo anterior) y el origen se olvida para que el proximo
+     * tick refresque la caja ENTERA de golpe en vez de esperar al barrido de 4/frame.</p>
+     *
+     * <p>Coste: una pasada de 256 secciones (~500.000 lecturas de paleta) en UN frame, una vez por
+     * cambio de mundo. Es el mismo pico que ya se paga al mover la caja, y cae detras de la pantalla de
+     * carga. (o_-)</p>
+     */
+    public static void reiniciarMundo() {
+        for (int i = 0; i < STAGING_I.capacity(); i++) {
+            STAGING_I.put(i, 0);
+        }
+        java.util.Arrays.fill(slotStamp, SELLO_INVALIDO);
+        lastOriginSx = Integer.MIN_VALUE;
+        lastOriginSy = 0;
+        lastOriginSz = 0;
+        cursor = 0;
+        staleCursor = 0;
+        barridos = 0;
+        retryCount = 0;
+        retryCursor = 0;
+        // [DELTA] P10b-2: el barrido vuelve a estar VIRGEN => la proxima pasada es de arranque, y para
+        // eso `barridos == 0` ya dispara el presupuesto frio (BARRIDO_FRIO).
     }
 
     /** El trabajo por frame: recolecta unos slots (round-robin) y sube el buffer. */

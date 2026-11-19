@@ -305,6 +305,14 @@ public final class VoxelOccupancyProbe {
         if (mc.level == null || mc.player == null) {
             return;
         }
+        // [DELTA] LUMINA 2.0 P10b-2 (2026-11-18): EL CAMBIO DE MUNDO, ANTES QUE NADA.
+        //
+        // Va AQUI (y no en `OrganelliumField.tick`) porque este es el PRIMER punto del frame que toca
+        // el estado del mundo: si el reseteo llegara despues de `applyPendingBlockChanges` o del tick
+        // de la grilla, la primera pasada del mundo nuevo se pagaria con sellos y colas del anterior.
+        // `ReseteoNivel` es el unico dueno: si `LadderEmitters` pregunta mas tarde en el mismo frame,
+        // recibe `false` y no se resetea dos veces.
+        ReseteoNivel.comprobar(mc.level);
         // [DELTA] 2026-10-19: LOS CAMBIOS DE BLOQUE, AL INSTANTE, y ANTES de subir la grilla.
         //
         // POR QUE AQUI Y NO EN EL HORNEADO: el orden del frame es grilla -> emisores -> horneado. Si

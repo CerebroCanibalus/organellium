@@ -1778,6 +1778,85 @@ public final class OrganelliumField {
     }
 
     /**
+     * [DELTA] LUMINA 2.0 P10b-2 (2026-11-18): **EL RESETEO DEL CAMBIO DE MUNDO (G16/G19).**
+     *
+     * <p>Lo llama el unico detector ({@link ReseteoNivel}) cuando el {@code Level} o la dimension
+     * cambian. <b>Todo</b> lo que el campo tiene en la CPU es de un mundo concreto, y nada de eso se
+     * puede llevar al siguiente:</p>
+     *
+     * <ul>
+     *   <li><b>los tiles</b> ({@link #BAKED} y {@link #BAKED_MASK}): un tile "valido" del Overworld es
+     *       luz de otro sitio leida como si fuera de aqui (el far tier la transporta).</li>
+     *   <li><b>la cola de horneado</b> ({@code QUEUE}/{@link #DIRTY}): secciones de mundo que ya no
+     *       existen para este campo. Se tiran en vez de hornear basura.</li>
+     *   <li><b>la cache EN VUELO</b> ({@code cachedCount}, {@code saveCount}, {@link #readbackFrames}):
+     *       un readback lanzado antes del cambio escribiria tiles del Overworld en la carpeta del
+     *       Nether, que es justo la contaminacion que este reset existe para impedir. El directorio se
+     *       olvida al mismo tiempo ({@code OrganelliumFieldCache.olvidarDirectorio}).</li>
+     *   <li><b>la GI y el rebote</b>: son acumulados por frame. Se despachan sus kernels con K = 0 /
+     *       se rearma el rebote, porque apagar un buffer que se SUMA cada frame no lo apaga
+     *       (landmine 139).</li>
+     *   <li><b>el origen recordado</b> ({@link #lastOriginSx}): a {@code MIN_VALUE} para que la proxima
+     *       pasada marque las 256 secciones sucias (el atlas se rehace entero, {@link #campoListo}
+     *       espera).</li>
+     * </ul>
+     *
+     * <p>Lo que NO puede hacer este metodo (y se dice en voz alta): el COMPOSITO es una imagen de la
+     * GPU y sigue teniendo los tiles del mundo anterior hasta que se rehornean. Con las 256 secciones
+     * en cola y el presupuesto de P9 (2 ms/frame) eso son pocos frames y cae detras de la pantalla de
+     * carga; lo que el reset garantiza es que <b>nada viejo se vuelve a PRODUCIR</b>. (x_x)</p>
+     */
+    public static void reiniciarMundo() {
+        synchronized (DIRTY_LOCK) {
+            java.util.Arrays.fill(DIRTY, false);
+            java.util.Arrays.fill(BAKED, false);
+            queueCount = 0;
+            pendingBlocks = 0;
+        }
+        java.util.Arrays.fill(BAKED_MASK, 0);
+        java.util.Arrays.fill(SPLAT_MASK, 0);
+        splatBits = 0;
+        // ---- la cache: la de este mundo se tira ENTERA (incluido lo que esta en vuelo) ----
+        cachedCount = 0;
+        saveCount = 0;
+        readbackFrames = -1;
+        readbackSaveCount = 0;
+        java.util.Arrays.fill(CACHED_DATA, null);
+        // ---- el atlas: la proxima pasada lo marca todo y `campoListo` espera ----
+        lastOriginSx = Integer.MIN_VALUE;
+        lastOriginSy = 0;
+        lastOriginSz = 0;
+        lastRange = -1;
+        bakesDesdeMundo = 0;
+        // ---- lo que se SUMA cada frame: hay que vaciarlo, no solo apagarlo ----
+        giLimpiar = true;
+        giFramesRestantes = 0;
+        despiertoFrames = 0;
+        lastSplatSources = 0;
+        lastSplatFirma = 0;
+        ladderDirty = true;
+        lastLadderPub = -1;
+        lastNodosPub = -1;
+        // ---- el far tier depende de `worldVersion` ----
+        worldVersion++;
+        lastFarVersion = -1;
+        OrganelliumFarField.reiniciarMundo();
+    }
+
+    /**
+     * [DELTA] P10b-2: el estado del campo en UNA linea, para el log del cambio de mundo. Sin estos
+     * numeros, "se reseteo" no se puede distinguir de "no se reseteo nada" en el log (y el bug que
+     * esto cierra se veia justamente asi: nada). (o_-)
+     */
+    public static String resumenReset() {
+        return "tiles=" + tilesValidos() + "/" + SLOTS
+                + " pendientes=" + pending()
+                + " cacheEnVuelo=" + cachedCount
+                + " guardados=" + saveCount
+                + " readback=" + readbackFrames;
+    }
+
+    /**
      * [DELTA] F0 (2026-10-19): el halo de la COLUMNA QUE SALE (las secciones que pierden a su
      * vecino) es parte del arreglo.
      *

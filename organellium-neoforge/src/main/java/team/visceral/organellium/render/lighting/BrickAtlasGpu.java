@@ -153,6 +153,13 @@ public final class BrickAtlasGpu {
         try {
             if (atlas == null) {
                 crear();
+                // [DELTA] P10b-2: `crear` ya deja la franja entera a TAG_INVALIDO.
+                etiquetasSucias = false;
+            } else if (etiquetasSucias) {
+                // [DELTA] P10b-2 (2026-11-18): las etiquetas del mundo anterior NO pueden sobrevivir
+                // al cambio (el tag coincide por clave, no por mundo). Se limpian antes de enlazar.
+                etiquetasSucias = false;
+                limpiarEtiquetas();
             }
             VTextureSelector.bindOwnedTexture(SLOT, atlas);
             long ahora = System.nanoTime();
@@ -187,15 +194,7 @@ public final class BrickAtlasGpu {
         // UNA vez con un buffer propio (landmine 127: el staging del vendor NO se toca desde aqui).
         // La franja de tags, a TAG_INVALIDO. Solo la REGION util: 64 columnas x 64 filas (16 KB), no el
         // ancho entero del atlas (el tag del slot s vive en (s%64, TAG_FILA0 + s/64)).
-        ByteBuffer lleno = ByteBuffer.allocateDirect(BrickAtlas.BRICKS_POR_FILA * BrickAtlas.TAG_FILAS * 4)
-                .order(ByteOrder.LITTLE_ENDIAN);
-        int tag = BrickPool.TAG_INVALIDO;
-        int r = tag & 0xFF;
-        int g = (tag >> 8) & 0xFF;
-        int b = (tag >> 16) & 0x0F;
-        for (int i = 0; i < BrickAtlas.BRICKS_POR_FILA * BrickAtlas.TAG_FILAS; i++) {
-            lleno.put((byte) r).put((byte) g).put((byte) b).put((byte) 0);
-        }
+        ByteBuffer lleno = franjaInvalida();
         CommandPool.CommandBuffer cb = DeviceManager.getGraphicsQueue().getCommandBuffer();
         try (org.lwjgl.system.MemoryStack stack = stackPush()) {
             atlas.transitionImageLayout(stack, cb.getHandle(), VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
@@ -210,6 +209,69 @@ public final class BrickAtlasGpu {
                         + "tabla ELIMINADA (el slot es el hash), slot {}",
                 BrickAtlas.ANCHO, BrickAtlas.ALTO, BrickAtlas.BYTES / (1024 * 1024),
                 BrickPool.MAX_SLOTS, BrickAtlas.LADO, SLOT);
+    }
+
+    /**
+     * [DELTA] LUMINA 2.0 P10b-2 (2026-11-18): ¿HAY QUE LIMPIAR LA FRANJA DE ETIQUETAS? Lo enciende el
+     * cambio de mundo y lo consume {@link #tick} (que es quien tiene la imagen creada).
+     */
+    private static boolean etiquetasSucias;
+
+    /**
+     * [DELTA] LUMINA 2.0 P10b-2 (2026-11-18): **EL CAMBIO DE MUNDO TIRA LOS BRICKS DEL ANTERIOR.**
+     *
+     * <p><b>EL BUG QUE CIERRA</b>: la clave de un brick son las coordenadas de BLOQUE, y la etiqueta
+     * del atlas se deriva de ella. Al cambiar de mundo, un brick escrito en el Overworld sigue en su
+     * texel con la MISMA etiqueta que la clave del Nether => el vertice comprueba el tag, coincide y
+     * lee <b>la luz del otro mundo</b>. Es la misma familia que el sello de seccion
+     * ({@link SectionEmitters#SELLO_INVALIDO}) pero en el atlas.</p>
+     *
+     * <p><b>LA CURA</b>: el pool se vacia ({@link BrickPool#reiniciar}) y la franja se pone a
+     * {@code TAG_INVALIDO} -el valor RESERVADO que ninguna clave produce-, asi que mientras un brick
+     * no se reescriba el vertice cae al composito. No se hace aqui (necesita la imagen y un command
+     * buffer): se marca y lo paga {@link #tick} en el primer frame que pueda.</p>
+     *
+     * <p>Y NO se tira la imagen ni el pipeline: 9 MB y un compute que funciona no son el problema de un
+     * cambio de mundo; el problema es su CONTENIDO. (o_-)</p>
+     */
+    public static void reiniciarMundo() {
+        BrickPool.reiniciar(BrickPool.MAX_SLOTS);
+        etiquetasSucias = true;
+        paquetes = 0;
+    }
+
+    /** La franja de etiquetas llena de {@code TAG_INVALIDO} (la region util: 64x64). (o_-) */
+    private static ByteBuffer franjaInvalida() {
+        ByteBuffer lleno = ByteBuffer.allocateDirect(BrickAtlas.BRICKS_POR_FILA * BrickAtlas.TAG_FILAS * 4)
+                .order(ByteOrder.LITTLE_ENDIAN);
+        int tag = BrickPool.TAG_INVALIDO;
+        int r = tag & 0xFF;
+        int g = (tag >> 8) & 0xFF;
+        int b = (tag >> 16) & 0x0F;
+        for (int i = 0; i < BrickAtlas.BRICKS_POR_FILA * BrickAtlas.TAG_FILAS; i++) {
+            lleno.put((byte) r).put((byte) g).put((byte) b).put((byte) 0);
+        }
+        return lleno;
+    }
+
+    /**
+     * [DELTA] P10b-2: sube la franja a {@code TAG_INVALIDO} con la MISMA secuencia que usa
+     * {@link #crear} (transicion a TRANSFER_DST, copia, y de vuelta a SHADER_READ_ONLY). Copiar el
+     * patron de un camino MEDIDO es lo unico honesto aqui: el atlas cruza compute y vertice, y las
+     * transiciones de layout son justo donde este proyecto ya se comio tres defectos silenciosos
+     * (landmine 133). (x_x)
+     */
+    private static void limpiarEtiquetas() {
+        ByteBuffer lleno = franjaInvalida();
+        CommandPool.CommandBuffer cb = DeviceManager.getGraphicsQueue().getCommandBuffer();
+        try (org.lwjgl.system.MemoryStack stack = stackPush()) {
+            atlas.transitionImageLayout(stack, cb.getHandle(), VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
+        }
+        subirFranjaDeTags(cb, lleno);
+        atlas.readOnlyLayout();
+        Initializer.LOGGER.info("[bricks] cambio de mundo: {} etiquetas a TAG_INVALIDO y pool a 0/{} "
+                        + "(hasta que un brick se reescriba, el vertice cae al composito)",
+                BrickAtlas.BRICKS_POR_FILA * BrickAtlas.TAG_FILAS, BrickPool.capacidad());
     }
 
     /**
