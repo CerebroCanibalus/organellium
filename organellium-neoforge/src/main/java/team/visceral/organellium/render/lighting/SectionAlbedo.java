@@ -55,6 +55,11 @@ public final class SectionAlbedo {
      */
     private static long tenidos;
 
+    /** [DELTA] T3-aa: el censo de 1 M de celdas en `stats()` (diagnostico, apagado por defecto). */
+    private static final boolean CENSO =
+            team.visceral.organellium.glue.config.OrganelliumFlags.getBoolean(
+                    "organellium.light.albedo.censo", false);
+
     /** [DELTA] T3-d: el log de la primera limpieza que se lleva celdas tintadas por delante. */
     private static boolean testigoLimpieza;
 
@@ -189,11 +194,19 @@ public final class SectionAlbedo {
         // o alguien borra el array despues. Contar 1 M de celdas una vez por segundo es gratis y
         // separa las dos cosas: si `enArray` > 0 y `tenidos` = 0, el contador miente; si los dos son
         // 0, se borra. (x_x)
-        int enArray = 0;
-        for (int v : DATA) {
-            int al = (v >>> 24) & 0xFF;
-            if (al >= ALFA_TINTE_BASE && al <= ALFA_TINTE_TOPE) {
-                enArray++;
+        // [DELTA] (2026-11-19, T3-aa) **EL CENSO DEL ARRAY VA DETRAS DE UN FLAG.** Fue el testigo que
+        // desperto el tinte (dijo "el contador dice 0 y el array tambien: los dos brazos corren el
+        // MISMO camino"), pero son 1 M de celdas recorridas CADA SEGUNDO en el hilo de render. Barato
+        // para un diagnostico, caro para produccion: apagado por defecto y se enciende con
+        // `organellium.light.albedo.censo=true` (el archivo del motor). (o_-)
+        int enArray = -1;
+        if (CENSO) {
+            enArray = 0;
+            for (int v : DATA) {
+                int al = (v >>> 24) & 0xFF;
+                if (al >= ALFA_TINTE_BASE && al <= ALFA_TINTE_TOPE) {
+                    enArray++;
+                }
             }
         }
         return "albedo[sucias=" + colaCount + " escrituras=" + escrituras
