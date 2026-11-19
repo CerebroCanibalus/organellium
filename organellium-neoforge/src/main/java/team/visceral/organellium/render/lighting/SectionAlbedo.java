@@ -58,6 +58,9 @@ public final class SectionAlbedo {
     /** [DELTA] T3-b bis: el log de la primera escritura con tinte (una vez por sesion). */
     private static boolean testigoPon;
 
+    /** [DELTA] T3-d: el log de la primera limpieza que se lleva celdas tintadas por delante. */
+    private static boolean testigoLimpieza;
+
     /** Lleva `tenidos` al dia. El alfa de tinte es el rango [224, 239] (ver {@link #ALFA_TINTE_BASE}). (o_-) */
     private static void ajustarTenidos(int antes, int ahora) {
         int a = (antes >>> 24) & 0xFF;
@@ -141,8 +144,24 @@ public final class SectionAlbedo {
 
     /** Limpia el albedo de una seccion (la que no tiene chunk: sin datos => sin rebote, no el de otra). */
     public static void limpiar(int rslot) {
+        int enTramo = 0;
         for (int i = rslot * SAMPLES; i < (rslot + 1) * SAMPLES; i++) {
             ajustarTenidos(DATA[i], 0);            // (o_-) limpiar tambien descuenta lo que tina
+            int al = (DATA[i] >>> 24) & 0xFF;
+            if (al >= ALFA_TINTE_BASE && al <= ALFA_TINTE_TOPE) {
+                enTramo++;
+            }
+        }
+        // [DELTA] (2026-11-19, T3-d) **QUIEN BORRA LAS CELDAS TINTADAS.** Medido: `enArray=0` y
+        // `tenidos=0` mientras `pon` escribe alfa 235 (rslot=0, s=2048). O sea: las celdas se
+        // BORRAN despues de escribirse. El unico sitio que las borra es este, y hay que saber
+        // desde donde se llama: si es el barrido normal, limpiar una seccion con chunk seria un
+        // error de orden; si es un reset, el reset esta tirando trabajo bueno. (x_x)
+        if (enTramo > 0 && !testigoLimpieza) {
+            testigoLimpieza = true;
+            net.vulkanmod.Initializer.LOGGER.warn("[SectionAlbedo] LIMPIEZA que borra {} celdas "
+                    + "TINTADAS (rslot={})", enTramo, rslot);
+            new Throwable("quien llama a limpiar").printStackTrace();
         }
         java.util.Arrays.fill(DATA, rslot * SAMPLES, (rslot + 1) * SAMPLES, 0);
         if (!SUCIA[rslot]) {
