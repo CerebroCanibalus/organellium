@@ -2543,11 +2543,30 @@ public final class OrganelliumField {
                 }
             }
             int celda = ints.get(0 * ATLAS_W + 128);
+            // [DELTA] T3-r: **DONDE ESTAN LOS TINTES DEL TILE 0.** El conteo dice que hay 129 y la
+            // celda del cristal sale 0x0: o el tile no es esa seccion, o el indice esta mal. Se
+            // traducen los primeros 6 a (lx, ly, lz) de la seccion para verlo de un vistazo. (x_x)
+            StringBuilder mapa = new StringBuilder();
+            int pinta = 0;
+            for (int yy = 0; yy < 16 && pinta < 6; yy++) {
+                for (int xx = 0; xx < 256 && pinta < 6; xx++) {
+                    int v = ints.get(yy * ATLAS_W + xx);
+                    int al = (v >>> 24) & 0xFF;
+                    if (al >= SectionAlbedo.ALFA_TINTE_BASE && al <= SectionAlbedo.ALFA_TINTE_TOPE) {
+                        int ly = xx / 16;
+                        int lx = xx % 16;
+                        mapa.append(" (").append(lx).append(",").append(ly).append(",").append(yy)
+                                .append(")=").append(Integer.toHexString(al));
+                        pinta++;
+                    }
+                }
+            }
             albedoProbeResumen = (albedoProbeCampo ? "CAMPO" : "ALBEDO") + " texeles=" + TEXELS
                     + " conTinte=" + conTinte + " vacios=" + vacios
                     + " cromaticos=" + cromaticos + " ejemplo=0x" + Integer.toHexString(ejemplo)
                     + " || TILE0 tinte=" + tileTinte + " noVacio=" + tileNoVacio
-                    + " celda(0,200,0)=0x" + Integer.toHexString(celda);
+                    + " celda(0,200,0)=0x" + Integer.toHexString(celda)
+                    + " donde:" + mapa;
             Initializer.LOGGER.info("[sonda albedo] {} (host dice tenidos={})",
                     albedoProbeResumen, SectionAlbedo.tenidos());
         } catch (Throwable t) {

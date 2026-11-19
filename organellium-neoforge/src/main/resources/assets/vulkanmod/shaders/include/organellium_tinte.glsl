@@ -79,9 +79,7 @@ vec3 orgTinteDeBloque(ivec3 blk, ivec3 org) {
     if (a.a < ORG_ALFA_TINTE_BASE || a.a > ORG_ALFA_TINTE_BASE + 15u) {
         return vec3(1.0);                 // 0 = sin subir ; 240..255 = subido y neutro
     }
-    // [EXPERIMENTO T3-n - REVERTIR] azul PURO cuando el alfa cae en el rango de tinte. Separa
-    // "la lectura del alfa llega" de "la tabla/normalizacion se come el color".
-    uint c = 0x0000FFu;
+    uint c = ORG_TINTES[a.a - ORG_ALFA_TINTE_BASE];
     vec3 v = vec3(float((c >> 16u) & 255u), float((c >> 8u) & 255u), float(c & 255u));
     float m = max(v.r, max(v.g, v.b));
     return (m > 0.0) ? (v / m) : vec3(1.0);
