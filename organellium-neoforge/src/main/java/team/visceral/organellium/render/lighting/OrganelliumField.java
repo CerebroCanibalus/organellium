@@ -426,6 +426,28 @@ public final class OrganelliumField {
     private static volatile boolean terminosDebug =
             "true".equalsIgnoreCase(flagString("organellium.light.field.terminos"));
 
+    /**
+     * [DELTA] (2026-11-19) **EL INSTRUMENTO DEL COLOR (`u_OrgField.w = 7`).**
+     *
+     * <p>El tinte del cristal ya esta en el horneado (medido: el color del campo cambia con el flag)
+     * pero la imagen compuesta no se mueve. Los candidatos son TRES y hasta hoy no habia forma de
+     * separarlos sin leer codigo:</p>
+     * <ul>
+     *   <li>que `fld.a` (la autoridad) no llegue al vertice,</li>
+     *   <li>que el tono salga BLANCO porque `orgTonoLuz` toma el color de la cola,</li>
+     *   <li>que el aporte propio (`propio`) sea nulo.</li>
+     * </ul>
+     *
+     * <p>Pinta los tres: R = autoridad, G = dominancia de azul del TONO (0,5 = neutro, &gt;0,5 = azul),
+     * B = luma de `propio`. Default OFF (`organellium.light.field.color=true`).</p>
+     *
+     * <p>Y calcula las tres por su cuenta, no leyendo las variables de la composicion: si dependiera de
+     * una variable que el propio modo desvia, la lectura mentiria (landmine 134: tres mediciones falsas
+     * seguidas con la cobertura de bricks). (o_-)</p>
+     */
+    private static volatile boolean colorDebug =
+            "true".equalsIgnoreCase(flagString("organellium.light.field.color"));
+
     private static volatile boolean nivelDebug =
             "true".equalsIgnoreCase(flagString("organellium.light.field.niveldebug"));
 
@@ -2770,9 +2792,10 @@ public final class OrganelliumField {
         // conclusion "cobertura 0 %" era falsa en las dos. Un instrumento cuyo modo no se puede
         // verificar no es un instrumento.
         Initializer.LOGGER.info("[OrganelliumField] debug: campo={} sombra={} crudos={} terminos={} "
-                        + "bricks={} => w={}", debug, shadowDebug, nivelDebug, terminosDebug, bricksDebug,
-                bricksDebug ? 6 : (terminosDebug ? 5 : (nivelDebug ? 4
-                        : (shadowDebug ? 3 : (debug ? 2 : (ENABLED ? 1 : 0))))));
+                        + "bricks={} color={} => w={}", debug, shadowDebug, nivelDebug, terminosDebug,
+                bricksDebug, colorDebug,
+                colorDebug ? 7 : (bricksDebug ? 6 : (terminosDebug ? 5 : (nivelDebug ? 4
+                        : (shadowDebug ? 3 : (debug ? 2 : (ENABLED ? 1 : 0)))))));
         return true;
     }
 

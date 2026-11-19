@@ -129,7 +129,28 @@ void main() {
     // la vez, sin poder decir cual de los dos mentia (costo: horas).
     // AHORA: el vertex pinta el MISMO valor que aplica (el `fld` de la rama normal) y el fragment
     // lo muestra tal cual => lo que se ve ES la luz que se va a aplicar.
-    if (u_OrgField.w > 4.5) {
+    if (u_OrgField.w > 6.5) {
+        // [DELTA] (2026-11-19) **EL INSTRUMENTO DEL COLOR: LOS TRES TERMINOS DE LA COMPOSICION.**
+        //
+        // QUE SEPARA: el tinte ya esta en el horneado (el color del campo cambia con el flag, medido) y
+        // sin embargo la imagen compuesta no se mueve. Hay tres candidatos y los tres se pintan a la vez:
+        //   R = AUTORIDAD       (0 = manda vanilla, 1 = manda nuestro volumen)
+        //   G = AZUL DEL TONO   (0,5 = tono NEUTRO/BLANCO ; >0,5 = el tono es azul)
+        //   B = LUMA DE PROPIO  (0 = nuestro aporte es nulo aqui)
+        // Un tono en 0,5 con autoridad alta dice que el fallo NO es la normalizacion: el campo no esta
+        // llegando al tono. Un tono azul con el resultado gris acusa a `orgTinte`. (o_-)
+        //
+        // Se calculan las tres AQUI, no se leen de la composicion: un instrumento que depende de una
+        // variable que su propio modo desvia miente (landmine 134).
+        vec4 fldCol = orgFieldMaskTerreno(preWavePos);
+        vec4 colaCol = orgColaLuz(preWavePos);
+        float autCol = smoothstep(0.0, 0.10, clamp(fldCol.a, 0.0, 1.0));
+        vec3 tonoCol = orgTinte(orgTonoLuz(fldCol, colaCol), LADDER_TONO_FUERZA);
+        vec3 proCol = orgPropio(fldCol.rgb);
+        lightCol = vec3(autCol,
+                clamp(0.5 + 0.5 * (tonoCol.b - tonoCol.r), 0.0, 1.0),
+                clamp(dot(proCol, LADDER_LUM), 0.0, 1.0));
+    } else if (u_OrgField.w > 4.5) {
         // [DELTA] LUMINA 2.0 (2026-11-18) **EL INSTRUMENTO DE LOS TRES TERMINOS, REHECHO: SE LEE.**
         //
         // ANTES era `vec3(aut, cola*4, propio)` y pintaba **MAGENTA en todo el charco** (autoridad 1 +
