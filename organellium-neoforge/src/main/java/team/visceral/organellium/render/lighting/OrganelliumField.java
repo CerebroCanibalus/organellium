@@ -1477,7 +1477,8 @@ public final class OrganelliumField {
                         invalidosEnCaja(), huerfanos(),
                         VoxelOccupancyBuffer.refreshCalls(), VoxelOccupancyBuffer.solidityChanges(),
                         splats, splatsSaltados, splatBits, OrganelliumFarField.restantes(),
-                        campoListo(), SectionAlbedo.stats(),
+                        campoListo(), SectionAlbedo.stats()
+                                + " tinteVistos(" + SectionEmitters.tinteVistos() + ")",
                         // [DELTA] LUMINA 2.0 P2b (2026-11-18): LAS SECCIONES QUE VINIERON DEL CACHE.
                         // Sin este numero, "el cache no se nota" no distingue "no hay cache" de "hay
                         // cache y no aporta" -que es exactamente lo que paso desde P1 con el alfa-.

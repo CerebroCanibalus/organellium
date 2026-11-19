@@ -118,6 +118,13 @@ public final class SectionEmitters {
     /** [DELTA] P3 (2026-11-18): el bit de `p1` que marca una fuente EXTENDIDA (lava, fuego). */
     public static final int MARCA_EXTENDIDO = 24;
 
+    /**
+     * [DELTA] (2026-11-19, T3): cuantos bloques han devuelto un indice de tinte &gt;= 0 desde el
+     * arranque. Es el testigo que separa "el bloque no se reconoce" de "el alfa no llega a la GPU".
+     * (o_-)
+     */
+    private static long tinteVistos;
+
     public static final int UINTS_PER_SECTION = 1 + 2 * MAX_PER_SECTION;
 
     /**
@@ -171,7 +178,7 @@ public final class SectionEmitters {
      * en el frame 50 -o sea, un segundo y medio, y dependiendo de donde estuviera el cursor, una
      * LOTERIA-. Con el orden por distancia al centro (el centro de la caja es donde esta el jugador,
      * ver `VoxelOccupancyProbe.anchoredOrigin`), las secciones de alrededor entran en los PRIMEROS
-     * frames y, con {@link #BARRIDO_FRIO} en el primer barrido, en UNO. (⌒‿⌒)</p>
+     * frames y, con {@link #BARRIDO_FRIO} en el primer barrido, en UNO. (o_-)</p>
      *
      * <p>El peso por eje: un escalon VERTICAL cuesta como dos horizontales. Lo que ilumina al jugador
      * esta a su altura; las secciones de arriba y abajo suelen ser aire o piedra sin emisores.</p>
@@ -374,8 +381,20 @@ public final class SectionEmitters {
                         // se deduce del MapColor del bloque: para el cristal tenido ese MapColor es
                         // NONE y la condicion nunca se cumplia (era el bug de "el tinte no hace
                         // nada"). Sale de `BeaconBeamBlock.getColor()`. (o_-)
-                        SectionAlbedo.pon(rslot, x | (z << 4) | (y << 8), mapa.col,
-                                VoxelOccupancy.TINTE ? VoxelOccupancy.indiceDeTinte(state) : -1);
+                        // [DELTA] (2026-11-19, T3) **EL INDICE, EN UNA VARIABLE Y CON TESTIGO.**
+                        //
+                        // `tenidos=0` en un mundo CON cristal azul y el flag en ON significa que el
+                        // indice no llega a `pon`. Este contador y el primer testigo dicen si el fallo
+                        // es la CLASE del bloque (el `instanceof`), el color (`getColor`) o que el
+                        // bloque no se este leyendo. Sin esto, "el tinte no se ve" admite cuatro
+                        // culpables y ninguno se puede descartar desde el log. (x_x)
+                        int tinte = VoxelOccupancy.TINTE ? VoxelOccupancy.indiceDeTinte(state) : -1;
+                        if (tinte >= 0 && tinteVistos++ == 0) {
+                            Initializer.LOGGER.info("[SectionEmitters] PRIMER TINTE visto: bloque={} "
+                                    + "clase={} tinte={}", state.getBlock(),
+                                    state.getBlock().getClass().getSimpleName(), tinte);
+                        }
+                        SectionAlbedo.pon(rslot, x | (z << 4) | (y << 8), mapa.col, tinte);
                         // [DELTA] LUMINA (2026-10-21): LAS REGLAS DE LORE.
                         //
                         // Hay bloques que DEBERIAN iluminar y vanilla no les da luz porque su estado no
@@ -423,7 +442,7 @@ public final class SectionEmitters {
                         // casi blanca (0,975)-. Compensar aqui, UNA vez y en el empaquetado, hace que el
                         // kernel, el espejo de CPU (`referenceChecksum`) y el splat hereden el mismo
                         // color SIN duplicar la cuenta (y sin poder divergir). `PaseLuz.tonoCompensado`
-                        // es el mismo calculo que la cola ya hace en `orgTinte`. (⌒‿⌒)
+                        // es el mismo calculo que la cola ya hace en `orgTinte`. (o_-)
                         int[] tn = PaseLuz.tonoCompensado255(r, g, b);
                         r = tn[0];
                         g = tn[1];
@@ -1174,7 +1193,12 @@ public final class SectionEmitters {
 
     public static String stats() {
         return "emisores: slots=" + collected + " conEmisores=" + sectionsWithEmitters
-                + " emisoresTotales=" + emittersTotal
+                + " emisoresTotales=" + emittersTotal + " tinteVistos=" + tinteVistos
                 + " seccionesFaltantes=" + missingSections + " bytes=" + BYTES;
+    }
+
+    /** [DELTA] (2026-11-19, T3): cuantos bloques han devuelto un indice de tinte &gt;= 0. (o_-) */
+    public static long tinteVistos() {
+        return tinteVistos;
     }
 }
