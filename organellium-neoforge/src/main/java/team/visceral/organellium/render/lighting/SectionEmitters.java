@@ -99,6 +99,21 @@ public final class SectionEmitters {
     private static final int[] MACRO_P1 = new int[MACRO_CELDAS];
 
     /**
+     * [DELTA] LUMINA 2.0 (2026-11-19): **EL PRESUPUESTO DE EXTENDIDOS POR SECCION** (lava/fuego).
+     *
+     * <p>8 = la forma de siempre (un representante por octante de 8^3 == un tablero de 8 bloques);
+     * 16 = el medio se lee como medio (rejilla de 4 bloques); 32 = todas las celdas de 4^3, a costa de
+     * dejar sin huecos a los puntuales. El porque y los numeros, en {@link #elegirEmisores}. Se lee de
+     * `organellium.luz.extendidos` y el valor EFECTIVO sale en el log (landmine 131). (o_-)</p>
+     */
+    public static final int EXTENDIDOS = Math.max(MACRO_CELDAS, Math.min(MAX_PER_SECTION,
+            team.visceral.organellium.glue.config.OrganelliumFlags
+                    .getInt("organellium.luz.extendidos", 8)));
+
+    /** Celdas de 4^3 ya representadas por su octante (la segunda pasada de {@link #elegirEmisores}). */
+    private static final boolean[] TOMADAS = new boolean[BUCKETS];
+
+    /**
      * [DELTA] (2026-11-16) LOS CUBOS DE LOS EMISORES EXTENDIDOS (lava, fuego): un emisor por celda de
      * 4^3, igual que los puntuales, pero en su PROPIO arreglo para que no se pisen. Se colapsan a los
      * {@link #MACRO_CELDAS} octantes al final.
@@ -687,10 +702,41 @@ public final class SectionEmitters {
     static int elegirEmisores(int[] pointP0, int[] pointP1, int puntos,
                               int[] medioP0, int[] medioP1, int medios,
                               int[] outP0, int[] outP1) {
+        return elegirEmisores(pointP0, pointP1, puntos, medioP0, medioP1, medios, outP0, outP1,
+                EXTENDIDOS);
+    }
+
+    /**
+     * [DELTA] LUMINA 2.0 (2026-11-19) **EL MEDIO ES UN VOLUMEN, NO OCHO PUNTOS.**
+     *
+     * <p><b>EL DEFECTO QUE ABRE</b> (reportado por el General el 19-11, jugando): *"la lava a veces no
+     * ilumina en su totalidad, como que hay partes donde no ilumina para nada y partes que si; en un
+     * lago de lava o una cascada se ve bastante mal"*.</p>
+     *
+     * <p>La luz de una fuente se toma como el MAXIMO por muestra, asi que un lago de lava iluminado por
+     * 8 puntos por seccion (uno por octante de 8^3) es un tablero: en el punto el nivel es 15 (255) y en
+     * el medio de la celda -a 5,66 bloques del mas cercano- el de la curva de vanilla es
+     * `w*255/(60-3w)` = **74/255 (29 %)**. Un cociente de 3,4x entre el punto y el hueco, a escala de 8
+     * bloques, es exactamente un parche. Con una rejilla de 4 bloques el medio vale 132 (52 %, cociente
+     * 1,9x) y con 2 bloques, 180 (71 %).</p>
+     *
+     * <p><b>LA FORMA</b>: el medio conserva su reparto por octante (los 8 primeros, que garantizan
+     * reparto y no amontonamiento) y, si sobran huecos, se anaden los mejores de las celdas de 4^3 que
+     * no esten ya representadas. {@code maxExtendidos} es el presupuesto: 8 = el comportamiento de
+     * siempre, 16 = el medio se lee como medio, 32 = todas las celdas (y deja los puntuales fuera, que
+     * es la razon por la que no es el default). Es una perilla de JUEGO
+     * ({@code organellium.luz.extendidos}) porque el compromiso es color/parche contra slots de
+     * antorcha. (o_-)</p>
+     */
+    static int elegirEmisores(int[] pointP0, int[] pointP1, int puntos,
+                              int[] medioP0, int[] medioP1, int medios,
+                              int[] outP0, int[] outP1, int maxExtendidos) {
         int n = 0;
-        // 1) EXTENDIDOS: colapsar SIEMPRE a octantes (<= 8 huecos).
+        // 1) EXTENDIDOS: primero los octantes (reparto), despues mas celdas si el medio lo pide.
         if (medios > 0) {
+            int topeExt = Math.max(MACRO_CELDAS, Math.min(MAX_PER_SECTION, maxExtendidos));
             java.util.Arrays.fill(MACRO_P0, 0);
+            java.util.Arrays.fill(MACRO_P1, 0);
             for (int b = 0; b < BUCKETS; b++) {
                 if (medioP0[b] == 0) {
                     continue;
@@ -702,6 +748,23 @@ public final class SectionEmitters {
                 }
             }
             n = mejores(MACRO_P0, MACRO_P1, MACRO_CELDAS, MACRO_CELDAS, outP0, outP1, n);
+            // La segunda pasada: las celdas de 4^3 que NO son ya la representante de su octante.
+            if (n < topeExt) {
+                java.util.Arrays.fill(TOMADAS, false);
+                for (int k = 0; k < n; k++) {
+                    TOMADAS[celdaDe(outP0[k])] = true;
+                }
+                java.util.Arrays.fill(TMP_P0, 0);
+                java.util.Arrays.fill(TMP_P1, 0);
+                for (int b = 0; b < BUCKETS; b++) {
+                    if (medioP0[b] == 0 || TOMADAS[b]) {
+                        continue;
+                    }
+                    TMP_P0[b] = medioP0[b];
+                    TMP_P1[b] = medioP1[b];
+                }
+                n = mejores(TMP_P0, TMP_P1, BUCKETS, topeExt - n, outP0, outP1, n);
+            }
         }
         // 2) PUNTUALES: [DELTA] (2026-11-17, noche 10) **ENTRAN TODOS SI CABEN; EL REPARTO POR
         // CELDA ES SOLO PARA CUANDO NO CABEN.**
@@ -1197,9 +1260,9 @@ public final class SectionEmitters {
                 VoxelOccupancy.CRISTAL ? "on" : "off", VoxelOccupancy.TINTE ? "on" : "off",
                 SectionAlbedo.ALFA_TINTE_BASE);
         Initializer.LOGGER.info("[SectionEmitters] seleccion: tope={} crudos={} "
-                + "(extendidos=lava/fuego -> 8 octantes SIEMPRE; puntuales -> todos si caben en {},"
-                + " y si no, el mas fuerte de cada celda de 4^3 hasta {}; octantes YA NO para puntuales)",
-                MAX_PER_SECTION, MAX_RAW, MAX_PER_SECTION, MAX_PER_SECTION);
+                + "(extendidos=lava/fuego -> {} huecos: primero octantes y luego celdas de 4^3;"
+                + " puntuales -> todos si caben en {} y, si no, los mejores por celda de 4^3)",
+                MAX_PER_SECTION, MAX_RAW, EXTENDIDOS, MAX_PER_SECTION);
         // [DELTA] (2026-11-19) EL VALOR EFECTIVO DEL CROMA: es la perilla de saturacion de la luz y,
         // sin esta linea, "se ve mas saturado" y "el flag no llego" son la misma foto (landmine 131).
         Initializer.LOGGER.info("[LUMINA] croma={} (organellium.luz.croma: 1,0 = color de la fuente "

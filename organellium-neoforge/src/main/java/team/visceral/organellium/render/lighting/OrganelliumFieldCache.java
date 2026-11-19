@@ -108,9 +108,62 @@ public final class OrganelliumFieldCache {
     // cambio) => luz que no se actualiza hasta que esa seccion se rehornea.
     // Para que no dependa de la memoria de nadie, la cabecera lleva ahora la HUELLA del TEXTO de los
     // kernels del horneado: si alguien toca la ley, los ficheros viejos se descartan SOLOS.
-    private static final int VERSION = 6;
+    // [DELTA] LUMINA 2.0 P2b-3 (2026-11-19) LA VERSION SUBE A 7: **EL FICHERO ERA DE 16 SECCIONES
+    // Y LA CLAVE DEL CHUNK ESTABA MAL.**
+    //
+    // MEDIDO el 19-11 (dos corridas de G12 sobre el MISMO mundo, `cache_dump.py` sobre los ficheros):
+    // 4 ficheros en disco para una caja de 64 columnas de seccion, cada uno con 8-9 entradas de 95
+    // bytes (un tile VACIO comprimido) y `rechazadas=1025` con `servidas=0` en el mundo reabierto.
+    // Las dos causas, y las dos son de una linea:
+    //
+    //  (a) `cx = sx >> 4` con `sx` YA EN SECCIONES: 16 secciones se colapsaban en un solo fichero y,
+    //      como la tabla es por secY, se PISABAN entre ellas (dos secciones distintas, mismo
+    //      (cx,cz,secY)). El fichero "0.0.bin" era en realidad las secciones sx,sz en [0..15].
+    //  (b) 16 entradas por secY: un mundo de -64 a 320 tiene 24 secciones (-4..19) y las de fuera de
+    //      0..15 no se guardaban (landmine 168). Ahora son 24 y el indice es `sy - minSecY()`.
+    //
+    // El formato cambia de tamaño (340 -> 500 B de cabecera+tabla) => los ficheros viejos se
+    // descartan solos por la version. (x_x)
+    private static final int VERSION = 7;
     private static final int HEADER_BYTES = 20;
     private static final int ENTRY_BYTES = 20;        // secY(4) + hash(8) + offset(4) + len(4)
+
+    /**
+     * [DELTA] P2b-3: cuantas secciones VERTICALES tiene el fichero (24 = el rango de un mundo de
+     * -64 a 320). El indice de la tabla es {@code sy - minSecY()}. (o_-)
+     */
+    static final int ENTRIES_Y = 24;
+
+    /** La primera seccion vertical del mundo (una sola vez por sesion; por defecto -4). (o_-) */
+    private static int minSecY = Integer.MIN_VALUE;
+
+    private static int minSecY() {
+        if (minSecY != Integer.MIN_VALUE) {
+            return minSecY;
+        }
+        int v = -4;
+        try {
+            Minecraft mc = Minecraft.getInstance();
+            if (mc.level != null) {
+                v = mc.level.getMinSection();
+            }
+        } catch (Throwable t) {
+            v = -4;
+        }
+        minSecY = v;
+        return v;
+    }
+
+    /** El indice de la tabla vertical, o -1 si la seccion no cabe en el fichero. (o_-) */
+    private static int secIndex(int sy) {
+        int i = sy - minSecY();
+        return (i < 0 || i >= ENTRIES_Y) ? -1 : i;
+    }
+
+    /** [DELTA] P2b-3: el mundo cambio => el minimo vertical puede ser otro. (o_-) */
+    public static synchronized void olvidarAltura() {
+        minSecY = Integer.MIN_VALUE;
+    }
 
     private static final long HASH_SEED = 0x9E3779B97F4A7C15L;
     private static final long HASH_PRIME = 0x100000001B3L;
@@ -351,6 +404,14 @@ public final class OrganelliumFieldCache {
     public static synchronized void olvidarDirectorio() {
         dirChecked = false;
         dir = null;
+        // [DELTA] P2b-3: **Y EL MEMO, QUE NO SE OLVIDABA.** `MEMO` guarda los chunk leidos con sus
+        // entradas comprimidas. Al cambiar de mundo o de DIMENSION la carpeta cambia pero el MEMO
+        // seguia con los del anterior => `save()` escribia en la carpeta nueva la lista de secciones
+        // del mundo viejo, y `load()` servia tiles de la otra dimension que la clave no distingue
+        // (la clave es geometria + emisores: el Nether puede coincidir). Es el mismo defecto que la
+        // landmine 152, un piso mas abajo. (x_x)
+        MEMO.clear();
+        minSecY = Integer.MIN_VALUE;
     }
 
     /** La carpeta del cache: DENTRO de la carpeta del mundo (lo decidio el General). */
@@ -416,15 +477,15 @@ public final class OrganelliumFieldCache {
             indecidibles++;
             return null;
         }
-        int cx = sx >> 4;
-        int cz = sz >> 4;
-        // [DELTA] T2-A5: `sy & 15` COLISIONA. Un mundo de -64 a 320 tiene secciones de sy -4 a 19, y
-        // -4 & 15 == 12 & 15 == 12: la luz de una seccion se servia a otra. El fichero tiene 16
-        // entradas (no 24), asi que fuera de 0..15 no se guarda nada y se dice, en vez de mentir. (x_x)
-        if (sy < 0 || sy > 15) {
-            return null;
+        // [DELTA] P2b-3: **`sx` YA ES UNA SECCION.** Aqui habia `sx >> 4`, que metia las 16 secciones
+        // de un eje en el mismo fichero y las pisaba entre ellas (medido: 4 ficheros, entradas de 95
+        // bytes y `rechazadas` a mansalva). El indice de chunk de una SECCION es la seccion. (x_x)
+        int cx = sx;
+        int cz = sz;
+        int secY = secIndex(sy);
+        if (secY < 0) {
+            return null;                   // fuera del rango vertical del fichero (24 secciones)
         }
-        int secY = sy;
         Chunk chunk = chunkOf(cx, cz);
         if (chunk == null) {
             return null;
@@ -502,7 +563,7 @@ public final class OrganelliumFieldCache {
         Chunk c = new Chunk();
         try (RandomAccessFile raf = new RandomAccessFile(f.toFile(), "r")) {
             long len = raf.length();
-            if (len < HEADER_BYTES + 16 * ENTRY_BYTES) {
+            if (len < HEADER_BYTES + ENTRIES_Y * ENTRY_BYTES) {
                 return null;
             }
             byte[] head = new byte[HEADER_BYTES];
@@ -519,7 +580,7 @@ public final class OrganelliumFieldCache {
                 }
                 return null;                   // version vieja, otra ley o archivo raro: se ignora
             }
-            for (int i = 0; i < 16; i++) {
+            for (int i = 0; i < ENTRIES_Y; i++) {
                 // [DELTA] (2026-11-19, T2-A5) **LA POSICION DEL LECTOR.** El `seek` a los datos de una
                 // entrada movia el puntero, y la SIGUIENTE entrada se leia desde donde acabaron los
                 // datos => EOF y `catch (IOException) => null`. Solo funcionaba si la unica entrada con
@@ -542,7 +603,7 @@ public final class OrganelliumFieldCache {
                 Entry e = new Entry();
                 e.hash = hash;
                 e.packed = data;
-                c.entries.put(secY & 15, e);
+                c.entries.put(secY, e);
             }
         } catch (IOException e) {
             return null;
@@ -571,12 +632,13 @@ public final class OrganelliumFieldCache {
             }
             return;
         }
-        int cx = sx >> 4;
-        int cz = sz >> 4;
-        if (sy < 0 || sy > 15) {
-            return;                        // ver `load`: el formato tiene 16 entradas, no 24 (T2-A5)
+        // [DELTA] P2b-3: **`sx` YA ES UNA SECCION** (ver `load`): el chunk de una seccion es ella misma.
+        int cx = sx;
+        int cz = sz;
+        int secY = secIndex(sy);
+        if (secY < 0) {
+            return;                        // fuera del rango vertical del fichero (24 secciones)
         }
-        int secY = sy;
         Path f = fileOf(cx, cz);
         if (f == null) {
             return;
@@ -642,7 +704,7 @@ public final class OrganelliumFieldCache {
         for (Entry e : c.entries.values()) {
             dataSize += e.packed.length;
         }
-        ByteBuffer out = ByteBuffer.allocate(HEADER_BYTES + 16 * ENTRY_BYTES + dataSize)
+        ByteBuffer out = ByteBuffer.allocate(HEADER_BYTES + ENTRIES_Y * ENTRY_BYTES + dataSize)
                 .order(ByteOrder.LITTLE_ENDIAN);
         out.putInt(0, MAGIC);
         out.putInt(4, VERSION);
@@ -651,8 +713,8 @@ public final class OrganelliumFieldCache {
         // [DELTA] (2026-11-16) el int reservado lleva la HUELLA DE LA LEY (ver `huellaLey`).
         out.putInt(16, huellaLey());
         int pos = HEADER_BYTES;
-        int dataOff = HEADER_BYTES + 16 * ENTRY_BYTES;
-        for (int i = 0; i < 16; i++) {
+        int dataOff = HEADER_BYTES + ENTRIES_Y * ENTRY_BYTES;
+        for (int i = 0; i < ENTRIES_Y; i++) {
             Entry e = c.entries.get(i);
             if (e == null) {
                 out.putInt(pos, i);
@@ -679,8 +741,8 @@ public final class OrganelliumFieldCache {
         // tamano no cambiaba (3659 -> 3659) porque `Files.write` con opciones explicitas NO trunca.
         // Consecuencia: NINGUNA sesion pudo leer un tile del disco jamas; lo que parecia "el cache
         // acierta" era el MEMO en RAM de la MISMA sesion. Es la landmine 135 otra vez y peor.
-        out.position(HEADER_BYTES + 16 * ENTRY_BYTES);
-        for (int i = 0; i < 16; i++) {
+        out.position(HEADER_BYTES + ENTRIES_Y * ENTRY_BYTES);
+        for (int i = 0; i < ENTRIES_Y; i++) {
             Entry e = c.entries.get(i);
             if (e != null) {
                 out.put(e.packed);

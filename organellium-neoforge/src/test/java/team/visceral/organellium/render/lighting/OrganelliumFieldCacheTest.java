@@ -97,7 +97,7 @@ class OrganelliumFieldCacheTest {
         c.entries.put(12, e);
         OrganelliumFieldCache.writeChunk(f, 0, 0, c);
 
-        long esperado = 20 + 16 * 20 + datos.length;
+        long esperado = 20 + OrganelliumFieldCache.ENTRIES_Y * 20 + datos.length;
         org.junit.jupiter.api.Assertions.assertEquals(esperado, java.nio.file.Files.size(f),
                 "el fichero tiene que medir cabecera + entradas + datos: si mide mas, NO se trunco");
         org.junit.jupiter.api.Assertions.assertEquals(0x4C47424F, magia(f),

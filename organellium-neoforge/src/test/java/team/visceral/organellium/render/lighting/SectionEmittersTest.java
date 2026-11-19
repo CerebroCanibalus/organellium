@@ -181,6 +181,74 @@ class SectionEmittersTest {
         }
     }
 
+    /**
+     * [DELTA] LUMINA 2.0 (2026-11-19) **EL MEDIO ES UN VOLUMEN: LA PERILLA ABRE HASTA 16 CELDAS.**
+     *
+     * <p>EL DEFECTO QUE FIJA (reportado el 19-11 tras jugar): "la lava a veces no ilumina en su
+     * totalidad... en un lago de lava o una cascada se ve bastante mal". Con 8 representantes por
+     * seccion (uno por octante de 8^3) el lago es un tablero: 255 en el punto y 74/255 en el medio de
+     * la celda (la curva de vanilla a 5,66 bloques), un cociente de 3,4x a escala de 8 bloques. Con 16
+     * (rejilla de 4 bloques) el medio vale 132/255 y el cociente baja a 1,9x.</p>
+     *
+     * <p>Este gate fija la MECANICA: el presupuesto manda, las celdas son DISTINTAS (no repite la
+     * misma) y los 8 primeros siguen siendo los octantes (el reparto no se pierde). Los numeros de
+     * nivel salen de la curva del shader y estan en `docs/plans/lumina-2.0.md` 37-sexies. (o_-)</p>
+     */
+    @Test
+    void elMedioEsUnVolumenYLaPerillaAbreHasta16Celdas() {
+        int[] medio0 = new int[CUBOS];
+        int[] medio1 = new int[CUBOS];
+        for (int b = 0; b < CUBOS; b++) {
+            medio0[b] = repDe(b);
+            medio1[b] = p1(255, 120, 40);
+        }
+        int[] vacio = new int[CUBOS];
+        int[] out0 = new int[SectionEmitters.MAX_PER_SECTION];
+        int[] out1 = new int[SectionEmitters.MAX_PER_SECTION];
+
+        int n8 = SectionEmitters.elegirEmisores(vacio, vacio, 0, medio0, medio1, CUBOS,
+                out0, out1, 8);
+        assertEquals(8, n8, "presupuesto 8 = la forma de siempre (un octante por representante)");
+
+        int n16 = SectionEmitters.elegirEmisores(vacio, vacio, 0, medio0, medio1, CUBOS,
+                out0, out1, 16);
+        assertEquals(16, n16, "con 16 el medio ocupa 16 celdas de 4^3 (rejilla de 4 bloques)");
+        java.util.Set<Integer> celdas = new java.util.HashSet<>();
+        java.util.Set<Integer> octantesPrimeros = new java.util.HashSet<>();
+        for (int k = 0; k < n16; k++) {
+            celdas.add(SectionEmitters.celdaDe(out0[k]));
+            if (k < 8) {
+                octantesPrimeros.add(SectionEmitters.octanteDe(SectionEmitters.celdaDe(out0[k])));
+            }
+        }
+        assertEquals(n16, celdas.size(), "las 16 son de celdas DISTINTAS (no 16 veces la misma)");
+        assertEquals(8, octantesPrimeros.size(),
+                "los 8 primeros siguen siendo los octantes: el reparto no se pierde al abrir la perilla");
+
+        // Y con antorchas: los extendidos NO se comen los 32 huecos (siempre quedan 16 para puntos).
+        int[] punto0 = new int[SectionEmitters.MAX_RAW];
+        int[] punto1 = new int[SectionEmitters.MAX_RAW];
+        int puntos = 20;
+        for (int k = 0; k < puntos; k++) {
+            // celdas de 4^3 DISTINTAS (si se apilan en una fila, el reparto por celda las colapsa)
+            punto0[k] = p0((k & 3) * 4, ((k >> 2) & 3) * 4, ((k >> 4) & 3) * 4, 14);
+            punto1[k] = p1(255, 200, 120);
+        }
+        int n = SectionEmitters.elegirEmisores(punto0, punto1, puntos, medio0, medio1, CUBOS,
+                out0, out1, 16);
+        int lava = 0;
+        int antorchas = 0;
+        for (int k = 0; k < n; k++) {
+            if (nivelDe(out0[k]) == 15) {
+                lava++;
+            } else {
+                antorchas++;
+            }
+        }
+        assertEquals(16, lava, "la lava se queda en su presupuesto, no se come la seccion");
+        assertEquals(16, antorchas, "y las antorchas conservan los huecos que sobran");
+    }
+
     @Test
     void elegirNoMutaLosCubosDeEntrada() {
         // Pureza: el barrido limpia los cubos UNA vez por seccion; si elegir los consumiera, la segunda
