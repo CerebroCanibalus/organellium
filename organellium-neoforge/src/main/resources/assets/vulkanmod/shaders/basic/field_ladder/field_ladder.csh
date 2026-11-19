@@ -289,10 +289,15 @@ vec3 orgColor(uint color) {
  * todas". Una celda no tiene un color: tiene el color de la fuente que manda en ella. Se queda el color de
  * la fuente con mas peso `1/d^2` y punto. (⌒‿⌒)</p>
  */
-void orgVotaTono(inout float mejorW, inout vec3 mejorColor, float w, uint color) {
+void orgVotaTono(inout float mejorW, inout vec3 mejorColor, inout vec3 mejorPos,
+        float w, uint color, vec3 pos) {
     if (w > mejorW) {
         mejorW = w;
         mejorColor = orgColor(color);
+        // [DELTA] LUMINA 2.0 (2026-11-19, T7) **LA DIRECCION DE LA FUENTE QUE MANDO.**
+        // Se guarda con el tono porque es el mismo voto: la celda no tiene "una direccion", tiene la
+        // de la fuente que mas la ilumina (igual que el tono, que tampoco es la media - landmine 144).
+        mejorPos = pos;
     }
 }
 
@@ -353,6 +358,7 @@ void main() {
     float magAcc = 0.0;
     float mejorW = 0.0;
     vec3 mejorColor = vec3(1.0);
+    vec3 mejorPos = vec3(0.0);
     int pila[48];
     int sp = 0;
     int nRaices = int(nodos[0]);
@@ -415,7 +421,8 @@ void main() {
                     // de baja frecuencia no paga una marcha de alturas (el brillo, que si paga, ya va en
                     // `magAcc` y ese SI se marcha). (⌒‿⌒)
                     float wt = 1.0 / (float(max(de, NODO_DIST_MIN)) * float(max(de, NODO_DIST_MIN)));
-                    orgVotaTono(mejorW, mejorColor, wt, buckets[baseB + 3 + i * 2]);
+                    orgVotaTono(mejorW, mejorColor, mejorPos, wt, buckets[baseB + 3 + i * 2],
+                            vec3(float(ex), float(ey), float(ez)));
                     continue;
                 }
                 if (orgBloquea(ivec3(ex, ey, ez), hasta)) {
@@ -423,7 +430,8 @@ void main() {
                 }
                 // El TONO vota con nucleo + cola: una antorcha al lado manda sobre la lava de 200 bloques.
                 float w = nuc + v;
-                orgVotaTono(mejorW, mejorColor, w, buckets[baseB + 3 + i * 2]);
+                orgVotaTono(mejorW, mejorColor, mejorPos, w, buckets[baseB + 3 + i * 2],
+                        vec3(float(ex), float(ey), float(ez)));
                 magAcc += v;
             }
             float resto = uintBitsToFloat(buckets[RESTO_I + col]);
@@ -438,13 +446,15 @@ void main() {
                 const int RESTO_R2 = (BUCK_PASO / 2) * (BUCK_PASO / 2);
                 float vr = resto / float(drm * drm + RESTO_R2);
                 if (vr * 255.0 >= 0.25 && !orgBloquea(rp, hasta)) {
-                    orgVotaTono(mejorW, mejorColor, vr, buckets[RESTO_RGB + col]);
+                    orgVotaTono(mejorW, mejorColor, mejorPos, vr, buckets[RESTO_RGB + col],
+                            vec3(float(rp.x), float(rp.y), float(rp.z)));
                     magAcc += vr;
                 } else if (vr * 255.0 < 0.25) {
                     // [DELTA] (2026-11-16, noche 2) el RESTO tambien vota el TONO cuando ya no aporta
                     // luz (mismo motivo que la hoja: el color tiene que llegar donde la luz no llega).
                     float wt = 1.0 / (float(drm) * float(drm));
-                    orgVotaTono(mejorW, mejorColor, wt, buckets[RESTO_RGB + col]);
+                    orgVotaTono(mejorW, mejorColor, mejorPos, wt, buckets[RESTO_RGB + col],
+                            vec3(float(rp.x), float(rp.y), float(rp.z)));
                 }
             }
             continue;
@@ -465,7 +475,7 @@ void main() {
         if (crudo * 255.0 >= 0.25 && orgBloquea(p, hasta)) {
             continue;
         }
-        orgVotaTono(mejorW, mejorColor, crudo, nodos[o + 3]);
+        orgVotaTono(mejorW, mejorColor, mejorPos, crudo, nodos[o + 3], vec3(p));
         magAcc += crudo;
     }
 
@@ -485,4 +495,16 @@ void main() {
     imageStore(ladderImage, ivec2(idx % int(pc.atlasW), idx / int(pc.atlasW)),
             uvec4(uint(tono.r * 255.0 + 0.5), uint(tono.g * 255.0 + 0.5), uint(tono.b * 255.0 + 0.5),
                     uint(mag * 255.0 + 0.5)));
+    // [DELTA] LUMINA 2.0 (2026-11-19, T7) **LA DIRECCION DE LA CELDA, EN LA FILA DE ABAJO.**
+    //
+    // `vec4(0.5, 0.5, 0.5, 255)` = "sin direccion" (el vector (0,0,0) no se puede normalizar); el alfa
+    // 255 marca que hay dato. El vector va de la CELDA a la FUENTE: es la direccion desde la que llega
+    // la luz, que es la que el vertex necesita para el `N.L`.
+    vec3 dpos = mejorPos - vec3(centro);
+    float dlen = length(dpos);
+    vec3 dir = (dlen > 1e-4) ? dpos / dlen : vec3(0.0);
+    int didx = int(pc.base) + CELLS + id;
+    imageStore(ladderImage, ivec2(didx % int(pc.atlasW), didx / int(pc.atlasW)),
+            uvec4(uint((dir.x * 0.5 + 0.5) * 255.0 + 0.5), uint((dir.y * 0.5 + 0.5) * 255.0 + 0.5),
+                    uint((dir.z * 0.5 + 0.5) * 255.0 + 0.5), 255u));
 }

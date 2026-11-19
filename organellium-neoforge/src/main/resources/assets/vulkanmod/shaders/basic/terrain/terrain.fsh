@@ -161,6 +161,10 @@ layout(location = 4) flat in vec4 tileAM;
 // [DELTA] F-SUN (2026-10-19): la parte de CIELO de la luz (la calcula el vertex). Es la unica parte
 // que la sombra del sol puede apagar => el termino de bloque (antorchas) no se toca.
 layout(location = 5) in vec3 vSkyPart;
+// [DELTA] LUMINA 2.0 (2026-11-19, T7): la cola lejana como VECTOR DE IRRADIANCIA (direccion x
+// magnitud) y su color. `flat` porque la celda mide 16 bloques (ver terrain.vsh).
+layout(location = 6) flat in vec4 vColaE;
+layout(location = 7) flat in vec3 vColaTone;
 
 layout(location = 0) out vec4 fragColor;
 layout(location = 1) out vec4 outNormal;
@@ -265,6 +269,18 @@ void main() {
             vec3 skyPart = min(vSkyPart, vertexColor.rgb);
             vanillaColor.rgb = texelColor.rgb * (max(vertexColor.rgb - skyPart, vec3(0.0)) + skyPart * sunVis);
         }
+        // [DELTA] LUMINA 2.0 (2026-11-19, T7) **LA LUZ LEJANA CON DIRECCION (N.L), AQUI Y NO EN EL VERTICE.**
+        //
+        // El vertex no tiene normal (el formato del terreno es Position/Color/UV0/UV2) y el unico sitio
+        // donde existe la normal geometrica es este, con derivadas de `worldPos`. `planeN` apunta al
+        // observador, o sea que es exactamente la normal de la cara VISIBLE: una pared de espaldas a la
+        // fuente se queda a 0, que es lo que la fisica dice. Antes la cola entraba SUMADA al color del
+        // vertice como escalar; MEDIDO en la escena `borde` (lago de lava a 100 bloques, fuera de la
+        // caja): el suelo y el muro del fondo daban la misma luma. (⌒‿⌒)
+        float nlCola = max(dot(planeN, vColaE.xyz), 0.0);
+        vanillaColor.rgb = min(vanillaColor.rgb
+                + texelColor.rgb * vColaTone * (nlCola * LADDER_COLA_MAX), vec3(1.0));
+
         // [DELTA] P2 (2026-10-20): EL TERMINO DE LUZ DINAMICA DEL FRAGMENT DESAPARECE.
         //
         // POR QUE: era un SEGUNDO camino de luz (por fragment, con su propio falloff a la cuarta
@@ -433,5 +449,9 @@ void main() {
         // el bloque del UBO tiene que coincidir EXACTAMENTE con el espejo Java
         // (`TerrainPipelineBase.FragmentUbo`): los dos o ninguno.
 
+    // [DELTA] LUMINA 2.0 (2026-11-19, T7): la cola lejana tambien en la rama Camille (si no, con ese AA
+    // encendido el mundo perderia la luz de la escalera). `geoN` ya apunta al observador.
+    color.rgb = min(color.rgb + texel.rgb * vColaTone
+            * (max(dot(geoN, vColaE.xyz), 0.0) * LADDER_COLA_MAX), vec3(1.0));
     fragColor = linear_fog(color, vertexDistance, FogStart, FogEnd, FogColor);
 }

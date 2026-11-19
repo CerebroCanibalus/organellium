@@ -53,6 +53,10 @@ layout (location = 5) flat out float fadeAlpha;
 // por la sombra del sol (POR PIXEL). OJO: aqui va en el location 6 (el 5 ya es `fadeAlpha`) => tiene
 // que coincidir EXACTAMENTE con el `in` del fragment (terrain_fade.fsh).
 layout (location = 6) out vec3 vSkyPart;
+// [DELTA] LUMINA 2.0 (2026-11-19, T7): la cola lejana como vector de irradiancia + su color (ver
+// terrain.vsh). El 7 y el 8 estan libres aqui (el 5 es `fadeAlpha`).
+layout (location = 7) flat out vec4 vColaE;
+layout (location = 8) flat out vec3 vColaTone;
 
 layout (location = 0) in ivec4 Position;
 layout (location = 1) in vec4 Color;
@@ -91,7 +95,6 @@ void main() {
         // [DELTA] (2026-11-16, tarde) EL TONO mantiene el COLOR a la distancia (ver `terrain.vsh`).
         vec4 colaLuz = orgColaLuz(preWavePos);
         vec3 tono = orgTinte(orgTonoLuz(fld, colaLuz), LADDER_TONO_FUERZA);
-        vec3 cola = orgColaRgb(colaLuz);
         // [DELTA] P0 (2026-10-20): ESCALAR, NO RECORTAR (mismo cambio que terrain.vsh: el recorte por
         // canal corria el HUE). Ver `orgScaleToBudget` en organellium_field.glsl.
         // [DELTA] LUMINA 2.0 P1 (2026-11-18): LA MISMA composicion que `terrain.vsh` (alli esta el
@@ -113,7 +116,10 @@ void main() {
         // escena de 49 antorchas: luma media 0,717 contra 0,499 de vanilla (1,44x), y 24 % de la
         // plataforma saturada. El factor es exactamente el exceso, y por eso el defecto solo aparecia
         // con MUCHAS luces: con una, `lightCol` pasa de 1 en un charco pequeno.
-        vec3 total = Color.rgb * skyTerm + brillo * tinte + cola * (1.0 - autoridad);
+        vec3 total = Color.rgb * skyTerm + brillo * tinte;
+        // [DELTA] T7: la cola viaja al FRAGMENT con su direccion (ver terrain.vsh / terrain.fsh).
+        vColaE = vec4(orgColaDir(preWavePos) * (colaLuz.a * (1.0 - autoridad)), 0.0);
+        vColaTone = colaLuz.rgb;
         // `min` canal a canal es el MISMO `clampColor` de vanilla (que tambien recorta por canal y
         // despues pasa a gris al 4 %, cosa que `orgAcabado` haria y aqui no hace falta: `leyVanilla`
         // YA viene del lightmap con su acabado hecho).

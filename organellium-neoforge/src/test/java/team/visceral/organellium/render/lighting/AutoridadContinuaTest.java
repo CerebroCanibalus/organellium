@@ -129,7 +129,10 @@ class AutoridadContinuaTest {
             String src = leer(p);
             assertTrue(src.contains("smoothstep(0.0, 0.10, nivelN)"),
                     p.getFileName() + ": la autoridad es la rampa sobre el NIVEL");
-            assertTrue(src.contains("cola * (1.0 - autoridad)"),
+            // [DELTA] T7 (2026-11-19): la cola ya no se suma como escalar; viaja al fragment como
+            // VECTOR DE IRRADIANCIA (direccion x magnitud). El `(1 - autoridad)` sigue siendo la
+            // regla: donde manda la caja, la cola calla.
+            assertTrue(src.contains("vColaE = vec4(orgColaDir(preWavePos) * (colaLuz.a * (1.0 - autoridad))"),
                     p.getFileName() + ": la cola se suma fuera de la autoridad");
             assertFalse(src.contains("cola * (1.0 - cobertura)"),
                     p.getFileName() + ": la cola NO puede usar la cobertura antigua");

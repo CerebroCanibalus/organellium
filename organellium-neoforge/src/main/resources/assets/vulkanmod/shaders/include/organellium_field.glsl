@@ -73,11 +73,13 @@ const int TILES_PER_ROW = 16;
 const int FIELD_ATLAS_W = TILES_PER_ROW * TILE_W;
 // [DELTA] (2026-11-16) 64x1x64 celdas: la cola es un campo 2D sobre XZ (una sola celda en Y), asi que
 // no hay banda vertical que seguir. ESPEJO de `OrganelliumField.LADDER_*`. El atlas BAJA de 48 filas a 1.
-const int LADDER_ROWS = 1;
+const int LADDER_ROWS = 2;             // [DELTA] T7: tono+magnitud y DIRECCION (ver LADDER_DIR_BASE)
 const int LADDER_BASE = 256 * (TILES_PER_ROW * TILE_W);
 const int LADDER_GRID = 64;
 const int LADDER_GRID_Y = 1;
 const int LADDER_CELLS = LADDER_GRID * LADDER_GRID_Y * LADDER_GRID;
+/** [DELTA] T7: la fila de DIRECCIONES (un texel por celda, 3 bytes de vector + alfa 255 = hay dato). */
+const int LADDER_DIR_BASE = LADDER_BASE + LADDER_CELLS;
 /** El tope de la magnitud de la cola (ESPEJO de `PaseLuz.TAIL_MAX` y de `COLA_MAX` del kernel): 31/255.
  *
  *  <p>[DELTA] (2026-11-16, noche 2) ERA 51/255. Con 51 el resplandor lejano de un campo de lava dejaba un
@@ -291,6 +293,41 @@ vec4 orgColaLuz(vec3 blockWorld) {
         return vec4(1.0, 1.0, 1.0, 0.0);
     }
     return orgLadderSample(blockWorld - u_OrgField.xyz);
+}
+
+/**
+ * [DELTA] LUMINA 2.0 (2026-11-19, T7) **LA DIRECCION DE LA LUZ LEJANA (el vector de irradiancia).**
+ *
+ * <p>El kernel escribe, en la fila de direcciones del atlas, el vector unitario que va de la CELDA a la
+ * fuente que mas la ilumina (la misma que vota el tono). Se muestrea con `texelFetch` de la celda MAS
+ * CERCANA: es una cantidad POR CELDA (16 bloques), interpolarla sugeriria una precision que no existe.
+ * Devuelve `(0,1,0)` cuando la celda no tiene dato, que es el neutro (luz de arriba) y ademas deja el
+ * termino en ~0 porque la magnitud sera 0.</p>
+ */
+vec3 orgLadderDir(vec3 local) {
+    const int lado = 16;
+    const float off = float((LADDER_GRID / 2) * lado - 64);
+    ivec2 c = ivec2(floor(vec2(local.x + off, local.z + off) / float(lado)));
+    if (c.x < 0 || c.x >= LADDER_GRID || c.y < 0 || c.y >= LADDER_GRID) {
+        return vec3(0.0, 1.0, 0.0);
+    }
+    int slot = LADDER_CELL_INDEX(ivec3(c.x, 0, c.y));
+    int idx = LADDER_DIR_BASE + slot;
+    uvec4 t = texelFetch(Sampler6, ivec2(idx % FIELD_ATLAS_W, idx / FIELD_ATLAS_W), 0);
+    if (t.a == 0u) {
+        return vec3(0.0, 1.0, 0.0);
+    }
+    vec3 d = vec3(t.rgb) / 255.0 * 2.0 - 1.0;
+    float l2 = dot(d, d);
+    return (l2 > 1.0e-6) ? d * inversesqrt(l2) : vec3(0.0, 1.0, 0.0);
+}
+
+/** La direccion de la cola, en las mismas coordenadas que `orgColaLuz`. (o_-) */
+vec3 orgColaDir(vec3 blockWorld) {
+    if (u_OrgField.w <= 0.0) {
+        return vec3(0.0, 1.0, 0.0);
+    }
+    return orgLadderDir(blockWorld - u_OrgField.xyz);
 }
 
 /** El aporte ADITIVO de la cola, ya con su color: `tono * magnitud * tope`. (o_-) */

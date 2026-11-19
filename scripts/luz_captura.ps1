@@ -173,6 +173,9 @@ Set-OpcionesPrueba -RunDir $run
 #                     TIEMPO (oscuro / lava a 4 ticks / lava asentada / lava fuera).
 #   -Escena cueva     CAMARA DE ROCA SELLADA con LAVA (G17): 3 fotos, incluida la de CONTROL.
 #   -Escena material  SALA SIMETRICA piedra|hierba con antorchas en espejo (G7b, con niveldebug).
+#   -Escena borde     LA DEGRADACION A DISTANCIA: lago de lava a 100 bloques (fuera de la caja del
+#                     campo) con suelo, muro de frente y panel lateral del MISMO material => si la
+#                     luz lejana tiene DIRECCION, los tres no pueden valer lo mismo. (⌒‿⌒)
 #   -Escena noche     MESETA ABIERTA de noche: sombras de entidades y N.L (oveja y zombi), tintes de
 #                     agua y hierba, cuatro antorchas (union de charcos) y el HORIZONTE.
 #
@@ -379,6 +382,38 @@ elseif ($Escena -eq 'dimension') {
         # ---- y VOLVER: el cambio inverso tambien tiene que resetear ----
         'execute in minecraft:overworld run tp @s 0 203 -4 0 28;wait 140;organellium shot dim3-vuelta')
     Write-Host '[captura] escena=dimension (misma sala en Overworld y Nether: G16/G19)'
+}
+elseif ($Escena -eq 'borde') {
+    # ================== LA DEGRADACION A DISTANCIA (2026-11-19) ==================
+    # QUE MIDE: el escalon de los 64 bloques (fin de la caja del campo) y la DIRECCION de la
+    # luz lejana. Una sola escena, tres superficies del MISMO material y a la MISMA distancia de
+    # la fuente, con la fuente FUERA de la caja (a 96-112 bloques del jugador):
+    #
+    #   - SUELO (normal +Y) a 100 bloques del lago: la direccion a la lava es casi horizontal, asi
+    #     que su N.L es PEQUENO.
+    #   - MURO DEL FONDO (normal -Z, a 8 bloques detras del lago): mira de frente a la lava => N.L
+    #     casi 1. Es el CONTROL POSITIVO de la direccion.
+    #   - PANEL LATERAL (normal -X, en x=9): mira a la lava con ~20 grados => N.L intermedio.
+    #
+    # HOY la cola entra como ESCALAR (`cola * (1 - autoridad)`, sin N.L), asi que las tres reciben
+    # lo mismo: si el muro del fondo NO sale claramente mas claro que el suelo, la direccion no
+    # esta llegando y la degradacion es ARITMETICA, no de resolucion.
+    #
+    # Y de paso: el suelo se ve de cerca a lejos, asi que su gradiente delata el escalon de los 64
+    # (donde acaba la caja y empieza la escalera de 16 bloques).
+    $Cmds = ('gamerule sendCommandFeedback false;gamerule doDaylightCycle false;' +
+        'gamemode spectator;wait 20;' +
+        'fill -40 195 -12 40 216 140 minecraft:air;wait 8;' +
+        'fill -16 199 -10 16 199 130 minecraft:smooth_stone;wait 6;' +
+        'fill -4 199 96 4 199 104 minecraft:lava;wait 4;' +
+        'fill -16 200 112 16 205 112 minecraft:smooth_stone;wait 3;' +
+        'fill 9 200 62 10 205 82 minecraft:smooth_stone;wait 3;' +
+        # [DELTA] (2026-11-19) EL BARRIDO DE LA ESCALERA VA A 4 CHUNKS/FRAME: la ventana son 4.225
+        # chunks, asi que la PRIMERA pasada tarda ~1.056 frames (35 s a 30 fps) y la lava de esta escena
+        # (a 6 chunks) solo la ve la SEGUNDA. Con `wait 200` la foto salia con la escalera VACIA
+        # (`n=0` en el log) y el suelo negro. 1500 frames = 50 s a 30 fps: pasada completa + margen.
+        'tp @s 0 202 -6 0 2;wait 1500')
+    Write-Host '[captura] escena=borde (lago de lava a 100 bloques FUERA de la caja: suelo, muro de frente y panel lateral)'
 }
 elseif ($Escena -eq 'noche') {
     # Meseta de 25x25 a medianoche. Cuatro antorchas (union de charcos), alma azul y linterna blanca,

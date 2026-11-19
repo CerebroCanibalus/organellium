@@ -81,6 +81,11 @@ layout (location = 4) flat out vec4 tileAM;
 // para que el FRAGMENT pueda multiplicarla por la sombra del sol (que es POR PIXEL) sin tocar el
 // termino de bloque. OJO: en `terrain_fade.vsh` esta varying va en el location 6 (el 5 es `fadeAlpha`).
 layout (location = 5) out vec3 vSkyPart;
+// [DELTA] LUMINA 2.0 (2026-11-19, T7): LA COLA LEJANA CON DIRECCION. `xyz` = direccion x magnitud
+// (vector de irradiancia de la celda) y `vColaTone` = su color. FLAT: la celda mide 16 bloques, asi que
+// interpolarlos sugeriria una precision que no existe y ademas gasta interpoladores. (⌒‿⌒)
+layout (location = 6) flat out vec4 vColaE;
+layout (location = 7) flat out vec3 vColaTone;
 
 layout (location = 0) in ivec4 Position;
 layout (location = 1) in vec4 Color;
@@ -328,7 +333,6 @@ void main() {
         // El `mix` respeta la autoridad por muestra; la cobertura es 0 donde no hay emisor que alcance
         // (o fuera de la caja) y ahi manda vanilla, que es exacta a 1 bloque y no se degrada.
         vec4 colaLuz = orgColaLuz(preWavePos);
-        vec3 cola = orgColaRgb(colaLuz);
         // [DELTA] (2026-11-16, tarde) EL TONO: la luz de bloque de vanilla tenida con el COLOR de las
         // fuentes que hay aqui. Es lo que mantiene el color a la distancia sin necesitar un campo fino
         // hasta el horizonte: la FORMA y el detalle son de vanilla (1 bloque, exactos), el COLOR es
@@ -386,7 +390,14 @@ void main() {
         // con MUCHAS luces: con una, `lightCol` pasa de 1 en un charco pequeno.
         // OJO: `tono` ya va dentro de `brillo` (en la pata de vanilla). Multiplicarlo otra vez aqui
         // teñia dos veces nuestro aporte, que ya trae su color del horneado.
-        vec3 total = Color.rgb * skyTerm + brillo * tinte + cola * (1.0 - autoridad);
+        vec3 total = Color.rgb * skyTerm + brillo * tinte;
+        // [DELTA] LUMINA 2.0 (2026-11-19, T7) **LA COLA YA NO SE SUMA AQUI: VIAJA AL FRAGMENT CON SU
+        // DIRECCION.** Como escalar uniforme no podia sombrear nada (dos caras opuestas recibian lo
+        // mismo); en el fragment se aplica contra la normal geometrica del pixel y la cara que mira a
+        // la fuente se enciende. La magnitud ya lleva el `(1 - autoridad)` para que el traspaso a
+        // vanilla en el borde de la caja siga siendo continuo. (o_-)
+        vColaE = vec4(orgColaDir(preWavePos) * (colaLuz.a * (1.0 - autoridad)), 0.0);
+        vColaTone = colaLuz.rgb;
         // `min` canal a canal es el MISMO `clampColor` de vanilla (que tambien recorta por canal y
         // despues pasa a gris al 4 %, cosa que `orgAcabado` haria y aqui no hace falta: `leyVanilla`
         // YA viene del lightmap con su acabado hecho).

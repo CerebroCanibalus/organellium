@@ -146,7 +146,10 @@ class PaseUnicoTest {
         assertEquals(OrganelliumField.LADDER_CELLS, OrganelliumField.LADDER_GRID
                 * OrganelliumField.LADDER_GRID_Y * OrganelliumField.LADDER_GRID);
         assertEquals(64 * 16, (int) Math.pow(2, 10), "la rejilla cubre 1024 bloques (la ventana)");
-        assertEquals(1, OrganelliumField.LADDER_LEVELS, "UNA capa: las otras cinco eran memoria muerta");
+        // [DELTA] T7 (2026-11-19): DOS texeles por celda -tono+magnitud y DIRECCION-. Sigue siendo una
+        // sola CAPA (una rejilla): el segundo texel es el vector de irradiancia, no otro nivel.
+        assertEquals(2, OrganelliumField.LADDER_LEVELS,
+                "una CAPA de rejilla, con dos texeles por celda (tono+magnitud y direccion)");
     }
 
     /** El kernel es UN PASE: ni cadena, ni aura, ni capas apagadas, y con el criterio. (o_-) */
@@ -179,11 +182,11 @@ class PaseUnicoTest {
                 "no puede volver el recorte duro de la magnitud");
         // [DELTA] (2026-11-16, noche 2) Y EL COLOR VOTA DONDE YA NO HAY LUZ: si la rama que descarta un
         // emisor lejano se va sin votar el tono, el mundo sale BLANCO a partir de ~30 bloques.
-        assertTrue(k.contains("orgVotaTono(mejorW, mejorColor, wt,"),
+        assertTrue(k.contains("orgVotaTono(mejorW, mejorColor, mejorPos, wt,"),
                 "un emisor que no aporta luz SI tiene que votar el tono (si no, la luz lejana es blanca)");
         // [DELTA] (2026-11-17) Y VOTA LA FUENTE DOMINANTE, NO LA MEDIA: con la media, una antorcha y una
         // lampara de la misma celda se tenian las dos del color intermedio ("se van a naranja todas").
-        assertTrue(k.contains("void orgVotaTono(inout float mejorW, inout vec3 mejorColor"),
+        assertTrue(k.contains("void orgVotaTono(inout float mejorW, inout vec3 mejorColor, inout vec3 mejorPos"),
                 "el tono de la celda es el de la fuente que MAS aporta, no el promedio");
         assertFalse(k.contains("tonoAcc +="), "no puede volver el promedio ponderado del tono");
         // [DELTA] (2026-11-16, tarde) EL ATLAS GUARDA TONO + MAGNITUD. Sin esto, el color premultiplicado
@@ -207,7 +210,9 @@ class PaseUnicoTest {
             escrituras++;
             pos += 5;
         }
-        assertEquals(1, escrituras, "una sola escritura: un pase, una rejilla");
+        // [DELTA] T7 (2026-11-19): DOS escrituras por celda en el MISMO pase -tono magnitud y la
+        // DIRECCION de la fuente dominante-, no dos pases ni dos rejillas.
+        assertEquals(2, escrituras, "dos texeles por celda: tono magnitud y direccion, un pase");
         assertFalse(k.contains("pc.nivel"), "no hay nivel de capa que elegir");
         // Y la pila del arbol tiene tope (sin el, un arbol mal formado cuelga el kernel).
         assertTrue(k.contains("VISITAS_TOPE"), "el recorrido tiene que tener tope de visitas");
@@ -281,7 +286,9 @@ class PaseUnicoTest {
             assertTrue(s.contains("lightCol = min(total, vec3(1.0));"),
                     ruta + ": la luz tiene que recortarse a 1 ANTES de multiplicar por la textura,"
                             + " como el `clampColor` del lightmap de vanilla");
-            assertTrue(s.contains("+ cola * (1.0 - autoridad)"),
+            // [DELTA] T7: la cola viaja al fragment con su DIRECCION y su magnitud ya escalada por
+            // `(1 - autoridad)`; la regla (callar donde manda la caja) es la misma.
+            assertTrue(s.contains("vColaE = vec4(orgColaDir(preWavePos) * (colaLuz.a * (1.0 - autoridad))"),
                     ruta + ": la cola tiene que callar donde manda la caja (si no, pinta la sombra"
                             + " de gris-marron: era el reporte de la noche 6)");
             // LO QUE YA NO VALE

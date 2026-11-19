@@ -143,6 +143,9 @@ layout(location = 5) flat in float fadeAlpha;
 // [DELTA] F-SUN (2026-10-19): la parte de CIELO de la luz. OJO: aqui va en el location 6 (el 5 es
 // `fadeAlpha`) => tiene que coincidir con el `out` del vertex (terrain_fade.vsh).
 layout(location = 6) in vec3 vSkyPart;
+// [DELTA] LUMINA 2.0 (2026-11-19, T7): cola lejana como vector de irradiancia + su color.
+layout(location = 7) flat in vec4 vColaE;
+layout(location = 8) flat in vec3 vColaTone;
 
 layout(location = 0) out vec4 fragColor;
 layout(location = 1) out vec4 outNormal;
@@ -285,7 +288,10 @@ void main() {
         // [DELTA] C2c (2026-10-19): EL CAMPO YA NO SE APLICA ACA (entra por el VERTICE; ver
         // terrain.vsh): el valor del campo se interpola en la cara y no se recorta con el AO por vertice.
 
-        fragColor = linear_fog(vanillaColor, vertexDistance, FogStart, FogEnd, FogColor);
+        // [DELTA] LUMINA 2.0 (2026-11-19, T7): la luz lejana con N.L (ver terrain.fsh).
+    vanillaColor.rgb = min(vanillaColor.rgb + texelColor.rgb * vColaTone
+            * (max(dot(planeN, vColaE.xyz), 0.0) * LADDER_COLA_MAX), vec3(1.0));
+    fragColor = linear_fog(vanillaColor, vertexDistance, FogStart, FogEnd, FogColor);
         return;
     }
 

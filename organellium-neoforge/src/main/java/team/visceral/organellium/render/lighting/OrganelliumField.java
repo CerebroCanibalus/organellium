@@ -630,7 +630,18 @@ public final class OrganelliumField {
     // bloques que cubre los 1024 de la ventana, y el muestreo interpola ESA rejilla: no hay niveles que
     // mezclar, asi que las otras cinco capas eran memoria muerta (655 KB de 786). La calidad por
     // distancia la pone el kernel con el criterio de error del arbol, no el numero de capas. (o_-)
-    public static final int LADDER_LEVELS = 1;
+    // [DELTA] LUMINA 2.0 (2026-11-19, T7) **DOS TEXELES POR CELDA: TONO+MAGNITUD Y DIRECCION.**
+    //
+    // La cola guardaba `tono (rgb) + magnitud (a)` y nada mas: un ESCALAR con color, sin direccion. Por
+    // eso el terreno lejano se sumaba al vertice como un termino uniforme (`cola * (1 - autoridad)`) y
+    // dos paredes a 120 bloques de un lago de lava, una de frente y otra de espaldas, recibian
+    // EXACTAMENTE lo mismo. Medido en la escena `borde` (19-11): el suelo y el muro del fondo daban la
+    // misma luma (0,147 contra 0,037 del cielo: la lava no aportaba NADA en los dos).
+    //
+    // El segundo texel lleva la direccion de la fuente DOMINANTE de la celda (la que ya vota el tono),
+    // cuantizada a 3 bytes (0..255 => -1..1). Es el vector de irradiancia de primer orden (SH-L1 de un
+    // lobulo): 8 KB por rejilla, cero coste de calculo en el vertex y `N.L` gratis en el fragment.
+    public static final int LADDER_LEVELS = 2;
     public static final int LADDER_GRID = 64;
     /**
      * [DELTA] (2026-11-16) **LA COLA ES UN CAMPO 2D SOBRE XZ: UNA sola celda en Y.**
@@ -4316,8 +4327,22 @@ public final class OrganelliumField {
      * antes): es el brazo de A/B de las capturas, y la via de escape si algo sale mal lejos. Se lee
      * UNA vez (como el resto de las constantes del motor). (o_-)</p>
      */
+    /**
+     * [DELTA] LUMINA 2.0 (2026-11-19, T6) **LA ESCALERA ESTABA APAGADA Y NADIE LO SABIA.**
+     *
+     * <p>Estaba escrita asi: {@code "true".equalsIgnoreCase(flagString("organellium.light.ladder"))}.
+     * `flagString` devuelve `null`/"" cuando la clave NO esta en ningun sitio, y esa comparacion da
+     * **false**: el default efectivo era APAGADO, no encendido. MEDIDO el 19-11 en las DOS sesiones
+     * (banco y cliente del General): la linea de telemetria `[escalera] n=... pasadas=...` **no
+     * aparecio ni una vez** en 4.000 lineas, o sea que el kernel de la cola nunca se desperto. Todo el
+     * campo lejano -la luz de una lava o de un pueblo a 100+ bloques- NO EXISTIA, y por eso el mundo
+     * se degradaba de golpe a los 64: fuera de la caja solo quedaba el lightmap de vanilla (15
+     * bloques). Es la landmine 102 (un camino con puerta y apagado por defecto no existe) otra vez, y
+     * con el lector equivocado (72/165: el canonico es `getBoolean(key, default)`). (x_x)</p>
+     */
     public static final boolean LADDER_ENABLED =
-            "true".equalsIgnoreCase(flagString("organellium.light.ladder"));
+            team.visceral.organellium.glue.config.OrganelliumFlags
+                    .getBoolean("organellium.light.ladder", true);
 
     private static void ladder(VkCommandBuffer cb) {
         if (!LADDER_ENABLED || !ladderDirty || image == null || composite == null) {
