@@ -212,6 +212,8 @@ void main() {
         uint sumG = 0u;
         uint sumB = 0u;
         uint maxW = 0u;
+    // EL COLOR de la fuente que mas aporta (ver el comentario del bucle).
+    uint colMax = 0u;
     // [DELTA] LUMINA 2.0 P1 (2026-11-18): EL NIVEL SIN OCLUSION, que hasta hoy se calculaba (`w`
     // abajo) y se TIRABA. Viaja en el ALFA del atlas: con el, la composicion del terreno sabe que
     // brillo daria esta muestra SI no hubiera sombra (`curva(nivel/15)`, la tabla de vanilla) y el
@@ -368,11 +370,26 @@ void main() {
                         if (i255 == 0u) {
                             continue;
                         }
+                        // [DELTA] LUMINA 2.0 (2026-11-18): **EL COLOR NO SE PROMEDIA: ES EL DE LA FUENTE
+                        // QUE MAS APORTA.**
+                        //
+                        // MEDIDO con la escena `sala` (tres fuentes de colores distintos en una sala de 11
+                        // bloques): el compuesto crudo salia (0,31/0,31/0,24), o sea BLANCO. La causa era
+                        // este promedio: ambar (255,200,120) + azul de alma (120,200,255) + rojo de
+                        // redstone (255,60,60) dan una media gris. El color se perdia en el HORNEADO, antes
+                        // de que la GI tocara nada -y por eso la sala se "blanqueaba" al encenderla: solo
+                        // subia la magnitud de un valor que ya era gris-.
+                        //
+                        // Es el MISMO defecto que se corrigio en la rejilla lejana (`orgTonoLuz` /
+                        // `field_ladder.csh`: "al alejarme se van a naranja todas") y la MISMA regla que ya
+                        // usaba la luz dinamica del splat (`if (i255 > best)`): manda la fuente que MAS
+                        // aporta. El promedio no es fisica: dos luces de colores distintos no se mezclan en
+                        // un color intermedio en la superficie que iluminan.
                         sumW += i255;
-                        sumR += i255 * (u1 & 255u);
-                        sumG += i255 * ((u1 >> 8) & 255u);
-                        sumB += i255 * ((u1 >> 16) & 255u);
-                        maxW = max(maxW, i255);
+                        if (i255 > maxW) {
+                            maxW = i255;
+                            colMax = u1;
+                        }
                     }
                 }
             }
@@ -382,10 +399,10 @@ void main() {
         uint g = 0u;
         uint b = 0u;
         if (sumW > 0u) {
-            // La intensidad es el MAXIMO aporte; el color es el promedio PESADO POR APORTE (ver arriba).
-            r = (maxW * (sumR / sumW)) / 255u;
-            g = (maxW * (sumG / sumW)) / 255u;
-            b = (maxW * (sumB / sumW)) / 255u;
+            // La intensidad es el MAXIMO aporte y el COLOR el de ESA fuente (ver el bucle).
+            r = (maxW * (colMax & 255u)) / 255u;
+            g = (maxW * ((colMax >> 8) & 255u)) / 255u;
+            b = (maxW * ((colMax >> 16) & 255u)) / 255u;
         }
 
         // [DELTA] (2026-11-14) EL TEXEL DEL TILE: `ly * LATTICE + lx`, como el splat y la subida.

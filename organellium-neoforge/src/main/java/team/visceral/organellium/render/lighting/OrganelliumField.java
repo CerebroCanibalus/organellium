@@ -4013,7 +4013,9 @@ public final class OrganelliumField {
                         int blkZ = sz * 16 + lz * SAMPLE_STEP;
 
                         // ESPEJO EXACTO de field_bake.csh: los (2nb+1)^3 vecinos, el mismo falloff
-                        // entero, la intensidad = MAXIMO y el color = promedio pesado por aporte.
+                        // entero, la intensidad = MAXIMO y el color = EL DE LA FUENTE QUE MAS APORTA
+                        // (antes era el promedio pesado; se cambio el 18-11 porque tres fuentes de
+                        // colores distintos promediadas dan GRIS y el color se perdia en el horneado).
                         // Cualquier diferencia aca no es "un poco distinta": es un DESAJUSTE, y la
                         // sonda lo reporta como fallo.
                         long sumW = 0L;
@@ -4021,6 +4023,8 @@ public final class OrganelliumField {
                         long sumG = 0L;
                         long sumB = 0L;
                         long maxW = 0L;
+                        // EL COLOR de la fuente que mas aporta (espejo del `colMax` del kernel).
+                        long colMax = 0L;
                         // [DELTA] P8 (2026-10-21): LA COBERTURA DEL NEAR TIER (el alfa del atlas).
                         // ESPEJO EXACTO de `field_bake.csh`: se marca cuando hay un emisor dentro del
                         // alcance de la muestra y ANTES del test de oclusion (un emisor tapado por
@@ -4140,10 +4144,10 @@ public final class OrganelliumField {
                                             continue;
                                         }
                                         sumW += i255;
-                                        sumR += i255 * (u1 & 255);
-                                        sumG += i255 * ((u1 >> 8) & 255);
-                                        sumB += i255 * ((u1 >> 16) & 255);
-                                        maxW = Math.max(maxW, i255);
+                                        if (i255 > maxW) {
+                                            maxW = i255;
+                                            colMax = u1;
+                                        }
                                     }
                                 }
                             }
@@ -4153,9 +4157,9 @@ public final class OrganelliumField {
                         int g = 0;
                         int b = 0;
                         if (sumW > 0) {
-                            r = (int) ((maxW * (sumR / sumW)) / 255L);
-                            g = (int) ((maxW * (sumG / sumW)) / 255L);
-                            b = (int) ((maxW * (sumB / sumW)) / 255L);
+                            r = (int) ((maxW * (colMax & 255L)) / 255L);
+                            g = (int) ((maxW * ((colMax >> 8) & 255L)) / 255L);
+                            b = (int) ((maxW * ((colMax >> 16) & 255L)) / 255L);
                         }
                         // [DELTA] P8 (2026-10-21): EL ALFA ENTRA EN EL CHECKSUM (la cobertura del
                         // near tier). La sonda (GPU) empaqueta `t.r | (t.g << 8) | (t.b << 16) |

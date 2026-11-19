@@ -111,7 +111,9 @@ void main() {
     //    la cola aparece donde el near tier ya no llega, y no hay doble cuenta.
     vec3 sum = vec3(0.0);          // el color acumulado (ponderado, para el promedio)
     float wsum = 0.0;              // la suma de los pesos (para el promedio)
-    float maxW = 0.0;              // el MAXIMO (la intensidad, como en vanilla)
+    float maxW = 0.0;
+    // EL COLOR de la fuente que mas aporta (ver el comentario del bucle).
+    uint colMax = 0u;              // el MAXIMO (la intensidad, como en vanilla)
     float reach = float(pc.reach);
     // [DELTA] P8 (2026-10-21): LA AUTORIDAD DEL NEAR TIER EN SU ALCANCE.
     //
@@ -224,10 +226,15 @@ void main() {
                     if (w <= 0.0) {
                         continue;
                     }
-                    sum += vec3(float(u1 & 255u), float((u1 >> 8) & 255u),
-                            float((u1 >> 16) & 255u)) * (w / 255.0);
+                    // [DELTA] LUMINA 2.0 (2026-11-18): la MISMA regla que el horneado del near tier: el
+                    // color es el de la fuente que MAS aporta, no el promedio (tres fuentes de colores
+                    // distintos promediadas dan GRIS: medido en la escena `sala`). Si el near tier y el
+                    // far tier no dicen lo mismo, la costura near/far se ve como un cambio de color.
+                    if (w > maxW) {
+                        maxW = w;
+                        colMax = u1;
+                    }
                     wsum += w;
-                    maxW = max(maxW, w);
                 }
             }
         }
@@ -237,7 +244,10 @@ void main() {
     // promedio ponderado (idem) => MISMA formula que el near tier (`field_bake.csh`), y por tanto las
     // MISMAS unidades (0..1). El tope de 0.30 de la version anterior desaparece: con el maximo la
     // suma ya no se satura (la alfombra roja era la SUMA saturada, no el tope).
-    vec3 col = (wsum > 1.0e-5) ? (sum / wsum) : vec3(0.0);
+    vec3 col = (wsum > 1.0e-5)
+            ? vec3(float(colMax & 255u), float((colMax >> 8) & 255u),
+                    float((colMax >> 16) & 255u)) / 255.0
+            : vec3(0.0);
     // [DELTA] P8 (2026-10-21): LA MARCA DE AUTORIDAD DEL NEAR TIER EN EL ALFA.
     //   pc.pad1 != 0 (exclusive ON, el fix): el alfa es 0.0 si el near tier manda en esta celda
     //   (el muro tapa: el far tier NO pisa) y 1.0 si el near tier calla (el far tier aporta la cola).
