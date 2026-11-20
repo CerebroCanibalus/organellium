@@ -38,6 +38,10 @@ class AutoridadContinuaTest {
             "src/main/resources/assets/vulkanmod/shaders/basic/terrain/terrain.vsh");
     private static final Path FADE = Path.of(
             "src/main/resources/assets/vulkanmod/shaders/basic/terrain/terrain_fade.vsh");
+    private static final Path TERRENO_FSH = Path.of(
+            "src/main/resources/assets/vulkanmod/shaders/basic/terrain/terrain.fsh");
+    private static final Path FADE_FSH = Path.of(
+            "src/main/resources/assets/vulkanmod/shaders/basic/terrain/terrain_fade.fsh");
 
     /** La rampa de nivel, tal cual el shader. (o_-) */
     private static double autoridad(double nivelN) {
@@ -142,6 +146,36 @@ class AutoridadContinuaTest {
         String inc = leer(INCLUDE);
         assertFalse(inc.contains("float orgRampaAutoridad("),
                 "la rampa de la luma ya no existe: nadie la usa y su forma es el defecto");
+    }
+
+    /**
+     * **LA NORMAL DEL `N.L` DE LA COLA SE ORIENTA AL OBSERVADOR.**
+     *
+     * <p>MEDIDO el 19-11 con el instrumento `u_OrgField.w = 8` en la escena `borde`: la cola LLEGABA al
+     * vertex (el suelo y el muro salian BLANCOS en los tres canales: magnitud muestreada, fuera de la
+     * caja y con direccion escrita) y la imagen NO se movia ni un pixel respecto de la ganancia 1x. El
+     * fallo era el SIGNO de `cross(dFdx(worldPos), dFdy(worldPos))`, que no tiene orientacion prometida:
+     * con el signo al reves el `max(..., 0)` apaga TODAS las caras y la escalera entera queda escrita y
+     * muerta. La rama de Camille de `terrain_fade.fsh` ya hacia este flip; el camino normal no.</p>
+     *
+     * <p>Es una puerta de TEXTO porque el defecto es UNA linea, y el sintoma ("no cambia nada") es
+     * indistinguible de "el camino no existe". (x_x)</p>
+     */
+    @Test
+    void laNormalDelNlSeOrientaAlObservador() throws Exception {
+        for (Path p : new Path[]{TERRENO_FSH, FADE_FSH}) {
+            String src = leer(p);
+            assertTrue(src.contains("vec3 nCola = planeN;"),
+                    p.getFileName() + ": la normal del N.L sale de la geometrica, en un local");
+            assertTrue(src.contains("if (dot(nCola, worldPos) > 0.0) {")
+                            && src.contains("nCola = -nCola;"),
+                    p.getFileName() + ": hay que orientarla CONTRA el rayo de vista "
+                            + "(`worldPos` es relativo a la camara): la cara que vemos mira al observador");
+            assertTrue(src.contains("max(dot(nCola, vColaE.xyz), 0.0)"),
+                    p.getFileName() + ": el N.L de la cola usa la normal orientada");
+            assertFalse(src.contains("max(dot(planeN, vColaE.xyz), 0.0)"),
+                    p.getFileName() + ": con `planeN` crudo el signo es una loteria (medido: cola muerta)");
+        }
     }
 
     /**

@@ -175,14 +175,23 @@
       "timeoutSec": 2400,
       "gate": "luzG12Ok"
     },
+    "luz-borde": {
+      "description": "LUMINA: la luz LEJANA (escena borde: lava a 72 bloques FUERA de la caja). El veredicto exige que la escalera este VIVA (n>0, raices>0): una foto perfecta con la cola apagada es la landmine 102",
+      "command": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts\\luz_captura.ps1 -Tag master-borde -Sha HEAD -Wt <neoforge-workspace>/organellium-luz2 -Escena borde -KeepSaves",
+      "postScript": "Verify-LuzBorde",
+      "ignoreExitCode": true,
+      "timeoutSec": 900,
+      "gate": "luzBordeOk"
+    },
     "luz-all": {
-      "description": "LUMINA: unit + escena + G12 (secuencial)",
+      "description": "LUMINA: unit + escena + borde + G12 (secuencial)",
       "sequence": [
         "luz-unit",
         "luz-escena",
+        "luz-borde",
         "luz-g12"
       ],
-      "timeoutSec": 4200
+      "timeoutSec": 5100
     }
   },
   "gates": {
@@ -231,6 +240,10 @@
     "luzG12Ok": {
       "type": "custom",
       "check": "Verify-LuzG12"
+    },
+    "luzBordeOk": {
+      "type": "custom",
+      "check": "Verify-LuzBorde"
     }
   },
   "cleanup": {

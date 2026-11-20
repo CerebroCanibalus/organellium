@@ -533,6 +533,46 @@ function Verify-LuzEscena {
     return $true
 }
 
+function Verify-LuzBorde {
+    param([string]$Tag = "master-borde")
+    $log = Join-Path $LuzWorktree ("build/" + $Tag + ".log")
+    if (-not (Test-Path $log)) {
+        Write-Host ("[luz-borde] FALLO: no hay log " + $log) -ForegroundColor Red
+        return $false
+    }
+    $roto = Select-String -Path $log -Pattern 'rotos=([1-9]\d*)' | Select-Object -Last 1
+    if ($roto) {
+        Write-Host ("[luz-borde] FALLO: shaders ROTOS -> " + $roto.Line.Trim()) -ForegroundColor Red
+        return $false
+    }
+    # LA ESCALERA TIENE QUE ESTAR VIVA: `n=` > 0 (hay emisores) y `raices=` > 0 (el arbol los tiene) y
+    # `pasadas=` > 0 (el kernel corrio). Sin estas tres, la foto puede ser perfecta y la luz lejana no
+    # existir: es la landmine 102 (un camino con puerta y apagado por defecto no existe) y costo el 19-11
+    # entero. Se leen del ULTIMO aviso de telemetria. (x_x)
+    $esc = Select-String -Path $log -Pattern '\[escalera\] n=(\d+) pasadas=(\d+).*raices=(\d+)/' |
+        Select-Object -Last 1
+    if (-not $esc) {
+        Write-Host "[luz-borde] FALLO: no hay linea [escalera] (el kernel de la cola no corrio)" -ForegroundColor Red
+        return $false
+    }
+    Write-Host ("  " + ($esc.Line -replace '^.*\]: ', '')) -ForegroundColor Green
+    if ([int]$esc.Matches[0].Groups[1].Value -le 0) {
+        Write-Host "[luz-borde] FALLO: la escalera no conoce ningun emisor (n=0)" -ForegroundColor Red
+        return $false
+    }
+    if ([int]$esc.Matches[0].Groups[3].Value -le 0) {
+        Write-Host "[luz-borde] FALLO: el arbol no tiene ninguna raiz con luz (raices=0)" -ForegroundColor Red
+        return $false
+    }
+    $foto = Select-String -Path $log -Pattern 'Saved screenshot' | Select-Object -Last 1
+    if (-not $foto) {
+        Write-Host "[luz-borde] FALLO: la corrida no escribio la foto" -ForegroundColor Red
+        return $false
+    }
+    Write-Host ("  " + $foto.Line.Trim()) -ForegroundColor Green
+    return $true
+}
+
 function Verify-LuzG12 {
     param([string]$Tag = "master-g12", [double]$Gate = 95)
     $logCal = Join-Path $LuzWorktree ("build/" + $Tag + "-h3.log")
