@@ -127,6 +127,7 @@ class PaseUnicoTest {
     @Test
     void lasConstantesDelKernelSonLasDeLaCpu() throws Exception {
         String k = Files.readString(KERNEL);
+        String glsl = Files.readString(INCLUDE);
         assertTrue(k.contains("const int NODO_CAB = " + ArbolLuz.CAB + ";"), "NODO_CAB");
         assertTrue(k.contains("const int NODO_STRIDE = " + ArbolLuz.STRIDE + ";"), "NODO_STRIDE");
         assertTrue(k.contains("const int NODO_DIST_MIN = " + ArbolLuz.DIST_MIN + ";"), "NODO_DIST_MIN");
@@ -142,7 +143,12 @@ class PaseUnicoTest {
         assertTrue(k.contains("const int GRID = " + OrganelliumField.LADDER_GRID + ";"), "GRID");
         assertTrue(k.contains("const int GRID_Y = " + OrganelliumField.LADDER_GRID_Y + ";"), "GRID_Y");
         // [DELTA] T8 (2026-11-19): 8 bloques por celda (el doble de resolucion en el campo visible).
-        assertTrue(k.contains("const int PASE_LADO = 8;"), "la celda del pase unico son 8 bloques");
+        // EL NUMERO VIVE EN TRES SITIOS (Java push, kernel, muestreo) y los tres tienen que coincidir:
+        // con dos de ellos desalineados la rejilla se coloca 448 bloques fuera y la cola se apaga sola.
+        assertTrue(k.contains("const int PASE_LADO = " + OrganelliumField.LADDER_PASE + ";"),
+                "el kernel tiene que usar LADDER_PASE");
+        assertTrue(glsl.contains("const int lado = " + OrganelliumField.LADDER_PASE + ";"),
+                "el muestreo del atlas tiene que usar LADDER_PASE (si no, lee media celda corrida)");
         // Y que el arbol cabe en el atlas: una capa de 1024x128x1024 bloques.
         assertEquals(OrganelliumField.LADDER_CELLS, OrganelliumField.LADDER_GRID
                 * OrganelliumField.LADDER_GRID_Y * OrganelliumField.LADDER_GRID);

@@ -309,17 +309,42 @@ vec4 orgColaLuz(vec3 blockWorld) {
 vec3 orgLadderDir(vec3 local) {
     const int lado = 8;                       // ESPEJO de `PASE_LADO` (T8)
     const float off = float((LADDER_GRID / 2) * lado - 64);
-    ivec2 c = ivec2(floor(vec2(local.x + off, local.z + off) / float(lado)));
-    if (c.x < 0 || c.x >= LADDER_GRID || c.y < 0 || c.y >= LADDER_GRID) {
+    vec2 q = vec2(local.x + off, local.z + off) / float(lado);
+    ivec2 c0 = ivec2(floor(q));
+    vec2 f = q - vec2(c0);
+    // [DELTA] LUMINA 2.0 (2026-11-19, T8-bis) **LA DIRECCION SE INTERPOLA, NO SE TOMA DEL VECINO.**
+    //
+    // Con `texelFetch` de la celda mas cercana el `N.L` era CONSTANTE dentro de cada celda => una cara
+    // de 8x8 bloques por celda en TODO el terreno lejano (facetas), y con la ganancia de T8 se notan
+    // mas. Se promedian los CUATRO vectores con peso bilineal y se renormaliza: el promedio de vectores
+    // es lo correcto para un lobulo (y si dos fuentes se cancelan, el vector se acorta y el `N.L` se
+    // apaga, que es lo fisico). Cuatro lecturas en vez de una: la celda mide 8 bloques y el vertex del
+    // terreno ya paga ocho. (⌒‿⌒)
+    vec3 acc = vec3(0.0);
+    float wsum = 0.0;
+    for (int dz = 0; dz <= 1; dz++) {
+        for (int dx = 0; dx <= 1; dx++) {
+            ivec2 c = c0 + ivec2(dx, dz);
+            if (c.x < 0 || c.x >= LADDER_GRID || c.y < 0 || c.y >= LADDER_GRID) {
+                continue;
+            }
+            float w = (dx == 0 ? 1.0 - f.x : f.x) * (dz == 0 ? 1.0 - f.y : f.y);
+            if (w <= 0.0) {
+                continue;
+            }
+            int idx = LADDER_DIR_BASE + LADDER_CELL_INDEX(ivec3(c.x, 0, c.y));
+            uvec4 t = texelFetch(Sampler6, ivec2(idx % FIELD_ATLAS_W, idx / FIELD_ATLAS_W), 0);
+            if (t.a == 0u) {
+                continue;                     // celda sin dato: no vota (no es "direccion cero")
+            }
+            acc += w * (vec3(t.rgb) / 255.0 * 2.0 - 1.0);
+            wsum += w;
+        }
+    }
+    if (wsum <= 0.0) {
         return vec3(0.0, 1.0, 0.0);
     }
-    int slot = LADDER_CELL_INDEX(ivec3(c.x, 0, c.y));
-    int idx = LADDER_DIR_BASE + slot;
-    uvec4 t = texelFetch(Sampler6, ivec2(idx % FIELD_ATLAS_W, idx / FIELD_ATLAS_W), 0);
-    if (t.a == 0u) {
-        return vec3(0.0, 1.0, 0.0);
-    }
-    vec3 d = vec3(t.rgb) / 255.0 * 2.0 - 1.0;
+    vec3 d = acc / wsum;
     float l2 = dot(d, d);
     return (l2 > 1.0e-6) ? d * inversesqrt(l2) : vec3(0.0, 1.0, 0.0);
 }

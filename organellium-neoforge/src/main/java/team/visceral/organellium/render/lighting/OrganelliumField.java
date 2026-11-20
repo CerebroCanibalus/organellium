@@ -642,6 +642,18 @@ public final class OrganelliumField {
     // cuantizada a 3 bytes (0..255 => -1..1). Es el vector de irradiancia de primer orden (SH-L1 de un
     // lobulo): 8 KB por rejilla, cero coste de calculo en el vertex y `N.L` gratis en el fragment.
     public static final int LADDER_LEVELS = 2;
+    /**
+     * [DELTA] LUMINA 2.0 (2026-11-19, T8-bis) **BLOQUES POR CELDA DE LA ESCALERA: 8. Y SON TRES SITIOS.**
+     *
+     * <p>El mismo numero vive en TRES sitios y los tres tienen que decir lo mismo: aqui (que fija la
+     * ORIGEN de la rejilla en el push constant), en `field_ladder.csh` (`PASE_LADO`) y en
+     * `organellium_field.glsl` (`const int lado` del muestreo). MEDIDO el 19-11: al bajar `PASE_LADO` a
+     * 8 y dejar el `int lado = 16` de aqui, la rejilla se coloco **448 bloques** fuera de su sitio (la
+     * mitad del campo), la lava de la escena `borde` cayo FUERA de la rejilla y la ganancia de 4x no
+     * cambio NI UN PIXEL (diferencia media 0,00001). Lo cazo la foto, no un test: por eso ahora la
+     * puerta `PaseUnicoTest` comprueba los tres numeros. (x_x)</p>
+     */
+    public static final int LADDER_PASE = 8;
     public static final int LADDER_GRID = 64;
     /**
      * [DELTA] (2026-11-16) **LA COLA ES UN CAMPO 2D SOBRE XZ: UNA sola celda en Y.**
@@ -4396,7 +4408,7 @@ public final class OrganelliumField {
             // entera) y el kernel recorre el arbol de clusters con un criterio de error acotado.
             // [DELTA] (2026-11-16) LA BANDA EN Y DESAPARECE: la cola es un campo 2D sobre XZ (ver
             // `LADDER_GRID_Y`), asi que el origen vertical es el de la caja y no hay 8 celdas que recorrer.
-            int lado = 16;
+            int lado = LADDER_PASE;               // TRES SITIOS: ver el javadoc de LADDER_PASE
             int ox = VoxelOccupancyBuffer.originSx() * 16 - ((LADDER_GRID / 2) * lado - 64);
             int oy = VoxelOccupancyBuffer.originSy() * 16;
             int oz = VoxelOccupancyBuffer.originSz() * 16 - ((LADDER_GRID / 2) * lado - 64);
