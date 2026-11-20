@@ -236,10 +236,21 @@ vec4 fieldSample(ivec3 worldSec, ivec3 ls) {
  * reporte. La interpolacion tiene que ponderar por lo que la celda APORTA (`w * magnitud`), que ademas es
  * la mezcla correcta entre dos fuentes: manda la que mas ilumina el punto. (x_x)</p>
  */
+/**
+ * [DELTA] LUMINA 2.0 (2026-11-19, T9) **LOS BLOQUES POR CELDA, EN UN SOLO SITIO DE ESTE FICHERO.**
+ *
+ * <p>Es el ESPEJO de `field_ladder.csh:PASE_LADO` y de `OrganelliumField.LADDER_PASE`; las tres copias
+ * tienen que decir el mismo numero (con dos desalineadas la rejilla se coloca 448 bloques fuera y la
+ * cola se apaga sin un error, medido en T8). Aqui estaba escrito DOS veces (muestreo y direccion), que
+ * es la mitad del camino a que se desincronicen: ahora es una constante y la usan las tres funciones.
+ * La puerta `PaseUnicoTest` comprueba que vale lo que dice Java. (o_-)</p>
+ */
+const int ORG_LADDER_LADO = 8;
+
 vec4 orgLadderSample(vec3 local) {
-    // [DELTA] T8: ESPEJO de `field_ladder.csh` (`PASE_LADO = 8`). Si los dos lados no dicen lo mismo,
-    // la cola se lee corrida la mitad de una celda y el sintoma es "la luz esta desplazada".
-    const int lado = 8;
+    // ESPEJO de `field_ladder.csh` (`PASE_LADO`). Si los dos lados no dicen lo mismo, la cola se lee
+    // corrida la mitad de una celda y el sintoma es "la luz esta desplazada".
+    const int lado = ORG_LADDER_LADO;
     // [DELTA] (2026-11-16) SIN Y: la cola es un campo 2D sobre XZ (una celda en Y). Antes habia 8 celdas
     // en Y, o sea una BANDA de 128 bloques que ademas seguia al jugador: fuera de ella la cola
     // desaparecia. Eso era "la luz aparece solo si me levanto mucho en el aire". (x_x)
@@ -307,7 +318,7 @@ vec4 orgColaLuz(vec3 blockWorld) {
  * termino en ~0 porque la magnitud sera 0.</p>
  */
 vec3 orgLadderDir(vec3 local) {
-    const int lado = 8;                       // ESPEJO de `PASE_LADO` (T8)
+    const int lado = ORG_LADDER_LADO;         // ESPEJO de `PASE_LADO` (T8)
     const float off = float((LADDER_GRID / 2) * lado - 64);
     vec2 q = vec2(local.x + off, local.z + off) / float(lado);
     ivec2 c0 = ivec2(floor(q));
@@ -347,6 +358,25 @@ vec3 orgLadderDir(vec3 local) {
     vec3 d = acc / wsum;
     float l2 = dot(d, d);
     return (l2 > 1.0e-6) ? d * inversesqrt(l2) : vec3(0.0, 1.0, 0.0);
+}
+
+/**
+ * [DELTA] LUMINA 2.0 (2026-11-19, T9) **¿TIENE DATO DE DIRECCION ESA CELDA? (solo el instrumento).**
+ *
+ * <p>`orgLadderDir` devuelve `(0,1,0)` tanto si la celda no tiene dato como si la direccion real es
+ * hacia arriba, asi que no sirve para diagnosticar. Esta pregunta la respuesta cruda: el alfa del texel
+ * de direccion lo escribe el kernel SIEMPRE (255), y vale 0 solo cuando el kernel no llego a esa celda
+ * (o la fila de direcciones no esta donde el muestreo la busca). (o_-)</p>
+ */
+bool orgLadderDirDato(vec3 local) {
+    const int lado = ORG_LADDER_LADO;
+    const float off = float((LADDER_GRID / 2) * lado - 64);
+    ivec2 c = ivec2(floor(vec2(local.x + off, local.z + off) / float(lado)));
+    if (c.x < 0 || c.x >= LADDER_GRID || c.y < 0 || c.y >= LADDER_GRID) {
+        return false;
+    }
+    int idx = LADDER_DIR_BASE + LADDER_CELL_INDEX(ivec3(c.x, 0, c.y));
+    return texelFetch(Sampler6, ivec2(idx % FIELD_ATLAS_W, idx / FIELD_ATLAS_W), 0).a != 0u;
 }
 
 /** La direccion de la cola, en las mismas coordenadas que `orgColaLuz`. (o_-) */

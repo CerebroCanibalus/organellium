@@ -448,6 +448,26 @@ public final class OrganelliumField {
     private static volatile boolean colorDebug =
             "true".equalsIgnoreCase(flagString("organellium.light.field.color"));
 
+    /**
+     * [DELTA] LUMINA 2.0 (2026-11-19, T9) **EL INSTRUMENTO DE LA COLA (`u_OrgField.w = 8`).**
+     *
+     * <p>POR QUE EXISTE: la escalera ya corre y el arbol tiene luz (`maxI=102`), pero la ganancia de 4x
+     * y la rejilla de 8 bloques dejaron la escena `borde` **identica** (diferencia media 0,00001). Los
+     * tres candidatos -la suma del kernel, la fila de direcciones, el cableado del varying- se ven
+     * iguales desde la foto y se arreglan en ficheros distintos. El vertex pinta:</p>
+     * <ul>
+     *   <li>R = el MUESTREO devuelve magnitud (mas de 1/255 de aporte),</li>
+     *   <li>G = la autoridad de la caja ya no manda aqui,</li>
+     *   <li>B = la celda tiene direccion escrita.</li>
+     * </ul>
+     *
+     * <p>AZUL o CIAN en la zona lejana acusa a la SUMA del kernel; VERDE acusa a la REJILLA (el kernel
+     * no escribe donde el muestreo lee); BLANCO manda al FRAGMENT. Default OFF
+     * ({@code organellium.light.field.cola=true}).</p>
+     */
+    private static volatile boolean colaDebug =
+            "true".equalsIgnoreCase(flagString("organellium.light.field.cola"));
+
     private static volatile boolean nivelDebug =
             "true".equalsIgnoreCase(flagString("organellium.light.field.niveldebug"));
 
@@ -3472,8 +3492,8 @@ public final class OrganelliumField {
         // conclusion "cobertura 0 %" era falsa en las dos. Un instrumento cuyo modo no se puede
         // verificar no es un instrumento.
         Initializer.LOGGER.info("[OrganelliumField] debug: campo={} sombra={} crudos={} terminos={} "
-                        + "bricks={} color={} => w={}", debug, shadowDebug, nivelDebug, terminosDebug,
-                bricksDebug, colorDebug, wInstrumento(ENABLED));
+                        + "bricks={} color={} cola={} => w={}", debug, shadowDebug, nivelDebug,
+                terminosDebug, bricksDebug, colorDebug, colaDebug, wInstrumento(ENABLED));
         return true;
     }
 
@@ -3490,6 +3510,9 @@ public final class OrganelliumField {
      * @param enabled si el campo esta encendido (1) o apagado (0); los modos de debug mandan sobre eso
      */
     private static int wInstrumento(boolean enabled) {
+        if (colaDebug) {
+            return 8;                        // el instrumento de la COLA (T9)
+        }
         if (colorDebug) {
             return 7;
         }

@@ -134,7 +134,31 @@ void main() {
     // la vez, sin poder decir cual de los dos mentia (costo: horas).
     // AHORA: el vertex pinta el MISMO valor que aplica (el `fld` de la rama normal) y el fragment
     // lo muestra tal cual => lo que se ve ES la luz que se va a aplicar.
-    if (u_OrgField.w > 6.5) {
+    if (u_OrgField.w > 7.5) {
+        // [DELTA] LUMINA 2.0 (2026-11-19, T9) **EL INSTRUMENTO DE LA COLA: DONDE SE ROMPE EL CAMINO.**
+        //
+        // POR QUE EXISTE: la escalera corre (`[escalera] n=16 arbol maxI=102`), y sin embargo la ganancia
+        // de 4x y la rejilla de 8 bloques no cambiaron la escena `borde` (diferencia media 0,00001). Desde
+        // fuera los TRES candidatos se ven identicos y se arreglan en ficheros distintos:
+        //   (a) el muestreo devuelve magnitud 0  -> la SUMA del kernel (hoja/resto);
+        //   (b) la fila de DIRECCIONES esta vacia -> el kernel no escribe donde el muestreo lee;
+        //   (c) el vertex esta bien -> el fallo es el varying `flat` o el `N.L` del fragment.
+        // Un alfabeto de tres canales lo dice en UNA corrida. Se calcula TODO aqui (landmine 134: un
+        // instrumento que lee variables que su propia rama desvia miente).
+        //
+        //   R = el MUESTREO devuelve magnitud (`colaLuz.a > 0.004`, o sea mas de 1/255 de aporte)
+        //   G = la AUTORIDAD de la caja ya no manda aqui (`< 0.5`): donde la cola DEBE verse
+        //   B = la CELDA tiene direccion escrita (el kernel llego a ella)
+        //
+        // LECTURA: AZUL/CIAN = el atlas y la direccion estan bien y la magnitud viene 0 => falla la SUMA
+        // del kernel. VERDE = el kernel no escribio esa celda (rejilla mal colocada, o sin barrer).
+        // BLANCO = todo bien en el vertex => mirar el fragment. NEGRO = nada de nada. (o_-)
+        vec4 cola9 = orgColaLuz(preWavePos);
+        float aut9 = smoothstep(0.0, 0.10, clamp(orgFieldMaskTerreno(preWavePos).a, 0.0, 1.0));
+        lightCol = vec3(cola9.a > 0.004 ? 1.0 : 0.0,
+                aut9 < 0.5 ? 1.0 : 0.0,
+                orgLadderDirDato(preWavePos) ? 1.0 : 0.0);
+    } else if (u_OrgField.w > 6.5) {
         // [DELTA] (2026-11-19) **EL INSTRUMENTO DEL COLOR: LOS TRES TERMINOS DE LA COMPOSICION.**
         //
         // QUE SEPARA: el tinte ya esta en el horneado (el color del campo cambia con el flag, medido) y

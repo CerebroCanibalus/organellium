@@ -147,8 +147,13 @@ class PaseUnicoTest {
         // con dos de ellos desalineados la rejilla se coloca 448 bloques fuera y la cola se apaga sola.
         assertTrue(k.contains("const int PASE_LADO = " + OrganelliumField.LADDER_PASE + ";"),
                 "el kernel tiene que usar LADDER_PASE");
-        assertTrue(glsl.contains("const int lado = " + OrganelliumField.LADDER_PASE + ";"),
+        // [DELTA] T9 (2026-11-19): el muestreo tiene UNA constante (`ORG_LADDER_LADO`) para las tres
+        // funciones que lo usan (magnitud, direccion y el instrumento). Se comprueba el VALOR y que no
+        // haya una segunda copia suelta del numero, que es como se desincronizo en T8.
+        assertTrue(glsl.contains("const int ORG_LADDER_LADO = " + OrganelliumField.LADDER_PASE + ";"),
                 "el muestreo del atlas tiene que usar LADDER_PASE (si no, lee media celda corrida)");
+        assertEquals(1, glsl.split("ORG_LADDER_LADO = ", -1).length - 1,
+                "el numero de bloques por celda se declara UNA vez en el muestreo");
         // Y que el arbol cabe en el atlas: una capa de 1024x128x1024 bloques.
         assertEquals(OrganelliumField.LADDER_CELLS, OrganelliumField.LADDER_GRID
                 * OrganelliumField.LADDER_GRID_Y * OrganelliumField.LADDER_GRID);
