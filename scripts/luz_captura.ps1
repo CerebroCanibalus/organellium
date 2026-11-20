@@ -401,10 +401,21 @@ elseif ($Escena -eq 'borde') {
     #
     # Y de paso: el suelo se ve de cerca a lejos, asi que su gradiente delata el escalon de los 64
     # (donde acaba la caja y empieza la escalera de 16 bloques).
+    # [DELTA] LUMINA 2.0 (2026-11-19, T12) **EL BARRIDO DE AIRE VA EN LOSETAS, PORQUE EL DE ANTES
+    # FALLABA EN SILENCIO.**
+    #
+    # Estaba como `fill -40 195 -12 40 216 140 air`: **272.646 bloques**, y `/fill` topa en 32.768 =>
+    # el comando se rechaza SIN decir nada (el `sendCommandFeedback false` de arriba tampoco ayuda). La
+    # escena se media entonces sobre el mundo HEREDADO de la corrida anterior: MEDIDO el 19-11, el A/B de
+    # la ganancia salio con la SALA de `sala` en vez de `borde` y las dos fotos no eran comparables. La
+    # misma bomba estaba en `cueva` (109.265). Ahora 81 x 22 x 16 = 28.512 por loseta. (x_x)
     $Cmds = ('gamerule sendCommandFeedback false;gamerule doDaylightCycle false;' +
-        'gamemode spectator;wait 20;' +
-        'fill -40 195 -12 40 216 140 minecraft:air;wait 8;' +
-        'fill -16 199 -10 16 199 130 minecraft:smooth_stone;wait 6;' +
+        'gamemode spectator;wait 20;')
+    for ($z = -12; $z -le 140; $z += 16) {
+        $z1 = [Math]::Min($z + 15, 140)
+        $Cmds += "fill -40 195 $z 40 216 $z1 minecraft:air;wait 2;"
+    }
+    $Cmds += ('fill -16 199 -10 16 199 130 minecraft:smooth_stone;wait 6;' +
         'fill -4 199 66 4 199 74 minecraft:lava;wait 4;' +
         'fill -16 200 82 16 205 82 minecraft:smooth_stone;wait 3;' +
         'fill 9 200 32 10 205 52 minecraft:smooth_stone;wait 3;' +
@@ -414,6 +425,43 @@ elseif ($Escena -eq 'borde') {
         # (`n=0` en el log) y el suelo negro. 1500 frames = 50 s a 30 fps: pasada completa + margen.
         'tp @s 0 202 -6 0 2;wait 1500')
     Write-Host '[captura] escena=borde (lago de lava a 72 bloques FUERA de la caja: suelo, muro de frente y panel lateral)'
+}
+elseif ($Escena -eq 'lejos') {
+    # ==================== LA CAIDA DE LA COLA CON LA DISTANCIA (2026-11-19, T11) ====================
+    # QUE MIDE: el campo lejano a 86 / 134 / 180 bloques de la MISMA fuente, con el RECEPTOR pegado a la
+    # camara (sin niebla) y la FUENTE DETRAS.
+    #
+    # LA GEOMETRIA ES LA UNICA QUE FUNCIONA, y costo deducirla: para que el N.L valga 1, la cara que
+    # VEMOS tiene que mirar a la fuente, asi que la camara y la fuente estan del MISMO lado del muro =>
+    # la fuente va DETRAS del jugador y los muros DELANTE. Ademas la lava tiene que quedar FUERA de la
+    # caja del campo (z -70..58), o el nucleo horneado taparia la cola; y los muros a menos de 134 de la
+    # camara, que es donde empieza la niebla (0,7 * 192).
+    #
+    #   lava    z -90..-82   (84 bloques detras de la camara, 12 FUERA de la caja)
+    #   muro A  z + 4        => d = 86    (pegado: el pico de cerca, la referencia)
+    #   muro B  z + 52       => d = 134
+    #   muro C  z + 98       => d = 180   (el doble de A: la caida en una sola imagen)
+    #
+    # Los tres miran a -Z (a la camara Y a la lava) y estan separados en X para no taparse. Se miden con
+    # `foto_region.py` sobre el CENTRO de cada muro, y la referencia de cada uno es el SUELO que tiene al
+    # lado (misma profundidad, misma niebla): lo que se compara es R-B, que es 0 en el gris del cielo y
+    # solo sube donde llega el ambar de la lava.
+    $Cmds = ('gamerule sendCommandFeedback false;gamerule doDaylightCycle false;' +
+        'gamemode spectator;wait 20;')
+    # El barrido del aire: /fill tiene un tope de 32.768 bloques por comando, asi que va en losetas de
+    # 26 en Z (67 x 17 x 26 = 29.614). Sin esto la lava y los muros caen dentro de una montana y el
+    # rayo de oclusion se tapa: la escena mediria CERO y pareceria que la cola no llega. (x_x)
+    for ($z = -92; $z -le 108; $z += 26) {
+        $z1 = [Math]::Min($z + 25, 108)
+        $Cmds += "fill -20 196 $z 46 212 $z1 minecraft:air;wait 3;"
+    }
+    $Cmds += ('fill -30 199 -92 46 199 108 minecraft:smooth_stone;wait 6;' +
+        'fill -6 199 -90 6 199 -82 minecraft:lava;wait 4;' +
+        'fill -12 200 4 -2 210 4 minecraft:smooth_stone;wait 2;' +
+        'fill 0 200 52 16 210 52 minecraft:smooth_stone;wait 2;' +
+        'fill 30 200 98 46 210 98 minecraft:smooth_stone;wait 2;' +
+        'tp @s 0 202 -6 0 2;wait 1500')
+    Write-Host '[captura] escena=lejos (lava DETRAS a 84 bloques; muros a 86/134/180 de ella: la caida de la cola)'
 }
 elseif ($Escena -eq 'noche') {
     # Meseta de 25x25 a medianoche. Cuatro antorchas (union de charcos), alma azul y linterna blanca,
@@ -453,10 +501,17 @@ elseif ($Escena -eq 'cueva') {
     # seccion de la camara => desde la superficie (y=203) el fondo de la caja es y=160. La lava va a
     # y=165: dentro. Con la lava a 40+ bloques por debajo de eso, la caja no la veria y la puerta no
     # mediria nada.
+    # [DELTA] T12 (2026-11-19): el barrido de aire en LOSETAS por Y. El de antes
+    # (`fill -20 150 -20 20 214 20 air` = 109.265 bloques) pasaba del tope de /fill (32.768) y se
+    # rechazaba en silencio: la camara de la cueva se construia DENTRO del terreno de la corrida
+    # anterior. 41 x 10 x 41 = 16.810 por loseta. (x_x)
     $Cmds = ('gamerule sendCommandFeedback false;gamerule doDaylightCycle false;' +
-        'gamemode spectator;wait 20;' +
-        'fill -20 150 -20 20 214 20 minecraft:air;wait 8;' +
-        'fill -12 200 -12 12 202 12 minecraft:smooth_stone;wait 5;' +
+        'gamemode spectator;wait 20;')
+    for ($y = 150; $y -le 214; $y += 10) {
+        $y1 = [Math]::Min($y + 9, 214)
+        $Cmds += "fill -20 $y -20 20 $y1 20 minecraft:air;wait 2;"
+    }
+    $Cmds += ('fill -12 200 -12 12 202 12 minecraft:smooth_stone;wait 5;' +
         'fill -12 203 -12 12 203 12 minecraft:grass_block;wait 5;' +
         'fill -6 164 -6 6 170 6 minecraft:smooth_stone;wait 5;' +
         'fill -4 165 -4 4 169 4 minecraft:air;wait 4;' +

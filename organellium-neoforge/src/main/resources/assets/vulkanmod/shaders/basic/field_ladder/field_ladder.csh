@@ -545,6 +545,21 @@ void main() {
     // el `N.L` de un suelo horizontal salia 0,33 donde la fisica pide ~0). La altura que manda es la de
     // la COLUMNA, que es la que ya usa el objetivo del rayo (`objetivo.y`). (x_x)
     vec3 dpos = mejorPos - vec3(centro.x, objetivo.y, centro.z);
+    // [DELTA] LUMINA 2.0 (2026-11-19, T11-bis) **SIN ALTURA NO SE INVENTA UNA INCLINACION.**
+    //
+    // `objetivo.y` es el SUELO de la columna, pero solo cuando el mapa de alturas tiene ese chunk. Sin
+    // dato se queda el centro de la celda, que es el FONDO de la caja: con el jugador en y=202 y la caja
+    // empezando en 160, esa Y vale 164, o sea **35 bloques por debajo de los pies**. La direccion a una
+    // fuente que esta a la MISMA altura salia inclinada `atan(35/d)` hacia arriba: 41 grados a 40 bloques
+    // y 10 grados a 200. Con el `N.L` de un suelo (+Y) eso es 0,66 y 0,17 de luz **inventada**, y es el
+    // mecanismo exacto del "velo" (una fuente lejana barnizando el terreno llano). Medido como sospecha
+    // al razonar el sesgo; el mapa solo tenia dato en 619 de 4.225 columnas.
+    //
+    // La cola es un campo 2D sobre XZ (ver la cabecera del pase): si no se sabe donde esta el suelo, lo
+    // honesto es NO inventar la componente vertical. Con dato, la inclinacion real se queda. (x_x)
+    if (h == H_SIN_DATO) {
+        dpos.y = 0.0;
+    }
     float dlen = length(dpos);
     vec3 dir = (dlen > 1e-4) ? dpos / dlen : vec3(0.0);
     int didx = int(pc.base) + CELLS + id;

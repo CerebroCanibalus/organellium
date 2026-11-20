@@ -248,4 +248,24 @@ class LadderOcclusionTest {
         assertTrue(java.contains("LADDER_PUSH.putFloat(LADDER_GANANCIA);"),
                 "y Java tiene que escribirla, en el MISMO orden que el kernel la declara");
     }
+
+    /**
+     * **SIN ALTURA CONOCIDA, LA DIRECCION SE APLANA.**
+     *
+     * <p>`objetivo.y` es el SUELO de la columna solo cuando el mapa de alturas tiene ese chunk; sin dato
+     * se queda el centro de la celda, que esta en el FONDO de la caja (35 bloques por debajo de los pies
+     * con el jugador en y=202 y la caja empezando en 160). La direccion a una fuente que esta a la MISMA
+     * altura salia inclinada `atan(35/d)` hacia arriba -41 grados a 40 bloques, 10 a 200- y el `N.L` de
+     * un suelo llano inventaba hasta 0,66 de luz: el "velo" barnizando el terreno. La cola es un campo
+     * 2D sobre XZ, asi que sin suelo conocido no se inventa la componente vertical. Es una puerta de
+     * TEXTO porque el defecto es un ternario que nadie mira. (x_x)</p>
+     */
+    @Test
+    void sinAlturaLaDireccionSeAplana() throws Exception {
+        String glsl = Files.readString(KERNEL);
+        assertTrue(glsl.contains("if (h == H_SIN_DATO) {") && glsl.contains("dpos.y = 0.0;"),
+                "sin dato de altura la direccion no puede inclinarse hacia el fondo de la caja");
+        assertFalse(glsl.contains("objetivo.y = centro.y"),
+                "el fondo de la caja no es el suelo de la columna");
+    }
 }
