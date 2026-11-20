@@ -91,6 +91,22 @@ const float LADDER_COLA_MAX = 0.12;
  *  luminancia. Al 100 % el color es el exacto de la fuente; al 0 % queda el blanco de vanilla, que es
  *  justo lo que el General no quiere. 0,8 da color inequivoco sin que la penumbra se vuelva sepia,
  *  porque `orgTinte` ya devuelve el brillo original. (⌒‿⌒) */
+/**
+ * [DELTA] LUMINA 2.0 (2026-11-19, T13) **LA COLA NO ES SOLO DIRECTA: LLEVA UNA PARTE ISOTROPA.**
+ *
+ * <p>MEDIDO: el suelo daba `R-B = 0,0000` a CUALQUIER distancia en las dos escenas de prueba. No era un
+ * bug del `N.L` (T10 lo arreglo y los muros se encendieron): es que la direccion a una fuente que esta a
+ * la MISMA altura es horizontal, asi que el `cos` de un suelo vale 0 y la cola no le llega. El jugador
+ * camina sobre superficies horizontales => "apenas me alejo se ve el degradamiento de la luz", que es
+ * exactamente lo que reporto el General. Un resplandor lejano no es una lampara puntual: es luz difusa
+ * de muchas fuentes y de un volumen, y su parte difusa NO depende del angulo.</p>
+ *
+ * <p>Modelo: `nl = mix(max(N.L, 0), 1, AMBIENTE)` = `(1-AMBIENTE)*max(N.L,0) + AMBIENTE`. Con 0,35 una
+ * cara de espaldas recibe el 35 % y la que mira a la fuente el 100 %: la DIRECCION SIGUE LEYENDOSE (el
+ * defecto de T7 era el 100 % para las dos caras) y el suelo deja de estar a cero. (o_-)</p>
+ */
+const float ORG_COLA_AMBIENTE = 0.35;
+
 const float LADDER_TONO_FUERZA = 0.8;
 /** La luminancia (Rec. 709). Es la que se conserva al teñir: si se conserva la ENERGIA y no la
  *  luminancia, la luz naranja (que pierde el azul) sale mas oscura y la penumbra se ve MARRON. (o_-) */

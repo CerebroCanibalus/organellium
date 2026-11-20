@@ -173,6 +173,12 @@ class AutoridadContinuaTest {
                             + "(`worldPos` es relativo a la camara): la cara que vemos mira al observador");
             assertTrue(src.contains("max(dot(nCola, vColaE.xyz), 0.0)"),
                     p.getFileName() + ": el N.L de la cola usa la normal orientada");
+            // [DELTA] T13 (2026-11-19): y lleva una parte ISOTROPA. Sin ella el suelo (N.L = 0) no
+            // recibe NADA y la luz se acaba al caminar: medido 0,0000 en las dos escenas de prueba.
+            assertTrue(src.contains("ORG_COLA_AMBIENTE"),
+                    p.getFileName() + ": la cola tiene que tener parte difusa o el suelo se queda a cero");
+            assertTrue(src.contains("mix(max(dot(nCola, vColaE.xyz), 0.0), 1.0, ORG_COLA_AMBIENTE)"),
+                    p.getFileName() + ": la parte difusa entra con `mix`, no sumando (sumar desborda)");
             assertFalse(src.contains("max(dot(planeN, vColaE.xyz), 0.0)"),
                     p.getFileName() + ": con `planeN` crudo el signo es una loteria (medido: cola muerta)");
         }

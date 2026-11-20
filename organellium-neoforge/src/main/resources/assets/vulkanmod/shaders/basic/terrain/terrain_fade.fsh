@@ -298,7 +298,8 @@ void main() {
         nCola = -nCola;
     }
     vanillaColor.rgb = min(vanillaColor.rgb + texelColor.rgb * vColaTone
-            * (max(dot(nCola, vColaE.xyz), 0.0) * LADDER_COLA_MAX), vec3(1.0));
+            * (mix(max(dot(nCola, vColaE.xyz), 0.0), 1.0, ORG_COLA_AMBIENTE)
+                    * LADDER_COLA_MAX), vec3(1.0));
     fragColor = linear_fog(vanillaColor, vertexDistance, FogStart, FogEnd, FogColor);
         return;
     }

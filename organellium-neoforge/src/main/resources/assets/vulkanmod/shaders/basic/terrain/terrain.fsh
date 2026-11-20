@@ -296,7 +296,9 @@ void main() {
         if (dot(nCola, worldPos) > 0.0) {
             nCola = -nCola;
         }
-        float nlCola = max(dot(nCola, vColaE.xyz), 0.0);
+        // [DELTA] T13 (2026-11-19): `nl` = directa respetando el signo + una parte ISOTROPA. Sin la
+        // isotropa el suelo (N.L = 0) no recibe nada y la luz "se acaba" al caminar (medido: 0,0000).
+        float nlCola = mix(max(dot(nCola, vColaE.xyz), 0.0), 1.0, ORG_COLA_AMBIENTE);
         vanillaColor.rgb = min(vanillaColor.rgb
                 + texelColor.rgb * vColaTone * (nlCola * LADDER_COLA_MAX), vec3(1.0));
 
