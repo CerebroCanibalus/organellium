@@ -522,6 +522,13 @@ function Verify-LuzEscena {
         Write-Host ("[luz-escena] FALLO: shaders ROTOS -> " + $roto.Line.Trim()) -ForegroundColor Red
         return $false
     }
+    # [DELTA] T14 (2026-11-19): si la camara no se aplico, la foto es de OTRO sitio (el spawn) y la
+    # corrida NO vale. Medido dos veces hoy: el `tp` se perdia y el log decia "escena aplicada".
+    $cam = Select-String -Path $log -Pattern '\[Shot\] FALLO: la camara' | Select-Object -Last 1
+    if ($cam) {
+        Write-Host ("[luz-escena] FALLO: la camara no se aplico -> " + $cam.Line.Trim()) -ForegroundColor Red
+        return $false
+    }
     $sp = Select-String -Path $log -Pattern 'spirv. pedidos' | Select-Object -Last 1
     if ($sp) { Write-Host ("  " + $sp.Line.Trim()) }
     $foto = Select-String -Path $log -Pattern 'Saved screenshot' | Select-Object -Last 1
@@ -543,6 +550,12 @@ function Verify-LuzBorde {
     $roto = Select-String -Path $log -Pattern 'rotos=([1-9]\d*)' | Select-Object -Last 1
     if ($roto) {
         Write-Host ("[luz-borde] FALLO: shaders ROTOS -> " + $roto.Line.Trim()) -ForegroundColor Red
+        return $false
+    }
+    # [DELTA] T14 (2026-11-19): la camara perdida invalida la foto (ver Verify-LuzEscena).
+    $cam = Select-String -Path $log -Pattern '\[Shot\] FALLO: la camara' | Select-Object -Last 1
+    if ($cam) {
+        Write-Host ("[luz-borde] FALLO: la camara no se aplico -> " + $cam.Line.Trim()) -ForegroundColor Red
         return $false
     }
     # LA ESCALERA TIENE QUE ESTAR VIVA: `n=` > 0 (hay emisores) y `raices=` > 0 (el arbol los tiene) y

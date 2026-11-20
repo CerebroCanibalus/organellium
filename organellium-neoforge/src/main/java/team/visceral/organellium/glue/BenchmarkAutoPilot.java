@@ -139,6 +139,43 @@ public final class BenchmarkAutoPilot {
      * ultima. Formato del request: `camseq=x y z yaw pitch;x y z yaw pitch;...`
      */
     private volatile String[] pendingCamSeq = new String[0];
+    /**
+     * [DELTA] LUMINA 2.0 (2026-11-19, T14) **LA CAMARA QUE SE MANDO, PARA VERIFICARLA Y REPETIRLA.**
+     *
+     * <p>MEDIDO dos veces el 19-11 (la escena `lejos` a ganancia 32 y la `borde` a 16): la foto salio
+     * del SPAWN con el HUD de tutorial y la escena aplicada (el log decia "32 comandos"), o sea que el
+     * `tp` y los `fill` se habian perdido. El estado 0 arma en cuanto existe `mc.player`, que puede
+     * ser ANTES de que el servidor tenga al jugador; con `cam=` (sin `camseq`) la camara solo se manda
+     * en ese estado, asi que se pierde y nada lo nota: la corrida parece buena y la foto no vale.</p>
+     *
+     * <p>Ahora la camara se guarda, se RE-MANDA al empezar el paso de la foto (cuando el mundo ya
+     * esta) y se VERIFICA antes del disparo. Si no coincide, el log lleva
+     * {@code [Shot] FALLO: la camara no se aplico} y los verificadores del banco declaran la corrida
+     * invalida en vez de medir un mundo que no es. (x_x)</p>
+     */
+    private volatile String camMandada;
+    /** Reintentos de la camara antes de declarar la corrida invalida. */
+    private int camReintentos;
+
+    /** True si el jugador esta donde la camara pidio (3 bloques de margen). (o_-) */
+    private boolean camaraAplicada() {
+        Minecraft juego = Minecraft.getInstance();
+        if (camMandada == null || juego.player == null) {
+            return true;
+        }
+        String[] p = camMandada.trim().split(" ");
+        if (p.length < 3) {
+            return true;                         // formato raro: no se bloquea la captura por esto
+        }
+        try {
+            double dx = juego.player.getX() - Double.parseDouble(p[0]);
+            double dy = juego.player.getY() - Double.parseDouble(p[1]);
+            double dz = juego.player.getZ() - Double.parseDouble(p[2]);
+            return dx * dx + dy * dy + dz * dz < 9.0;
+        } catch (NumberFormatException e) {
+            return true;
+        }
+    }
     private int shotState;
     private int shotTick;
     private int shotIndex;
@@ -839,6 +876,7 @@ public final class BenchmarkAutoPilot {
                         int pitch = Integer.getInteger("organellium.shot.pitch", 25);
                         cam = String.format(java.util.Locale.ROOT, "%d %d %d 45 %d", bx, sy + altura, bz, pitch);
                     }
+                    camMandada = cam;             // T14: se guarda para verificarla y repetirla
                     mc.player.connection.sendCommand("tp @s " + cam);
                     // [DELTA] 2026-10-19: item en la MANO por propiedad de test. Es lo unico que hace
                     // VISIBLE la luz dinamica (L4) en una captura: sin fuente en la mano no hay termino.
@@ -918,6 +956,18 @@ public final class BenchmarkAutoPilot {
                 // El `tp` se manda al PRINCIPIO del paso y la foto se toma al FINAL => la camara tiene
                 // `pendingShotStep` ticks para asentarse (si no, la foto sale con la camara en
                 // movimiento => el diff mide el movimiento, no la luz).
+                // [DELTA] T14: para `cam=` (sin `camseq`) la camara se RE-MANDA aqui, con el mundo ya
+                // cargado y `pendingShotStep` ticks para asentarse. Era el unico sitio donde podia
+                // perderse sin que nadie lo notara.
+                if (shotTick == 0 && pendingCamSeq.length == 0 && camMandada != null
+                        && mc.player != null && mc.player.connection != null) {
+                    if (!camaraAplicada() && camReintentos < 2) {
+                        camReintentos++;
+                        LOGGER.warn("[Shot] la camara no estaba aplicada; reintento {}", camReintentos);
+                    }
+                    mc.player.connection.sendCommand("time set " + pendingDaytime);
+                    mc.player.connection.sendCommand("tp @s " + camMandada);
+                }
                 if (shotTick == 0 && pendingCamSeq.length > 0 && mc.player != null
                         && mc.player.connection != null) {
                     int ci = Math.min(shotIndex, pendingCamSeq.length - 1);
@@ -949,6 +999,15 @@ public final class BenchmarkAutoPilot {
                     // del disparo: cerrarla antes deja tiempo a que cualquier cosa la vuelva a abrir.
                     if (mc.screen != null) {
                         mc.setScreen(null);
+                    }
+                    // [DELTA] T14: ULTIMA verificacion antes del disparo. Una foto con la camara en otro
+                    // sitio no es una medida: se dice en el log y los verificadores la tumban.
+                    if (!camaraAplicada()) {
+                        LOGGER.error("[Shot] FALLO: la camara no se aplico (pedida {}, jugador en {} {} {})"
+                                        + " => la foto NO vale",
+                                camMandada, mc.player == null ? "?" : mc.player.getX(),
+                                mc.player == null ? "?" : mc.player.getY(),
+                                mc.player == null ? "?" : mc.player.getZ());
                     }
                     String name = pendingShots > 1 ? pendingShotName + "-" + shotIndex : pendingShotName;
                     ScreenshotCapture.grab(name);
