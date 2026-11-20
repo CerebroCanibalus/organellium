@@ -85,7 +85,21 @@ public final class PaseLuz {
      * el resplandor lejano de un campo de lava ponia un 20 % de luz sobre TODO el terreno visible: la
      * captura del General lo enseño como una capa de pintura marron. 31/255 se lee como resplandor.</p>
      */
-    public static final float TAIL_MAX = 0.12f;
+    /**
+     * [DELTA] LUMINA 2.0 (2026-11-19, T15) **EL TOPE ES LO UNICO QUE MANDA EN EL CAMPO LEJANO: 0,12 -> 0,20.**
+     *
+     * <p>MEDIDO: a 86/180 bloques de un lago de lava la ganancia 32 da EXACTAMENTE lo mismo que la 16
+     * (suelo identico nivel a nivel, muros +1/+2 de 255). El campo ya esta SATURADO en el tope, asi que
+     * lo unico que fija el brillo de todo el campo lejano es este numero. Con 0,12 el suelo recibia
+     * 6/255 de ambar (se lee, pero poco: el General dice que "apenas se aleja se ve el degradamiento") y
+     * un muro a 180 bloques 13/255.</p>
+     *
+     * <p>0,20 no repite el velo del 16-11 aunque sea EL MISMO numero que se probo entonces: aquella vez
+     * la cola entraba SIN direccion (escalar isotropo) y con la radiancia vieja (`(L-1)^2/L` = 12 en vez
+     * de 1). Ahora la cara que no mira a la fuente recibe el 35 % (`ORG_COLA_AMBIENTE`) y el suelo un
+     * 35 %, no el 100 %. (o_-)</p>
+     */
+    public static final float TAIL_MAX = 0.2f;
 
     /** Un nodo del arbol: un grupo de fuentes (o, en la hoja, las fuentes mismas). (o_-) */
     private static final class Nodo {

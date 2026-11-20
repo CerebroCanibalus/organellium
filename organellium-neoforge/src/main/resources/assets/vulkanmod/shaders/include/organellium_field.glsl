@@ -86,7 +86,7 @@ const int LADDER_DIR_BASE = LADDER_BASE + LADDER_CELLS;
  *  VELO de un 20 % de luz sobre todo el terreno visible: se leia como una capa de pintura marron, no como
  *  luz (la captura del General). El tope no es una perilla de gusto: marca donde el campo lejano deja de
  *  poder alterar el aspecto de una superficie oscura. 31/255 = 12 %, que se ve como resplandor. (x_x)</p> */
-const float LADDER_COLA_MAX = 0.12;
+const float LADDER_COLA_MAX = 0.2;      // ESPEJO de PaseLuz.TAIL_MAX (lo vigila PaseUnicoTest)
 /** Cuanto manda el TONO sobre la luz de bloque de vanilla (que es blanca), DESPUES de compensar la
  *  luminancia. Al 100 % el color es el exacto de la fuente; al 0 % queda el blanco de vanilla, que es
  *  justo lo que el General no quiere. 0,8 da color inequivoco sin que la penumbra se vuelva sepia,

@@ -52,7 +52,7 @@ const float NODO_ERROR = 1.0 / 255.0;
  *  `[DELTA] (2026-11-16, noche 2)` ERA 0,2 (51/255) y con ese tope el resplandor de un campo de lava
  *  dejaba un VELO del 20 % de luz sobre todo el terreno visible: una capa de pintura. 0,12 (31/255) se lee
  *  como resplandor y no altera el color de una superficie oscura. */
-const float COLA_MAX = 0.12;
+const float COLA_MAX = 0.2;
 
 // La oclusion: el mapa de alturas (y la rejilla de secciones para las cuevas). Va en el MISMO buffer
 // que antes, asi que las constantes no cambian.
