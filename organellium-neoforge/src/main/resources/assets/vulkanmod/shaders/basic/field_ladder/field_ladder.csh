@@ -94,6 +94,17 @@ layout(push_constant) uniform PasePush {
     int originY;
     int originZ;
     uint atlasW;
+    /**
+     * [DELTA] LUMINA 2.0 (2026-11-19, T11) **LA GANANCIA DE LA COLA, EN CALIENTE.**
+     *
+     * <p>Estaba compilada como una constante (`COLA_GANANCIA`, 4,0) y por eso la magnitud del campo
+     * lejano NO se podia medir: para cambiar el numero habia que recompilar y correr otra sesion, y el
+     * ruido entre sesiones es del 2-3 % (landmine 6). Con el valor en el push constant, la ganancia es
+     * una PERILLA (`organellium.light.field.colaGanancia`) y el A/B se hace con el MISMO cliente, que es
+     * la unica forma de ver un efecto fino (landmine 138). El tope no se mueve: `x/(1+x)` sigue acotado
+     * por `COLA_MAX`, la ganancia solo decide CUANTO ANTES se llega a el. (o_-)</p>
+     */
+    float ganancia;
 } pc;
 
 const int GRID = 64;
@@ -512,8 +523,10 @@ void main() {
     //
     // El TOPE no se toca: `x = magAcc * GANANCIA / COLA_MAX` y despues `x/(1+x)` => la cola sigue sin
     // poder pasar de COLA_MAX (31/255). Lo que cambia es cuanto antes llega a el.
-    const float COLA_GANANCIA = 4.0;
-    float x = magAcc * COLA_GANANCIA / COLA_MAX;
+    // [DELTA] T11 (2026-11-19): la ganancia llega del push constant (perilla, no constante).
+    // El suelo `max(..., 1e-4)` es por si el flag llega a 0: con 0 la cola desaparece sin avisar y eso
+    // es un camino apagado en silencio (landmine 102), no una decision. Para apagarla esta `light.ladder`.
+    float x = magAcc * max(pc.ganancia, 1.0e-4) / COLA_MAX;
     float mag = x / (1.0 + x);
     int idx = int(pc.base) + id;
     imageStore(ladderImage, ivec2(idx % int(pc.atlasW), idx / int(pc.atlasW)),

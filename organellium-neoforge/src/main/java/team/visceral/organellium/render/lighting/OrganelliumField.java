@@ -945,7 +945,21 @@ public final class OrganelliumField {
     private static long lastNodosPub = -1;
     private static long lastLadderLogNs;
     /** 7 uints: nivel, base, originX/Y/Z, atlasW, copiar. */
-    private static final int LADDER_PUSH_SIZE = 7 * Integer.BYTES;
+    /**
+     * [DELTA] LUMINA 2.0 (2026-11-19, T11) **LA GANANCIA DE LA COLA ES UNA PERILLA.**
+     *
+     * <p>Era `const float 4.0` en el kernel: para medirla habia que recompilar y cambiar de sesion, o
+     * sea que la magnitud del campo lejano no se podia A/B (el ruido entre sesiones es 2-3 % y el efecto
+     * que se busca esta justo ahi, landmine 6/138). Ahora viaja en el push constant y se lee de
+     * {@code organellium.light.field.colaGanancia}. El valor efectivo sale en la telemetria
+     * {@code [escalera] ... ganancia=} para que "no cambia nada" y "el flag no llego" no sean la misma
+     * foto (landmine 131). Default 4,0 (el que se venia usando). (o_-)</p>
+     */
+    public static final float LADDER_GANANCIA = team.visceral.organellium.glue.config.OrganelliumFlags
+            .getFloat("organellium.light.field.colaGanancia", 4.0f);
+
+    /** 7 campos de 4 bytes + la ganancia (T11). ESPEJO del bloque `PasePush` del kernel. */
+    private static final int LADDER_PUSH_SIZE = 8 * Integer.BYTES;
     private static final java.nio.ByteBuffer LADDER_PUSH =
             java.nio.ByteBuffer.allocateDirect(LADDER_PUSH_SIZE).order(java.nio.ByteOrder.LITTLE_ENDIAN);
     /** El buffer de la subida: los valores de UNA seccion (16 KB con lattice 16). */
@@ -1469,9 +1483,10 @@ public final class OrganelliumField {
             long ahora = System.nanoTime();
             if (LADDER_ENABLED && ahora - lastLadderLogNs > 3_000_000_000L) {
                 lastLadderLogNs = ahora;
-                Initializer.LOGGER.info("[escalera] n={} pasadas={} sucia={} capa={} {} {} {}", LadderEmitters.count(),
-                        ladderRuns, ladderDirty, ArbolLuz.raicesConLuz(), ArbolLuz.stats(),
-                        LadderEmitters.stats(), LadderHeights.stats());
+                Initializer.LOGGER.info("[escalera] n={} pasadas={} sucia={} capa={} ganancia={} {} {} {}",
+                        LadderEmitters.count(), ladderRuns, ladderDirty, ArbolLuz.raicesConLuz(),
+                        LADDER_GANANCIA, ArbolLuz.stats(), LadderEmitters.stats(),
+                        LadderHeights.stats());
             }
             // [DELTA] P4 (2026-10-20): GUARDAR EL CACHE. Solo con la cola de horneado VACIA (el juego
             // quieto): el readback del atlas es un STALL (la CPU espera a la GPU) y hacerlo mientras
@@ -4445,6 +4460,7 @@ public final class OrganelliumField {
             LADDER_PUSH.putInt(oy);
             LADDER_PUSH.putInt(oz);
             LADDER_PUSH.putInt(ATLAS_W);
+            LADDER_PUSH.putFloat(LADDER_GANANCIA);       // T11: offset 28, ESPEJO de `pc.ganancia`
             LADDER_PUSH.flip();
             ladderPipeline.bind(cb);
             ladderPipeline.pushConstants(cb, LADDER_PUSH);

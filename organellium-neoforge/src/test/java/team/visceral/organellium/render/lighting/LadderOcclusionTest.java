@@ -220,4 +220,32 @@ class LadderOcclusionTest {
         assertTrue(trozo.indexOf("VK_DESCRIPTOR_TYPE_STORAGE_IMAGE") < trozo.indexOf("VK_DESCRIPTOR_TYPE_STORAGE_BUFFER"),
                 "el binding 0 es la IMAGEN del atlas: el primer descriptor tiene que ser STORAGE_IMAGE");
     }
+
+    /**
+     * **LA GANANCIA DE LA COLA ES UNA PERILLA Y EL PUSH TIENE QUE LLEVARLA.**
+     *
+     * <p>Estaba como `const float COLA_GANANCIA = 4.0` en el kernel: la magnitud del campo lejano no se
+     * podia A/B sin recompilar y cambiar de sesion, y el efecto buscado esta por debajo del ruido entre
+     * sesiones (landmine 6/138). Ahora viaja en el push constant. Si el bloque `PasePush` y el
+     * `putFloat` de Java se desalinean, la GPU lee un float de la basura: la cola sale a tope o a cero y
+     * ninguno de los dos da error (landmine 165/131). Es una puerta de TEXTO porque el defecto es UN
+     * campo. (x_x)</p>
+     */
+    @Test
+    void laGananciaDeLaColaViajaEnElPushConstant() throws Exception {
+        String glsl = Files.readString(KERNEL);
+        assertTrue(glsl.contains("float ganancia;"),
+                "el bloque PasePush del kernel tiene que declarar la ganancia");
+        assertTrue(glsl.contains("magAcc * max(pc.ganancia, 1.0e-4)"),
+                "la cola tiene que usar la ganancia del push, no una constante compilada");
+        assertFalse(glsl.contains("const float COLA_GANANCIA ="),
+                "la ganancia ya no puede ser una constante: era lo que impedia medirla");
+        Path campo = Path.of("src/main/java/team/visceral/organellium/render/lighting/OrganelliumField.java");
+        String java = Files.readString(campo);
+        // 7 campos de 4 bytes + la ganancia
+        assertTrue(java.contains("private static final int LADDER_PUSH_SIZE = 8 * Integer.BYTES;"),
+                "el tamano del push tiene que incluir la ganancia (7 ints + 1 float)");
+        assertTrue(java.contains("LADDER_PUSH.putFloat(LADDER_GANANCIA);"),
+                "y Java tiene que escribirla, en el MISMO orden que el kernel la declara");
+    }
 }
