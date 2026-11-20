@@ -141,11 +141,12 @@ class PaseUnicoTest {
         assertTrue(k.contains("const int RESTO_RGB = " + LadderEmitters.RESTO_RGB + ";"), "RESTO_RGB");
         assertTrue(k.contains("const int GRID = " + OrganelliumField.LADDER_GRID + ";"), "GRID");
         assertTrue(k.contains("const int GRID_Y = " + OrganelliumField.LADDER_GRID_Y + ";"), "GRID_Y");
-        assertTrue(k.contains("const int PASE_LADO = 16;"), "la celda del pase unico son 16 bloques");
+        // [DELTA] T8 (2026-11-19): 8 bloques por celda (el doble de resolucion en el campo visible).
+        assertTrue(k.contains("const int PASE_LADO = 8;"), "la celda del pase unico son 8 bloques");
         // Y que el arbol cabe en el atlas: una capa de 1024x128x1024 bloques.
         assertEquals(OrganelliumField.LADDER_CELLS, OrganelliumField.LADDER_GRID
                 * OrganelliumField.LADDER_GRID_Y * OrganelliumField.LADDER_GRID);
-        assertEquals(64 * 16, (int) Math.pow(2, 10), "la rejilla cubre 1024 bloques (la ventana)");
+        assertEquals(64 * 8, 512, "la rejilla cubre 512 bloques (+-256): mas que la distancia de render");
         // [DELTA] T7 (2026-11-19): DOS texeles por celda -tono+magnitud y DIRECCION-. Sigue siendo una
         // sola CAPA (una rejilla): el segundo texel es el vector de irradiancia, no otro nivel.
         assertEquals(2, OrganelliumField.LADDER_LEVELS,

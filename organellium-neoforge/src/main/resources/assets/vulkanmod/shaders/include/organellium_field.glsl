@@ -237,7 +237,9 @@ vec4 fieldSample(ivec3 worldSec, ivec3 ls) {
  * la mezcla correcta entre dos fuentes: manda la que mas ilumina el punto. (x_x)</p>
  */
 vec4 orgLadderSample(vec3 local) {
-    const int lado = 16;
+    // [DELTA] T8: ESPEJO de `field_ladder.csh` (`PASE_LADO = 8`). Si los dos lados no dicen lo mismo,
+    // la cola se lee corrida la mitad de una celda y el sintoma es "la luz esta desplazada".
+    const int lado = 8;
     // [DELTA] (2026-11-16) SIN Y: la cola es un campo 2D sobre XZ (una celda en Y). Antes habia 8 celdas
     // en Y, o sea una BANDA de 128 bloques que ademas seguia al jugador: fuera de ella la cola
     // desaparecia. Eso era "la luz aparece solo si me levanto mucho en el aire". (x_x)
@@ -305,7 +307,7 @@ vec4 orgColaLuz(vec3 blockWorld) {
  * termino en ~0 porque la magnitud sera 0.</p>
  */
 vec3 orgLadderDir(vec3 local) {
-    const int lado = 16;
+    const int lado = 8;                       // ESPEJO de `PASE_LADO` (T8)
     const float off = float((LADDER_GRID / 2) * lado - 64);
     ivec2 c = ivec2(floor(vec2(local.x + off, local.z + off) / float(lado)));
     if (c.x < 0 || c.x >= LADDER_GRID || c.y < 0 || c.y >= LADDER_GRID) {

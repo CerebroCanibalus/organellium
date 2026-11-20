@@ -99,8 +99,21 @@ layout(push_constant) uniform PasePush {
 const int GRID = 64;
 const int GRID_Y = 1;                     // la cola es 2D sobre XZ (ESPEJO: OrganelliumField.LADDER_GRID_Y)
 const int CELLS = GRID * GRID_Y * GRID;   // 4096
-/** Bloques por celda del pase unico. La rejilla cubre 64*16 = 1024 bloques = la ventana. */
-const int PASE_LADO = 16;
+/**
+ * [DELTA] LUMINA 2.0 (2026-11-19, T8) **8 BLOQUES POR CELDA, NO 16.**
+ *
+ * <p>La rejilla son 4.096 celdas (64x64) y estaban repartidas en 16 bloques = 1.024 bloques de lado,
+ * o sea +-512: el doble de la distancia de render por defecto (12 chunks = 192). Con 8 bloques cubre
+ * +-256, que sigue sobrando para lo que se ve, y la celda pasa a medir la MITAD en todo el campo
+ * visible. Coste: CERO memoria y CERO calculo (es el mismo dispatch de 4.096 hilos); lo unico que se
+ * pierde es el anillo de 256 a 512 bloques, que hoy queda detras de la niebla.</p>
+ *
+ * <p>El muestreo (`orgLadderSample` / `orgLadderDir`) tiene que decir el MISMO numero: si divergen, la
+ * cola se lee corrida 8 bloques por celda (la mitad del mundo) y nadie sabria por que. (x_x)</p>
+ */
+const int PASE_LADO = 8;
+/** La rejilla cubre 64*8 = 512 bloques de lado (+-256 desde la caja). */
+const int PASE_LADO_TOTAL = 64 * PASE_LADO;
 /** Cuanto se levantan los dos extremos del rayo (la luz lejana viaja por el aire, no a ras de suelo). */
 const int RAYO_LEVANTE = 6;
 /** El tope de nodos que se visitan por celda (el contrato mide ~56; 192 es el cinturon). */
@@ -489,7 +502,18 @@ void main() {
     // apuntando al tope: el mismo lago da 0,99·tope en su vera y 0,5·tope donde la fisica pide la mitad.
     // Lo que se ve es un GRADIENTE, que es lo que una fuente de luz tiene que parecer. (⌒‿⌒)
     vec3 tono = orgTono(mejorColor, mejorW);
-    float x = magAcc / COLA_MAX;
+    // [DELTA] LUMINA 2.0 (2026-11-19, T8) **LA GANANCIA DE LA COLA: 4.**
+    //
+    // MEDIDO en la escena `borde` (T7): con la escalera ya encendida y direccion, un lago de lava de
+    // 9x9 a 100 bloques aportaba ~2 % del lightmap y el muro solo cambiaba de R-B +0,020 a +0,043: se
+    // ve, pero "aun falta". La ley `n^2/d^2` con `intensidadDeNivel(15)` deja la cola MUY por debajo de
+    // la continuidad con vanilla en el borde del circulo (vanilla vale 1/16 = 0,0625 a 15 bloques y
+    // nosotros damos 0,0044). 4x la lleva a ~8 % a 100 bloques y sigue plana lejos.
+    //
+    // El TOPE no se toca: `x = magAcc * GANANCIA / COLA_MAX` y despues `x/(1+x)` => la cola sigue sin
+    // poder pasar de COLA_MAX (31/255). Lo que cambia es cuanto antes llega a el.
+    const float COLA_GANANCIA = 4.0;
+    float x = magAcc * COLA_GANANCIA / COLA_MAX;
     float mag = x / (1.0 + x);
     int idx = int(pc.base) + id;
     imageStore(ladderImage, ivec2(idx % int(pc.atlasW), idx / int(pc.atlasW)),
