@@ -405,15 +405,15 @@ elseif ($Escena -eq 'borde') {
         'gamemode spectator;wait 20;' +
         'fill -40 195 -12 40 216 140 minecraft:air;wait 8;' +
         'fill -16 199 -10 16 199 130 minecraft:smooth_stone;wait 6;' +
-        'fill -4 199 96 4 199 104 minecraft:lava;wait 4;' +
-        'fill -16 200 112 16 205 112 minecraft:smooth_stone;wait 3;' +
-        'fill 9 200 62 10 205 82 minecraft:smooth_stone;wait 3;' +
+        'fill -4 199 66 4 199 74 minecraft:lava;wait 4;' +
+        'fill -16 200 82 16 205 82 minecraft:smooth_stone;wait 3;' +
+        'fill 9 200 32 10 205 52 minecraft:smooth_stone;wait 3;' +
         # [DELTA] (2026-11-19) EL BARRIDO DE LA ESCALERA VA A 4 CHUNKS/FRAME: la ventana son 4.225
         # chunks, asi que la PRIMERA pasada tarda ~1.056 frames (35 s a 30 fps) y la lava de esta escena
         # (a 6 chunks) solo la ve la SEGUNDA. Con `wait 200` la foto salia con la escalera VACIA
         # (`n=0` en el log) y el suelo negro. 1500 frames = 50 s a 30 fps: pasada completa + margen.
         'tp @s 0 202 -6 0 2;wait 1500')
-    Write-Host '[captura] escena=borde (lago de lava a 100 bloques FUERA de la caja: suelo, muro de frente y panel lateral)'
+    Write-Host '[captura] escena=borde (lago de lava a 72 bloques FUERA de la caja: suelo, muro de frente y panel lateral)'
 }
 elseif ($Escena -eq 'noche') {
     # Meseta de 25x25 a medianoche. Cuatro antorchas (union de charcos), alma azul y linterna blanca,

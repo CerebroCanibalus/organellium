@@ -524,7 +524,14 @@ void main() {
     // `vec4(0.5, 0.5, 0.5, 255)` = "sin direccion" (el vector (0,0,0) no se puede normalizar); el alfa
     // 255 marca que hay dato. El vector va de la CELDA a la FUENTE: es la direccion desde la que llega
     // la luz, que es la que el vertex necesita para el `N.L`.
-    vec3 dpos = mejorPos - vec3(centro);
+    // [DELTA] LUMINA 2.0 (2026-11-19, T8-ter) **LA DIRECCION SALE DEL SUELO, NO DEL FONDO DE LA CAJA.**
+    //
+    // `centro.y` es el centro de la celda en Y, y la rejilla tiene UNA celda en Y anclada al ORIGEN de
+    // la caja (que esta 32 bloques por DEBAJO del jugador): con el jugador en y=202 el centro vale 164
+    // y la lava esta en 199 => la direccion salia inclinada 19 grados hacia arriba EN TODAS PARTES (y
+    // el `N.L` de un suelo horizontal salia 0,33 donde la fisica pide ~0). La altura que manda es la de
+    // la COLUMNA, que es la que ya usa el objetivo del rayo (`objetivo.y`). (x_x)
+    vec3 dpos = mejorPos - vec3(centro.x, objetivo.y, centro.z);
     float dlen = length(dpos);
     vec3 dir = (dlen > 1e-4) ? dpos / dlen : vec3(0.0);
     int didx = int(pc.base) + CELLS + id;
