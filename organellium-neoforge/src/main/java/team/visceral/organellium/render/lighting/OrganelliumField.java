@@ -953,10 +953,19 @@ public final class OrganelliumField {
      * que se busca esta justo ahi, landmine 6/138). Ahora viaja en el push constant y se lee de
      * {@code organellium.light.field.colaGanancia}. El valor efectivo sale en la telemetria
      * {@code [escalera] ... ganancia=} para que "no cambia nada" y "el flag no llego" no sean la misma
-     * foto (landmine 131). Default 4,0 (el que se venia usando). (o_-)</p>
+     * foto (landmine 131).</p>
+     *
+     * <p><b>EL DEFAULT ES 16, Y ES UNA DECISION MEDIDA</b> (escena `lejos`, A/B pareado sobre el mismo
+     * mundo, un lago de lava de 13x9 a 86/134/180 bloques de la camara). La ganancia NO cambia el brillo
+     * de lo que ya esta a tope (medido en `borde`: 4x contra 16x = diferencia media 0,00001 y 0 pixeles);
+     * solo decide a que distancia se llega al tope. Medido con `R-B` (el ambar de la lava sobre el gris
+     * del cielo): a 86 bloques 0,039 -> 0,063 ; a 134 = 0,024 -> 0,047 ; a 180 = 0,016 -> 0,035. El suelo
+     * llano (control de `N·L = 0`) se queda en 0,000 en los dos brazos: no hay velo. Con 4 el resplandor
+     * de un lago de lava a 180 bloques era 4/255 (invisible); con 16 es 9/255, y el tope sigue siendo el
+     * mismo `COLA_MAX`. (o_-)</p>
      */
     public static final float LADDER_GANANCIA = team.visceral.organellium.glue.config.OrganelliumFlags
-            .getFloat("organellium.light.field.colaGanancia", 4.0f);
+            .getFloat("organellium.light.field.colaGanancia", 16.0f);
 
     /** 7 campos de 4 bytes + la ganancia (T11). ESPEJO del bloque `PasePush` del kernel. */
     private static final int LADDER_PUSH_SIZE = 8 * Integer.BYTES;

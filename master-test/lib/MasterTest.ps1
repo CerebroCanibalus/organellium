@@ -556,6 +556,13 @@ function Verify-LuzBorde {
         return $false
     }
     Write-Host ("  " + ($esc.Line -replace '^.*\]: ', '')) -ForegroundColor Green
+    # [DELTA] T11 (2026-11-19): la GANANCIA de la cola tiene que salir en la telemetria. Sin ese numero,
+    # "no cambia nada" y "el flag no llego" son la misma foto (landmine 131): el A/B de la magnitud se
+    # hizo con 4x y con 16x y el log tenia que decir cual estaba puesto.
+    if ($esc.Line -notmatch 'ganancia=') {
+        Write-Host "[luz-borde] FALLO: la telemetria de la escalera no trae la ganancia" -ForegroundColor Red
+        return $false
+    }
     if ([int]$esc.Matches[0].Groups[1].Value -le 0) {
         Write-Host "[luz-borde] FALLO: la escalera no conoce ningun emisor (n=0)" -ForegroundColor Red
         return $false
