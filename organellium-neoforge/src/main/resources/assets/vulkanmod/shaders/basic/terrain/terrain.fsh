@@ -277,7 +277,26 @@ void main() {
         // fuente se queda a 0, que es lo que la fisica dice. Antes la cola entraba SUMADA al color del
         // vertice como escalar; MEDIDO en la escena `borde` (lago de lava a 100 bloques, fuera de la
         // caja): el suelo y el muro del fondo daban la misma luma. (⌒‿⌒)
-        float nlCola = max(dot(planeN, vColaE.xyz), 0.0);
+        //
+        // [DELTA] LUMINA 2.0 (2026-11-19, T10) **LA NORMAL SE ORIENTA AL OBSERVADOR, Y ESE ERA EL BUG.**
+        //
+        // MEDIDO con el instrumento `w=8` en la escena `borde`: la cola LLEGABA al vertex (el suelo y el
+        // muro salian BLANCOS en los tres canales: magnitud muestreada, fuera de la caja y con direccion
+        // escrita) y sin embargo la imagen no se movia NI UN PIXEL respecto de la ganancia 1x. El unico
+        // candidato que quedaba era el SIGNO: `cross(dFdx(worldPos), dFdy(worldPos))` NO tiene una
+        // orientacion prometida (depende del sentido de los vertices), y si sale al reves el `max(...,0)`
+        // apaga TODAS las caras iluminadas, que es exactamente "la cola no hace nada".
+        //
+        // Y NO ES UNA CORAZONADA: la rama de Camille de `terrain_fade.fsh` YA hace este mismo flip
+        // (`if (dot(geoN, worldPos) > 0.0) geoN = -geoN;`). Aqui faltaba. Se orienta contra el rayo de
+        // vista -`worldPos` es relativo a la camara, asi que la cara que VEMOS cumple `dot(n, worldPos) <
+        // 0`- y se hace en un LOCAL para no tocar `outNormal`: la constante de plano de la mascara de AA
+        // se queda bit a bit como estaba. (⌒‿⌒)
+        vec3 nCola = planeN;
+        if (dot(nCola, worldPos) > 0.0) {
+            nCola = -nCola;
+        }
+        float nlCola = max(dot(nCola, vColaE.xyz), 0.0);
         vanillaColor.rgb = min(vanillaColor.rgb
                 + texelColor.rgb * vColaTone * (nlCola * LADDER_COLA_MAX), vec3(1.0));
 

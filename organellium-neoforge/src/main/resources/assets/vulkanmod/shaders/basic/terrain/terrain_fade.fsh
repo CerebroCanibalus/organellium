@@ -289,8 +289,16 @@ void main() {
         // terrain.vsh): el valor del campo se interpola en la cara y no se recorta con el AO por vertice.
 
         // [DELTA] LUMINA 2.0 (2026-11-19, T7): la luz lejana con N.L (ver terrain.fsh).
+        // [DELTA] T10 (2026-11-19): **Y CON LA NORMAL ORIENTADA AL OBSERVADOR**, igual que en
+        // `terrain.fsh`: el `cross` de las derivadas no promete el signo, y sin esto el `max(...,0)`
+        // apaga la cola en el shader del FADE aunque funcione en el otro. Aqui SI es el mismo flip que
+        // esta misma rama ya hace unas lineas mas abajo para `geoN`. (⌒‿⌒)
+    vec3 nCola = planeN;
+    if (dot(nCola, worldPos) > 0.0) {
+        nCola = -nCola;
+    }
     vanillaColor.rgb = min(vanillaColor.rgb + texelColor.rgb * vColaTone
-            * (max(dot(planeN, vColaE.xyz), 0.0) * LADDER_COLA_MAX), vec3(1.0));
+            * (max(dot(nCola, vColaE.xyz), 0.0) * LADDER_COLA_MAX), vec3(1.0));
     fragColor = linear_fog(vanillaColor, vertexDistance, FogStart, FogEnd, FogColor);
         return;
     }
