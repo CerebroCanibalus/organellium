@@ -463,6 +463,73 @@ elseif ($Escena -eq 'lejos') {
         'tp @s 0 202 -6 0 2;wait 1500')
     Write-Host '[captura] escena=lejos (lava DETRAS a 84 bloques; muros a 86/134/180 de ella: la caida de la cola)'
 }
+elseif ($Escena -eq 'escalon-caja') {
+    # ================== S0: DONDE MUERE LA SOMBRA (2026-11-20) ==================
+    # QUE MIDE: el escalon de los ~32-36 bloques, que es lo que el General ve como "me alejo 30-40
+    # bloques y pierde la sombra". No es la caja (+-64 desde el JUGADOR): es el alcance del emisor en
+    # el gather (`OrganelliumFarField.REACH = 32`) y el del near tier (`alcanceDe = min(nivel,15)`).
+    #
+    # SON MUROS Y NO PILARES, y esa fue la primera leccion de esta escena: un pilar de 3 bloques es MAS
+    # ESTRECHO que la celda del far tier (8 bloques), asi que el rayo desde el centro de la celda al
+    # emisor lo ESQUIVA y no hay sombra que medir. El muro mide 17 de ancho y 6 de alto: cualquier
+    # centro de celda detras de el tiene el rayo tapado.
+    #
+    #   lava     z = -10..-2   (13 x 9, el unico emisor)
+    #   muro A   z = 22..24    => a ~24-26 bloques del borde de la lava  => DENTRO del alcance (32)
+    #   muro B   z = 42..44    => a ~44-46 bloques                        => FUERA
+    #
+    # DOS FOTOS en la misma sesion (la sombra de un muro esta DETRAS de el, y desde esa camara no se ve
+    # la del otro: se mira cada uno desde su lado, con el muro al fondo y su sombra delante).
+    #
+    # LA LAVA ES UNA FRANJA LARGA EN X, y no un charco: asi la distancia desde la lava depende SOLO de
+    # Z, y el suelo a la izquierda y a la derecha del muro esta IGUAL de lejos de la fuente. Con un
+    # charco, la referencia lateral estaba 5 bloques mas lejos y el 9 % de "sombra" podia ser geometria.
+    #
+    # El barrido de aire va en losetas de 12 en Z (93 x 21 x 12 = 23.436 < 32.768).
+    $Cmds = ('gamerule sendCommandFeedback false;gamerule doDaylightCycle false;' +
+        'gamemode spectator;wait 20;')
+    for ($z = -14; $z -le 82; $z += 12) {
+        $z1 = [Math]::Min($z + 11, 82)
+        $Cmds += "fill -46 194 $z 46 214 $z1 minecraft:air;wait 3;"
+    }
+    $Cmds += ('fill -44 199 -12 44 199 80 minecraft:smooth_stone;wait 6;' +
+        'fill -40 199 -10 40 199 -2 minecraft:lava;wait 4;' +
+        'fill -10 200 22 10 205 24 minecraft:smooth_stone;wait 2;' +
+        'fill -10 200 42 10 205 44 minecraft:smooth_stone;wait 2;' +
+        # la escalera barre el mundo a 4 chunks/frame: 1500 frames = 50 s a 30 fps (pasada completa)
+        'tp @s 0 213 40 180 45;wait 1500;organellium shot s0-muro-a;' +
+        'tp @s 0 213 60 180 45;wait 40;organellium shot s0-muro-b')
+    Write-Host '[captura] escena=escalon-caja (muros a 25 y 45 bloques de la MISMA lava: dos fotos, el escalon de la sombra)'
+}
+elseif ($Escena -eq 'charco-lago') {
+    # ================== D1/D2: LA FORMA DEL CHARCO LEJANO (2026-11-20) ==================
+    # EL REPORTE DEL GENERAL: en su mundo, un lago de lava deja "un cuadro de oscuridad raro y un campo
+    # de irradiancia cuadrado feo"; pide que "si es intencional la irradiancia, debe ser esferico como
+    # la luz".
+    #
+    # DOS CAUSAS EN EL CODIGO (leidas, no supuestas):
+    #   1. `orgTransmitencia255(ep, center)` arranca DENTRO del bloque emisor: en un lago, el rayo de una
+    #      lava del fondo cruza las otras lavas del propio lago => solo iluminan las del BORDE. De ahi
+    #      la banda oscura y el charco descentrado.
+    #   2. el composito lee el atlas del far tier con `imageLoad` (vecino mas proximo): una celda de 8
+    #      bloques se pinta como un CUADRADO de 8x8. De ahi el escalon cuadrado.
+    #
+    # LA ESCENA: lago de 9x9 en el CENTRO de una plataforma lisa, camara al sur mirando al lago. El
+    # instrumento es un PERFIL RADIAL: la luma del suelo a r = 20, 30 y 40 en 12 direcciones. Un charco
+    # de verdad da max/min ~1,1; un cuadrado da 2-3, y el lado oscuro sale < 0,5 del lado claro.
+    # El barrido de aire va en losetas de 20 en Z (69 x 21 x 20 = 28.980 < 32.768): el de antes
+    # (`fill -34 194 -34 34 214 34` = 92.480) lo rechaza /fill EN SILENCIO (`EscenasFillTest`).
+    $Cmds = ('gamerule sendCommandFeedback false;gamerule doDaylightCycle false;' +
+        'gamemode spectator;wait 20;')
+    for ($z = -34; $z -le 34; $z += 20) {
+        $z1 = [Math]::Min($z + 19, 34)
+        $Cmds += "fill -34 194 $z 34 214 $z1 minecraft:air;wait 3;"
+    }
+    $Cmds += ('fill -30 199 -30 30 199 30 minecraft:smooth_stone;wait 6;' +
+        'fill -4 199 -4 4 199 4 minecraft:lava;wait 4;' +
+        'tp @s 0 205 20 180 25;wait 1500')
+    Write-Host '[captura] escena=charco-lago (lago 9x9 centrado, camara al sur: el perfil radial del charco)'
+}
 elseif ($Escena -eq 'noche') {
     # Meseta de 25x25 a medianoche. Cuatro antorchas (union de charcos), alma azul y linterna blanca,
     # agua y hierba (tintes), un muro para la penumbra y dos bichos (sombra de entidad y N.L).

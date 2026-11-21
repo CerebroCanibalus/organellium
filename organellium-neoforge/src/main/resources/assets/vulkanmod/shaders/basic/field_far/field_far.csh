@@ -218,7 +218,23 @@ void main() {
                     // [DELTA] (2026-11-14) Y la MISMA atenuacion por medios bloques: el far tier es
                     // de celda de 8 bloques, asi que no puede resolver una losa, pero si respetar
                     // que la luz que cruza una no llega entera. (o_-)
-                    uint tr = orgTransmitencia255(ep, center, orgSec, pc.pad0 != 0u);
+                    // [DELTA] D1 (2026-11-20) **EL EMISOR NO SE HACE SOMBRA A SI MISMO.**
+                    //
+                    // EL DEFECTO (reporte del General, 20-11: "un lago de lava deja un cuadro de
+                    // oscuridad raro y un campo de irradiancia cuadrado feo"): el march arranca DENTRO
+                    // del bloque emisor, asi que el rayo de una lava del FONDO del lago cruza las otras
+                    // lavas del propio lago => `tr = 0` => solo iluminan las del BORDE. El charco sale
+                    // descentrado y del otro lado queda una banda oscura (la sombra del propio lago).
+                    //
+                    // LA REGLA: la luz sale de la SUPERFICIE del emisor. Si su bloque es OPACO (lava,
+                    // glowstone, linterna marina) el rayo arranca UN BLOQUE ARRIBA. Un emisor de AIRE
+                    // (antorcha, alma, linterna colgada) NO se toca: ya esta en el aire y subirlo le
+                    // sumaria un bloque de distancia a todo su charco.
+                    //
+                    // Lo que NO cambia: un muro al lado del lago lo sigue tapando (su bloque es opaco y
+                    // el rayo SI lo cruza); lo unico que deja de tapar es el CUERPO DEL EMISOR.
+                    ivec3 epLuz = (opacidadRel(ep, orgSec) != 0) ? (ep + ivec3(0, 1, 0)) : ep;
+                    uint tr = orgTransmitencia255(epLuz, center, orgSec, pc.pad0 != 0u);
                     if (tr == 0u) {
                         continue;
                     }

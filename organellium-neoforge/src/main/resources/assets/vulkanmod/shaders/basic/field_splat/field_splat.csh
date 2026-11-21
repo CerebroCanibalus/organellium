@@ -333,8 +333,36 @@ void main() {
         // OJO: la cobertura se marca ANTES de la oclusion (en el horneado) => un emisor tapado por
         // un muro SIGUE contando => el near tier manda ahi => EL MURO TAPA.
         float farAllowed = (baked.a == 0u) ? 1.0 : 0.0;
-        vec4 farSample = imageLoad(farGather, farTexel(farSlot));
-        vec3 farVal = farSample.rgb * pc.kFar * farAllowed;
+        // [DELTA] D2 (2026-11-20) **EL FAR TIER SE INTERPOLA: TRILINEAL, NO VECINO MAS PROXIMO.**
+        //
+        // EL DEFECTO (mismo reporte: "campo de irradiancia cuadrado feo"; el General pide que "debe ser
+        // esferico como la luz"): aqui se hacia `imageLoad(farGather, farTexel(farSlot))`, o sea el
+        // valor de la celda de 8 bloques entera, constante en 8x8x8 => alrededor de un lago se dibujaba
+        // un CUADRADO con escalon. La celda no es un bloque de color: es una MUESTRA de un campo liso,
+        // y una muestra se interpola.
+        //
+        // Coste declarado: 8 `imageLoad` en vez de 1 (el atlas es un `image2D`, no admite filtro del
+        // sampler). El ALFA no se interpola: es la mascara de autoridad y aqui no se usa (la autoridad
+        // del near tier llega por `baked.a`, por muestra).
+        //
+        // El peso de cada esquina es el producto de los tres ejes con `abs(fr)` (0 en el centro de la
+        // celda, 0,5 en su cara) => en el centro de una celda el resultado es EXACTAMENTE el de antes,
+        // y en la frontera es la media de las dos. (⌒‿⌒)
+        vec3 farVal = vec3(0.0);
+        if (pc.kFar > 0.0) {
+            vec3 fr = (vec3(local) - (vec3(cell) * 8.0 + 4.0)) / 8.0;
+            vec3 au = abs(fr);
+            ivec3 sg = ivec3(fr.x < 0.0 ? -1 : 1, fr.y < 0.0 ? -1 : 1, fr.z < 0.0 ? -1 : 1);
+            for (int k = 0; k < 8; k++) {
+                ivec3 d = ivec3(((k & 1) != 0) ? sg.x : 0, ((k & 2) != 0) ? sg.y : 0,
+                        ((k & 4) != 0) ? sg.z : 0);
+                float w = (((k & 1) != 0) ? au.x : (1.0 - au.x))
+                        * (((k & 2) != 0) ? au.y : (1.0 - au.y))
+                        * (((k & 4) != 0) ? au.z : (1.0 - au.z));
+                farVal += imageLoad(farGather, farTexel(farRingSlot(orgCell + cell + d))).rgb * w;
+            }
+            farVal *= pc.kFar * farAllowed;
+        }
         vec3 nearVal = vec3(float(outv.r), float(outv.g), float(outv.b)) / 255.0;
         const vec3 LUMA = vec3(0.299, 0.587, 0.114);
         vec3 chosen = (dot(farVal, LUMA) > dot(nearVal, LUMA)) ? farVal : nearVal;
