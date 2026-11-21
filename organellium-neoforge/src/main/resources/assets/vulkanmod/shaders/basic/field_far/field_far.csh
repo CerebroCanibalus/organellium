@@ -122,6 +122,9 @@ void main() {
     int vistos = 0;
     int tapados = 0;
     float maxW = 0.0;
+    // [DELTA] S4-sexies-ter (2026-11-21): la DISTANCIA del emisor que MAS aporta. La ganancia del far
+    // tier tiene que entrar CON la distancia (ver el `imageStore` del final). (o_-)
+    float distMax = 0.0;
     // EL COLOR de la fuente que mas aporta (ver el comentario del bucle).
     uint colMax = 0u;              // el MAXIMO (la intensidad, como en vanilla)
     float reach = float(pc.reach);
@@ -295,6 +298,7 @@ void main() {
                     if (w > maxW) {
                         maxW = w;
                         colMax = u1;
+                        distMax = float(dist);
                     }
                     wsum += w;
                 }
@@ -345,5 +349,22 @@ void main() {
                 wsum > 0.0 ? 1.0 : 0.0, 1.0));
         return;
     }
-    imageStore(farGather, texel, vec4(col * maxW * pc.gain, farAlpha));
+    // [DELTA] S4-sexies-ter (2026-11-21) **LA GANANCIA DEL FAR TIER ENTRA CON LA DISTANCIA.**
+    //
+    // MEDIDO en `charco-cenital` con `gain=16` aplicado PLANO: el perfil radial deja de caer (12-15
+    // bloques a luma 0,222) y el iso-contorno de forma ya no encierra el charco: la plataforma entera
+    // se ilumina igual. Es el "todo plano" de siempre, ahora por el extremo contrario.
+    //
+    // LA CAUSA: el far tier evalua la LEY ENTERA en el centro de la celda, y su tramo de cola arranca
+    // en `dist = level` con un valor (1/level)*((level-1)/level)^2 = 0,058 para nivel 15, mientras el
+    // horneado acaba en 0. Multiplicar ese escalon por 16 lo convierte en 0,93: un halo pegado a la
+    // fuente.
+    //
+    // LA REGLA: la ganancia se aplica como una rampa que empieza donde TERMINA el near tier (1x en
+    // `nearReach`) y llega al valor del knob a 2,5 veces ese radio. Asi el borde sigue siendo continuo
+    // (no hay escalon que multiplicar) y a 40+ bloques manda el knob. ESPEJO del valor en el log:
+    // `[far] ... gain=16.0 (rampa 15->37)`. (x_x)
+    float ganancia = mix(1.0, pc.gain,
+            smoothstep(float(pc.nearReach), float(pc.nearReach) * 2.5, distMax));
+    imageStore(farGather, texel, vec4(col * maxW * ganancia, farAlpha));
 }

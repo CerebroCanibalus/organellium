@@ -556,7 +556,11 @@ public final class OrganelliumFarField {
 
     /** La telemetria (el "info" del comando del General). */
     public static String stats() {
-        return "farTier: gather celdas=" + (ATLAS_W * ATLAS_H) + " gain=" + GAIN + " reach=" + REACH
+        // [DELTA] S4-sexies-ter (2026-11-21): la ganancia deja de ser plana => el log tiene que decir
+        // DONDE entra (landmine 131: sin el valor efectivo en el log, "no cambia nada" y "el knob no
+        // llego" son la misma foto). (o_-)
+        return "farTier: gather celdas=" + (ATLAS_W * ATLAS_H) + " gain=" + GAIN
+                + " rampa=" + NEAR_REACH + "->" + Math.round(NEAR_REACH * 2.5f) + " reach=" + REACH
                 + " busqueda=" + BUSQUEDA
                 + " near=" + NEAR_REACH + " k_far=" + K_FAR + " exclusive=" + EXCLUSIVE
                 + " gathers=" + sourceRuns + " listo=" + ready();
