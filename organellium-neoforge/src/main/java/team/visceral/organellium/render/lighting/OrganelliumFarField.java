@@ -52,7 +52,7 @@ import static org.lwjgl.vulkan.VK10.vkCmdPipelineBarrier;
  * arrastra los "tiles viejos" del anillo =&gt; no hay fugas ni luces incompletas por culpa del near
  * tier), no necesita la mascara de tiles validos, no tiene apertura por caras (usa visibilidad), no
  * necesita ping-pong ni reset, y no difunde (el blur del paper es un filtro sobre el campo, y se
- * puede aÃ±adir aparte).
+ * puede anadir aparte).
  */
 public final class OrganelliumFarField {
 
@@ -86,7 +86,9 @@ public final class OrganelliumFarField {
                     .getInt("organellium.light.far.reach", 32)));
 
     /**
-     * [DELTA] S4-ter (2026-11-20) **EL RADIO DE BUSQUEDA, EN SECCIONES. ESPEJO: `FAR_BUSQUEDA`.**
+     * [DELTA] S4-ter (2026-11-20) **EL RADIO DE BUSQUEDA, EN SECCIONES.** Este valor YA VIAJA AL
+     * KERNEL (push `busqueda`, S4-ter-bis 2026-11-21); antes se quedaba en el log y el shader usaba
+     * un 4 cableado (landmine 175).
      *
      * <p>El kernel recorria `-2..2` (125 secciones = +-32 bloques). MEDIDO: con la cola borrada, la
      * lava a 86 bloques daba R-B = 0,0000 aunque `reach` valiera 128 - el emisor **ni se miraba**.
@@ -208,7 +210,9 @@ public final class OrganelliumFarField {
         return bounceRestantes;
     }
 
-    private static final int PUSH_SIZE = 8 * Integer.BYTES;
+    // [DELTA] S4-ter-bis (2026-11-21): de 8 a 9 palabras. El kernel del GATHER necesita `busqueda`;
+    // el del REBOTE sigue mandando 8 (su struct no la usa) porque `flip()` deja el limite en 32 B.
+    private static final int PUSH_SIZE = 9 * Integer.BYTES;
     private static final ByteBuffer PUSH = ByteBuffer.allocateDirect(PUSH_SIZE).order(ByteOrder.nativeOrder());
 
     private static VulkanImage gather;
@@ -476,6 +480,10 @@ public final class OrganelliumFarField {
             // [DELTA] P8 (2026-10-21): el flag de exclusividad (pad1). 1 = el fix activo (el far
             // tier solo habla donde el near tier calla); 0 = comportamiento viejo.
             PUSH.putInt(EXCLUSIVE ? 1 : 0);
+            // [DELTA] S4-ter-bis (2026-11-21): EL RADIO DE BUSQUEDA, POR FIN EN EL PUSH.
+            // El kernel lo tenia cableado a 4 y este valor solo salia en el log (landmine 175): el
+            // numero creible estaba en la telemetria y el bucle miraba otra cosa. 2..8 secciones.
+            PUSH.putInt(BUSQUEDA);
             PUSH.flip();
 
             // La barrera de la GRILLA y de los EMISORES (los sube el tick de la grilla por

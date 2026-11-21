@@ -46,7 +46,7 @@ layout (std430, binding = 2) readonly buffer EmitterData {
 
 // La caja (en secciones de mundo) + la escala del form factor + el alcance maximo (en bloques).
 // OJO: el bloque del push constant tiene que coincidir EXACTAMENTE con el espejo Java
-// (`OrganelliumFarField.PUSH`): 8 palabras = 32 bytes, en este orden.
+// (`OrganelliumFarField.PUSH`): 9 palabras = 36 bytes, en este orden.
 layout (push_constant) uniform FarPush {
     uint orgSecX;
     uint orgSecY;
@@ -60,6 +60,10 @@ layout (push_constant) uniform FarPush {
     //           NO se cuela). 0 => el comportamiento viejo (el far compite con el near por el
     //           maximo => la luz atraviesa los muros).
     uint pad1;
+    // [DELTA] S4-ter-bis (2026-11-21): EL RADIO DE BUSQUEDA EN SECCIONES (2..8). Estaba CABLEADO a 4
+    // y el Java mandaba 6 sin que llegara: el log decia `busqueda=6` y el bucle miraba +-64 bloques.
+    // ESPEJO: `OrganelliumFarField.BUSQUEDA`. (x_x)
+    uint busqueda;
 } pc;
 
 // La celda gruesa, el anillo y el atlas (compartidos con el composito).
@@ -162,12 +166,18 @@ void main() {
     // 4 secciones = +-64 bloques alrededor de la celda. El coste: 9^3 = 729 secciones por celda en vez
     // de 5^3 = 125 (5,8x), pero la mayoria son un `continue` por caja (el rango util esta limitado a
     // BOX = 16 secciones) y el gather SOLO corre al anclar la caja o cuando cambia el mundo.
-    // ESPEJO: `OrganelliumFarField.BUSQUEDA`. (⌒‿⌒)
-    const int FAR_BUSQUEDA = 4;
+    //
+    // [DELTA] S4-ter-bis (2026-11-21) **ESTE NUMERO VENIA DEL PUSH Y ESTABA CABLEADO: landmine 175.**
+    //
+    // MEDIDO: la corrida imprimia `busqueda=6` en `[far]` (el valor del Java) y la luz a 94 bloques
+    // seguia en R-B = 0,0000 porque AQUI seguia valiendo 4 (+-64 bloques) => el emisor ni se miraba,
+    // y el instrumento del gather tampoco lo veia. Ahora manda `pc.busqueda` (ESPEJO:
+    // `OrganelliumFarField.BUSQUEDA`), acotado a 2..8. El valor efectivo sale en el log. (x_x)
+    int busqueda = int(clamp(pc.busqueda, 2u, 8u));
 
-    for (int dy = -FAR_BUSQUEDA; dy <= FAR_BUSQUEDA; dy++) {
-        for (int dz = -FAR_BUSQUEDA; dz <= FAR_BUSQUEDA; dz++) {
-            for (int dx = -FAR_BUSQUEDA; dx <= FAR_BUSQUEDA; dx++) {
+    for (int dy = -busqueda; dy <= busqueda; dy++) {
+        for (int dz = -busqueda; dz <= busqueda; dz++) {
+            for (int dx = -busqueda; dx <= busqueda; dx++) {
                 ivec3 sec = csec + ivec3(dx, dy, dz);
                 ivec3 rel = sec - orgSec;
                 if (rel.x < 0 || rel.x >= BOX_X || rel.y < 0 || rel.y >= BOX_Y

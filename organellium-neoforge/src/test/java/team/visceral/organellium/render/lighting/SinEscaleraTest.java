@@ -34,7 +34,7 @@ class SinEscaleraTest {
      * **LOS FICHEROS DE LA ESCALERA NO EXISTEN.**
      *
      * <p>S3 no la apago: la borro. Un `field_ladder.csh` que vuelve a aparecer con su registro de
-     * emisores sería la cuarta capa otra vez, y el compuesto ya tiene dos escritores (el near y el far).
+     * emisores seria la cuarta capa otra vez, y el compuesto ya tiene dos escritores (el near y el far).
      * (o_-)</p>
      */
     @Test
@@ -87,6 +87,28 @@ class SinEscaleraTest {
             assertFalse(src.contains("slot % 16") || src.contains("slot / 16"),
                     f + ": el tile de la sombra sale de 16 constantes, no de SHADOW_TILES_ROW");
         }
+    }
+
+    /**
+     * **EL RADIO DE BUSQUEDA DEL FAR TIER VIAJA EN EL PUSH.** Landmine 175 medida el 21-11: el Java
+     * tenia `BUSQUEDA` (y el log imprimia `busqueda=6`) mientras `field_far.csh` recorria
+     * `const int FAR_BUSQUEDA = 4`: +-64 bloques. La lava a 94 bloques no se miraba NUNCA y el
+     * sintoma era "el far tier no llega a 100 bloques" con el log mintiendo.
+     */
+    @Test
+    void elRadioDeBusquedaDelFarViajaEnElPush() throws Exception {
+        String kernel = leer(SHADERS.resolve("basic/field_far/field_far.csh"));
+        assertFalse(kernel.contains("const int FAR_BUSQUEDA"),
+                "el radio de busqueda volvio a estar cableado en el kernel: tiene que leerse de pc.busqueda");
+        assertTrue(kernel.contains("pc.busqueda"),
+                "el kernel tiene que usar pc.busqueda (el valor de OrganelliumFarField.BUSQUEDA)");
+        assertTrue(kernel.contains("uint busqueda;"),
+                "el bloque del push constant tiene que declarar `busqueda`");
+        String java = leer(JAVA.resolve("OrganelliumFarField.java"));
+        assertTrue(java.contains("PUSH.putInt(BUSQUEDA)"),
+                "el gather no manda BUSQUEDA al kernel: el log diria un valor y el bucle usaria otro");
+        assertTrue(java.contains("PUSH_SIZE = 9 * Integer.BYTES"),
+                "el push del gather es de 9 palabras (8 + busqueda); el rebote sigue mandando 8");
     }
 
     /**
