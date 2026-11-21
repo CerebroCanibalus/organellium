@@ -541,9 +541,23 @@ void main() {
         // tier y el rebote); la GI se SUMA a lo que ya es nuestro y nunca sustituye a vanilla. Donde no
         // hay cobertura, manda vanilla y la GI calla (es el mismo contrato que su `permiso` en el
         // kernel: `baked.a != 0`).
+        // [DELTA] S4-sexies (2026-11-21) **LA LUZ LEJANA RECLAMA AUTORIDAD ENTERA, NO PROPORCIONAL.**
+        //
+        // MEDIDO en `lejos-sombra2`/`lejos-altura` (21-11): el far tier transporta luz a 95 bloques y su
+        // sombra aguanta (el muro se lleva el 87 % del ambar), pero aqui se escribia
+        // `nivelDeBrillo255(luma)` y el vertice hace `autoridad = smoothstep(0.0, 0.10, fld.a)`. Con la
+        // luma del far a esa distancia (0,0039-0,0235) el alfa sale 0,010-0,061 => la autoridad queda
+        // entre el 3 % y el 68 % => `mix(vanilla=0, propio, 0.03)` = APAGADO. El pad elevado salia
+        // exactamente asi (R-B +0,0039: el valor del gather existia y no se veia).
+        //
+        // LA REGLA: donde el near tier NO tiene nivel (`baked.a == 0`), la unica luz que hay es la
+        // nuestra (far tier, rebote, dinamica) y se aplica ENTERA. La rampa `smoothstep` se queda para
+        // lo que si es del horneado (el borde de su alcance, donde `baked.a` pasa de 0 a >0 y el
+        // `mix` tiene que ser continuo). Y el umbral de 0,5/255 evita reclamar autoridad por el ruido
+        // del atlas en las muestras vacias. (x_x)
         vec3 totalSinGi = chosen + bounce + reboteFino;
         if (baked.a == 0u && dot(totalSinGi, LUMA) > (0.5 / 255.0)) {
-            outv.a = nivelDeBrillo255(dot(totalSinGi, LUMA));
+            outv.a = 255u;
         }
 
         imageStore(fieldB, texel, outv);
