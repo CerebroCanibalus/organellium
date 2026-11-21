@@ -553,8 +553,21 @@ void main() {
         // LA REGLA: la autoridad se reclama por la luz DIRECTA (`chosen`: el horneado o el far tier).
         // El rebote y el rebote fino se SUMAN a esa luz (van dentro de `outv.rgb`), y en la sombra,
         // donde no hay directa, no hay autoridad que reclamar: la sombra se queda sombra. (x_x)
+        // [DELTA] S4-sexies-quater (2026-11-21) **EL UMBRAL DE AUTORIDAD NO PUEDE SER EL RUIDO.**
+        //
+        // MEDIDO en `lejos-sombra2`: con el umbral en 0,5/255 el parche TRAS el muro quedaba igual de
+        // ambar que el del aire (R-B +0,098 contra +0,106; 3,7 % de sombra). El instrumento
+        // (`gain=-100`) decia que detras del muro el gather "vio y aporto": la fuga DIRECTA del far
+        // tier ahi vale ~0,0039 (1/255, la celda de 8 no resuelve el muro), y con el umbral en
+        // 0,5/255 esa fuga bastaba para reclamar autoridad ENTERA => el REBOTE (que si rodea el muro)
+        // se pintaba encima como si fuera luz directa. La sombra desaparecia.
+        //
+        // LA REGLA: reclamar autoridad exige una luz directa que se VEA (> 3/255). Por debajo de eso
+        // manda vanilla (que ahi es 0), y el rebote no tiene autoridad que usar: la sombra se queda
+        // sombra. A 95 bloques la luz que llega al aire supera ese umbral de sobra (medido R-B +0,105).
+        // (x_x)
         vec3 totalSinGi = chosen + bounce + reboteFino;
-        if (baked.a == 0u && dot(chosen, LUMA) > (0.5 / 255.0)) {
+        if (baked.a == 0u && dot(chosen, LUMA) > (3.0 / 255.0)) {
             outv.a = 255u;
         }
 
