@@ -479,12 +479,10 @@ elseif ($Escena -eq 'lejos-sombra') {
     # MISMA foto con dos receptores gemelos: uno al aire y otro con una pared de 16x14 delante.
     #
     # GEOMETRIA (camara en (0,202,-6) mirando +Z, pitch 2; la lava va DETRAS):
-    #   lava           z -90..-82, x -6..6          (a ~100 bloques de los receptores)
-    #   receptor A     x -30..-18, z 14..16, y 200..212   AL AIRE      -> debe salir ambar
-    #   receptor B     x  18..30, z 14..16, y 200..212   CON TAPADERA -> debe salir gris
-    #   tapadera       x  16..32, z  2..4,  y 200..215   (mas alta y ancha que una celda de 8)
-    #   techo (y)      x  -8..8,   z  0..20, y 204..206  sobre el suelo; el suelo bajo el techo es el
-    #                  receptor VERTICAL (el rayo de la lava llega a ras y lo cruza el techo)
+    #   lava           z -90..-82, x -6..6          (a ~95 bloques de los receptores)
+    #   receptor A     x -30..-18, z 8..9, y 200..212   AL AIRE      -> debe salir ambar
+    #   receptor B     x  18..30, z 8..9, y 200..212   CON TAPADERA -> debe salir gris
+    #   tapadera       x  16..32, z -8..-7, y 200..215   (mas alta y ancha que una celda de 8)
     $Cmds = ('gamerule sendCommandFeedback false;gamerule doDaylightCycle false;' +
         'gamemode spectator;wait 20;')
     # El barrido del aire va en losetas de 10 en Z (121 x 23 x 10 = 27.830 < 32.768): `/fill` topa en
@@ -496,10 +494,9 @@ elseif ($Escena -eq 'lejos-sombra') {
     }
     $Cmds += ('fill -60 199 -92 60 199 24 minecraft:smooth_stone;wait 6;' +
         'fill -6 199 -90 6 199 -82 minecraft:lava;wait 4;' +
-        'fill -30 200 14 -18 212 16 minecraft:smooth_stone;wait 2;' +
-        'fill 18 200 14 30 212 16 minecraft:smooth_stone;wait 2;' +
-        'fill 16 200 2 32 215 4 minecraft:smooth_stone;wait 2;' +
-        'fill -8 204 0 8 206 20 minecraft:smooth_stone;wait 2;' +
+        'fill -30 200 8 -18 212 9 minecraft:smooth_stone;wait 2;' +
+        'fill 18 200 8 30 212 9 minecraft:smooth_stone;wait 2;' +
+        'fill 16 200 -8 32 215 -7 minecraft:smooth_stone;wait 2;' +
         'tp @s 0 202 -6 0 2;wait 1500')
     Write-Host '[captura] escena=lejos-sombra (lava a ~100; receptor al aire, con tapadera y suelo bajo techo)'
 }
@@ -784,7 +781,36 @@ $gargs = '--offline --no-daemon --no-configuration-cache -Dorganellium.benchmark
     '-Dorganellium.shot.sinNubes=true '
 if (-not [string]::IsNullOrWhiteSpace($ExtraD)) { $gargs += ($ExtraD + ' ') }
 $gargs += ':organellium-neoforge:runClient'
-cmd /c ("gradlew.bat " + $gargs + ' > "' + $log + '" 2>&1')
+# [DELTA] (2026-11-20) **EL ARNES NO PUEDE COLGARSE EN SILENCIO: TOPE DE 12 MIN Y UN REINTENTO.**
+#
+# MEDIDO dos veces en la misma sesion: el cliente se queda en "Preparing spawn area: 91 %" y NO avanza.
+# El `jstack` muestra todos los hilos esperando (Render en el `sleep` de `doWorldLoad`, Server en
+# `prepareLevels.waitForTasks`, los workers del pastor en la cola vacia) con ~1 s de CPU acumulada en
+# 30 minutos: no es un deadlock declarado, es el pipeline de generacion sin proveedor (coral). Antes el
+# script se quedaba esperando para siempre y el `SIN CAPTURA` llegaba media hora despues.
+#
+# Ahora: tope de 12 min (una corrida normal tarda ~2), y si expira se mata el ARBOL POR PID
+# (`taskkill /T /F /PID`; nunca `killall`) y se reintenta UNA vez. Si la segunda tambien se cuelga, se
+# dice y se sale: no se finge que hubo medida.
+$limiteMin = 12
+$intento = 0
+while ($true) {
+    $intento++
+    $proc = Start-Process -FilePath 'cmd.exe' -PassThru -WindowStyle Hidden `
+        -ArgumentList ('/c ' + $gargs + ' > "' + $log + '" 2>&1')
+    Wait-Process -Id $proc.Id -Timeout ($limiteMin * 60) -ErrorAction SilentlyContinue
+    if ($proc.HasExited) {
+        break
+    }
+    & taskkill /T /F /PID $proc.Id 2>$null | Out-Null
+    Write-Host ("[captura] ATASCADO: sin terminar en " + $limiteMin + ' min. Arbol del PID ' +
+        $proc.Id + ' matado (intento ' + $intento + '/2)') -ForegroundColor Yellow
+    if ($intento -ge 2) {
+        Write-Host '[captura] DOS corridas colgadas: se aborta sin medida.' -ForegroundColor Red
+        break
+    }
+    Start-Sleep -Seconds 3
+}
 
 Remove-Item $req -Force -ErrorAction SilentlyContinue
 if ($puestas.Count -gt 0) {

@@ -1145,6 +1145,8 @@ public static final int ATLAS_H_TOTAL = ATLAS_H;
     private static long worldVersion;
     /** La ultima version del mundo que vio el far tier (para no recalcularlo si no cambio nada). */
     private static long lastFarVersion = -1;
+    /** [DELTA] S4-ter (2026-11-20): cuando se imprimio la telemetria del far tier por ultima vez. */
+    private static long lastFarLogNs;
     /**
      * [DELTA] P6 (2026-10-20): ultima vez que se imprimio la telemetria periodica (ns).
      *
@@ -1323,6 +1325,18 @@ public static final int ATLAS_H_TOTAL = ATLAS_H;
                 // saltos: cada frame la luz recorre una celda mas => los rebotes de 2, 3 y 4 saltos
                 // salen gratis, con un frame de retardo por salto, que es el retardo que aceptamos).
                 OrganelliumFarField.updateBounce(cb);
+                // [DELTA] S4-ter (2026-11-20) LA TELEMETRIA DEL FAR TIER, CADA 3 s.
+                //
+                // POR QUE: el `gathers=1` que se veia era el del PRIMER tick (esa linea se imprime una
+                // sola vez, cuando todavia no hay emisores) y estaba haciendo diagnosticar a ciegas:
+                // "el far no llega a 95 bloques" se puede deber a que el gather NO SE REPITIO despues
+                // de que el barrido encontrara la lava. Con `gathers` y `estable` en el log, esa duda
+                // se cierra leyendo. (x_x)
+                long ahoraFar = System.nanoTime();
+                if (ahoraFar - lastFarLogNs > 3_000_000_000L) {
+                    lastFarLogNs = ahoraFar;
+                    Initializer.LOGGER.info("[far] {}", OrganelliumFarField.stats());
+                }
             }
             // [DELTA] P2 (2026-10-20): EL SPLAT DE LA LUZ DINAMICA (despues del horneado: lee el campo
             // horneado y escribe el composito). Las fuentes se suben por transferencia y el compute las
