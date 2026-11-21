@@ -3,6 +3,19 @@
 $MasterTestRoot = "<neoforge-workspace>\organellium"
 $MasterTestReports = "$MasterTestRoot\master-test\reports"
 
+# [DELTA] (2026-11-21) **EL MASTER-TEST NO PUEDE ESPERAR PARA SIEMPRE: TIMEOUT EN CUALQUIER MODO.**
+#
+# POR QUE (lo pidio el General tras una sesion entera peleando con corridas colgadas): ya habia
+# `timeoutSec` por modo en suites.json, pero tenia DOS agujeros que lo dejaban sin efecto:
+#   (a) un modo NUEVO sin `timeoutSec` daba `$null * 1000 = 0`, y `WaitForExit(0)` NO ESPERA: mata
+#       el proceso en el acto y el test "falla" sin haber corrido (nadie sospecha del tope).
+#   (b) al expirar se hacia `Stop-Process -Id $proc.Id`, que mata el `cmd.exe` y NO el arbol: el
+#       `java` del cliente / de Gradle sobrevive, sigue escribiendo en `build/` y la corrida
+#       siguiente arranca con un proceso vivo que bloquea el directorio (ver AGENTS: no compilar
+#       con el cliente vivo).
+# Ahora hay un TOPE POR DEFECTO para todos los modos y el corte mata el ARBOL por PID. (x_x)
+$MasterTestTimeoutSec = 900
+
 function Clean-RequestFiles {
     $files = @(
         "$MasterTestRoot\benchmark-request.txt",
@@ -15,12 +28,35 @@ function Clean-RequestFiles {
 }
 
 function Stop-ProjectProcesses {
+    # [DELTA] (2026-11-21) RED DE SEGURIDAD DEL ARNES: se manda esta funcion ANTES de cada modo.
+    # Un `java` de una corrida anterior (cliente del banco, cliente de juego, daemon de Gradle)
+    # deja `build/` a medias y luego el fallo se atribuye al test que estabamos corriendo. Se mata
+    # SOLO lo que es de este proyecto (marker `organellium` / `fml.modFolders`), nunca `killall`.
+    $muertos = @()
     Get-CimInstance Win32_Process -Filter "Name='java.exe'" | Where-Object {
         $_.CommandLine -match "organellium" -or $_.CommandLine -match "fml.modFolders"
     } | ForEach-Object {
-        Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue
+        Stop-ProcessTree -ProcessId $_.ProcessId
+        $muertos += $_.ProcessId
     }
-    Start-Sleep -Seconds 2
+    Start-Sleep -Seconds 1
+    return ,$muertos
+}
+
+# [DELTA] (2026-11-21) EL CORTE TIENE QUE LLEVARSE EL ARBOL, NO EL `cmd`.
+#
+# `Start-Process -FilePath cmd.exe -ArgumentList "/c gradlew.bat ..."` deja al java como NIETO del
+# cmd: `Stop-Process -Id $proc.Id` solo mata el padre y el `java` sigue corriendo (escribiendo en
+# `build/`, con el mundo abierto, con el device de Vulkan tomado). `taskkill /T` recorre el arbol y
+# `/F` lo fuerza. Es el mismo criterio que el watchdog de `scripts/luz_captura.ps1`. (o_-)
+function Stop-ProcessTree {
+    param([int]$ProcessId)
+    & taskkill.exe /T /F /PID $ProcessId 2>&1 | Out-Null
+    Start-Sleep -Milliseconds 300
+    # Red de seguridad: si el PID ya no existe `taskkill` no hace nada y esto tampoco.
+    if (Get-Process -Id $ProcessId -ErrorAction SilentlyContinue) {
+        Stop-Process -Id $ProcessId -Force -ErrorAction SilentlyContinue
+    }
 }
 
 function New-ReportDir {
@@ -386,8 +422,16 @@ function Invoke-MasterTest {
     $reportDir = New-ReportDir
     $start = Get-Date
 
+    # [DELTA] (2026-11-21) EL TOPE DE CUALQUIER TEST: `defaultTimeoutSec` del suites.json manda; si
+    # no esta, el DEFAULT del codigo ($MasterTestTimeoutSec). Un modo puede endurecerlo o aflojarlo
+    # con su propio `timeoutSec`, pero ninguno corre sin tope. (o_-)
+    $topeDefecto = $MasterTestTimeoutSec
+    if ($null -ne $suites.defaultTimeoutSec) { $topeDefecto = [int]$suites.defaultTimeoutSec }
+
     $exitCode = 0
     $pass = $true
+    # [DELTA] (2026-11-21) si el corte fue por TOPE, el reporte lo dice (no un 124 mudo).
+    $timeoutHit = $false
 
     if ($modeCfg.preScript) {
         $preFn = $modeCfg.preScript
@@ -408,14 +452,29 @@ function Invoke-MasterTest {
         } else {
             $cmd = $modeCfg.command
             $outFile = "$reportDir\stdout.log"
-            $timeoutMs = $modeCfg.timeoutSec * 1000
+            # [DELTA] (2026-11-21) TOPE PARA CUALQUIER TEST: si el modo no declara `timeoutSec` se
+            # usa el DEFAULT. Sin esto, `$null * 1000 = 0` y `WaitForExit(0)` no espera nada.
+            $timeoutSec = $topeDefecto
+            if ($modeCfg.timeoutSec) { $timeoutSec = [int]$modeCfg.timeoutSec }
+            $timeoutMs = $timeoutSec * 1000
+            # [DELTA] (2026-11-21) RED DE SEGURIDAD ANTES DE LANZAR: un java de una corrida anterior
+            # bloquea `build/` y el fallo apareceria como si fuera de ESTE test.
+            $fantasmas = Stop-ProjectProcesses
+            if ($fantasmas.Count -gt 0) {
+                Write-Host ("[seguridad] procesos de una corrida anterior matados: " +
+                    ($fantasmas -join ', ')) -ForegroundColor Yellow
+            }
             $proc = Start-Process -FilePath "cmd.exe" -ArgumentList "/c cd /d $MasterTestRoot && $cmd > `"$outFile`" 2>&1" -WorkingDirectory $MasterTestRoot -PassThru
             $finished = $proc.WaitForExit($timeoutMs)
             if (-not $finished) {
-                Stop-Process -Id $proc.Id -Force -ErrorAction SilentlyContinue
+                # [DELTA] (2026-11-21) `Stop-Process` solo mataba el `cmd`: el java (nieto) quedaba
+                # vivo. Ahora se corta el ARBOL entero por PID.
+                Stop-ProcessTree -ProcessId $proc.Id
                 $exitCode = 124
                 $pass = $false
-                Write-Host "TIMEOUT: proceso matado tras $($modeCfg.timeoutSec)s"
+                $timeoutHit = $true
+                Write-Host ("TIMEOUT: modo '" + $Mode + "' supero " + $timeoutSec + "s. Arbol del PID " +
+                    $proc.Id + " matado (cmd + gradle + java).") -ForegroundColor Red
             } else {
                 $exitCode = $proc.ExitCode
             }
@@ -452,6 +511,12 @@ function Invoke-MasterTest {
         Pass = $pass
     }
     if ($stdoutTail) { $result["StdoutTail"] = $stdoutTail }
+    # [DELTA] (2026-11-21) el tope aplicado y si se disparo: sin esto, "ExitCode 124" no distingue
+    # "el test fallo" de "el test no termino nunca".
+    if ($modeCfg.command) {
+        $result["TimeoutSec"] = $(if ($modeCfg.timeoutSec) { [int]$modeCfg.timeoutSec } else { $topeDefecto })
+        $result["TimeoutHit"] = $timeoutHit
+    }
     if ($Mode -ne "mem-ab") {
         Write-Report -Dir $reportDir -Mode $Mode -Result $result
     }

@@ -2,6 +2,7 @@
   "version": "1.0",
   "project": "organellium",
   "root": "<neoforge-workspace>/organellium",
+  "defaultTimeoutSec": 900,
   "modes": {
     "unit": {
       "description": "Tests unitarios JUnit (cytoplasm + neoforge)",
