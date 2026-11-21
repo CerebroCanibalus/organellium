@@ -142,9 +142,10 @@ class PaseUnicoTest {
         assertTrue(k.contains("const int RESTO_RGB = " + LadderEmitters.RESTO_RGB + ";"), "RESTO_RGB");
         assertTrue(k.contains("const int GRID = " + OrganelliumField.LADDER_GRID + ";"), "GRID");
         assertTrue(k.contains("const int GRID_Y = " + OrganelliumField.LADDER_GRID_Y + ";"), "GRID_Y");
-        // [DELTA] T8 (2026-11-19): 8 bloques por celda (el doble de resolucion en el campo visible).
-        // EL NUMERO VIVE EN TRES SITIOS (Java push, kernel, muestreo) y los tres tienen que coincidir:
-        // con dos de ellos desalineados la rejilla se coloca 448 bloques fuera y la cola se apaga sola.
+        // [DELTA] S2 (2026-11-20): 4 bloques por celda (el doble de resolucion otra vez; la anisotropia
+        // del 43 % de `charco-lago` era resolucion). EL NUMERO VIVE EN TRES SITIOS (Java push, kernel,
+        // muestreo) y los tres tienen que coincidir: con dos de ellos desalineados la rejilla se coloca
+        // cientos de bloques fuera y la cola se apaga sola.
         assertTrue(k.contains("const int PASE_LADO = " + OrganelliumField.LADDER_PASE + ";"),
                 "el kernel tiene que usar LADDER_PASE");
         // [DELTA] T9 (2026-11-19): el muestreo tiene UNA constante (`ORG_LADDER_LADO`) para las tres
@@ -154,10 +155,17 @@ class PaseUnicoTest {
                 "el muestreo del atlas tiene que usar LADDER_PASE (si no, lee media celda corrida)");
         assertEquals(1, glsl.split("ORG_LADDER_LADO = ", -1).length - 1,
                 "el numero de bloques por celda se declara UNA vez en el muestreo");
-        // Y que el arbol cabe en el atlas: una capa de 1024x128x1024 bloques.
+        // Y que el arbol cabe en el atlas: una capa de 64x1x64 celdas.
         assertEquals(OrganelliumField.LADDER_CELLS, OrganelliumField.LADDER_GRID
                 * OrganelliumField.LADDER_GRID_Y * OrganelliumField.LADDER_GRID);
-        assertEquals(64 * 8, 512, "la rejilla cubre 512 bloques (+-256): mas que la distancia de render");
+        // [DELTA] S2 (2026-11-20): EL ALCANCE ES EL PRODUCTO, no un literal. Estaba escrito
+        // `assertEquals(64 * 8, 512, ...)`, que es una tautologia y por eso no podia fallar cuando el
+        // lado cambio de 16 a 8 (landmine 85: un test puede bendecir el defecto). Con 4 bloques la
+        // rejilla cubre 256 bloques de lado, o sea +-128 desde la caja.
+        assertEquals(256, OrganelliumField.LADDER_GRID * OrganelliumField.LADDER_PASE,
+                "la rejilla cubre GRID*PASE bloques (+-128 con PASE=4)");
+        assertEquals(4, OrganelliumField.LADDER_PASE,
+                "S2: 4 bloques por celda (la anisotropia del 43 % de `charco-lago` era resolucion)");
         // [DELTA] T7 (2026-11-19): DOS texeles por celda -tono+magnitud y DIRECCION-. Sigue siendo una
         // sola CAPA (una rejilla): el segundo texel es el vector de irradiancia, no otro nivel.
         assertEquals(2, OrganelliumField.LADDER_LEVELS,

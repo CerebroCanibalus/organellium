@@ -663,17 +663,28 @@ public final class OrganelliumField {
     // lobulo): 8 KB por rejilla, cero coste de calculo en el vertex y `N.L` gratis en el fragment.
     public static final int LADDER_LEVELS = 2;
     /**
-     * [DELTA] LUMINA 2.0 (2026-11-19, T8-bis) **BLOQUES POR CELDA DE LA ESCALERA: 8. Y SON TRES SITIOS.**
+     * [DELTA] LUMINA 2.0 S2 (2026-11-20) **BLOQUES POR CELDA DE LA ESCALERA: 4. Y SON TRES SITIOS.**
      *
-     * <p>El mismo numero vive en TRES sitios y los tres tienen que decir lo mismo: aqui (que fija la
+     * <p>El mismo numero vive en TRES sitios y los tres tienen que decir lo mismo: aqui (que fija el
      * ORIGEN de la rejilla en el push constant), en `field_ladder.csh` (`PASE_LADO`) y en
-     * `organellium_field.glsl` (`const int lado` del muestreo). MEDIDO el 19-11: al bajar `PASE_LADO` a
+     * `organellium_field.glsl` (`ORG_LADDER_LADO` del muestreo). MEDIDO el 19-11: al bajar `PASE_LADO` a
      * 8 y dejar el `int lado = 16` de aqui, la rejilla se coloco **448 bloques** fuera de su sitio (la
      * mitad del campo), la lava de la escena `borde` cayo FUERA de la rejilla y la ganancia de 4x no
-     * cambio NI UN PIXEL (diferencia media 0,00001). Lo cazo la foto, no un test: por eso ahora la
-     * puerta `PaseUnicoTest` comprueba los tres numeros. (x_x)</p>
+     * cambio NI UN PIXEL (diferencia media 0,00001). Lo cazo la foto, no un test: por eso la puerta
+     * `PaseUnicoTest` comprueba los tres numeros. (x_x)</p>
+     *
+     * <p><b>POR QUE 4 Y NO 8 (medido el 20-11, escena `charco-lago`)</b>: un lago de 9x9 bloques en el
+     * centro de una plataforma lisa daba el campo **43 % mas brillante por un lado que por el otro**
+     * (0,3089 en -X contra 0,2167 en +X) y un parche oscuro de bordes rectos al lado del lago. No era una
+     * regla de oclusion: con celdas de 8 el lago cae a caballo entre DOS celdas, la de un lado recibe el
+     * centro de la fuente y la del otro la vecina a medias. La celda es una MUESTRA de un campo liso: a 4
+     * bloques la interpolacion de `orgLadderSample` tiene el doble de puntos y la forma se acerca a la de
+     * la luz. <b>Lo que se paga</b>: el alcance de la rejilla pasa de +-256 a +-128 bloques (64 celdas *
+     * 4). A cambio no cuesta ni memoria ni dispatch (siguen siendo 4.096 celdas), y +-128 es el radio en
+     * el que el reporte pide fidelidad. El anillo de 128 a 256 queda fuera: se declara, no se disimula.
+     * (o_-)</p>
      */
-    public static final int LADDER_PASE = 8;
+    public static final int LADDER_PASE = 4;
     public static final int LADDER_GRID = 64;
     /**
      * [DELTA] (2026-11-16) **LA COLA ES UN CAMPO 2D SOBRE XZ: UNA sola celda en Y.**
@@ -4451,8 +4462,10 @@ public final class OrganelliumField {
             //
             // Sustituye los 6 dispatches con su cadena (interior = promedio de las 8 hijas, anillo cosido
             // con el borde de la capa anterior). De ahi salieron todas las costuras de la semana. Ahora
-            // una sola rejilla de celdas de 16 bloques (64x8x64 = 1024x128x1024 bloques, la ventana
-            // entera) y el kernel recorre el arbol de clusters con un criterio de error acotado.
+            // una sola rejilla de celdas de `LADDER_PASE` bloques (64x1x64 = 256x1x256 bloques desde el
+            // origen calculado abajo) y el kernel recorre el arbol de clusters con un criterio de error
+            // acotado. (Los 16 bloques de la primera version y los 8 de T8 son historia: ver el javadoc
+            // de `LADDER_PASE` para el porque del 4.) (o_-)
             // [DELTA] (2026-11-16) LA BANDA EN Y DESAPARECE: la cola es un campo 2D sobre XZ (ver
             // `LADDER_GRID_Y`), asi que el origen vertical es el de la caja y no hay 8 celdas que recorrer.
             int lado = LADDER_PASE;               // TRES SITIOS: ver el javadoc de LADDER_PASE

@@ -111,19 +111,25 @@ const int GRID = 64;
 const int GRID_Y = 1;                     // la cola es 2D sobre XZ (ESPEJO: OrganelliumField.LADDER_GRID_Y)
 const int CELLS = GRID * GRID_Y * GRID;   // 4096
 /**
- * [DELTA] LUMINA 2.0 (2026-11-19, T8) **8 BLOQUES POR CELDA, NO 16.**
+ * [DELTA] LUMINA 2.0 S2 (2026-11-20) **4 BLOQUES POR CELDA, NO 8.**
  *
- * <p>La rejilla son 4.096 celdas (64x64) y estaban repartidas en 16 bloques = 1.024 bloques de lado,
- * o sea +-512: el doble de la distancia de render por defecto (12 chunks = 192). Con 8 bloques cubre
- * +-256, que sigue sobrando para lo que se ve, y la celda pasa a medir la MITAD en todo el campo
- * visible. Coste: CERO memoria y CERO calculo (es el mismo dispatch de 4.096 hilos); lo unico que se
- * pierde es el anillo de 256 a 512 bloques, que hoy queda detras de la niebla.</p>
+ * <p>La rejilla son 4.096 celdas (64x64). Con 16 bloques cubria +-512 (el doble de la distancia de
+ * render); con 8, +-256. <b>Con 4 cubre +-128</b>, que es el radio en el que el reporte pide fidelidad,
+ * y a cambio la celda mide la mitad otra vez en todo el campo visible. Coste: CERO memoria y CERO
+ * calculo (mismo dispatch de 4.096 hilos); lo que se pierde es el anillo de 128 a 256 bloques.</p>
  *
- * <p>El muestreo (`orgLadderSample` / `orgLadderDir`) tiene que decir el MISMO numero: si divergen, la
- * cola se lee corrida 8 bloques por celda (la mitad del mundo) y nadie sabria por que. (x_x)</p>
+ * <p><b>POR QUE (medido el 20-11)</b>: un lago de 9x9 daba el campo un <b>43 % mas brillante por un lado
+ * que por el otro</b> (0,3089 en -X contra 0,2167 en +X, escena `charco-lago`). Con celdas de 8 el lago
+ * cae a caballo entre DOS celdas: la de un lado toma el centro de la fuente y la del otro la vecina a
+ * medias. La celda es una MUESTRA de un campo liso y con 4 bloques la interpolacion tiene el doble de
+ * puntos.</p>
+ *
+ * <p>El muestreo (`orgLadderSample` / `orgLadderDir` / `orgLadderDirTono`) tiene que decir el MISMO numero
+ * (`ORG_LADDER_LADO`): si divergen, la cola se lee corrida 8 bloques por celda y nadie sabria por que.
+ * (x_x)</p>
  */
-const int PASE_LADO = 8;
-/** La rejilla cubre 64*8 = 512 bloques de lado (+-256 desde la caja). */
+const int PASE_LADO = 4;
+/** La rejilla cubre 64*4 = 256 bloques de lado (+-128 desde la caja). */
 const int PASE_LADO_TOTAL = 64 * PASE_LADO;
 /** Cuanto se levantan los dos extremos del rayo (la luz lejana viaja por el aire, no a ras de suelo). */
 const int RAYO_LEVANTE = 6;

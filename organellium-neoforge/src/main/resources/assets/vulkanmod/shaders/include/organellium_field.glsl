@@ -260,8 +260,12 @@ vec4 fieldSample(ivec3 worldSec, ivec3 ls) {
  * cola se apaga sin un error, medido en T8). Aqui estaba escrito DOS veces (muestreo y direccion), que
  * es la mitad del camino a que se desincronicen: ahora es una constante y la usan las tres funciones.
  * La puerta `PaseUnicoTest` comprueba que vale lo que dice Java. (o_-)</p>
+ *
+ * <p>[DELTA] S2 (2026-11-20): vale **4** (era 8). La anisotropia del 43 % de la escena `charco-lago`
+ * era resolucion: con celdas de 8 un lago de 9x9 cae a caballo entre DOS celdas. El alcance pasa de
+ * +-256 a +-128 bloques. (⌒‿⌒)</p>
  */
-const int ORG_LADDER_LADO = 8;
+const int ORG_LADDER_LADO = 4;
 
 vec4 orgLadderSample(vec3 local) {
     // ESPEJO de `field_ladder.csh` (`PASE_LADO`). Si los dos lados no dicen lo mismo, la cola se lee
