@@ -111,6 +111,12 @@ void main() {
     //    la cola aparece donde el near tier ya no llega, y no hay doble cuenta.
     vec3 sum = vec3(0.0);          // el color acumulado (ponderado, para el promedio)
     float wsum = 0.0;              // la suma de los pesos (para el promedio)
+    // [DELTA] S4-ter (2026-11-20) LOS CONTADORES DEL INSTRUMENTO (ver `pc.gain < 0`):
+    //   vistos   = emisores que PASARON el filtro de nivel y de alcance (el bucle los miro)
+    //   tapados  = de esos, los que la visibilidad corto (`tr == 0`)
+    // Con esto una corrida dice CUAL de las tres ramas mata la luz, sin adivinar. (o_-)
+    int vistos = 0;
+    int tapados = 0;
     float maxW = 0.0;
     // EL COLOR de la fuente que mas aporta (ver el comentario del bucle).
     uint colMax = 0u;              // el MAXIMO (la intensidad, como en vanilla)
@@ -261,9 +267,11 @@ void main() {
                     //
                     // Lo que NO cambia: un muro al lado del lago lo sigue tapando (su bloque es opaco y
                     // el rayo SI lo cruza); lo unico que deja de tapar es el CUERPO DEL EMISOR.
+                    vistos++;
                     ivec3 epLuz = (opacidadRel(ep, orgSec) != 0) ? (ep + ivec3(0, 1, 0)) : ep;
                     uint tr = orgTransmitencia255(epLuz, center, orgSec, pc.pad0 != 0u);
                     if (tr == 0u) {
+                        tapados++;
                         continue;
                     }
                     w *= float(tr) / 255.0;
@@ -298,5 +306,20 @@ void main() {
     //   pc.pad1 == 0 (exclusive OFF, comportamiento viejo): el alfa siempre es 1.0 => el far tier
     //   compite con el near tier por el maximo (la luz puede atravesar los muros, como antes).
     float farAlpha = (pc.pad1 != 0u) ? (nearAuthority ? 0.0 : 1.0) : 1.0;
+    // [DELTA] S4-ter (2026-11-20) **EL ALFABETO DEL GATHER: `gain` NEGATIVO = instrumento.**
+    //
+    // POR QUE: con `gain=1000` la luz a 95 bloques seguia dando 0 y no habia forma de saber si el
+    // emisor ni se miraba, si lo tapaba el rayo o si aportaba. Tres causas, tres canales:
+    //   R = 1 -> el bucle MIRO algun emisor en alcance (nivel y distancia)
+    //   G = 1 -> y TODOS los que miro estaban TAPADOS (`tr == 0`)
+    //   B = 1 -> y alguno APORTO (`wsum > 0`)
+    // Se lee con una foto normal (`gain=-16`): el splat lo mete en el composito y el suelo del
+    // lago sale rojo, amarillo o cian segun la rama. (x_x)
+    if (pc.gain < 0.0) {
+        imageStore(farGather, texel, vec4(vistos > 0 ? 1.0 : 0.0,
+                (vistos > 0 && tapados == vistos) ? 1.0 : 0.0,
+                wsum > 0.0 ? 1.0 : 0.0, 1.0));
+        return;
+    }
     imageStore(farGather, texel, vec4(col * maxW * pc.gain, farAlpha));
 }
