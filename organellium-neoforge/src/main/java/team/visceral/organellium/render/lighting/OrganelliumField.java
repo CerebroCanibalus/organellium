@@ -1336,6 +1336,37 @@ public static final int ATLAS_H_TOTAL = ATLAS_H;
                 if (ahoraFar - lastFarLogNs > 3_000_000_000L) {
                     lastFarLogNs = ahoraFar;
                     Initializer.LOGGER.info("[far] {}", OrganelliumFarField.stats());
+                    // [DELTA] S5 (2026-11-21) **LA SONDA DE LA GRILLA: la opacidad de puntos que se
+                    // piden por flag, leida del MISMO staging que sube la GPU.**
+                    //
+                    // POR QUE: `lejos-sombra2` da un resultado imposible (un muro de 1.722 bloques
+                    // ocluye MENOS que uno de 882: detras no se tapa nada). El `OccupancyProbe` compara
+                    // GPU contra CPU y diria "OK" aunque los dos ignorasen el muro, asi que hace falta
+                    // preguntar por puntos CONCRETOS. Uso: `-ExtraCfg
+                    // "organellium.light.occupancy.puntos=20,200,-6;20,200,-20"` (muro / aire detras).
+                    // Si el punto del MURO da 0, el muro no llego a la grilla y el bug es de arriba
+                    // (el camino de cambios de bloque), no del far tier. (x_x)
+                    String puntos = team.visceral.organellium.glue.config.OrganelliumFlags
+                            .get("organellium.light.occupancy.puntos");
+                    if (puntos != null && !puntos.isEmpty()) {
+                        StringBuilder sb = new StringBuilder("[ocupacion]");
+                        for (String p : puntos.split(";")) {
+                            String[] xyz = p.trim().split(",");
+                            if (xyz.length != 3) {
+                                continue;
+                            }
+                            try {
+                                int px = Integer.parseInt(xyz[0].trim());
+                                int py = Integer.parseInt(xyz[1].trim());
+                                int pz = Integer.parseInt(xyz[2].trim());
+                                sb.append(" (").append(px).append(',').append(py).append(',').append(pz)
+                                        .append(")=").append(VoxelOccupancyBuffer.opacidadRel(px, py, pz));
+                            } catch (NumberFormatException e) {
+                                sb.append(" [mal: ").append(p).append("]");
+                            }
+                        }
+                        Initializer.LOGGER.info(sb.toString());
+                    }
                 }
             }
             // [DELTA] P2 (2026-10-20): EL SPLAT DE LA LUZ DINAMICA (despues del horneado: lee el campo
