@@ -239,9 +239,26 @@ public final class OrganelliumFieldCache {
         // Es la MISMA regla que ya se incumplio con la penumbra (arriba): "la version es la de la LEY,
         // no la del mundo". Con mundo nuevo (sin cache) el A/B sale bien: azul +0,0275 -> +0,0412 y
         // luma 0,3060 -> 0,3020. (x_x)
+        // [DELTA] S2 (2026-11-20) **Y FALTABA `luz.extendidos` (y `strictOcclusion`): LA CUARTA VEZ.**
+        //
+        // MEDIDO: tres corridas de la escena `charco-cenital` con `organellium.luz.extendidos` = 8, 16
+        // y 32 dieron la MISMA imagen (mapa por bloque identico caracter a caracter). El log decia que
+        // la seleccion SI cambiaba (`seleccion: ... -> 8/16/32 huecos`), asi que la unica explicacion
+        // era esta clase: `extendidos` cambia la LISTA DE EMISORES que se hornea, o sea el VALOR del
+        // tile, pero no estaba en la huella => los tiles del disco (horneados con 8) se servian como
+        // buenos en las corridas con 16 y 32. Un knob que se puede apagar sin querer.
+        //
+        // `strictOcclusion` (`pc.pad`) tenia el mismo defecto y por la misma razon: cambia el veredicto
+        // de la marcha, o sea el valor horneado.
+        //
+        // La regla, otra vez, y ya van cuatro: **la version es la de la LEY, y la ley incluye TODOS sus
+        // flags**. Si anades un flag que cambie lo que se hornea, entra aqui en el mismo commit.
+        // Puerta: `OrganelliumFieldCacheTest.laHuellaMezclaTodosLosFlagsQueCambianElHorneado`. (x_x)
         int h = (0x811C9DC5 ^ VERSION ^ (OrganelliumField.PENUMBRA_MODO * 0x9E3779B1)
                 ^ ((VoxelOccupancy.TINTE ? 1 : 0) * 0x85EBCA6B)
-                ^ ((VoxelOccupancy.CRISTAL ? 1 : 0) * 0xC2B2AE35));
+                ^ ((VoxelOccupancy.CRISTAL ? 1 : 0) * 0xC2B2AE35)
+                ^ (SectionEmitters.EXTENDIDOS * 0x27D4EB2F)
+                ^ ((OrganelliumField.STRICT_OCCLUSION ? 1 : 0) * 0x165667B1));
         int leidosAhora = 0;
         for (String ruta : LEY) {
             int hr = 0x811C9DC5;

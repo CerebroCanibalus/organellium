@@ -156,6 +156,34 @@ class OrganelliumFieldCacheTest {
     }
 
     /**
+     * [DELTA] S2 (2026-11-20) **LA CUARTA VEZ: `luz.extendidos` Y `strictOcclusion` EN LA HUELLA.**
+     *
+     * <p>MEDIDO: tres corridas de `charco-cenital` con `luz.extendidos` = 8, 16 y 32 dieron el MISMO
+     * mapa por bloque, aunque el log decia que la seleccion de emisores cambiaba. La causa: la huella
+     * del cache no incluia ese flag, asi que los tiles del disco (horneados con 8) se servian como
+     * buenos. `strictOcclusion` tenia el mismo agujero.</p>
+     *
+     * <p>Los dos son {@code static final} y no se pueden cambiar en caliente, asi que la puerta es de
+     * TEXTO: la expresion de la huella tiene que nombrarlos. Si alguien anade un flag que cambie lo
+     * horneado y no lo mezcla, este test sigue verde (no puede saberlo), pero los cuatro que ya
+     * incumplieron la regla quedan clavados. (o_-)</p>
+     */
+    @Test
+    void laHuellaMezclaTodosLosFlagsQueCambianElHorneado() throws Exception {
+        String src = java.nio.file.Files.readString(
+                java.nio.file.Path.of("src/main/java/team/visceral/organellium/render/lighting/"
+                        + "OrganelliumFieldCache.java"));
+        assertTrue(src.contains("SectionEmitters.EXTENDIDOS"),
+                "`luz.extendidos` cambia la lista de emisores que se hornea: tiene que entrar en la "
+                        + "huella o el knob se puede apagar sin querer (medido el 20-11)");
+        assertTrue(src.contains("OrganelliumField.STRICT_OCCLUSION"),
+                "`strictOcclusion` cambia el veredicto de la marcha: idem");
+        assertTrue(src.contains("OrganelliumField.PENUMBRA_MODO"), "la penumbra ya estaba (T3)");
+        assertTrue(src.contains("VoxelOccupancy.TINTE"), "el tinte ya estaba (T3-y)");
+        assertTrue(src.contains("VoxelOccupancy.CRISTAL"), "el cristal ya estaba (T3-y)");
+    }
+
+    /**
      * [DELTA] LUMINA 2.0 P2b-1 (2026-11-19) **LA PUERTA DE LA CLAVE: SIN STAGING NO SE INVENTA.**
      *
      * <p>EL DEFECTO QUE FIJA (medido, G12): `hash` leia el anillo del staging, que es una MASCARA de la
