@@ -75,25 +75,27 @@ public final class OrganelliumFarField {
      * ({@code orgEmitterWeight}: la curva de vanilla y despues la cola normalizada) y en las MISMAS
      * unidades => la escala la da la ley, no un numero a ojo. Este knob queda como el multiplicador
      * global (0 = el far tier no aporta; 1 = tal cual) para el A/B.
-     * <p>[DELTA] S4-sexies (2026-11-21): el DEFAULT pasa de 1,0 a **16,0**. MEDIDO: la ley fisica a 95
-     * bloques de una lava nivel 15 vale 0,0018, o sea 0,45/255 => con gain 1,0 la luz lejana es
-     * INVISIBLE por construccion. Con 16 el suelo a 95 da R-B +0,0314 (era 0,0000 antes de que la
-     * busqueda viajara). El knob sigue siendo el multiplicador global para el A/B.</p>
+     * <p>[DELTA] S4-sexies (2026-11-21): el DEFAULT pasa de 1,0 a **4,0**. MEDIDO: la ley fisica a 95
+     * bloques de una lava nivel 15 vale 0,0018 (0,45/255) => con 1,0 la luz lejana es INVISIBLE por
+     * construccion. Se probaron 16 y 48 y el General lo tumbo con la foto delante: el campo de un
+     * laguito inundaba 100 bloques ("eso no tiene sentido"). Con 4 el resplandor se ve hasta ~50-60
+     * bloques y muere donde debe; el knob sigue siendo el multiplicador global para el A/B.</p>
      */
     public static final float GAIN =
             team.visceral.organellium.glue.config.OrganelliumFlags
-                    .getFloat("organellium.light.far.gain", 16.0f);
+                    .getFloat("organellium.light.far.gain", 4.0f);
 
     /**
      * El alcance maximo del gather (en bloques): a mas de esto, la luz no llega.
      *
-     * <p>[DELTA] S4-sexies (2026-11-21): el DEFAULT pasa de 32 a **112** (el General pidio que la
-     * luz y las sombras aguanten "al menos a 100 bloques"). Es un FILTRO: lo que decide si el emisor
-     * se MIRA es `BUSQUEDA`, y los dos tienen que ir juntos (112 bloques = 7 secciones).</p>
+     * <p>[DELTA] S4-sexies (2026-11-21): el DEFAULT pasa de 32 a **64**. Es un FILTRO: lo que decide si
+     * el emisor se MIRA es `BUSQUEDA`, y los dos van juntos (64 bloques = 4 secciones). Se probo 112 y
+     * el campo de un laguito se volvia una inundacion de 100 bloques; con 64 el resplandor muere donde
+     * la ley dice que debe.</p>
      */
     public static final int REACH = Math.max(16, Math.min(160,
             team.visceral.organellium.glue.config.OrganelliumFlags
-                    .getInt("organellium.light.far.reach", 112)));
+                    .getInt("organellium.light.far.reach", 64)));
 
     /**
      * [DELTA] S4-ter (2026-11-20) **EL RADIO DE BUSQUEDA, EN SECCIONES.** Este valor YA VIAJA AL
@@ -108,14 +110,14 @@ public final class OrganelliumFarField {
      * son un `continue` por caja y el gather solo corre al anclar o cuando cambia el mundo. Se puede
      * bajar por flag para el A/B; lo que NO se puede es dejar de decir el valor en el log.</p>
      *
-     * <p>[DELTA] S4-sexies (2026-11-21): el DEFAULT pasa de 4 a **7** (=-+112 bloques). Con 6 la lava
-     * a 95 bloques estaba JUSTO en el borde de la ventana: un bloque de diferencia y el emisor
-     * desaparecia. El coste (15^3 = 3.375 secciones por celda, 4,6x sobre 729) se paga en el gather,
-     * que es justo lo que la cache de disco de la seccion 9 del plan va a servir sin recomputar.</p>
+     * <p>[DELTA] S4-sexies (2026-11-21): el DEFAULT se QUEDA en **4** (=-+64 bloques). Se probo 7
+     * (+-112) para llegar a 100 bloques: el emisor se veia, pero con la ganancia necesaria para que se
+     * notara el campo de un laguito inundaba la escena. Con 4 el resplandor cubre lo que la ley
+     * justifica y la cache de disco (seccion 9 del plan) seguira sirviendo el gather sin recomputarlo.</p>
      */
     public static final int BUSQUEDA = Math.max(2, Math.min(8,
             team.visceral.organellium.glue.config.OrganelliumFlags
-                    .getInt("organellium.light.far.busqueda", 7)));
+                    .getInt("organellium.light.far.busqueda", 4)));
 
     /**
      * [DELTA] P7 (2026-10-20): EL PESO DEL FAR TIER en la composicion. Default 1.0.
