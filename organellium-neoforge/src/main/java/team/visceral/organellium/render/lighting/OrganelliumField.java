@@ -1066,7 +1066,7 @@ public static final int ATLAS_H_TOTAL = ATLAS_H;
     /** La mascara empaquetada (256 bits = 8 uints), que es lo que se sube a la GPU. */
     private static final int[] BAKED_MASK = new int[MASK_INTS];
     private static final ByteBuffer BAKED_STAGING =
-            ByteBuffer.allocateDirect(8 * Integer.BYTES).order(ByteOrder.nativeOrder());
+            ByteBuffer.allocateDirect(MASK_INTS * Integer.BYTES).order(ByteOrder.nativeOrder());
     private static StorageBuffer bakedMaskBuffer;
     /** [DELTA] P4-fix: el ultimo numero de tiles validos que se logueo (para no spamear). */
     private static int lastValidosLog = -1;
@@ -1487,7 +1487,8 @@ public static final int ATLAS_H_TOTAL = ATLAS_H;
                 Initializer.LOGGER.info("[OrganelliumField] emisores={} seccionesConEmisores={} "
                                 + "seccionesViejas={} tilesValidos={} hornados={} pendientes={} "
                                 + "apagados={} huerfanos={} grillaRefrescos={} grillaCambios={} "
-                                + "splats={} dormidos={} splatSecciones={}/256 reboteRestante={} "
+                                + "splats={} dormidos={} splatSecciones={}/" + SLOTS
+                                + " reboteRestante={} "
                                 + "atlasEntero={} albedo={} cache={} bricks={} gi={} "
                                 + "horneadoMax={}@{}ms horneadoVentana={} presupuesto={}ms "
                                 + "prioridad={} jugadorEnLaCaja=({},{},{})",
@@ -3666,6 +3667,15 @@ public static final int ATLAS_H_TOTAL = ATLAS_H;
                 new int[]{VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,
                         VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER},
                 SHADOW_PUSH_SIZE);
+        // [DELTA] S4-bis (2026-11-20): LA MASCARA DE TILES VALIDOS NACE AQUI, NO EN LA SUBIDA.
+        // MEDIDO: se creaba dentro de `uploadBakedMask`, y si esa subida lanzaba (un staging de 32 B
+        // con una mascara de 1.024 bits => `BufferOverflowException`) el buffer se quedaba null y
+        // `splat` reventaba con un NPE EN CADA FRAME: el composito no se recompuso nunca (la foto salio
+        // con vanilla y `splats=0`). Crearlo con el resto de pipelines quita esa dependencia de orden.
+        if (bakedMaskBuffer == null) {
+            bakedMaskBuffer = new StorageBuffer(MASK_INTS * Integer.BYTES,
+                    net.vulkanmod.vulkan.memory.MemoryTypes.HOST_MEM);
+        }
         return true;
     }
 
