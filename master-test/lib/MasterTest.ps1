@@ -32,15 +32,49 @@ function Stop-ProjectProcesses {
     # Un `java` de una corrida anterior (cliente del banco, cliente de juego, daemon de Gradle)
     # deja `build/` a medias y luego el fallo se atribuye al test que estabamos corriendo. Se mata
     # SOLO lo que es de este proyecto (marker `organellium` / `fml.modFolders`), nunca `killall`.
+    #
+    # [DELTA] (2026-11-21 bis) **SOLO LO VIEJO, Y CON LISTA DE EXCEPCION.** Matar cualquier java del
+    # proyecto al arrancar un test se llevaba por delante un cliente de juego legitimo del General (o
+    # el cliente de OTRO worktree). Dos filtros:
+    #   - `MinAgeMin`: el proceso tiene que tener MAS de X minutos. Un cliente recien abierto se
+    #     respeta; un zombi de una corrida anterior (que lleva media hora colgado) no.
+    #   - `Excepto`: lista de excepciones. Una entrada NUMERICA es un PID (no se toca ni aunque sea
+    #     viejo); una entrada de texto se compara como subcadena del command line (p.ej. la ruta de
+    #     otro worktree: `organellium-luz2`).
+    # Devuelve `@{ Muertos = <pid...>; Saltados = <"pid (motivo)"...> }` para que el log diga por que
+    # no se toco lo que no se toco. (o_-)
+    param(
+        [int]$MinAgeMin = 20,
+        [string[]]$Excepto = @()
+    )
     $muertos = @()
+    $saltados = @()
     Get-CimInstance Win32_Process -Filter "Name='java.exe'" | Where-Object {
         $_.CommandLine -match "organellium" -or $_.CommandLine -match "fml.modFolders"
     } | ForEach-Object {
+        $cmd = $_.CommandLine
+        $edadMin = [int]((Get-Date) - $_.CreationDate).TotalMinutes
+        $esExcepcion = $false
+        $motivo = ''
+        foreach ($e in $Excepto) {
+            if ([string]::IsNullOrWhiteSpace($e)) { continue }
+            $n = 0
+            if ([int]::TryParse($e, [ref]$n)) {
+                if ($n -eq [int]$_.ProcessId) { $esExcepcion = $true; $motivo = "PID $n en la lista"; break }
+            } elseif ($cmd -like ("*" + $e + "*")) {
+                $esExcepcion = $true; $motivo = "coincide con '$e'"; break
+            }
+        }
+        if ($esExcepcion) { $saltados += ("{0} ({1})" -f $_.ProcessId, $motivo); return }
+        if ($edadMin -lt $MinAgeMin) {
+            $saltados += ("{0} ({1} min, por debajo del umbral de {2})" -f $_.ProcessId, $edadMin, $MinAgeMin)
+            return
+        }
         Stop-ProcessTree -ProcessId $_.ProcessId
         $muertos += $_.ProcessId
     }
     Start-Sleep -Seconds 1
-    return ,$muertos
+    return @{ Muertos = $muertos; Saltados = $saltados }
 }
 
 # [DELTA] (2026-11-21) EL CORTE TIENE QUE LLEVARSE EL ARBOL, NO EL `cmd`.
@@ -458,11 +492,20 @@ function Invoke-MasterTest {
             if ($modeCfg.timeoutSec) { $timeoutSec = [int]$modeCfg.timeoutSec }
             $timeoutMs = $timeoutSec * 1000
             # [DELTA] (2026-11-21) RED DE SEGURIDAD ANTES DE LANZAR: un java de una corrida anterior
-            # bloquea `build/` y el fallo apareceria como si fuera de ESTE test.
-            $fantasmas = Stop-ProjectProcesses
-            if ($fantasmas.Count -gt 0) {
-                Write-Host ("[seguridad] procesos de una corrida anterior matados: " +
-                    ($fantasmas -join ', ')) -ForegroundColor Yellow
+            # bloquea `build/` y el fallo apareceria como si fuera de ESTE test. Solo se toca lo VIEJO
+            # (umbral `cleanup.minAgeMin`) y se respeta la lista de excepciones (`cleanup.excepto`:
+            # PIDs numericos o subcadenas del command line, p.ej. otro worktree).
+            $minAge = 20
+            if ($null -ne $suites.cleanup.minAgeMin) { $minAge = [int]$suites.cleanup.minAgeMin }
+            $excepto = @()
+            if ($suites.cleanup.excepto) { $excepto = @($suites.cleanup.excepto) }
+            $fantasmas = Stop-ProjectProcesses -MinAgeMin $minAge -Excepto $excepto
+            if ($fantasmas.Muertos.Count -gt 0) {
+                Write-Host ("[seguridad] zombis de corridas anteriores matados (>" + $minAge + " min): " +
+                    ($fantasmas.Muertos -join ', ')) -ForegroundColor Yellow
+            }
+            if ($fantasmas.Saltados.Count -gt 0) {
+                Write-Host ("[seguridad] respetados: " + ($fantasmas.Saltados -join '; ')) -ForegroundColor DarkGray
             }
             $proc = Start-Process -FilePath "cmd.exe" -ArgumentList "/c cd /d $MasterTestRoot && $cmd > `"$outFile`" 2>&1" -WorkingDirectory $MasterTestRoot -PassThru
             $finished = $proc.WaitForExit($timeoutMs)

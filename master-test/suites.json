@@ -256,7 +256,9 @@
     "processMarkers": [
       "organellium",
       "fml.modFolders"
-    ]
+    ],
+    "minAgeMin": 20,
+    "excepto": []
   },
   "report": {
     "dir": "master-test/reports",
