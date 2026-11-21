@@ -325,7 +325,21 @@ void main() {
     //   B = 1 -> y alguno APORTO (`wsum > 0`)
     // Se lee con una foto normal (`gain=-16`): el splat lo mete en el composito y el suelo del
     // lago sale rojo, amarillo o cian segun la rama. (x_x)
+    // [DELTA] S4-quinquies (2026-11-21) **SEGUNDO ALFABETO (`gain <= -100`): POR QUE UNA CELDA NO
+    // LLEVA LUZ.** MEDIDO en `lejos-altura`: el suelo a 95 bloques se enciende (+0,0235 de R-B) y el
+    // pad elevado 8 bloques a la MISMA distancia sale apagado. Tres causas posibles y tres canales:
+    //   R = 1 -> el CENTRO de la celda cae dentro de un solido (el pad): el march acaba en piedra
+    //   G = 1 -> el bucle MIRO algun emisor en alcance
+    //   B = 1 -> y alguno APORTO (`wsum > 0`)
+    // Si el pad sale MAGENTA (R+B) el problema es el composito; si sale ROJO (solo R) el problema es
+    // que la celda del pad es solida y su valor es 0 por construccion. (x_x)
     if (pc.gain < 0.0) {
+        if (pc.gain <= -100.0) {
+            bool solido = opacidadRel(center, orgSec) != 0;
+            imageStore(farGather, texel, vec4(solido ? 1.0 : 0.0,
+                    vistos > 0 ? 1.0 : 0.0, wsum > 0.0 ? 1.0 : 0.0, 1.0));
+            return;
+        }
         imageStore(farGather, texel, vec4(vistos > 0 ? 1.0 : 0.0,
                 (vistos > 0 && tapados == vistos) ? 1.0 : 0.0,
                 wsum > 0.0 ? 1.0 : 0.0, 1.0));
