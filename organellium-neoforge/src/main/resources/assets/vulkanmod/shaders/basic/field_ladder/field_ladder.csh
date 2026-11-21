@@ -127,6 +127,21 @@ const int PASE_LADO = 8;
 const int PASE_LADO_TOTAL = 64 * PASE_LADO;
 /** Cuanto se levantan los dos extremos del rayo (la luz lejana viaja por el aire, no a ras de suelo). */
 const int RAYO_LEVANTE = 6;
+/**
+ * [DELTA] S1 (2026-11-20) **EL EMISOR ENTERRADO NO ALUMBRA LA SUPERFICIE (margen en bloques).**
+ *
+ * <p>MEDIDO (S0): con la escalera encendida el suelo daba 0,1489 a 26 bloques de la lava y 0,1481 a
+ * 46 (-0,5 %): un PLATO. Con `light.ladder=false`, 0,1510 y 0,1373 (gris): el campo decae. El plato
+ * era esta capa, y su causa: cuando un extremo del rayo estaba bajo tierra se abandonaba la prueba de
+ * alturas y se pasaba a la rejilla de secciones, que devuelve MIXTA para una cueva (roca con aire) y
+ * MIXTA **no tapa** por contrato. La lava ENTERRADA del mundo (miles de columnas: `conLuz=5801`)
+ * sumaba `1/d^2` en la superficie atravesando el terreno => el `x/(1+x)` se saturaba en toda la escena.</p>
+ *
+ * <p>El mapa de alturas es el TECHO de cada columna: un emisor por debajo del techo de SU columna esta
+ * tapado para todo receptor por encima del suyo. Un lago en la superficie no se toca; uno en un pozo
+ * tampoco (el techo de su columna es el fondo). (o_-)</p>
+ */
+const int ENTERRADO_MARGEN = 2;
 /** El tope de nodos que se visitan por celda (el contrato mide ~56; 192 es el cinturon). */
 const int VISITAS_TOPE = 192;
 
@@ -241,6 +256,10 @@ bool orgBloquea(ivec3 a, ivec3 b) {
     int hb = orgHeightAt(b.x, b.z);
     if (ha == H_SIN_DATO || hb == H_SIN_DATO) {
         return false;
+    }
+    // [DELTA] S1 (2026-11-20): el emisor enterrado no alumbra la superficie (ESPEJO de LadderHeights).
+    if (a.y < ha - ENTERRADO_MARGEN && b.y > hb + ENTERRADO_MARGEN) {
+        return true;
     }
     if (a.y <= ha || b.y <= hb) {
         return orgBloqueaPorSecciones(a, b);

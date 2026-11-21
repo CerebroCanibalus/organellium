@@ -439,6 +439,26 @@ public final class LadderHeights {
      * que en el test y la puerta deja de significar nada. Las constantes salen de ESTA clase
      * ({@link #PASO_MARCHA}, {@link #SIN_DATO}) y el test comprueba que el GLSL dice lo mismo. (o_-)</p>
      */
+    /**
+     * [DELTA] S1 (2026-11-20) **EL EMISOR ENTERRADO NO ALUMBRA LA SUPERFICIE (margen en bloques).**
+     *
+     * <p>MEDIDO (S0, escena `escalon-caja`): con la escalera encendida el suelo daba 0,1489 a 26 bloques
+     * de la lava y 0,1481 a 46 (-0,5 %): un PLATO. Con `light.ladder=false`, 0,1510 y 0,1373 (gris): el
+     * campo decae. El plato era la escalera, y su causa es esta: cuando un extremo del rayo estaba bajo
+     * tierra se abandonaba la prueba de alturas y se pasaba a la rejilla de secciones, que devuelve MIXTA
+     * para una cueva (roca con aire) y MIXTA **no tapa** por contrato. El barrido de la escalera reporta
+     * miles de columnas con luz (`conLuz=5801`): la lava ENTERRADA del mundo sumaba `1/d^2` en la
+     * superficie atravesando el terreno, y con miles de fuentes el `x/(1+x)` se saturaba en toda la
+     * escena.</p>
+     *
+     * <p>LA REGLA no necesita dato nuevo: el mapa de alturas es el TECHO de cada columna. Un emisor por
+     * debajo del techo de SU columna esta tapado para todo receptor que este por encima del suyo. Un
+     * lago en la superficie esta a la altura de su columna (no se toca); un lago en un POZO tampoco (el
+     * techo de su columna es el fondo del pozo); una cueva bajo una montana si se tapa. Coste declarado:
+     * un lago bajo un puente deja de alumbrar fuera (raro y ya sombreado). (o_-)</p>
+     */
+    public static final int ENTERRADO_MARGEN = 2;
+
     public static boolean bloquea(int ax, int ay, int az, int bx, int by, int bz) {
         // [DELTA] (2026-11-16) ATAJO CONSERVADOR (max-mip de alturas, docs/plans/luz-cascadas.md).
         // Si TODO el terreno de la caja del rayo esta por debajo del rayo, no puede tapar => claro en
@@ -459,6 +479,10 @@ public final class LadderHeights {
         int hb = orgHeightAt(bx, bz);
         if (ha == SIN_DATO || hb == SIN_DATO) {
             return false;
+        }
+        // [DELTA] S1 (2026-11-20): el emisor enterrado no alumbra la superficie (ESPEJO del kernel).
+        if (ay < ha - ENTERRADO_MARGEN && by > hb + ENTERRADO_MARGEN) {
+            return true;
         }
         if (ay <= ha || by <= hb) {
             // [DELTA] (2026-11-15) BAJO TIERRA: AHORA SI SE PRUEBA, CON LA REJILLA DE SECCIONES.

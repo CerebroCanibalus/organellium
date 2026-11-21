@@ -97,9 +97,19 @@ class LadderOcclusionTest {
         for (int cx = -10; cx <= 10; cx++) {
             LadderHeights.fijarAltura(cx, 6, 120);
         }
-        // Sin clasificar (todo AIRE por defecto) => no bloquea: el peor caso es el de antes.
-        assertFalse(LadderHeights.bloquea(0, 40, 0, 0, 70, 400),
-                "sin seccion SOLIDA en medio, la cueva sigue dejando pasar (nunca peor que antes)");
+        // [DELTA] S1 (2026-11-20) **ESTA ASERCION CAMBIA DE SIGNO, Y ES EL BUG QUE MIDIO S0.**
+        //
+        // Antes se exigia `false` ("nunca peor que antes"): un emisor enterrado que apunta a la
+        // superficie NO se tapaba, y con miles de lavas bajo tierra el campo de superficie se saturaba
+        // (medido: 0,1489 a 26 bloques y 0,1481 a 46 = un plato). Ahora el emisor por debajo del techo
+        // de SU columna no alumbra a un receptor por encima del suyo: la luz tendria que cruzar el
+        // terreno. La rejilla de secciones sigue mandando cuando los DOS extremos estan bajo tierra.
+        assertTrue(LadderHeights.bloquea(0, 40, 0, 0, 70, 400),
+                "un emisor enterrado no puede alumbrar la superficie atravesando el terreno (S1)");
+
+        // Los DOS extremos dentro del terreno: ahi manda la rejilla (AIRE no tapa).
+        assertFalse(LadderHeights.bloquea(0, 40, 0, 0, 40, 400),
+                "con los dos extremos bajo tierra, la seccion AIRE no bloquea");
 
         // Una seccion SOLIDA en el camino (el "interior de la montana"): ahora SI tapa.
         LadderHeights.clasificar(0, 2, 4, LadderHeights.SOLIDA);
@@ -116,6 +126,28 @@ class LadderOcclusionTest {
         LadderHeights.clasificar(0, 2, 9, LadderHeights.SOLIDA);
         assertFalse(LadderHeights.bloquea(0, 40, 0, 0, 40, 100),
                 "una seccion solida FUERA del segmento no bloquea");
+    }
+
+    /**
+     * **S1 (2026-11-20): un emisor ENTERRADO no alumbra la superficie.**
+     *
+     * <p>MEDIDO en S0: con la escalera encendida el campo lejano era un plato (0,1489 a 26 bloques de
+     * la lava y 0,1481 a 46, -0,5 %); con la escalera apagada decaia (0,1510 -> 0,1373). La causa: la
+     * rejilla de secciones devuelve MIXTA para una cueva y MIXTA no tapa, asi que miles de lavas
+     * enterradas sumaban en la superficie. La regla: emisor por debajo del techo de SU columna y
+     * receptor por encima del suyo => la luz cruzaria el terreno. (o_-)</p>
+     */
+    @Test
+    void unEmisorEnterradoNoAlumbraLaSuperficie() {
+        // Una montana de 120 en la columna del emisor (z = 6): el emisor esta a 30, bajo su techo.
+        for (int cx = -10; cx <= 10; cx++) {
+            LadderHeights.fijarAltura(cx, 6, 120);
+        }
+        assertTrue(LadderHeights.bloquea(0, 30, 6, 0, 70, 400),
+                "la lava de una cueva bajo una montana no puede alumbrar la superficie atravesandola");
+        // Un lago EN LA SUPERFICIE (a la altura de su columna) no se toca: sigue alumbrar.
+        assertFalse(LadderHeights.bloquea(0, 64, 20, 0, 70, 400),
+                "un lago en la superficie esta a la altura de su columna y no es 'enterrado'");
     }
 
     @Test
@@ -158,6 +190,9 @@ class LadderOcclusionTest {
                 "S_ALTO del kernel != LadderHeights.SEC_ALTO (" + LadderHeights.SEC_ALTO + ")");
         assertTrue(glsl.contains("const int S_BASE = " + LadderHeights.SEC_BASE + ";"),
                 "S_BASE del kernel != LadderHeights.SEC_BASE (" + LadderHeights.SEC_BASE + ")");
+        // [DELTA] S1 (2026-11-20): el margen del emisor enterrado, en los dos lados.
+        assertTrue(glsl.contains("const int ENTERRADO_MARGEN = " + LadderHeights.ENTERRADO_MARGEN + ";"),
+                "ENTERRADO_MARGEN del kernel != LadderHeights.ENTERRADO_MARGEN");
         assertTrue(glsl.contains("const int S_PASO = " + LadderHeights.SEC_PASO + ";"),
                 "S_PASO del kernel != LadderHeights.SEC_PASO (" + LadderHeights.SEC_PASO + ")");
         // Y que la marcha esta DE VERDAD en el bucle (una puerta que pasa sin probar nada es peor).
