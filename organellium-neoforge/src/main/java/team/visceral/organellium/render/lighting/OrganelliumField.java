@@ -1147,6 +1147,24 @@ public static final int ATLAS_H_TOTAL = ATLAS_H;
     private static long lastFarVersion = -1;
     /** [DELTA] S4-septies (2026-11-21): cuando se dejo correr el gather (la cadencia del incendio). */
     private static long lastGatherMs;
+
+    /**
+     * [DELTA] S4-octies (2026-11-21) **EL COALESCER DEL REFRESCO DE SECCIONES.**
+     *
+     * <p>MEDIDO en la partida del General con 297 emisores: `grillaRefrescos=37464` en 3 min (~208/s) y
+     * cada refresco son DOS barridos de 4.096 bloques (la grilla + la lista de emisores). El primer
+     * cambio de una seccion sigue siendo instantaneo; los siguientes dentro de la ventana se acumulan
+     * (la relectura completa los ve todos). 0 = sin coalescer (el A/B). Log: `coalescidos=`.</p>
+     */
+    public static final int REFRESCO_MIN_MS = Math.max(0, Math.min(2000,
+            team.visceral.organellium.glue.config.OrganelliumFlags
+                    .getInt("organellium.light.grilla.coalesce.ms", 250)));
+
+    /** La ultima seccion refrescada en cada slot del anillo y cuando (el coalescer). (o_-) */
+    private static final long[] SLOT_KEY = new long[VoxelOccupancyBuffer.SLOTS];
+    private static final long[] SLOT_MS = new long[VoxelOccupancyBuffer.SLOTS];
+    /** Cuantos cambios de bloque se acumularon en la ventana (telemetria). (o_-) */
+    private static long coalescidos;
     /** [DELTA] S4-ter (2026-11-20): cuando se imprimio la telemetria del far tier por ultima vez. */
     private static long lastFarLogNs;
     /**
@@ -1552,6 +1570,7 @@ public static final int ATLAS_H_TOTAL = ATLAS_H;
                 Initializer.LOGGER.info("[OrganelliumField] emisores={} seccionesConEmisores={} "
                                 + "seccionesViejas={} tilesValidos={} hornados={} pendientes={} "
                                 + "apagados={} huerfanos={} grillaRefrescos={} grillaCambios={} "
+                                + "coalescidos={} "
                                 + "splats={} dormidos={} splatSecciones={}/" + SLOTS
                                 + " reboteRestante={} "
                                 + "atlasEntero={} albedo={} cache={} bricks={} gi={} "
@@ -1561,6 +1580,7 @@ public static final int ATLAS_H_TOTAL = ATLAS_H;
                         staleSections(), tilesValidos(), bakes, queueCount,
                         invalidosEnCaja(), huerfanos(),
                         VoxelOccupancyBuffer.refreshCalls(), VoxelOccupancyBuffer.solidityChanges(),
+                        coalescidos,
                         splats, splatsSaltados, splatBits, OrganelliumFarField.restantes(),
                         campoListo(), SectionAlbedo.stats()
                                 + " tinteVistos(" + SectionEmitters.tinteVistos() + ")",
@@ -1693,6 +1713,31 @@ public static final int ATLAS_H_TOTAL = ATLAS_H;
                         already = true;
                         break;
                     }
+                }
+                // [DELTA] S4-octies (2026-11-21) **EL COALESCER: UN INCENDIO NO PUEDE RELEER LA
+                // SECCION ENTERA 200 VECES POR SEGUNDO.**
+                //
+                // MEDIDO en la partida del General con 297 emisores: `grillaRefrescos=37464` en 3 min
+                // (~208/s), y cada refresco es `copySection32` + `writeSlot` = DOS barridos de 4.096
+                // bloques. Con fuego cada bloque que prende o se apaga pide el refresco de SU seccion.
+                // El primer cambio de una seccion sigue siendo INSTANTANEO (la antorcha recien puesta
+                // se ve en el mismo frame, que era el motivo del camino instantaneo); los siguientes
+                // dentro de la ventana se ACUMULAN y entran juntos en el refresco de despues (la
+                // relectura completa los ve todos, no se pierde ninguno).
+                boolean refrescar = true;
+                if (!already) {
+                    int slot = VoxelOccupancyBuffer.ringSlot(sx, sy, sz);
+                    long ahoraMs = System.currentTimeMillis();
+                    if (SLOT_KEY[slot] == key && ahoraMs - SLOT_MS[slot] < REFRESCO_MIN_MS) {
+                        refrescar = false;
+                    } else {
+                        SLOT_KEY[slot] = key;
+                        SLOT_MS[slot] = ahoraMs;
+                    }
+                }
+                if (!already && !refrescar) {
+                    coalescidos++;
+                    continue;             // el refresco de esta seccion lo vera todo
                 }
                 if (!already) {
                     if (doneCount < doneSections.length) {
