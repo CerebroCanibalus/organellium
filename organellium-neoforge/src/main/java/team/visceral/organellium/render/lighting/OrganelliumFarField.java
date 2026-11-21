@@ -64,7 +64,8 @@ public final class OrganelliumFarField {
      */
     public static final boolean ENABLED =
             team.visceral.organellium.glue.config.LuminaConfig.engineEnabled()
-                    && !"false".equalsIgnoreCase(System.getProperty("organellium.light.far", "true"));
+                    && team.visceral.organellium.glue.config.OrganelliumFlags
+                            .getBoolean("organellium.light.far", true);
 
     /**
      * [DELTA] P7 (2026-10-20): LA ESCALA GLOBAL DEL FAR TIER. Default 1.0.
@@ -76,11 +77,13 @@ public final class OrganelliumFarField {
      * global (0 = el far tier no aporta; 1 = tal cual) para el A/B.
      */
     public static final float GAIN =
-            Float.parseFloat(System.getProperty("organellium.light.far.gain", "1.0"));
+            team.visceral.organellium.glue.config.OrganelliumFlags
+                    .getFloat("organellium.light.far.gain", 1.0f);
 
     /** El alcance maximo del gather (en bloques): a mas de esto, la luz no llega. */
-    public static final int REACH =
-            Math.max(16, Math.min(96, Integer.getInteger("organellium.light.far.reach", 32)));
+    public static final int REACH = Math.max(16, Math.min(160,
+            team.visceral.organellium.glue.config.OrganelliumFlags
+                    .getInt("organellium.light.far.reach", 32)));
 
     /**
      * [DELTA] P7 (2026-10-20): EL PESO DEL FAR TIER en la composicion. Default 1.0.
@@ -98,16 +101,16 @@ public final class OrganelliumFarField {
      * `-Dorganellium.light.far.exclusive=false` se restaura el comportamiento viejo (el far compite
      * con el near por el maximo => la luz puede atravesar los muros).
      */
-    public static final boolean EXCLUSIVE =
-            !"false".equalsIgnoreCase(System.getProperty("organellium.light.far.exclusive", "true"));
+    public static final boolean EXCLUSIVE = team.visceral.organellium.glue.config.OrganelliumFlags
+            .getBoolean("organellium.light.far.exclusive", true);
 
     /**
      * [DELTA] P8 (2026-10-21): EL PESO DEL REBOTE EN LA COMPOSICION (no el de salto, que es
      * {@link #BOUNCE_WEIGHT}). Default 1.0. 0 = sin rebote (la luz que dobla una esquina
      * desaparece y el muro tapa siempre) => es el A/B del rebote.
      */
-    public static final float BOUNCE_SCALE =
-            Float.parseFloat(System.getProperty("organellium.light.far.bounceScale", "1.0"));
+    public static final float BOUNCE_SCALE = team.visceral.organellium.glue.config.OrganelliumFlags
+            .getFloat("organellium.light.far.bounceScale", 1.0f);
 
     /** El radio del NEAR TIER (el del emisor): a partir de aqui, el gather actua. Se actualiza con
      *  `OrganelliumField.range()` (el tope real del near tier) en cada gather. */
@@ -132,8 +135,8 @@ public final class OrganelliumFarField {
      * alcance util de la cola (el near tier ya cubre 15). El A/B es
      * {@code -Dorganellium.light.far.bounceSettle=N} (0 = sin rebote, que es el brazo de siempre).</p>
      */
-    public static final int BOUNCE_SETTLE =
-            Integer.getInteger("organellium.light.far.bounceSettle", 24);
+    public static final int BOUNCE_SETTLE = team.visceral.organellium.glue.config.OrganelliumFlags
+            .getInt("organellium.light.far.bounceSettle", 24);
 
     /** Frames de rebote que quedan por correr (0 = asentado). (o_-) */
     private static int bounceRestantes;
