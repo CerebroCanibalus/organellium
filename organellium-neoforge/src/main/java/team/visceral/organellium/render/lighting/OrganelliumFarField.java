@@ -359,6 +359,13 @@ public final class OrganelliumFarField {
                             VK_WHOLE_SIZE));
             // [DELTA] S4: 8192 celdas = 128 workgroups de 64 hilos.
             bouncePipeline.dispatch(cb, WORKGROUPS, 1, 1);
+            // [DELTA] S4-ter (2026-11-20): la misma barrera que el gather, por la misma razon: el
+            // splat lee `cur` con `imageLoad` (binding 6) y sin SHADER_WRITE -> SHADER_READ el valor
+            // que ve es el de antes. `cur` es la imagen que acaba de escribir este dispatch.
+            VulkanImage.transitionLayout(stack, cb, cur, 0,
+                    VK_IMAGE_LAYOUT_GENERAL, VK_IMAGE_LAYOUT_GENERAL,
+                    VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_ACCESS_SHADER_WRITE_BIT,
+                    VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_ACCESS_SHADER_READ_BIT);
             bounceToA = !bounceToA;
             bounceRuns++;
             bounceRestantes--;
@@ -501,6 +508,22 @@ public final class OrganelliumFarField {
                     new ComputePipeline.BufferResource(SectionEmitters.buffer().getId(), 0, VK_WHOLE_SIZE));
             // [DELTA] S4: 8192 celdas = 128 workgroups de 64 hilos.
             pipeline.dispatch(cb, WORKGROUPS, 1, 1);
+            // [DELTA] S4-ter (2026-11-20) **LA BARRERA QUE FALTABA ENTRE EL GATHER Y EL SPLAT.**
+            //
+            // MEDIDO (5 corridas): el gather corria 1.322 veces, el log decia `gathers=1322`, y el
+            // compuesto NO CAMBIABA ni con `gain=16` ni con `gain=1000` ni con el alfabeto del
+            // instrumento en el kernel. La causa: el gather hace `imageStore` sobre `gather` y el
+            // splat lo lee con `imageLoad` en OTRO pipeline, y entre los dos dispatches NO habia
+            // barrera de memoria. En Vulkan eso no da error: el `imageLoad` puede ejecutarse antes
+            // de que las escrituras sean visibles => el splat lee SIEMPRE el valor de antes (0).
+            //
+            // Es la misma familia que la landmine 133 (compute -> shader sin ciclo de layout), pero
+            // en compute -> compute: el layout ya era GENERAL en los dos, lo que faltaba era la
+            // VISIBILIDAD (srcAccess SHADER_WRITE -> dstAccess SHADER_READ). (x_x)
+            VulkanImage.transitionLayout(stack, cb, gather, 0,
+                    VK_IMAGE_LAYOUT_GENERAL, VK_IMAGE_LAYOUT_GENERAL,
+                    VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_ACCESS_SHADER_WRITE_BIT,
+                    VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_ACCESS_SHADER_READ_BIT);
             sourceRuns++;
         } catch (Throwable t) {
             failed = true;
