@@ -384,6 +384,25 @@ vec3 orgTono(vec3 acumuladoTono, float peso) {
     return acumuladoTono / m;
 }
 
+/**
+ * [DELTA] S1-ter (2026-11-20) **UN APORTE TAPADO NO SUMA, AUNQUE NO PAGUE LA MARCHA.**
+ *
+ * <p>MEDIDO (S1-bis): quitar las fuentes SIN techo medido no movio el campo (0,1489 / 0,1481) ni
+ * `plano=20b`. Las que saturan estan DENTRO del area cargada, y se saltan la oclusion por una regla de
+ * rendimiento: *"el aporte que no llega a 1/4 de nivel no paga una marcha (se toma por visible)"*.
+ * Miles de aportes diminutos, cada uno inofensivo, suman dos ordenes de magnitud por encima del tope.
+ * El defecto es el de siempre: conservador por pieza, catastrofico en agregado.</p>
+ *
+ * <p>La prueba es O(1) y no marcha: el mapa de alturas es el TECHO de la columna del emisor. Un nodo
+ * por debajo de su techo esta tapado para un receptor de superficie. Sin techo medido tampoco suma
+ * (S1-bis). El TONO si sigue votando: el color a distancia era deliberado y no depende de la
+ * oclusion. (o_-)</p>
+ */
+bool orgTapadoPorTecho(ivec3 p) {
+    int hp = orgHeightAt(p.x, p.z);
+    return (hp == H_SIN_DATO) || (p.y < hp - ENTERRADO_MARGEN);
+}
+
 void main() {
     int id = int(gl_GlobalInvocationID.x);
     if (id >= CELLS) {
@@ -492,7 +511,11 @@ void main() {
                 float w = nuc + v;
                 orgVotaTono(mejorW, mejorColor, mejorPos, w, buckets[baseB + 3 + i * 2],
                         vec3(float(ex), float(ey), float(ez)));
-                magAcc += v;
+                // [DELTA] S1-ter: si el emisor esta bajo el techo de su columna, NO suma (el tono ya
+                // voto arriba). Sin esto, miles de aportes diminutos sin marcha saturaban el tope.
+                if (!orgTapadoPorTecho(ivec3(ex, ey, ez))) {
+                    magAcc += v;
+                }
             }
             float resto = uintBitsToFloat(buckets[RESTO_I + col]);
             if (resto > 0.0) {
@@ -508,7 +531,9 @@ void main() {
                 if (vr * 255.0 >= 0.25 && !orgBloquea(rp, hasta)) {
                     orgVotaTono(mejorW, mejorColor, mejorPos, vr, buckets[RESTO_RGB + col],
                             vec3(float(rp.x), float(rp.y), float(rp.z)));
-                    magAcc += vr;
+                    if (!orgTapadoPorTecho(rp)) {
+                        magAcc += vr;
+                    }
                 } else if (vr * 255.0 < 0.25) {
                     // [DELTA] (2026-11-16, noche 2) el RESTO tambien vota el TONO cuando ya no aporta
                     // luz (mismo motivo que la hoja: el color tiene que llegar donde la luz no llega).
@@ -536,7 +561,10 @@ void main() {
             continue;
         }
         orgVotaTono(mejorW, mejorColor, mejorPos, crudo, nodos[o + 3], vec3(p));
-        magAcc += crudo;
+        // [DELTA] S1-ter: y lo mismo para el agregado (es el que mas pesa: cubre regiones enteras).
+        if (!orgTapadoPorTecho(p)) {
+            magAcc += crudo;
+        }
     }
 
     // EL TOPE: la cola no puede pintar blanco nunca. Es un limite DECLARADO (COLA_MAX), no un numero de
