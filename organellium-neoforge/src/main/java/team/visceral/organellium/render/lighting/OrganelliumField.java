@@ -317,7 +317,7 @@ public final class OrganelliumField {
     /**
      * [DELTA] S4 (2026-11-20) **LA MASCARA ES DE `SLOTS` BITS, NO DE 256.**
      *
-     * <p>Habia TRES arrays de 8 ints (256 bits) y un `slot < 256` escrito a mano. Con la caja a 16x4x16
+     * <p>Habia TRES arrays de 8 ints (256 bits) y un limite de 256 escrito a mano. Con la caja a
      * (1.024 secciones) eso significaba: las secciones 256..1023 NUNCA se marcaban para recomponer (el
      * splat dejaba en pantalla la luz de antes, sin un error) y la mascara de tiles validos se subia
      * truncada. Se deriva de `SLOTS`. (x_x)</p>
