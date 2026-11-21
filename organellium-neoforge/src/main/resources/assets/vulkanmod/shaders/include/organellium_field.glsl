@@ -42,9 +42,12 @@
 // function found"). La ley tiene guarda de include, asi que quien ya la incluye no la duplica. (o_-)
 #include "organellium_ley.glsl"
 
-const int ORG_BOX_X = 8;
+// ESPEJO de `VoxelOccupancyBuffer.BOX_X/Y/Z`. [DELTA] S4 (2026-11-20): 16x4x16 secciones = +-128
+// bloques en XZ (antes 8x4x8 = +-64). Tiene que decir lo mismo en los tres sitios o el muestreo lee
+// OTRA seccion y el sintoma es "la luz esta desplazada". (x_x)
+const int ORG_BOX_X = 16;
 const int ORG_BOX_Y = 4;
-const int ORG_BOX_Z = 8;
+const int ORG_BOX_Z = 16;
 
 // [DELTA] (2026-11-14) LA RESOLUCION DEL CAMPO: 16 muestras por eje de seccion = **1 muestra por
 // bloque**. Antes eran 8 (1 cada 2 bloques). El paso entre muestras es `SAMPLE_STEP` bloques y el
@@ -71,10 +74,13 @@ const int TILES_PER_ROW = 16;
  * descriptores nuevos: es el mismo atlas, una fila mas alto. (⌒‿⌒)</p>
  */
 const int FIELD_ATLAS_W = TILES_PER_ROW * TILE_W;
+// [DELTA] S4 (2026-11-20): el campo ocupa `SLOTS` tiles, y cada tile son TILE_W*TILE_H texeles. Antes
+// estaba fijado a 256 tiles (la caja 8x4x8); con 16x4x16 son 1.024 y la escalera empezaba en el texel
+// equivocado (leeria el campo como cola). (x_x)
+const int LADDER_BASE = ORG_BOX_X * ORG_BOX_Y * ORG_BOX_Z * TILE_W * TILE_H;
 // [DELTA] (2026-11-16) 64x1x64 celdas: la cola es un campo 2D sobre XZ (una sola celda en Y), asi que
 // no hay banda vertical que seguir. ESPEJO de `OrganelliumField.LADDER_*`. El atlas BAJA de 48 filas a 1.
 const int LADDER_ROWS = 2;             // [DELTA] T7: tono+magnitud y DIRECCION (ver LADDER_DIR_BASE)
-const int LADDER_BASE = 256 * (TILES_PER_ROW * TILE_W);
 const int LADDER_GRID = 64;
 const int LADDER_GRID_Y = 1;
 const int LADDER_CELLS = LADDER_GRID * LADDER_GRID_Y * LADDER_GRID;

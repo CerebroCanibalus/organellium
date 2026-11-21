@@ -116,9 +116,13 @@ public final class OrganelliumFarField {
      *  `OrganelliumField.range()` (el tope real del near tier) en cada gather. */
     public static int NEAR_REACH = 15;
 
-    /** El atlas: 64 x 32 texeles = 2048 celdas (16 x 8 x 16). */
-    public static final int ATLAS_W = 64;
-    public static final int ATLAS_H = 32;
+    /** El atlas: 128 x 64 texeles = 8192 celdas (32 x 8 x 32). [DELTA] S4: la caja es 16x4x16. */
+    public static final int ATLAS_W = 128;
+    public static final int ATLAS_H = 64;
+    /** Celdas de la rejilla (ESPEJO de `organellium_far.glsl`: FAR_CELLS). */
+    public static final int CELLS = ATLAS_W * ATLAS_H;
+    /** Workgroups de 64 hilos que cubren las celdas. */
+    private static final int WORKGROUPS = CELLS / 64;
 
     /**
      * [DELTA] (2026-11-14) CUANTOS FRAMES SE DEJA CORRIENDO EL REBOTE DESPUES DE UN CAMBIO.
@@ -338,8 +342,8 @@ public final class OrganelliumFarField {
                     new ComputePipeline.StorageImageResource(cur.getImageView()),
                     new ComputePipeline.BufferResource(VoxelOccupancyBuffer.buffer().getId(), 0,
                             VK_WHOLE_SIZE));
-            // 2048 celdas = 32 workgroups de 64 hilos.
-            bouncePipeline.dispatch(cb, 32, 1, 1);
+            // [DELTA] S4: 8192 celdas = 128 workgroups de 64 hilos.
+            bouncePipeline.dispatch(cb, WORKGROUPS, 1, 1);
             bounceToA = !bounceToA;
             bounceRuns++;
             bounceRestantes--;
@@ -359,7 +363,7 @@ public final class OrganelliumFarField {
         }
         try {
             gather = newImage();
-            Initializer.LOGGER.info("[OrganelliumFarField] far tier (gather) listo: {} celdas (16x8x16), "
+            Initializer.LOGGER.info("[OrganelliumFarField] far tier (gather) listo: {} celdas (32x8x32), "
                             + "atlas {}x{}, gain={} reach={} near={} k_far={}",
                     ATLAS_W * ATLAS_H, ATLAS_W, ATLAS_H, GAIN, REACH, NEAR_REACH, K_FAR);
             return true;
@@ -480,8 +484,8 @@ public final class OrganelliumFarField {
                     new ComputePipeline.StorageImageResource(gather.getImageView()),
                     new ComputePipeline.BufferResource(VoxelOccupancyBuffer.buffer().getId(), 0, VK_WHOLE_SIZE),
                     new ComputePipeline.BufferResource(SectionEmitters.buffer().getId(), 0, VK_WHOLE_SIZE));
-            // 2048 celdas = 32 workgroups de 64 hilos.
-            pipeline.dispatch(cb, 32, 1, 1);
+            // [DELTA] S4: 8192 celdas = 128 workgroups de 64 hilos.
+            pipeline.dispatch(cb, WORKGROUPS, 1, 1);
             sourceRuns++;
         } catch (Throwable t) {
             failed = true;

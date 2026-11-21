@@ -43,9 +43,20 @@ import org.lwjgl.vulkan.VkCommandBuffer;
  */
 public final class VoxelOccupancyBuffer {
 
-    public static final int BOX_X = 8;
+    // [DELTA] S4 (2026-11-20) **LA CAJA PASA DE 8x4x8 A 16x4x16 SECCIONES: +-128 bloques en XZ.**
+    //
+    // POR QUE: la escalera (`field_ladder.csh`, celdas de 4 bloques, 64x64) era la unica cosa que
+    // iluminaba mas alla de +-64, y su trabajo lo puede hacer el campo a 1 muestra por bloque si la
+    // caja llega hasta donde llegaba ella (256 bloques de lado = +-128). Con esto S3 (borrar la
+    // escalera) deja de abrir un agujero: el near tier ya cubre ese rango y ademas con la oclusion
+    // EXACTA (1 bloque), que es justo lo que la cola no tenia.
+    //
+    // EL PRECIO (declarado): el atlas del campo pasa de 4.096x256 a 4.096x1.024 texeles (~16 MB por
+    // imagen) y el horneado cubre 1.024 secciones en vez de 256. El anillo sigue siendo potencia de 2
+    // (16), asi que las mascaras `& (BOX_X - 1)` siguen siendo validas. (⌒‿⌒)
+    public static final int BOX_X = 16;
     public static final int BOX_Y = 4;
-    public static final int BOX_Z = 8;
+    public static final int BOX_Z = 16;
     /** 256 secciones: 128x64x128 bloques. */
     public static final int SLOTS = BOX_X * BOX_Y * BOX_Z;
     public static final int INTS_PER_SLOT = VoxelOccupancy.WORDS32_PER_SECTION;

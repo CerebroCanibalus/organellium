@@ -120,8 +120,13 @@ class ReseteoNivelTest {
         // del ring depende del renderer (en un test, 3). Lo que la puerta exige es lo de siempre: CERO
         // en vuelo. (o_-)
         String reset = OrganelliumField.resumenReset();
+        // [DELTA] S4 (2026-11-20): el denominador sale de SLOTS, no del literal 256. Con la caja a
+        // 16x4x16 son 1.024 y el test se rompia por el numero, no por el defecto (el defecto es que
+        // haya tiles VIEJOS). Un test que fija el tamano de la caja es un test que hay que editar
+        // cada vez que la caja cambie; derivarlo mide lo que de verdad importa. (o_-)
         assertTrue(reset.startsWith(
-                        "tiles=0/256 pendientes=0 cacheEnVuelo=0 guardados=0 readback=0/"),
+                        "tiles=0/" + VoxelOccupancyBuffer.SLOTS
+                                + " pendientes=0 cacheEnVuelo=0 guardados=0 readback=0/"),
                 "el campo no puede quedarse con tiles validos ni con cache EN VUELO (un readback de"
                         + " antes del cambio escribiria tiles del Overworld en la carpeta del Nether);"
                         + " resumen=" + reset);

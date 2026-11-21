@@ -583,7 +583,10 @@ public final class OrganelliumField {
     public static final int TILE_W = LATTICE * LATTICE;
     public static final int TILE_H = LATTICE;
     public static final int ATLAS_W = TILES_PER_ROW * TILE_W;
-    public static final int ATLAS_H = TILES_PER_ROW * TILE_H;
+    // [DELTA] S4 (2026-11-20): la altura es la que piden los SLOTS, no la de una fila de 16 tiles.
+    // Con 256 secciones daba 256 (igual que antes); con 1.024 da 1.024. El shader NO usa este numero
+    // (calcula el texel con `slot / TILES_PER_ROW`), pero la imagen si. (o_-)
+    public static final int ATLAS_H = ((SLOTS + TILES_PER_ROW - 1) / TILES_PER_ROW) * TILE_H;
     public static final int TEXELS = ATLAS_W * ATLAS_H;
 
     // ------------------------------------------------------------------------------------------
@@ -888,8 +891,14 @@ public final class OrganelliumField {
     /** La traza de P1 se escribe UNA vez (si no, un log por frame). */
     private static boolean piramideTraza;
 
-    /** Cuantos texeles del atlas son CAMPO (debajo van las filas de la escalera). */
-    private static final int BLUR_FILAS = 256;
+    /**
+     * Cuantos texeles del atlas son CAMPO (debajo van las filas de la escalera).
+     *
+     * <p>[DELTA] S4 (2026-11-20): era el literal 256 (la altura de la caja 8x4x8). Con 16x4x16 el
+     * campo ocupa 1.024 filas y el blur se quedaba en el primer cuarto: la otra mitad del mundo no
+     * se difuminaba y la costura se veia como un borde de 512 bloques. Se deriva. (x_x)</p>
+     */
+    private static final int BLUR_FILAS = ATLAS_H;
     // [DELTA] (2026-11-15) EL PUSH CRECE PARA LLEVAR LA MASCARA DEL SPLAT (8 uints mas).
     //
     // POR QUE EL BLUR TAMBIEN LA NECESITA: el blur es B -> T -> B, o sea MODIFICA el composito. Si el

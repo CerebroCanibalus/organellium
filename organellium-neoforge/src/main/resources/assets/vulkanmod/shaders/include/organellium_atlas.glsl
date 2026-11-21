@@ -44,9 +44,11 @@ const int SAMPLE_STEP = 16 / LATTICE;
 const int TILE_W = LATTICE * LATTICE;
 const int TILE_H = LATTICE;
 const int TILES_PER_ROW = 16;
-const int BOX_X = 8;
+// ESPEJO de `VoxelOccupancyBuffer.BOX_X/Y/Z` (ver el comentario de `organellium_field.glsl`).
+// [DELTA] S4 (2026-11-20): 16x4x16 = +-128 bloques en XZ. (o_-)
+const int BOX_X = 16;
 const int BOX_Y = 4;
-const int BOX_Z = 8;
+const int BOX_Z = 16;
 /** [DELTA] (2026-11-14) 2 bits por voxel: 4096 voxeles x 2 / 32 = 256 palabras por seccion. (o_-) */
 const int ORG_SLOT_WORDS = 256;
 
