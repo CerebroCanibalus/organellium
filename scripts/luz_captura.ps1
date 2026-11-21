@@ -39,6 +39,11 @@ param(
     #   'sala'  : pasillo de 3x5x17 con la antorcha en la entrada y la camara mirandolo desde dentro.
     #             Con el rebote apagado el fondo es NEGRO; con GI tiene que verse algo.
     [string]$Escena = 'ninguna',
+# [DELTA] S2 (2026-11-20) **LA SONDA FIJA, AL REQUEST**: `-Sonda "x y z;x y z;..."`. Lee el CAMPO en
+# la GPU en bloques del MUNDO (no en pixeles) y escribe una linea `[sonda fija]` por lectura. Es el
+# instrumento que separa "no hay cobertura" (nivel=0) de "hay cobertura y esta tapado" (nivel>0, rgb
+# negro): una foto no puede hacerlo porque el vertex mezcla los dos con `autoridad` y `tono`.
+[string]$Sonda = '',
     # [DELTA] LUMINA 2.0 (2026-11-18): anade a CUALQUIER escena las cuatro fotos del A/B de la GI.
     [switch]$AbGi,
     # [DELTA] LUMINA 2.0 (2026-11-18): las cuatro MAGNITUDES de la GI en la misma sesion (40/60/75/100).
@@ -678,8 +683,24 @@ if ($AbGi) {
     Write-Host '[captura] + A/B de la GI en la misma sesion (4 fotos: off / 1 bloque / 4 bloques / control)'
 }
 
+# [DELTA] S2 (2026-11-20) **LAS SONDAS DE LA ESCENA, AL FINAL Y EN BLOQUES DEL MUNDO.**
+#
+# POR QUE AL FINAL: la escena ya ha construido y asentado el mundo (el ultimo `wait 1500` de las
+# escenas de luz); una sonda antes mediria la plataforma a medio construir. Y NO se anade ningun `tp`:
+# el `cam=` del request se extrae del ULTIMO `tp @s`, y meter otro cambiaria la camara de la foto.
+#
+# 60 frames entre sondas: la cadencia de la sonda es 20 frames, asi que cada posicion deja ~3 lecturas
+# (si una sale rara, las otras dos lo dicen).
+if (-not [string]::IsNullOrWhiteSpace($Sonda)) {
+    $Cmds += 'wait 20;'
+    foreach ($p in $Sonda.Split(';')) {
+        if ([string]::IsNullOrWhiteSpace($p)) { continue }
+        $Cmds += ('organellium lumina sonda ' + $p.Trim() + ';wait 60;')
+    }
+    Write-Host ('[captura] sonda fija en ' + $Sonda + ' (lineas [sonda fija] en el log)')
+}
 
-# [DELTA] (2026-11-19, T3-k) **LA CAMARA DE LA ESCENA, AL REQUEST.** El arnes, cuando el request no
+
 # trae `cam`, la calcula como SUPERFICIE + 30 con pitch 89: para una sala CERRADA eso es mirar el
 # TECHO desde arriba, y el cristal de la escena `cristal` no esta en el camino de la luz desde ahi.
 # El `tp` que cada escena pone al final NUNCA se aplicaba: el arnes lo pisaba en el estado 2.
