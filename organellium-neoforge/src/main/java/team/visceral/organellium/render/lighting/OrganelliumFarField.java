@@ -72,9 +72,13 @@ public final class OrganelliumFarField {
      *
      * <p>ANTES era 60 (el "gain" del form factor 1/d^2, con el que se compensaba a ojo el hecho de que
      * el far tier vivia en otra escala que el near tier). AHORA las dos capas usan LA MISMA ley
-     * ({@code orgEmitterWeight}: la curva de vanilla y despues la cola normalizada) y en las MISMAS
+     * ({@code orgEmitterWeight}: la curva de vanilla y despues la cola colgada de ella) y en las MISMAS
      * unidades => la escala la da la ley, no un numero a ojo. Este knob queda como el multiplicador
      * global (0 = el far tier no aporta; 1 = tal cual) para el A/B.
+     * <p>[DELTA] S4-decies (2026-11-21): hasta hoy "las MISMAS unidades" era FALSO: la rama 1 devolvia
+     * `nivel/level` (rampa lineal) mientras el horneado escribe `curva(nivel/15)`, y la cola estaba
+     * normalizada contra la rampa => en el borde del pozo la luz SUBIA 4-8x. Ver
+     * {@code organellium_atlas.glsl} y la puerta `SinEscaleraTest`.</p>
      * <p>[DELTA] S4-sexies (2026-11-21): el DEFAULT pasa de 1,0 a **4,0**. MEDIDO: la ley fisica a 95
      * bloques de una lava nivel 15 vale 0,0018 (0,45/255) => con 1,0 la luz lejana es INVISIBLE por
      * construccion. Se probaron 16 y 48 y el General lo tumbo con la foto delante: el campo de un

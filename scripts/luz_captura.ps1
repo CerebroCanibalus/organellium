@@ -693,6 +693,32 @@ elseif ($Escena -eq 'charco-cenital') {
         'tp @s 0 230 0 180 90;wait 1500')
     Write-Host '[captura] escena=charco-cenital (lago 9x9, camara CENITAL a 51 bloques: la forma en numeros)'
 }
+elseif ($Escena -eq 'halos') {
+    # ================== LA COSTURA POZO/COLA EN DOS EMISORES DEBILES (2026-11-21) ==================
+    # POR QUE EXISTE: reporte del General jugando -"estos 2 bloques iluminan poco, sin embargo tienen
+    # como un area alrededor suyo que ilumina demasiado... en el caso de la redstone se hace como un
+    # circulo y luego la luminancia extra". Es la COSTURA entre el pozo del near tier y la cola del far
+    # tier, y se mide con los DOS emisores SOLOS: una antorcha de REDSTONE (nivel 7, pozo de 7 bloques)
+    # y una de ALMA (nivel 10), separadas 28 bloques (el alcance de la cola es `level*2`, 20 para el
+    # alma: no se tocan), sobre una plataforma LISA a medianoche.
+    #
+    # LA CAMARA VA CENITAL (y=230, 31 bloques sobre el suelo, DENTRO de la caja del near tier: mas
+    # arriba el suelo queda fuera y la foto es solo el campo lejano -medido el 20-11-). Con el pitch a
+    # 90 un radio en pantalla ES un radio en bloques, asi que `luz_perfil.py --centro pico` da el
+    # perfil radial del pozo y de la cola como numeros. FOV 70 a 31 bloques cubre +-21 en vertical y
+    # +-38 en horizontal: los dos emisores entran con margen.
+    $Cmds = ('gamerule sendCommandFeedback false;gamerule doDaylightCycle false;time set midnight;' +
+        'gamemode spectator;wait 20;')
+    for ($z = -34; $z -le 34; $z += 20) {
+        $z1 = [Math]::Min($z + 19, 34)
+        $Cmds += "fill -34 194 $z 34 214 $z1 minecraft:air;wait 3;"
+    }
+    $Cmds += ('fill -30 199 -30 30 199 30 minecraft:smooth_stone;wait 6;' +
+        'setblock -14 200 0 minecraft:redstone_torch;wait 3;' +
+        'setblock 14 200 0 minecraft:soul_torch;wait 3;' +
+        'tp @s 0 230 0 180 90;wait 1500')
+    Write-Host '[captura] escena=halos (redstone nivel 7 y alma nivel 10, separadas 28, cenital a medianoche)'
+}
 elseif ($Escena -eq 'noche') {
     # Meseta de 25x25 a medianoche. Cuatro antorchas (union de charcos), alma azul y linterna blanca,
     # agua y hierba (tintes), un muro para la penumbra y dos bichos (sombra de entidad y N.L).

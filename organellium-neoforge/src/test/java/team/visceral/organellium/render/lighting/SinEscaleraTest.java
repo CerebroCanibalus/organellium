@@ -130,6 +130,52 @@ class SinEscaleraTest {
     }
 
     /**
+     * **LA COLA DEL FAR TIER CUELGA DEL ULTIMO BLOQUE DEL POZO, EN LAS UNIDADES DEL CAMPO.**
+     *
+     * <p>MEDIDO el 21-11 jugando (antorcha de redstone nivel 7 y de alma nivel 10): "iluminan poco pero
+     * tienen un area alrededor que ilumina demasiado". La rama 1 de `orgEmitterWeight` devolvia
+     * `nivel/level` -una rampa LINEAL en nivel- mientras el horneado escribe `curva(nivel/15) =
+     * nivel/(60-3*nivel)`; en el ultimo bloque del pozo la diferencia es 3,9x (nivel 15) a 8,3x (nivel
+     * 7), y la COLA estaba normalizada contra esa escala, asi que en el borde del pozo la luz SUBIA.
+     * La puerta comprueba (a) la forma canonica en el kernel compartido y (b) que la ley es MONOTONA
+     * (el defecto era un salto hacia arriba en la costura). (x_x)</p>
+     */
+    @Test
+    void laColaDelFarCuelgaDelUltimoBloqueDelPozoYEsMonotona() throws Exception {
+        String inc = leer(SHADERS.resolve("include/organellium_atlas.glsl"));
+        assertTrue(inc.contains("return w / (60.0 - 3.0 * w);"),
+                "la rama 1 tiene que ser curva(nivel/15) = w/(60-3w), la MISMA que escribe el horneado");
+        assertTrue(inc.contains("COLA_ANCLA = 1.0 / 57.0"),
+                "la cola tiene que colgar de curva(1/15) = 1/57 (el ultimo bloque del pozo)");
+        assertFalse(inc.contains("float(level - dist) / float(level)"),
+                "la rampa lineal en nivel es el defecto: 4-8x el valor del campo en el borde del pozo");
+        // (b) la ley, con la MISMA forma que el kernel: si una de las dos cambia, esto se pone rojo.
+        for (int level : new int[]{7, 10, 14, 15}) {
+            double prev = Double.MAX_VALUE;
+            for (int d = 0; d <= level * 2; d++) {
+                double v = leyDelFar(level, d);
+                assertTrue(v <= prev + 1e-9,
+                        "nivel " + level + " a " + d + " bloques: la ley SUBE en la costura");
+                prev = v;
+            }
+            // y el borde del pozo vale exactamente curva(1/15) en las dos ramas
+            assertEquals(1.0 / 57.0, leyDelFar(level, level - 1), 1e-9,
+                    "el ultimo bloque del pozo tiene que valer curva(1/15)");
+        }
+    }
+
+    /** La ley del far tier, como la escribe el kernel (rama 1 = curva, rama 2 = cola anclada). (?_?) */
+    private static double leyDelFar(int level, int dist) {
+        int n = level - dist;
+        if (n >= 1) {
+            return n / (60.0 - 3.0 * n);
+        }
+        double d = Math.max(dist, 1);
+        double n1 = Math.max(level - 1, 1);
+        return (1.0 / 57.0) * ((n1 / d) * (n1 / d));
+    }
+
+    /**
      * **LAS MASCARAS SON DE `SLOTS` BITS.** Con 8 ints (256 bits) las secciones 256..1023 no se
      * recomponian nunca: la luz se quedaba vieja en pantalla sin un solo error.
      */

@@ -101,13 +101,18 @@ int orgSectionOf(int blockCoord) {
  * QUE ES: el peso que aporta un emisor de nivel `level` a una distancia `dist` (BLOQUES, la distancia
  * CHEBYSHEV, la de vanilla).
  *
- * LA RAMA 1 (d < level) es la curva EXACTA de vanilla: el nivel baja 1 por bloque. La usan el near
- * tier (que hornea por muestra) y el far tier (que junta por celda).
+ * LAS DOS RAMAS VIVEN EN LAS UNIDADES DEL CAMPO, no en niveles. Ese era EL error (S4-decies): el
+ * horneado escribe `curva(nivel/15) = nivel/(60-3*nivel)` (`field_bake.csh`, `i255`), y aqui la rama
+ * 1 devolvia `nivel/level` -una rampa LINEAL en nivel, entre 4 y 8 veces mayor en el ultimo bloque
+ * del pozo- y la cola estaba normalizada contra ESA escala. Consecuencia medida el 21-11 jugando: la
+ * costura subia en vez de bajar y el far tier pintaba un anillo de nivel 4-5 alrededor de una
+ * antorcha de redstone (nivel 7), mas brillante que su propio pozo: "iluminan poco pero tienen un
+ * area alrededor que ilumina demasiado".
  *
- * LA RAMA 2 (d >= level) es LA COLA: la inversa del cuadrado, NORMALIZADA en el borde (en d = level-1
- * vale 1/nivel, que es el ultimo valor de la rama 1) => las dos capas encajan SIN COSTURA: el near
- * tier se apaga en su ultimo bloque y el far tier sigue desde el MISMO valor. Sin esa normalizacion el
- * far tier aparecia de golpe (un anillo) y ademas con otra escala => dos luces superpuestas.
+ *   RAMA 1 (d < level): `curva(nivel/15)`, EXACTAMENTE lo que escribe el horneado.
+ *   RAMA 2 (d >= level): la inversa del cuadrado colgada del ULTIMO bloque del pozo (`curva(1/15)` =
+ *   1/57), que es el mismo numero que deja la rama 1 en `d = level-1`. Monotona: la cola solo puede
+ *   bajar, nunca saltar hacia arriba en el borde.
  *
  * POR QUE ESTA EN UN INCLUDE Y NO REPETIDA: el near tier (el horneado), el far tier (el gather) y el
  * espejo de CPU (`OrganelliumField.referenceChecksum`) tienen que decir EXACTAMENTE lo mismo; si
@@ -122,12 +127,18 @@ float orgEmitterWeight(int level, int dist) {
     if (level <= 0) {
         return 0.0;
     }
-    if (dist < level) {
-        return float(level - dist) / float(level);        // la curva de vanilla
+    int n = level - dist;                       // el nivel que queda en esta muestra
+    if (n >= 1) {
+        // La curva de vanilla EN LAS UNIDADES DEL CAMPO: `w/(60-3w)` es `curva(w/15)`, el mismo
+        // numero (al byte) que escribe el horneado. (o_-)
+        float w = float(n);
+        return w / (60.0 - 3.0 * w);
     }
+    // La cola: inversa del cuadrado, colgada de `curva(1/15) = 1/57` (el ultimo bloque del pozo).
     float d = float(max(dist, 1));
-    float n = float(level - 1);
-    return (1.0 / float(level)) * ((n / d) * (n / d));      // la cola (inversa del cuadrado normalizada)
+    float n1 = float(max(level - 1, 1));
+    const float COLA_ANCLA = 1.0 / 57.0;         // curva(1/15): el valor del ultimo bloque del pozo
+    return COLA_ANCLA * ((n1 / d) * (n1 / d));
 }
 
 /**
