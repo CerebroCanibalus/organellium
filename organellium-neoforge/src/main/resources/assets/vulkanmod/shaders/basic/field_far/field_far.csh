@@ -75,6 +75,9 @@ layout (push_constant) uniform FarPush {
 // (SectionEmitters.MAX_PER_SECTION = 32) y que en el horneado (field_bake.csh): 1 (count) + 2x32.
 const uint EMITTER_UINTS = 65u;
 const uint MAX_EMITTERS = 32u;
+// [DELTA] S4-nonies: el alcance del far tier es el DOBLE del nivel del emisor (ver el filtro del bucle).
+// ESPEJO: `OrganelliumFarField.ALCANCE_FACTOR` (la puerta de texto lo compara).
+const float FAR_ALCANCE_FACTOR = 2.0;
 
 void main() {
     int id = int(gl_GlobalInvocationID.x);
@@ -215,6 +218,22 @@ void main() {
                     int dist = int(sqrt(float(dot(d3, d3))));
                     if (float(dist) > reach) {
                         continue;               // fuera del alcance
+                    }
+                    // [DELTA] S4-nonies (2026-11-21) **EL ALCANCE ES DEL EMISOR, NO SOLO DE LA CAJA.**
+                    //
+                    // MEDIDO por el General jugando (foto cenital de noche): una antorcha de REDSTONE
+                    // (nivel 7) y una de ALMA (nivel 10) dejaban un halo grande y PLANO alrededor -mas
+                    // brillante que el propio bloque- mientras su pozo real es de 7 y 10 bloques. La
+                    // causa es la forma de la cola: `(1/level) * ((level-1)/d)^2` NORMALIZA por el nivel,
+                    // asi que un emisor DEBIL tiene una cola RELATIVAMENTE mas larga, y con la rampa de
+                    // ganancia (hasta 4x) se ve a 40 bloques.
+                    //
+                    // LA REGLA: la luz de un emisor no viaja mas alla del DOBLE de su propio alcance
+                    // (nivel 7 => 14 bloques, nivel 15 => 30). Es la misma idea que vanilla (el nivel ES
+                    // el alcance) con el margen que el borde necesita para no cortar en seco.
+                    // ESPEJO: `OrganelliumFarField.ALCANCE_FACTOR` (puerta en `SinEscaleraTest`). (x_x)
+                    if (float(dist) > float(level) * FAR_ALCANCE_FACTOR) {
+                        continue;               // mas alla del doble de su propio alcance
                     }
                     // [DELTA] P8 (2026-10-20): LA AUTORIDAD DEL NEAR TIER EN SU RANGO.
                     //

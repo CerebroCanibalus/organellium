@@ -120,6 +120,18 @@ public final class OrganelliumFarField {
                     .getInt("organellium.light.far.busqueda", 3)));
 
     /**
+     * [DELTA] S4-nonies (2026-11-21) **EL ALCANCE DE UN EMISOR ES EL DOBLE DE SU NIVEL.**
+     *
+     * <p>MEDIDO por el General jugando: una antorcha de redstone (nivel 7) y una de alma (nivel 10)
+     * dejaban un halo grande y plano alrededor, mas brillante que el propio bloque. La cola se normaliza
+     * por el nivel (`(1/level)*((level-1)/d)^2`), asi que un emisor DEBIL tiene una cola relativamente
+     * mas larga. Con este factor, la luz de un emisor no se evalua mas alla de `level * 2` bloques
+     * (7 -> 14, 15 -> 30). ESPEJO: `FAR_ALCANCE_FACTOR` en `field_far.csh`; puerta:
+     * `SinEscaleraTest.elAlcanceDelFarEsElDobleDelNivel`. (x_x)</p>
+     */
+    public static final float ALCANCE_FACTOR = 2.0f;
+
+    /**
      * [DELTA] S4-septies (2026-11-21) **LA CADENCIA DEL GATHER, EN MILISEGUNDOS.**
      *
      * <p>POR QUE: el General lo reporto jugando -"cuando prendes muchas cosas en fuego hay un lag
@@ -577,6 +589,7 @@ public final class OrganelliumFarField {
         return "farTier: gather celdas=" + (ATLAS_W * ATLAS_H) + " gain=" + GAIN
                 + " rampa=" + NEAR_REACH + "->" + Math.round(NEAR_REACH * 2.5f) + " reach=" + REACH
                 + " busqueda=" + BUSQUEDA + " cadencia=" + CADENCIA_MS + "ms"
+                + " alcance=" + ALCANCE_FACTOR + "x"
                 + " near=" + NEAR_REACH + " k_far=" + K_FAR + " exclusive=" + EXCLUSIVE
                 + " gathers=" + sourceRuns + " listo=" + ready();
     }

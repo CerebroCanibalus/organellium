@@ -112,6 +112,24 @@ class SinEscaleraTest {
     }
 
     /**
+     * **EL ALCANCE DEL FAR TIER ES EL DOBLE DEL NIVEL DEL EMISOR.** MEDIDO el 21-11 jugando: la antorcha
+     * de redstone (7) y la de alma (10) dejaban un halo grande y plano; la cola se normaliza por el nivel
+     * y por eso un emisor debil tiene cola relativamente mas larga. El numero vive en el kernel
+     * (`FAR_ALCANCE_FACTOR`) y en Java (`ALCANCE_FACTOR`): esta puerta los compara.
+     */
+    @Test
+    void elAlcanceDelFarEsElDobleDelNivel() throws Exception {
+        String kernel = leer(SHADERS.resolve("basic/field_far/field_far.csh"));
+        assertTrue(kernel.contains("const float FAR_ALCANCE_FACTOR = 2.0;"),
+                "el kernel tiene que declarar FAR_ALCANCE_FACTOR = 2.0");
+        assertTrue(kernel.contains("float(dist) > float(level) * FAR_ALCANCE_FACTOR"),
+                "el bucle tiene que filtrar por el nivel del emisor, no solo por `reach`");
+        String java = leer(JAVA.resolve("OrganelliumFarField.java"));
+        assertTrue(java.contains("ALCANCE_FACTOR = 2.0f"),
+                "el espejo Java tiene que valer lo mismo que el kernel");
+    }
+
+    /**
      * **LAS MASCARAS SON DE `SLOTS` BITS.** Con 8 ints (256 bits) las secciones 256..1023 no se
      * recomponian nunca: la luz se quedaba vieja en pantalla sin un solo error.
      */
