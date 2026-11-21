@@ -541,22 +541,20 @@ void main() {
         // tier y el rebote); la GI se SUMA a lo que ya es nuestro y nunca sustituye a vanilla. Donde no
         // hay cobertura, manda vanilla y la GI calla (es el mismo contrato que su `permiso` en el
         // kernel: `baked.a != 0`).
-        // [DELTA] S4-sexies (2026-11-21) **LA LUZ LEJANA RECLAMA AUTORIDAD ENTERA, NO PROPORCIONAL.**
+        // [DELTA] S4-sexies-bis (2026-11-21) **LA AUTORIDAD LA DA LA LUZ DIRECTA, NO EL REBOTE.**
         //
-        // MEDIDO en `lejos-sombra2`/`lejos-altura` (21-11): el far tier transporta luz a 95 bloques y su
-        // sombra aguanta (el muro se lleva el 87 % del ambar), pero aqui se escribia
-        // `nivelDeBrillo255(luma)` y el vertice hace `autoridad = smoothstep(0.0, 0.10, fld.a)`. Con la
-        // luma del far a esa distancia (0,0039-0,0235) el alfa sale 0,010-0,061 => la autoridad queda
-        // entre el 3 % y el 68 % => `mix(vanilla=0, propio, 0.03)` = APAGADO. El pad elevado salia
-        // exactamente asi (R-B +0,0039: el valor del gather existia y no se veia).
+        // MEDIDO con la autoridad entera sobre `totalSinGi` (chosen + bounce + reboteFino) en
+        // `lejos-sombra2`: el parche AL AIRE subio a R-B +0,1059 (lo que se buscaba) y el TAPADO a
+        // +0,0706 => el muro solo quitaba el 33 % del ambar. El relleno era el REBOTE (la difusion de
+        // 24 frames que dobla esquinas), que sumaba su valor dentro de `totalSinGi` y asi RECLAMABA
+        // autoridad en la sombra: `mix(vanilla=0, propio, 1)` = el rebote pintado como si fuera luz
+        // directa. Con la autoridad proporcional de antes no se veia porque el alfa salia al 3 %.
         //
-        // LA REGLA: donde el near tier NO tiene nivel (`baked.a == 0`), la unica luz que hay es la
-        // nuestra (far tier, rebote, dinamica) y se aplica ENTERA. La rampa `smoothstep` se queda para
-        // lo que si es del horneado (el borde de su alcance, donde `baked.a` pasa de 0 a >0 y el
-        // `mix` tiene que ser continuo). Y el umbral de 0,5/255 evita reclamar autoridad por el ruido
-        // del atlas en las muestras vacias. (x_x)
+        // LA REGLA: la autoridad se reclama por la luz DIRECTA (`chosen`: el horneado o el far tier).
+        // El rebote y el rebote fino se SUMAN a esa luz (van dentro de `outv.rgb`), y en la sombra,
+        // donde no hay directa, no hay autoridad que reclamar: la sombra se queda sombra. (x_x)
         vec3 totalSinGi = chosen + bounce + reboteFino;
-        if (baked.a == 0u && dot(totalSinGi, LUMA) > (0.5 / 255.0)) {
+        if (baked.a == 0u && dot(chosen, LUMA) > (0.5 / 255.0)) {
             outv.a = 255u;
         }
 
