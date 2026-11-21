@@ -1547,7 +1547,11 @@ public final class OrganelliumField {
             // AHORA: se reparte si el compuesto se toco este frame (`!dormir` = splat+blur corrieron)
             // o si la escalera escribio en el (`escaleraEscribio`). Si no, los bricks YA son el
             // compuesto: repartir seria trabajo tirado, no frescura.
-            if (!dormir || escaleraEscribio) {
+            // [DELTA] S2 (2026-11-20): y con la feature APAGADA no se reparte nada. Antes se pagaban 256
+            // dispatches por frame (~0,06 ms de `campo`) para escribir un atlas que el vertice no lee
+            // (con `activo()` en false el slot 11 lleva BLANCO y el tag nunca casa). El default volvio a
+            // `false` por la medida de `charco-cenital`: ver el javadoc de `BrickAtlasGpu.activo`.
+            if ((!dormir || escaleraEscribio) && BrickAtlasGpu.activo()) {
                 repartirBricks(cb);
             }
             if (shadowAtlas != null) {

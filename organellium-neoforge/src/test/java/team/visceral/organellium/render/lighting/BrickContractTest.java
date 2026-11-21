@@ -223,6 +223,37 @@ class BrickContractTest {
                 "y `bpos` tiene que salir de la posicion de mundo");
     }
 
+    /**
+     * **[DELTA] S2 (2026-11-20) EL BRICK ESTA APAGADO POR DEFECTO, Y EL REPARTO NO SE PAGA.**
+     *
+     * <p>MEDIDO en `charco-cenital` (redondez por anillos, ver `BrickAtlasGpu.activo`): con el brick
+     * encendido el charco de un lago de 9x9 daba `max/min` <b>3,03</b> a 10 bloques, <b>1,92</b> a 12,
+     * <b>1,74</b> a 14; apagado, <b>1,45 / 1,36 / 1,19</b>. Los "cuadros de oscuridad" del reporte eran
+     * el brick sirviendo una copia VIEJA del compuesto (su tag dice "de esta clave", no "fresca", y el
+     * reparto solo corre `if (!dormir || escaleraEscribio)`).</p>
+     *
+     * <p>Esta puerta es de TEXTO porque el fallo es un literal y su sintoma es "no cambia nada":</p>
+     * <ul>
+     *   <li>el default de `activo()` tiene que ser `false` (y coincidir con lo que dice su javadoc);</li>
+     *   <li>`repartirBricks` tiene que estar bajo `BrickAtlasGpu.activo()`: con la feature apagada el
+     *       vertice no lee el atlas, asi que repartirlo son 256 dispatches por frame tirados.</li>
+     * </ul>
+     */
+    @Test
+    void elBrickEstaApagadoPorDefectoYSuRepartoNoSePaga() throws Exception {
+        String atlas = java.nio.file.Files.readString(java.nio.file.Path.of(
+                "src/main/java/team/visceral/organellium/render/lighting/BrickAtlasGpu.java"));
+        assertTrue(atlas.contains("getBoolean(FLAG, false)"),
+                "el default tiene que ser false: encendido deja cuadros de 8 bloques con luz vieja "
+                        + "(medido el 20-11: max/min 3,03 contra 1,45)");
+        assertFalse(atlas.contains("getBoolean(FLAG, true)"),
+                "quedo el default encendido que contradecia su propio javadoc");
+        String campo = java.nio.file.Files.readString(java.nio.file.Path.of(
+                "src/main/java/team/visceral/organellium/render/lighting/OrganelliumField.java"));
+        assertTrue(campo.contains("&& BrickAtlasGpu.activo()"),
+                "`repartirBricks` tiene que estar condicionado a `BrickAtlasGpu.activo()`");
+    }
+
     private static int hex(String src, String regex) {
         Matcher m = Pattern.compile(regex).matcher(src);
         assertTrue(m.find(), "no encuentro el literal de la formula: " + regex);

@@ -119,7 +119,33 @@ public final class BrickAtlasGpu {
      * por brick). Pero un camino apagado no se valida nunca: encendido, cualquier regresion se ve.</p>
      */
     public static boolean activo() {
-        return OrganelliumFlags.getBoolean(FLAG, true);
+        // [DELTA] S2 (2026-11-20) **EL DEFAULT VUELVE A SER `false`, Y AHORA ESTA MEDIDO.**
+        //
+        // El camino de bricks lleva escrito desde el 15-11 y su javadoc decia "APAGADO por defecto"
+        // mientras el codigo decia `true`: la documentacion se quedo atras cuando se encendio para
+        // validarlo (P2). Y lo que se ve con el encendido es esto:
+        //
+        // MEDIDO el 20-11 en la escena `charco-cenital` (lago 9x9 sobre una plataforma lisa, camara
+        // cenital: un circulo de pixeles ES un circulo de bloques). La redondez del charco por anillos:
+        //
+        //   | radio | bricks ON | bricks OFF |
+        //   |  10 b |  3,03     |  1,45      |
+        //   |  12 b |  1,92     |  1,36      |
+        //   |  14 b |  1,74     |  1,19      |
+        //   |  16 b |  1,52     |  1,21      |
+        //
+        // Y las MINIMAS de cada anillo suben de 0,111 a 0,220 (r=10) y de 0,148 a 0,209 (r=12): los
+        // "cuadros de oscuridad" del reporte del General ERAN el brick. La causa no es que el brick sea
+        // grueso (8 bloques): es que el reparto solo corre `if (!dormir || escaleraEscribio)`, y el tag
+        // dice "estas muestras son de esta clave", no "estan frescas" => con el campo dormido el vertice
+        // lee una copia VIEJA del compuesto. Es el mismo defecto que ya costo una corrida ("las antorchas
+        // no iluminan junto a la lava"), y sigue vivo por otra puerta.
+        //
+        // Ademas el brick no aporta NADA visible mientras el atlas de secciones exista (es un espejo) y
+        // cuesta 256 dispatches por frame en `repartirBricks`. Se deja escrito, apagado y declarado:
+        // vuelve a encenderse cuando el reparto sea fresco por construccion (P2b: `.listo` por brick),
+        // no por una condicion que se puede saltar. (x_x)
+        return OrganelliumFlags.getBoolean(FLAG, false);
     }
 
     /**
