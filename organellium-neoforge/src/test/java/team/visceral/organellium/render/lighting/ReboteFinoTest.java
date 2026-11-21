@@ -393,8 +393,13 @@ class ReboteFinoTest {
         }
         System.out.printf(Locale.ROOT, "[rebote] el push constant del splat: %d uints (%d bytes)%n",
                 uints, uints * 4);
-        assertEquals(16, uints, "el struct del push constant del splat tiene que ser de 16 uints (64 B):"
-                + " es lo que escribe Java en SPLAT_PUSH (org, org, org, count, kFar, reboteFar, strict,"
-                + " reboteFino, mask[8]). Un miembro de mas y la mascara se lee corrida, sin error");
+        // [DELTA] S4 (2026-11-20): el numero de uints de la mascara sale de SLOTS, no del literal 8.
+        // Con la caja a 16x4x16 son 32 (1.024 bits) y el push pasa de 64 a 160 B; el struct del GLSL y
+        // SPLAT_PUSH tienen que crecer JUNTOS o la mascara se lee corrida sin un solo error.
+        int maskInts = (VoxelOccupancyBuffer.SLOTS + 31) / 32;
+        assertEquals(8 + maskInts, uints, "el struct del push constant del splat tiene que ser de"
+                + " 8 + ceil(SLOTS/32) uints: es lo que escribe Java en SPLAT_PUSH (org, org, org, count,"
+                + " kFar, reboteFar, strict, reboteFino, mask[SLOTS bits]). Un miembro de mas y la mascara"
+                + " se lee corrida, sin error");
     }
 }

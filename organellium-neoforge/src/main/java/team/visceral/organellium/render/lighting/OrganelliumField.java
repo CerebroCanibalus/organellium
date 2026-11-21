@@ -314,6 +314,17 @@ public final class OrganelliumField {
     /** Frames en que el composito se quedo dormido (telemetria: es el ahorro). */
     private static long splatsSaltados;
 
+    /**
+     * [DELTA] S4 (2026-11-20) **LA MASCARA ES DE `SLOTS` BITS, NO DE 256.**
+     *
+     * <p>Habia TRES arrays de 8 ints (256 bits) y un `slot < 256` escrito a mano. Con la caja a 16x4x16
+     * (1.024 secciones) eso significaba: las secciones 256..1023 NUNCA se marcaban para recomponer (el
+     * splat dejaba en pantalla la luz de antes, sin un error) y la mascara de tiles validos se subia
+     * truncada. Se deriva de `SLOTS`. (x_x)</p>
+     */
+
+    private static final int MASK_INTS = (VoxelOccupancyBuffer.SLOTS + 31) / 32;
+
     // ---- [DELTA] (2026-11-15) LA MASCARA DEL SPLAT: QUE SECCIONES HAY QUE RECOMPONER ----
     //
     // POR QUE: el splat compone `fieldB` = horneado(A) + far tier + rebote para las 256 secciones de la
@@ -324,13 +335,13 @@ public final class OrganelliumField {
     // horneado (una seccion horneada = su tile hay que recomponerlo). Si algo mas cambio -el far tier,
     // el rebote sin asentar, las fuentes dinamicas, las secciones que llegan del cache o el movimiento
     // de caja- se manda TODO a 1: una seccion de menos es luz vieja en pantalla, y eso no se negocia.
-    private static final int[] SPLAT_MASK = new int[8];
+    private static final int[] SPLAT_MASK = new int[MASK_INTS];
     /** Bits puestos en la ultima composicion (telemetria: 256 = se recompuso todo). */
     private static int splatBits;
 
     /** Marca el tile de una seccion para recomponerlo. (o_-) */
     private static void marcarMascara(int slot) {
-        if (slot >= 0 && slot < 256) {
+        if (slot >= 0 && slot < SLOTS) {
             SPLAT_MASK[slot >>> 5] |= 1 << (slot & 31);
         }
     }
@@ -852,7 +863,7 @@ public static final int ATLAS_H_TOTAL = ATLAS_H;
     // cada frame => la luz se desparramaria sola (dos pasadas de 4/1/1 por frame, sin nada que la
     // devuelva a su sitio; el splat solo reescribe los que recompone). Con la mascara, cada tile se
     // difumina EXACTAMENTE la vez que se recompone.
-    private static final int BLUR_PUSH_SIZE = 10 * Integer.BYTES;
+    private static final int BLUR_PUSH_SIZE = (2 + MASK_INTS) * Integer.BYTES;
     private static final ByteBuffer BLUR_PUSH =
             ByteBuffer.allocateDirect(BLUR_PUSH_SIZE).order(ByteOrder.nativeOrder());
     private static ComputePipeline bakePipeline;
@@ -985,7 +996,7 @@ public static final int ATLAS_H_TOTAL = ATLAS_H;
      * [DELTA] P3 (2026-10-20): despues del `count` va `kFar` (el peso de la luz TRANSPORTADA, un
      * float) => el push pasa a {orgX, orgY, orgZ, count, kFar, pad, pad, pad}.
      */
-    private static final int SPLAT_PUSH_SIZE = 16 * Integer.BYTES;
+    private static final int SPLAT_PUSH_SIZE = (8 + MASK_INTS) * Integer.BYTES;
     private static final ByteBuffer SPLAT_PUSH =
             ByteBuffer.allocateDirect(SPLAT_PUSH_SIZE).order(ByteOrder.nativeOrder());
 
@@ -1007,7 +1018,7 @@ public static final int ATLAS_H_TOTAL = ATLAS_H;
     private static final ByteBuffer UPLOAD_PUSH =
             ByteBuffer.allocateDirect(UPLOAD_PUSH_SIZE).order(ByteOrder.nativeOrder());
     private static final ByteBuffer READBACK_PUSH =
-            ByteBuffer.allocateDirect(8 * Integer.BYTES).order(ByteOrder.nativeOrder());
+            ByteBuffer.allocateDirect(MASK_INTS * Integer.BYTES).order(ByteOrder.nativeOrder());
 
     /** Los datos de cada seccion subida (el int[] de 512 muestras). */
     private static final int[][] CACHED_DATA = new int[SLOTS][];
@@ -1053,7 +1064,7 @@ public static final int ATLAS_H_TOTAL = ATLAS_H;
      */
     private static final boolean[] BAKED = new boolean[SLOTS];
     /** La mascara empaquetada (256 bits = 8 uints), que es lo que se sube a la GPU. */
-    private static final int[] BAKED_MASK = new int[8];
+    private static final int[] BAKED_MASK = new int[MASK_INTS];
     private static final ByteBuffer BAKED_STAGING =
             ByteBuffer.allocateDirect(8 * Integer.BYTES).order(ByteOrder.nativeOrder());
     private static StorageBuffer bakedMaskBuffer;
@@ -3706,7 +3717,7 @@ public static final int ATLAS_H_TOTAL = ATLAS_H;
                 }
             }
             if (bakedMaskBuffer == null) {
-                bakedMaskBuffer = new StorageBuffer(8 * Integer.BYTES,
+                bakedMaskBuffer = new StorageBuffer(MASK_INTS * Integer.BYTES,
                         net.vulkanmod.vulkan.memory.MemoryTypes.HOST_MEM);
             }
             bakedMaskBuffer.reset();

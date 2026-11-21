@@ -42,7 +42,7 @@ layout (push_constant) uniform BlurPush {
     uint primerasFilas;   // cuantas filas del atlas son CAMPO (las de abajo son la ESCALERA: no se tocan)
     // [DELTA] (2026-11-15) LA MISMA MASCARA QUE EL SPLAT (256 bits = un tile por bit). Sin ella, el
     // blur difuminaria tiles que el splat NO recompuso y el suavizado se ACUMULARIA frame a frame.
-    uint mask[8];
+    uint mask[32];
 } pc;
 
 #include "organellium_atlas.glsl"
