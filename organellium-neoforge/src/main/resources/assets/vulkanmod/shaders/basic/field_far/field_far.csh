@@ -143,12 +143,25 @@ void main() {
     // se colaba con su valor (que es de la celda ENTERA) y pisaba al near tier justo en la zona que
     // este tiene que tapar.
     bool nearAuthority = false;    // el near tier tiene cobertura en esta celda
-    // La seccion del centro: el rango de secciones que se mira (las 27 vecinas).
+    // La seccion del centro: el rango de secciones que se mira.
     ivec3 csec = ivec3(orgSectionOf(center.x), orgSectionOf(center.y), orgSectionOf(center.z));
 
-    for (int dy = -2; dy <= 2; dy++) {
-        for (int dz = -2; dz <= 2; dz++) {
-            for (int dx = -2; dx <= 2; dx++) {
+    // [DELTA] S4-ter (2026-11-20) **EL RADIO DE BUSQUEDA ES UNA CONSTANTE, Y SU DEFAULT ES 4.**
+    //
+    // ANTES era `-2..2` cableado en los tres bucles (125 secciones = +-32 bloques). MEDIDO: con la
+    // cola borrada, la luz de una lava a 86 bloques daba R-B = 0,0000 aunque `reach` valiera 128,
+    // porque el emisor **ni se miraba**. `reach` filtra DESPUES; lo que decide el alcance es este
+    // bucle.
+    //
+    // 4 secciones = +-64 bloques alrededor de la celda. El coste: 9^3 = 729 secciones por celda en vez
+    // de 5^3 = 125 (5,8x), pero la mayoria son un `continue` por caja (el rango util esta limitado a
+    // BOX = 16 secciones) y el gather SOLO corre al anclar la caja o cuando cambia el mundo.
+    // ESPEJO: `OrganelliumFarField.BUSQUEDA`. (⌒‿⌒)
+    const int FAR_BUSQUEDA = 4;
+
+    for (int dy = -FAR_BUSQUEDA; dy <= FAR_BUSQUEDA; dy++) {
+        for (int dz = -FAR_BUSQUEDA; dz <= FAR_BUSQUEDA; dz++) {
+            for (int dx = -FAR_BUSQUEDA; dx <= FAR_BUSQUEDA; dx++) {
                 ivec3 sec = csec + ivec3(dx, dy, dz);
                 ivec3 rel = sec - orgSec;
                 if (rel.x < 0 || rel.x >= BOX_X || rel.y < 0 || rel.y >= BOX_Y

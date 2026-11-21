@@ -86,6 +86,21 @@ public final class OrganelliumFarField {
                     .getInt("organellium.light.far.reach", 32)));
 
     /**
+     * [DELTA] S4-ter (2026-11-20) **EL RADIO DE BUSQUEDA, EN SECCIONES. ESPEJO: `FAR_BUSQUEDA`.**
+     *
+     * <p>El kernel recorria `-2..2` (125 secciones = +-32 bloques). MEDIDO: con la cola borrada, la
+     * lava a 86 bloques daba R-B = 0,0000 aunque `reach` valiera 128 - el emisor **ni se miraba**.
+     * `reach` filtra despues; el alcance lo decide ESTE bucle.</p>
+     *
+     * <p>4 = +-64 bloques. Coste: 9^3 = 729 secciones por celda en vez de 125 (5,8x), pero la mayoria
+     * son un `continue` por caja y el gather solo corre al anclar o cuando cambia el mundo. Se puede
+     * bajar por flag para el A/B; lo que NO se puede es dejar de decir el valor en el log.</p>
+     */
+    public static final int BUSQUEDA = Math.max(2, Math.min(8,
+            team.visceral.organellium.glue.config.OrganelliumFlags
+                    .getInt("organellium.light.far.busqueda", 4)));
+
+    /**
      * [DELTA] P7 (2026-10-20): EL PESO DEL FAR TIER en la composicion. Default 1.0.
      *
      * <p>Antes era 0.45 porque el far tier era un termino ADITIVO con su propia escala. Ahora el
@@ -496,6 +511,7 @@ public final class OrganelliumFarField {
     /** La telemetria (el "info" del comando del General). */
     public static String stats() {
         return "farTier: gather celdas=" + (ATLAS_W * ATLAS_H) + " gain=" + GAIN + " reach=" + REACH
+                + " busqueda=" + BUSQUEDA
                 + " near=" + NEAR_REACH + " k_far=" + K_FAR + " exclusive=" + EXCLUSIVE
                 + " gathers=" + sourceRuns + " listo=" + ready();
     }

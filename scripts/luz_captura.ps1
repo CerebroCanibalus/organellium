@@ -468,6 +468,41 @@ elseif ($Escena -eq 'lejos') {
         'tp @s 0 202 -6 0 2;wait 1500')
     Write-Host '[captura] escena=lejos (lava DETRAS a 84 bloques; muros a 86/134/180 de ella: la caida de la cola)'
 }
+elseif ($Escena -eq 'lejos-sombra') {
+    # ============== S4-ter: LA LUZ Y LA SOMBRA A ~100 BLOQUES (2026-11-20) ==============
+    # QUE MIDE: que el resplandor de una lava a ~100 bloques LLEGUE y que un obstaculo LO TAPE, en
+    # horizontal (una pared delante del receptor) y en vertical (un techo encima del receptor).
+    #
+    # POR QUE ESTA ESCENA: `lejos` pide el resplandor, pero no la sombra. Con la ventana de busqueda
+    # del far tier a +-64 bloques (FAR_BUSQUEDA = 4) la visibilidad se evalua igual que en el near
+    # tier (el mismo `orgTransmitencia255`), asi que "hay luz a 100" y "se tapa" se pueden medir en la
+    # MISMA foto con dos receptores gemelos: uno al aire y otro con una pared de 16x14 delante.
+    #
+    # GEOMETRIA (camara en (0,202,-6) mirando +Z, pitch 2; la lava va DETRAS):
+    #   lava           z -90..-82, x -6..6          (a ~100 bloques de los receptores)
+    #   receptor A     x -30..-18, z 14..16, y 200..212   AL AIRE      -> debe salir ambar
+    #   receptor B     x  18..30, z 14..16, y 200..212   CON TAPADERA -> debe salir gris
+    #   tapadera       x  16..32, z  2..4,  y 200..215   (mas alta y ancha que una celda de 8)
+    #   techo (y)      x  -8..8,   z  0..20, y 204..206  sobre el suelo; el suelo bajo el techo es el
+    #                  receptor VERTICAL (el rayo de la lava llega a ras y lo cruza el techo)
+    $Cmds = ('gamerule sendCommandFeedback false;gamerule doDaylightCycle false;' +
+        'gamemode spectator;wait 20;')
+    # El barrido del aire va en losetas de 10 en Z (121 x 23 x 10 = 27.830 < 32.768): `/fill` topa en
+    # 32.768 bloques y un comando de mas se RECHAZA EN SILENCIO (landmine 178), que aqui seria medir
+    # sobre el mundo de la corrida anterior.
+    for ($z = -92; $z -le 24; $z += 10) {
+        $z1 = [Math]::Min($z + 9, 24)
+        $Cmds += "fill -60 196 $z 60 218 $z1 minecraft:air;wait 3;"
+    }
+    $Cmds += ('fill -60 199 -92 60 199 24 minecraft:smooth_stone;wait 6;' +
+        'fill -6 199 -90 6 199 -82 minecraft:lava;wait 4;' +
+        'fill -30 200 14 -18 212 16 minecraft:smooth_stone;wait 2;' +
+        'fill 18 200 14 30 212 16 minecraft:smooth_stone;wait 2;' +
+        'fill 16 200 2 32 215 4 minecraft:smooth_stone;wait 2;' +
+        'fill -8 204 0 8 206 20 minecraft:smooth_stone;wait 2;' +
+        'tp @s 0 202 -6 0 2;wait 1500')
+    Write-Host '[captura] escena=lejos-sombra (lava a ~100; receptor al aire, con tapadera y suelo bajo techo)'
+}
 elseif ($Escena -eq 'escalon-caja') {
     # ================== S0: DONDE MUERE LA SOMBRA (2026-11-20) ==================
     # QUE MIDE: el escalon de los ~32-36 bloques, que es lo que el General ve como "me alejo 30-40
