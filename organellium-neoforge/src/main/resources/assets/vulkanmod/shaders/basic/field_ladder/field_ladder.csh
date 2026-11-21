@@ -249,13 +249,30 @@ bool orgDiceClaro(ivec3 a, ivec3 b, int minY) {
 
 /** La marcha: ¿una montana tapa el segmento de `a` a `b`? (las dos reglas declaradas de siempre) */
 bool orgBloquea(ivec3 a, ivec3 b) {
-    if (orgDiceClaro(a, b, min(a.y, b.y))) {
-        return false;
-    }
     int ha = orgHeightAt(a.x, a.z);
     int hb = orgHeightAt(b.x, b.z);
-    if (ha == H_SIN_DATO || hb == H_SIN_DATO) {
+    // [DELTA] S1-bis (2026-11-20): el ATAJO del max-mip solo puede decir "claro" si las DOS columnas
+    // tienen techo medido; si falta una, decide la marcha exacta (ESPEJO de LadderHeights).
+    if (ha != H_SIN_DATO && hb != H_SIN_DATO && orgDiceClaro(a, b, min(a.y, b.y))) {
         return false;
+    }
+    if (hb == H_SIN_DATO) {
+        return false;                 // sin dato en el RECEPTOR: se calla (la regla de siempre)
+    }
+    // [DELTA] S1-bis (2026-11-20) **SIN DATO DE ALTURA NO SE ALUMBRA HACIA ARRIBA.**
+    //
+    // MEDIDO (S1): con la regla del emisor enterrado el campo NO cambio (0,1489 / 0,1481, igual que
+    // antes), y el log lo explica: `escalera-alturas: texeles=609/4225`. La ventana de la escalera son
+    // 65x65 texeles (+-512 bloques) pero solo hay dato donde el chunk esta CARGADO (+-200): el 86 %
+    // de la ventana es H_SIN_DATO, y la regla vieja ("no saber nunca puede apagar nada") devolvia
+    // `false` => miles de emisores sin oclusion evaluable sumaban `1/d^2` y saturaban el tope.
+    //
+    // LA ASIMETRIA, que es la que manda: un emisor sin techo medido puede alumbrar HACIA ABAJO (de una
+    // cueva a otra cueva no hay terreno desconocido de por medio) pero NO hacia arriba, porque la
+    // unica forma de llegar es cruzar un terreno que no hemos medido. Es `canSeeSky` de vanilla, con
+    // el techo por columna en vez de un unico mapa por chunk. (o_-)
+    if (ha == H_SIN_DATO) {
+        return b.y > a.y + ENTERRADO_MARGEN;
     }
     // [DELTA] S1 (2026-11-20): el emisor enterrado no alumbra la superficie (ESPEJO de LadderHeights).
     if (a.y < ha - ENTERRADO_MARGEN && b.y > hb + ENTERRADO_MARGEN) {

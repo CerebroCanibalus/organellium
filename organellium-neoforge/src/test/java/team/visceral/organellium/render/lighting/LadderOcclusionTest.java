@@ -151,11 +151,24 @@ class LadderOcclusionTest {
     }
 
     @Test
-    void sinDatoNoBloquea() {
-        // Un texel sin barrer (0 = sin dato) no puede bloquear: el barrido tarda 17 s en dar la vuelta.
+    void sinDatoNoBloqueaHaciaAbajoPeroSiHaciaArriba() {
+        // [DELTA] S1-bis (2026-11-20) EL TEST CAMBIA DE SIGNIFICADO A PROPOSITO. Antes exigia que sin
+        // dato NO bloqueara nunca ("nunca peor que antes") y eso, medido en S1, era el agujero: el
+        // 86 % de la ventana de la escalera esta sin barrer (`texeles=609/4225`), asi que miles de
+        // fuentes sumaban sin oclusion y el campo se saturaba (plato). Ahora la asimetria es la de la
+        // fisica: sin techo medido no se alumbra HACIA ARRIBA, pero si hacia abajo (cueva a cueva).
         LadderHeights.limpiar();
-        assertFalse(LadderHeights.bloquea(0, 70, 0, 0, 70, 400),
-                "sin datos, la oclusion se calla (nunca peor que antes)");
+        // El RECEPTOR (0,0) tiene techo medido y el EMISOR (160,160) cae en un texel sin barrer: es el
+        // caso del 86 % de la ventana. El setup se COMPRUEBA (si el mapa cambia de paso, este test no
+        // puede pasar por accidente).
+        LadderHeights.fijarAltura(0, 0, 64);
+        assertEquals(64, LadderHeights.orgHeightAt(0, 0), "setup: el receptor tiene techo medido");
+        assertEquals(LadderHeights.SIN_DATO, LadderHeights.orgHeightAt(160, 160),
+                "setup: el emisor NO tiene techo medido");
+        assertTrue(LadderHeights.bloquea(160, 70, 160, 0, 90, 0),
+                "sin dato de altura, un emisor no puede alumbrar HACIA ARRIBA: cruzaria terreno no medido");
+        assertFalse(LadderHeights.bloquea(160, 70, 160, 0, 50, 0),
+                "hacia ABAJO sigue sin taparse: ese es el caso que la regla vieja protegia");
     }
 
     @Test

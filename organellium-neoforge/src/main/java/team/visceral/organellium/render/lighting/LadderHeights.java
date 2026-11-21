@@ -464,7 +464,12 @@ public final class LadderHeights {
         // Si TODO el terreno de la caja del rayo esta por debajo del rayo, no puede tapar => claro en
         // O(1) sin marchar. Es conservador (maximo), asi que el resultado es IDENTICO a la marcha
         // exacta; solo se ahorran pasos. Lo fija `LadderMipTest` (equivalencia contra `marchaExacta`).
-        if (mipDiceClaro(ax, az, bx, bz, Math.min(ay, by))) {
+        // [DELTA] S1-bis (2026-11-20): el ATAJO solo puede decir "claro" si las DOS columnas tienen
+        // techo medido. Si falta una, decide la marcha exacta, que sabe que sin techo no se alumbra
+        // hacia arriba; dejar al atajo devolver "claro" seria volver al agujero por la puerta de atras
+        // (y `LadderMipTest` compara las dos, asi que lo canta).
+        if (orgHeightAt(ax, az) != SIN_DATO && orgHeightAt(bx, bz) != SIN_DATO
+                && mipDiceClaro(ax, az, bx, bz, Math.min(ay, by))) {
             return false;
         }
         return marchaExacta(ax, ay, az, bx, by, bz);
@@ -477,8 +482,18 @@ public final class LadderHeights {
     static boolean marchaExacta(int ax, int ay, int az, int bx, int by, int bz) {
         int ha = orgHeightAt(ax, az);
         int hb = orgHeightAt(bx, bz);
-        if (ha == SIN_DATO || hb == SIN_DATO) {
-            return false;
+        if (hb == SIN_DATO) {
+            return false;                 // sin dato en el RECEPTOR: se calla (la regla de siempre)
+        }
+        // [DELTA] S1-bis (2026-11-20): SIN DATO DE ALTURA NO SE ALUMBRA HACIA ARRIBA (ESPEJO del kernel).
+        //
+        // MEDIDO (S1): con solo la regla del emisor enterrado el campo no cambio (0,1489 / 0,1481), y
+        // la telemetria lo explica: `texeles=609/4225` (el 14 % de la ventana tiene altura). La regla
+        // vieja ("no saber nunca puede apagar nada") hacia que el 86 % de las fuentes sumaran sin
+        // oclusion. Asimetria: sin techo medido se puede alumbrar HACIA ABAJO (cueva a cueva) pero no
+        // hacia arriba, porque la unica forma de llegar es cruzar terreno no medido.
+        if (ha == SIN_DATO) {
+            return by > ay + ENTERRADO_MARGEN;
         }
         // [DELTA] S1 (2026-11-20): el emisor enterrado no alumbra la superficie (ESPEJO del kernel).
         if (ay < ha - ENTERRADO_MARGEN && by > hb + ENTERRADO_MARGEN) {
