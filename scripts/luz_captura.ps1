@@ -530,6 +530,34 @@ elseif ($Escena -eq 'charco-lago') {
         'tp @s 0 205 20 180 25;wait 1500')
     Write-Host '[captura] escena=charco-lago (lago 9x9 centrado, camara al sur: el perfil radial del charco)'
 }
+elseif ($Escena -eq 'charco-cenital') {
+    # ================== EL INSTRUMENTO DE LA FORMA: VISTA CENITAL (2026-11-20) ==================
+    # POR QUE EXISTE: el perfil radial de `charco-lago` mide sobre una foto en PERSPECTIVA, y ahi un
+    # pixel de radio no es un bloque (el suelo se aleja con la profundidad) y el semicirculo de arriba
+    # cae sobre el CIELO. MEDIDO el 20-11: `max/min` salia 6-10 sin que la luz tuviera nada que ver.
+    #
+    # CON LA CAMARA MIRANDO HACIA ABAJO, un circulo de pixeles alrededor del centro ES un circulo de
+    # bloques: el mismo radio en pantalla es el mismo radio en el mundo en las 12 direcciones. Eso es
+    # lo que convierte "esferico o cuadrado" en un numero (foto_radio.py: max/min por radio).
+    #
+    # OJO CON LA ALTURA DE LA CAMARA (medido el 20-11, primer intento fallido): la caja del near tier
+    # son 8x4x8 SECCIONES centradas en el jugador, o sea +-32 bloques en Y. Con la camara a y=250 el
+    # suelo (y=199) queda FUERA de la caja y el mapa que sale es solo el campo lejano: una meseta plana
+    # de 0,148 en toda la plataforma, sin el charco del near tier. La camara va a y=230 (31 bloques
+    # sobre el suelo, dentro de la caja): FOV 70 cubre +-21 bloques en vertical y +-38 en horizontal,
+    # que es todo lo que hace falta para un charco de lava.
+
+    $Cmds = ('gamerule sendCommandFeedback false;gamerule doDaylightCycle false;' +
+        'gamemode spectator;wait 20;')
+    for ($z = -34; $z -le 34; $z += 20) {
+        $z1 = [Math]::Min($z + 19, 34)
+        $Cmds += "fill -34 194 $z 34 214 $z1 minecraft:air;wait 3;"
+    }
+    $Cmds += ('fill -30 199 -30 30 199 30 minecraft:smooth_stone;wait 6;' +
+        'fill -4 199 -4 4 199 4 minecraft:lava;wait 4;' +
+        'tp @s 0 230 0 180 90;wait 1500')
+    Write-Host '[captura] escena=charco-cenital (lago 9x9, camara CENITAL a 51 bloques: la forma en numeros)'
+}
 elseif ($Escena -eq 'noche') {
     # Meseta de 25x25 a medianoche. Cuatro antorchas (union de charcos), alma azul y linterna blanca,
     # agua y hierba (tintes), un muro para la penumbra y dos bichos (sombra de entidad y N.L).
