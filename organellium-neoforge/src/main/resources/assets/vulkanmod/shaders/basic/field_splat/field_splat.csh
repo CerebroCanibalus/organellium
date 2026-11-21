@@ -566,7 +566,10 @@ void main() {
         // manda vanilla (que ahi es 0), y el rebote no tiene autoridad que usar: la sombra se queda
         // sombra. A 95 bloques la luz que llega al aire supera ese umbral de sobra (medido R-B +0,105).
         // (x_x)
-        vec3 totalSinGi = chosen + bounce + reboteFino;
+        // [DELTA] S4-decies-bis (2026-11-21): aqui vivia `vec3 totalSinGi = chosen + bounce +
+        // reboteFino;` de la regla PROPORCIONAL anterior, sin un solo consumidor (el alfa ya se decide
+        // abajo por `chosen`). Un resto con nombre de ley es lo que hace que una puerta vieja siga
+        // pasando: se borra. (o_-)
         if (baked.a == 0u && dot(chosen, LUMA) > (3.0 / 255.0)) {
             outv.a = 255u;
         }

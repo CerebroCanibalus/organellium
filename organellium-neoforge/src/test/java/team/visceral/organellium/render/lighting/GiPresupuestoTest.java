@@ -25,6 +25,7 @@
 package team.visceral.organellium.render.lighting;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.io.IOException;
@@ -193,12 +194,27 @@ class GiPresupuestoTest {
         String splat = Files.readString(
                 Path.of("src/main/resources/assets/vulkanmod/shaders/basic/field_splat/field_splat.csh"),
                 StandardCharsets.UTF_8);
-        assertTrue(splat.contains("vec3 totalSinGi = chosen + bounce + reboteFino;"),
-                "el nivel que se escribe en el alfa tiene que salir de la luz DIRECTA (sin la GI)");
-        assertTrue(splat.contains("nivelDeBrillo255(dot(totalSinGi"),
-                "y escribirse desde `totalSinGi`");
-        assertTrue(!splat.contains("nivelDeBrillo255(dot(total,"),
-                "el alfa NO puede salir de `total`: eso hace que la GI reclame la autoridad de vanilla");
+        // [DELTA] S4-decies-bis (2026-11-21): LA REGLA DE HOY. El alfa se reclama por la luz DIRECTA
+        // (`chosen`: el horneado o el far tier) y solo si se VE (> 3/255). El rebote y la GI se suman
+        // al RGB (`outv.rgb`) pero NO dan autoridad: con la autoridad proporcional, el rebote (que
+        // rodea el muro) se pintaba como si fuera luz directa y la sombra desaparecia.
+        //
+        // La puerta que habia aqui era la de la regla VIEJA (`nivelDeBrillo255(dot(totalSinGi`) y
+        // llevaba desde S4-sexies-cuarta en rojo sin que nadie la mirase: una puerta que no se ejecuta
+        // es peor que no tenerla. Ahora fija lo que el shader hace.
+        //
+        // OJO CON LA PROSA: los comentarios del shader CITAN el defecto (`nivelDeBrillo255(total)`,
+        // `totalSinGi`), asi que se mira el CODIGO sin comentarios. Si no, la puerta se dispara con su
+        // propia documentacion. (o_-)
+        String codigo = splat.replaceAll("(?m)//.*$", "");
+        assertTrue(codigo.contains("if (baked.a == 0u && dot(chosen, LUMA) > (3.0 / 255.0))"),
+                "la autoridad tiene que reclamarse por la luz DIRECTA (`chosen`) con el umbral de 3/255");
+        assertTrue(codigo.contains("outv.a = 255u;"),
+                "y valer 255: pasar el brillo por `nivelDeBrillo255` hace que la oclusion mida 1");
+        assertFalse(codigo.contains("nivelDeBrillo255(total"),
+                "el alfa NO puede salir de `total`: la GI y el rebote reclamarian la autoridad de vanilla");
+        assertFalse(codigo.contains("totalSinGi"),
+                "`totalSinGi` era de la regla proporcional: si vuelve, volvio la autoridad del rebote");
     }
 
     /**
