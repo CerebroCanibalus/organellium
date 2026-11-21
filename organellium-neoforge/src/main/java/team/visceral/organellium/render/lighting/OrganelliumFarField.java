@@ -88,14 +88,14 @@ public final class OrganelliumFarField {
     /**
      * El alcance maximo del gather (en bloques): a mas de esto, la luz no llega.
      *
-     * <p>[DELTA] S4-sexies (2026-11-21): el DEFAULT pasa de 32 a **64**. Es un FILTRO: lo que decide si
-     * el emisor se MIRA es `BUSQUEDA`, y los dos van juntos (64 bloques = 4 secciones). Se probo 112 y
-     * el campo de un laguito se volvia una inundacion de 100 bloques; con 64 el resplandor muere donde
-     * la ley dice que debe.</p>
+     * <p>[DELTA] S4-sexies (2026-11-21): el DEFAULT pasa de 32 a **48**. Es un FILTRO: lo que decide si
+     * el emisor se MIRA es `BUSQUEDA`, y los dos van juntos (48 bloques = 3 secciones). Se probo 112 y
+     * 64: el campo de un laguito inundaba el encuadre, y con un INCENDIO (cientos de emisores) el halo
+     * de la cola se pegaba en todo el bosque. Con 48 el resplandor muere donde la ley dice que debe.</p>
      */
     public static final int REACH = Math.max(16, Math.min(160,
             team.visceral.organellium.glue.config.OrganelliumFlags
-                    .getInt("organellium.light.far.reach", 64)));
+                    .getInt("organellium.light.far.reach", 48)));
 
     /**
      * [DELTA] S4-ter (2026-11-20) **EL RADIO DE BUSQUEDA, EN SECCIONES.** Este valor YA VIAJA AL
@@ -117,7 +117,20 @@ public final class OrganelliumFarField {
      */
     public static final int BUSQUEDA = Math.max(2, Math.min(8,
             team.visceral.organellium.glue.config.OrganelliumFlags
-                    .getInt("organellium.light.far.busqueda", 4)));
+                    .getInt("organellium.light.far.busqueda", 3)));
+
+    /**
+     * [DELTA] S4-septies (2026-11-21) **LA CADENCIA DEL GATHER, EN MILISEGUNDOS.**
+     *
+     * <p>POR QUE: el General lo reporto jugando -"cuando prendes muchas cosas en fuego hay un lag
+     * brutal"-. Cada bloque de fuego que aparece o se apaga es un cambio de mundo, y el gather se pedia
+     * otra vez: con cientos de emisores son millones de visitas de seccion POR FRAME. El gather es un
+     * TRANSPORTE (no hace falta a 60 Hz): 200 ms = 5/s, y los cambios se acumulan. 0 = sin freno (el
+     * A/B y la puerta de paridad). Log: `cadencia=200ms`.</p>
+     */
+    public static final int CADENCIA_MS = Math.max(0, Math.min(2000,
+            team.visceral.organellium.glue.config.OrganelliumFlags
+                    .getInt("organellium.light.far.cadencia.ms", 200)));
 
     /**
      * [DELTA] P7 (2026-10-20): EL PESO DEL FAR TIER en la composicion. Default 1.0.
@@ -563,7 +576,7 @@ public final class OrganelliumFarField {
         // llego" son la misma foto). (o_-)
         return "farTier: gather celdas=" + (ATLAS_W * ATLAS_H) + " gain=" + GAIN
                 + " rampa=" + NEAR_REACH + "->" + Math.round(NEAR_REACH * 2.5f) + " reach=" + REACH
-                + " busqueda=" + BUSQUEDA
+                + " busqueda=" + BUSQUEDA + " cadencia=" + CADENCIA_MS + "ms"
                 + " near=" + NEAR_REACH + " k_far=" + K_FAR + " exclusive=" + EXCLUSIVE
                 + " gathers=" + sourceRuns + " listo=" + ready();
     }

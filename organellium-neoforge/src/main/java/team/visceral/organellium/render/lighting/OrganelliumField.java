@@ -1145,6 +1145,8 @@ public static final int ATLAS_H_TOTAL = ATLAS_H;
     private static long worldVersion;
     /** La ultima version del mundo que vio el far tier (para no recalcularlo si no cambio nada). */
     private static long lastFarVersion = -1;
+    /** [DELTA] S4-septies (2026-11-21): cuando se dejo correr el gather (la cadencia del incendio). */
+    private static long lastGatherMs;
     /** [DELTA] S4-ter (2026-11-20): cuando se imprimio la telemetria del far tier por ultima vez. */
     private static long lastFarLogNs;
     /**
@@ -1319,8 +1321,26 @@ public static final int ATLAS_H_TOTAL = ATLAS_H;
             if (OrganelliumFarField.ENABLED) {
                 // [DELTA] P5: el far tier ahora es un GATHER (no una difusion): se recalcula cuando
                 // cambia el near tier o la caja (no hace falta reset ni iteraciones).
-                OrganelliumFarField.updateSource(cb, worldChanged || originMoved || firstTime);
-                lastFarVersion = worldVersion;
+                //
+                // [DELTA] S4-septies (2026-11-21) **LA CADENCIA: UN INCENDIO NO PUEDE GATHERAR CADA
+                // FRAME.** MEDIDO por el General jugando: "cuando prendes muchas cosas en fuego hay un
+                // lag brutal". Un bloque de fuego que aparece o se apaga es un cambio de mundo =>
+                // `worldVersion++` => el gather se pedia OTRA VEZ, y con cientos de emisores son
+                // millones de visitas de seccion por frame. Ahora el gather tiene un tope de frecuencia
+                // (`organellium.light.far.cadencia.ms`, 200 ms = 5/s): los cambios se ACUMULAN (no se
+                // toca `lastFarVersion`) y el siguiente gather los ve todos juntos. Lo forzado (primer
+                // frame, caja movida, cambio de mundo) NO se frena: ahi el retardo se notaria.
+                boolean farCambio = worldChanged || originMoved || firstTime;
+                long ahoraGather = System.currentTimeMillis();
+                if (farCambio && !firstTime && !originMoved
+                        && (ahoraGather - lastGatherMs) < OrganelliumFarField.CADENCIA_MS) {
+                    farCambio = false;
+                }
+                if (farCambio) {
+                    lastGatherMs = ahoraGather;
+                    OrganelliumFarField.updateSource(cb, true);
+                    lastFarVersion = worldVersion;
+                }
                 // [DELTA] P7.4 (2026-10-20): EL REBOTE corre TODOS los frames (es lo que acumula los
                 // saltos: cada frame la luz recorre una celda mas => los rebotes de 2, 3 y 4 saltos
                 // salen gratis, con un frame de retardo por salto, que es el retardo que aceptamos).
