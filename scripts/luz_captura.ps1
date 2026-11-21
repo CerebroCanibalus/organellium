@@ -552,7 +552,7 @@ elseif ($Escena -eq 'lejos-sombra2') {
     }
     $Cmds += ('fill -60 199 -92 60 199 44 minecraft:smooth_stone;wait 6;' +
         'fill -6 199 -90 6 199 -82 minecraft:lava;wait 4;' +
-        'fill 14 195 -6 34 215 -5 minecraft:smooth_stone;wait 2;' +
+        'fill 4 195 -6 44 215 -5 minecraft:smooth_stone;wait 2;' +
         # [DELTA] (2026-11-21) DOS FOTOS, UNA POR PARCHE. A 95 bloques y con el parche a 24 del eje, la
         # vista ancha deja los dos en los BORDES del encuadre (47 grados de 51 de medio-FOV) y el de la
         # derecha se sale. Dos fotos con la camara centrada en cada parche dan la misma region de
@@ -592,7 +592,7 @@ elseif ($Escena -eq 'lejos-altura') {
         'fill -6 199 -90 6 199 -82 minecraft:lava;wait 4;' +
         'fill -30 200 2 -18 207 14 minecraft:smooth_stone;wait 2;' +
         'fill 18 200 2 30 207 14 minecraft:smooth_stone;wait 2;' +
-        'fill 14 195 -6 34 225 -5 minecraft:smooth_stone;wait 2;' +
+        'fill 4 195 -6 44 225 -5 minecraft:smooth_stone;wait 2;' +
         'tp @s -24 216 18 180 40;wait 200;organellium shot alt-a;wait 60;' +
         'tp @s 24 216 18 180 40;wait 200;organellium shot alt-b;wait 60;' +
         'tp @s 0 214 30 180 25;wait 1500')
