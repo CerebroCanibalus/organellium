@@ -74,8 +74,8 @@ void main() {
     // la luz de bloque de vanilla. Antes era `max`, que no puede oscurecer => la entidad se quedaba sin
     // la sombra que el suelo si tenia. La cola se suma aparte (el color a la distancia, acotado a 0,12).
     // (⌒‿⌒)
-    vec4 orgColaLuz = orgPlena ? vec4(1.0, 1.0, 1.0, 0.0) : orgColaLuz(Position.xyz);
-    vec3 orgTono = orgTinte(orgTonoLuz(orgFld, orgColaLuz), LADDER_TONO_FUERZA);
+    vec4 orgColaLuz = vec4(1.0, 1.0, 1.0, 0.0);
+    vec3 orgTono = orgTinte(orgTonoLuz(orgFld), ORG_TONO_FUERZA);
     // [DELTA] LUMINA 2.0 P5 (2026-11-18): **EL DIFUSO POR CARA CONTRA EL EMISOR DOMINANTE.**
     //
     // El campo es la IRRADIANCIA de la entidad, y la irradiancia es plana: la cara que mira a la
@@ -93,7 +93,7 @@ void main() {
     // 1.0 (es el del modelo). Lo usa el fragment para el GATE del sombreado por cara.
     v_OrgFade = orgFld.a;
     lightMapColor = vec4(orgSky + mix(orgBlock * orgTono, orgOwn, clamp(orgFld.a, 0.0, 1.0))
-            + orgColaRgb(orgColaLuz) * (1.0 - clamp(orgFld.a, 0.0, 1.0)), 1.0);
+           , 1.0);
     overlayColor = texelFetch(Sampler1, UV1, 0);
     texCoord0 = UV0;
     v_FragViewPos = Position;

@@ -51,8 +51,6 @@ class FieldShadersCompileTest {
     // [DELTA] P8 (2026-10-21): LA SOMBRA DE LAS ENTIDADES (el compute que proyecta la silueta de
     // cada entidad a lo largo de la luz que la ilumina).
     private static final String SHADOW = "/assets/vulkanmod/shaders/basic/field_shadow/field_shadow";
-    /** [DELTA] (2026-11-14) la escalera por profundidad. */
-    private static final String LADDER = "/assets/vulkanmod/shaders/basic/field_ladder/field_ladder";
     /** [DELTA] (2026-11-15) el reparto del tile horneado en los 8 bricks de la seccion (LUMINA dispersa). */
     private static final String BRICK_PACK = "/assets/vulkanmod/shaders/basic/brick_pack/brick_pack";
     private static final String TERRAIN = "/assets/vulkanmod/shaders/basic/terrain/terrain";
@@ -93,19 +91,6 @@ class FieldShadersCompileTest {
     void fieldShadowComputesToSpirv() {
         assumeWindows();
         compile(SHADOW + ".csh", SPIRVUtils.ShaderKind.COMPUTE_SHADER);
-    }
-
-    /**
-     * [DELTA] (2026-11-14) LA ESCALERA POR PROFUNDIDAD: el compute nuevo tiene que compilar a SPIR-V.
-     *
-     * <p>Es el unico gate barato que tiene: el kernel no se puede probar en JUnit (necesita la GPU y
-     * el atlas), y un error de GLSL aqui deja la escalera MUDA sin un solo error en el log del juego
-     * (el pipeline no se crea y el `catch` lo cuenta). (o_-)</p>
-     */
-    @Test
-    void fieldLadderComputesToSpirv() {
-        assumeWindows();
-        compile(LADDER + ".csh", SPIRVUtils.ShaderKind.COMPUTE_SHADER);
     }
 
     @Test

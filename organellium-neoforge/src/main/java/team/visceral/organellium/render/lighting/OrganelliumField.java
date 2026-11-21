@@ -627,87 +627,23 @@ public final class OrganelliumField {
     /** 1.048.576 muestras x 4 B = 4 MB por imagen (A y B). */
     public static final int BYTES = TEXELS * Integer.BYTES;
 
-    // ---- [DELTA] (2026-11-14) LA ESCALERA POR PROFUNDIDAD (el campo fuera de la caja) ----
+    // ---- [DELTA] S3 (2026-11-20) **LA ESCALERA POR PROFUNDIDAD SE HA BORRADO.** ----
     //
-    // QUE ES: 4 niveles de celdas grandes (8, 16, 32 y 64 bloques) que cubren +-512, en las 8 filas
-    // de abajo del MISMO atlas (mismo `Sampler6`, mismo formato, cero descriptores nuevos). El nivel
-    // lo elige la PROFUNDIDAD DE VISTA en el shader (`orgLadder`, `organellium_field.glsl`).
+    // Que era: una rejilla 2D de celdas de 4 bloques (64x64) con un arbol de clusters, escrita en
+    // filas de abajo del MISMO atlas, que dibujaba la COLA de la luz (lo que pasa de `nivel`
+    // bloques) hasta +-128. Tenia su propio registro de emisores (`LadderEmitters`, barrido a 4
+    // chunks/frame), su mapa de alturas (`LadderHeights`), su cache (`LadderCache`) y su contrato
+    // en CPU (`ArbolLuz`/`PaseLuz`): ~155 KB de codigo que calculaban lo que ahora calcula el
+    // campo. S1/S2 ya midieron que su aporte en el campo cercano era del 4 %; con la caja a
+    // 16x4x16 (S4) el near tier cubre su mismo rango con la oclusion EXACTA (1 bloque, no 4) y
+    // una sola ley. Se borra entera: no queda como "red de seguridad" (una capa apagada no
+    // existe, landmine 102).
     //
-    // [DELTA] (2026-11-14, tarde) EL NIVEL DE 8 BLOQUES. La ley de diseno es `celda ~= profundidad/8`
-    // (cuatro niveles), pero solo habia TRES (16/32/64). El sintoma lo reporto el General como "la luz
-    // se degrada demasiado pronto": en la banda 64-128 la celda medía el DOBLE de lo que pide la ley
-    // (193 px en vez de 96) => el escalon caia justo donde el ojo mira. Con el nivel 0 de 8 bloques,
-    // cada banda mide 96..48 px, que es la propiedad que hace natural la degradacion.
-    // Coste: 2 filas de atlas (32 KB) y un dispatch mas por vuelta.
-    //
-    // POR QUE 32x8x32 POR NIVEL: la rejilla tiene que cubrir la PANTALLA en el borde de su banda de
-    // profundidad (con celdas de `lado` cubre +-16*lado bloques, y la banda acaba en 128<<nivel).
-    //
-    // [DELTA] (2026-11-16) 64x8x64 (4x celdas) Y SEIS CAPAS, POR EL REPORTE DEL GENERAL: "a 18 chunks
-    // se ve ridiculo que apenas me muevo unos metros se degrada". La causa NO era el numero de capas
-    // (mas capas alargan el FONDO) sino el TAMANO DE LA REJILLA: con 32 celdas el nivel 0 (8 bloques)
-    // cubria +-128 bloques y a partir de ahi ya se saltaba a celdas de 16, 32 y 64 => casi todo lo que
-    // se ve a 18 chunks estaba en celdas gruesas.
-    //
-    // [DELTA] (2026-11-16) UNA SOLA CAPA (antes 6). El pase unico escribe una rejilla de celdas de 16
-    // bloques que cubre los 1024 de la ventana, y el muestreo interpola ESA rejilla: no hay niveles que
-    // mezclar, asi que las otras cinco capas eran memoria muerta (655 KB de 786). La calidad por
-    // distancia la pone el kernel con el criterio de error del arbol, no el numero de capas. (o_-)
-    // [DELTA] LUMINA 2.0 (2026-11-19, T7) **DOS TEXELES POR CELDA: TONO+MAGNITUD Y DIRECCION.**
-    //
-    // La cola guardaba `tono (rgb) + magnitud (a)` y nada mas: un ESCALAR con color, sin direccion. Por
-    // eso el terreno lejano se sumaba al vertice como un termino uniforme (`cola * (1 - autoridad)`) y
-    // dos paredes a 120 bloques de un lago de lava, una de frente y otra de espaldas, recibian
-    // EXACTAMENTE lo mismo. Medido en la escena `borde` (19-11): el suelo y el muro del fondo daban la
-    // misma luma (0,147 contra 0,037 del cielo: la lava no aportaba NADA en los dos).
-    //
-    // El segundo texel lleva la direccion de la fuente DOMINANTE de la celda (la que ya vota el tono),
-    // cuantizada a 3 bytes (0..255 => -1..1). Es el vector de irradiancia de primer orden (SH-L1 de un
-    // lobulo): 8 KB por rejilla, cero coste de calculo en el vertex y `N.L` gratis en el fragment.
-    public static final int LADDER_LEVELS = 2;
-    /**
-     * [DELTA] LUMINA 2.0 S2 (2026-11-20) **BLOQUES POR CELDA DE LA ESCALERA: 4. Y SON TRES SITIOS.**
-     *
-     * <p>El mismo numero vive en TRES sitios y los tres tienen que decir lo mismo: aqui (que fija el
-     * ORIGEN de la rejilla en el push constant), en `field_ladder.csh` (`PASE_LADO`) y en
-     * `organellium_field.glsl` (`ORG_LADDER_LADO` del muestreo). MEDIDO el 19-11: al bajar `PASE_LADO` a
-     * 8 y dejar el `int lado = 16` de aqui, la rejilla se coloco **448 bloques** fuera de su sitio (la
-     * mitad del campo), la lava de la escena `borde` cayo FUERA de la rejilla y la ganancia de 4x no
-     * cambio NI UN PIXEL (diferencia media 0,00001). Lo cazo la foto, no un test: por eso la puerta
-     * `PaseUnicoTest` comprueba los tres numeros. (x_x)</p>
-     *
-     * <p><b>POR QUE 4 Y NO 8 (medido el 20-11, escena `charco-lago`)</b>: un lago de 9x9 bloques en el
-     * centro de una plataforma lisa daba el campo **43 % mas brillante por un lado que por el otro**
-     * (0,3089 en -X contra 0,2167 en +X) y un parche oscuro de bordes rectos al lado del lago. No era una
-     * regla de oclusion: con celdas de 8 el lago cae a caballo entre DOS celdas, la de un lado recibe el
-     * centro de la fuente y la del otro la vecina a medias. La celda es una MUESTRA de un campo liso: a 4
-     * bloques la interpolacion de `orgLadderSample` tiene el doble de puntos y la forma se acerca a la de
-     * la luz. <b>Lo que se paga</b>: el alcance de la rejilla pasa de +-256 a +-128 bloques (64 celdas *
-     * 4). A cambio no cuesta ni memoria ni dispatch (siguen siendo 4.096 celdas), y +-128 es el radio en
-     * el que el reporte pide fidelidad. El anillo de 128 a 256 queda fuera: se declara, no se disimula.
-     * (o_-)</p>
-     */
-    public static final int LADDER_PASE = 4;
-    public static final int LADDER_GRID = 64;
-    /**
-     * [DELTA] (2026-11-16) **LA COLA ES UN CAMPO 2D SOBRE XZ: UNA sola celda en Y.**
-     *
-     * <p>La cola es la luz que llega a la SUPERFICIE (varia en decenas de bloques en horizontal y nada en
-     * vertical, porque el emisor y el suelo estan a la misma altura). Tener 8 celdas en Y era pedirle al
-     * campo que dibujara una banda de 128 bloques que ademas seguia al jugador: por encima o por debajo de
-     * esa banda la cola desaparecia, y eso es literalmente el reporte "la luz aparece solo si me levanto
-     * mucho en el aire". Con UNA celda en Y no hay banda, no hay interpolacion en Y y el pase cuesta 8
-     * veces menos (4.096 celdas contra 32.768). (o_-)</p>
-     */
-    public static final int LADDER_GRID_Y = 1;
-    public static final int LADDER_CELLS = LADDER_GRID * LADDER_GRID_Y * LADDER_GRID;
-    /** El primer texel de la escalera = justo debajo de los 256 tiles del campo. */
-    public static final int LADDER_BASE = ATLAS_H * ATLAS_W;
-    public static final int LADDER_TEXELS = LADDER_CELLS * LADDER_LEVELS;
-    /** Filas que se anaden al atlas para el pase unico (una capa de 64x8x64 celdas). */
-    public static final int LADDER_ROWS = (LADDER_TEXELS + ATLAS_W - 1) / ATLAS_W;
-    /** La altura REAL de las imagenes (campo + escalera). */
-    public static final int ATLAS_H_TOTAL = ATLAS_H + LADDER_ROWS;
+    // Lo que se queda: la ley (`organellium_ley.glsl`), la oclusion (`orgTransmitencia255`), la
+    // piramide de ocupacion, el atlas del near tier y el far tier como resolucion gruesa.
+    // Puerta: `SinEscaleraTest`. (⌒‿⌒)
+/** La altura REAL de las imagenes. Antes sumaba las filas de la escalera; ya no hay. */
+public static final int ATLAS_H_TOTAL = ATLAS_H;
 
     /** Slot del selector de texturas = binding del `@Sampler` en TerrainPipelineBase. */
     public static final int SLOT = 6;
@@ -757,8 +693,18 @@ public final class OrganelliumField {
     /** El tile = una seccion de sub-bloques (GRID * SUB de lado). */
     public static int SHADOW_TILE_W = 64;
     public static int SHADOW_TILE_H = 64;
-    public static int SHADOW_ATLAS_W = TILES_PER_ROW * 64;
-    public static int SHADOW_ATLAS_H = TILES_PER_ROW * 64;
+    /**
+     * [DELTA] S4 (2026-11-20): TILES POR FILA DEL ATLAS DE SOMBRA = ceil(sqrt(SLOTS)).
+     *
+     * <p>Habia UN tile por seccion del anillo y las filas eran 16 (la caja 8x4x8). Con 16x4x16 son
+     * 1.024 secciones => 32 por fila. Si se queda en 16, `slot / 16` llega a 63 en un atlas de 16
+     * filas de tile: la sombra de las ultimas secciones se LEE de fuera del atlas (basura) y el
+     * compute ESCRIBE fuera. Espejo de `SHADOW_TILES_ROW` en `organellium_atlas.glsl` y de los dos
+     * `slot % SHADOW_TILES_ROW` (`field_shadow.csh` y `organellium_shadow.glsl`). (x_x)</p>
+     */
+    public static final int SHADOW_TILES_ROW = 32;
+    public static int SHADOW_ATLAS_W = SHADOW_TILES_ROW * 64;
+    public static int SHADOW_ATLAS_H = SHADOW_TILES_ROW * 64;
     public static int SHADOW_TEXELS = SHADOW_ATLAS_W * SHADOW_ATLAS_H;
 
     /**
@@ -776,8 +722,8 @@ public final class OrganelliumField {
         SHADOW_GRID = (int) Math.ceil(Math.sqrt(SHADOW_SUB));
         SHADOW_TILE_W = SHADOW_GRID * SHADOW_SUB;
         SHADOW_TILE_H = SHADOW_TILE_W;
-        SHADOW_ATLAS_W = TILES_PER_ROW * SHADOW_TILE_W;
-        SHADOW_ATLAS_H = TILES_PER_ROW * SHADOW_TILE_H;
+        SHADOW_ATLAS_W = SHADOW_TILES_ROW * SHADOW_TILE_W;
+        SHADOW_ATLAS_H = SHADOW_TILES_ROW * SHADOW_TILE_H;
         SHADOW_TEXELS = SHADOW_ATLAS_W * SHADOW_ATLAS_H;
         // El modo debug de la sombra (instrumento): el mismo camino de lectura (el -D manda).
         shadowDebug = "true".equalsIgnoreCase(flagString("organellium.light.shadow.debug"));
@@ -947,50 +893,6 @@ public final class OrganelliumField {
     private static ComputePipeline uploadPipeline;
     private static ComputePipeline readbackPipeline;
 
-    /**
-     * [DELTA] (2026-11-14) LA ESCALERA POR PROFUNDIDAD (ver {@link #LADDER_LEVELS}).
-     *
-     * <p>[DELTA] (2026-11-16) LOS CUATRO NIVELES SE REHACEN EN EL MISMO FRAME, ENCADENADOS. Antes iba
-     * uno por frame: mientras duraba la vuelta el atlas tenia niveles de EDADES distintas y el muestreo
-     * los mezclaba por profundidad => un parche que se encendia y se limpiaba (el sintoma medido). Ahora
-     * se escribe todo de una vez y el que mira ve una escalera CONSISTENTE. El trabajo total es el
-     * mismo (4 dispatches, ahora juntos); lo que cambia es que no hay estados intermedios visibles.
-     * (o_-)</p>
-     */
-    private static ComputePipeline ladderPipeline;
-    private static boolean ladderDirty = true;
-    private static long ladderRuns;
-    private static long lastLadderPub = -1;
-    /** La version de la piramide de nodos que se subio (para marcarse sucio al cambiar). (o_-) */
-    private static long lastNodosPub = -1;
-    private static long lastLadderLogNs;
-    /** 7 uints: nivel, base, originX/Y/Z, atlasW, copiar. */
-    /**
-     * [DELTA] LUMINA 2.0 (2026-11-19, T11) **LA GANANCIA DE LA COLA ES UNA PERILLA.**
-     *
-     * <p>Era `const float 4.0` en el kernel: para medirla habia que recompilar y cambiar de sesion, o
-     * sea que la magnitud del campo lejano no se podia A/B (el ruido entre sesiones es 2-3 % y el efecto
-     * que se busca esta justo ahi, landmine 6/138). Ahora viaja en el push constant y se lee de
-     * {@code organellium.light.field.colaGanancia}. El valor efectivo sale en la telemetria
-     * {@code [escalera] ... ganancia=} para que "no cambia nada" y "el flag no llego" no sean la misma
-     * foto (landmine 131).</p>
-     *
-     * <p><b>EL DEFAULT ES 16, Y ES UNA DECISION MEDIDA</b> (escena `lejos`, A/B pareado sobre el mismo
-     * mundo, un lago de lava de 13x9 a 86/134/180 bloques de la camara). La ganancia NO cambia el brillo
-     * de lo que ya esta a tope (medido en `borde`: 4x contra 16x = diferencia media 0,00001 y 0 pixeles);
-     * solo decide a que distancia se llega al tope. Medido con `R-B` (el ambar de la lava sobre el gris
-     * del cielo): a 86 bloques 0,039 -> 0,063 ; a 134 = 0,024 -> 0,047 ; a 180 = 0,016 -> 0,035. El suelo
-     * llano (control de `N·L = 0`) se queda en 0,000 en los dos brazos: no hay velo. Con 4 el resplandor
-     * de un lago de lava a 180 bloques era 4/255 (invisible); con 16 es 9/255, y el tope sigue siendo el
-     * mismo `COLA_MAX`. (o_-)</p>
-     */
-    public static final float LADDER_GANANCIA = team.visceral.organellium.glue.config.OrganelliumFlags
-            .getFloat("organellium.light.field.colaGanancia", 16.0f);
-
-    /** 7 campos de 4 bytes + la ganancia (T11). ESPEJO del bloque `PasePush` del kernel. */
-    private static final int LADDER_PUSH_SIZE = 8 * Integer.BYTES;
-    private static final java.nio.ByteBuffer LADDER_PUSH =
-            java.nio.ByteBuffer.allocateDirect(LADDER_PUSH_SIZE).order(java.nio.ByteOrder.LITTLE_ENDIAN);
     /** El buffer de la subida: los valores de UNA seccion (16 KB con lattice 16). */
     private static StorageBuffer uploadBuffer;
 
@@ -1479,44 +1381,12 @@ public final class OrganelliumField {
                 team.visceral.organellium.render.sonda.Perfil.suma(
                         team.visceral.organellium.render.sonda.Perfil.BLUR, tBlur);
             }
-            // [DELTA] (2026-11-14) LA ESCALERA POR PROFUNDIDAD. Va DESPUES del splat porque escribe en
-            // el COMPOSITO (que es lo que lee el vertex) y ANTES de `publishToShaders` (que lo deja en
-            // SHADER_READ_ONLY). Los emisores lejanos se descubren a 4 chunks/frame (`LadderEmitters`).
-            LadderEmitters.tick();
-            if (LadderEmitters.publicaciones() != lastLadderPub || originMoved || firstTime
-                    || ArbolLuz.publicaciones() != lastNodosPub) {
-                lastLadderPub = LadderEmitters.publicaciones();
-                lastNodosPub = ArbolLuz.publicaciones();
-                ladderDirty = true;
-            }
-            LadderEmitters.upload(cb);
-            // [DELTA] (2026-11-16) EL ARBOL DE CLUSTERS (274 KB): la entrada del pase unico. Se sube
-            // como los buckets, por transferencia (y con su barrera, o la GPU lee ceros: la landmine de
-            // siempre).
-            ArbolLuz.upload(cb);
-            // [DELTA] (2026-11-14) EL MAPA DE ALTURAS de la escalera: la oclusion de la luz lejana (16 KB,
-            // se sube solo cuando el barrido escribe algo nuevo).
-            LadderHeights.upload(cb);
-            long tEscalera = team.visceral.organellium.render.sonda.Perfil.t();
-            // [DELTA] LUMINA 2.0 P2/P4 (2026-11-18): el flag se lee ANTES: `ladder(cb)` lo limpia al
-            // final de su pase, asi que despues siempre valdria false y el reparto de bricks se
-            // saltaria un frame en el que el compuesto SI cambio (luz rancia en la escalera).
-            boolean escaleraEscribio = ladderDirty;
-            ladder(cb);
-            team.visceral.organellium.render.sonda.Perfil.suma(
-                    team.visceral.organellium.render.sonda.Perfil.ESCALERA, tEscalera);
-            // [DELTA] (2026-11-14) SONDA DE LA ESCALERA, cada 3 s y SOLO si esta encendida: `n` = los
-            // emisores que la escalera conoce (>0 = hay materia prima), `pasadas` = dispatches hechos,
-            // `sucia` = le queda algun nivel por rehacer. Sin esta linea, "no se ve la luz lejos" no
-            // distingue "la lista esta vacia" de "el muestreo no llega".
-            long ahora = System.nanoTime();
-            if (LADDER_ENABLED && ahora - lastLadderLogNs > 3_000_000_000L) {
-                lastLadderLogNs = ahora;
-                Initializer.LOGGER.info("[escalera] n={} pasadas={} sucia={} capa={} ganancia={} {} {} {}",
-                        LadderEmitters.count(), ladderRuns, ladderDirty, ArbolLuz.raicesConLuz(),
-                        LADDER_GANANCIA, ArbolLuz.stats(), LadderEmitters.stats(),
-                        LadderHeights.stats());
-            }
+            // [DELTA] S3 (2026-11-20): AQUI ESTABA LA ESCALERA. `ladder(cb)` escribia en el COMPOSITO
+            // la cola de la luz lejana (rejilla 2D de celdas de 4 bloques con su propio registro de
+            // emisores y su arbol de clusters). Se ha borrado entera: con la caja a 16x4x16 (S4) el
+            // near tier cubre +-128 con 1 muestra por bloque y la oclusion exacta, y el far tier sigue
+            // poniendo la resolucion gruesa que haga falta. Los cuatro pases que quedan (bake, splat,
+            // blur, gi) escriben el MISMO compósito, asi que no hay una cuarta capa que pueda mentir.
             // [DELTA] P4 (2026-10-20): GUARDAR EL CACHE. Solo con la cola de horneado VACIA (el juego
             // quieto): el readback del atlas es un STALL (la CPU espera a la GPU) y hacerlo mientras
             // se camina costaria FPS. La escritura al disco va en un hilo aparte.
@@ -1553,14 +1423,17 @@ public final class OrganelliumField {
             // TODOS los frames (~0,06 ms) y ademas se comia el ahorro de `dormir`: con el campo
             // dormido seguia pagando 256 dispatches para escribir exactamente lo mismo.
             //
-            // AHORA: se reparte si el compuesto se toco este frame (`!dormir` = splat+blur corrieron)
-            // o si la escalera escribio en el (`escaleraEscribio`). Si no, los bricks YA son el
-            // compuesto: repartir seria trabajo tirado, no frescura.
+            // AHORA (S3, 2026-11-20): se reparte solo si el compuesto se toco este frame (`!dormir` =
+            // splat+blur corrieron). La escalera ya no existe, asi que no hay un cuarto escritor que
+            // pueda dejar el brick con luz rancia. Si no se toco, los bricks YA son el compuesto:
+            // repartir seria trabajo tirado, no frescura.
             // [DELTA] S2 (2026-11-20): y con la feature APAGADA no se reparte nada. Antes se pagaban 256
             // dispatches por frame (~0,06 ms de `campo`) para escribir un atlas que el vertice no lee
             // (con `activo()` en false el slot 11 lleva BLANCO y el tag nunca casa). El default volvio a
             // `false` por la medida de `charco-cenital`: ver el javadoc de `BrickAtlasGpu.activo`.
-            if ((!dormir || escaleraEscribio) && BrickAtlasGpu.activo()) {
+            // [DELTA] S3 (2026-11-20): ya no hay escalera que escriba el composito DESPUES del splat,
+            // asi que la unica condicion es la de siempre: repartir si el campo no duerme.
+            if (!dormir && BrickAtlasGpu.activo()) {
                 repartirBricks(cb);
             }
             if (shadowAtlas != null) {
@@ -1604,7 +1477,7 @@ public final class OrganelliumField {
                                 + "seccionesViejas={} tilesValidos={} hornados={} pendientes={} "
                                 + "apagados={} huerfanos={} grillaRefrescos={} grillaCambios={} "
                                 + "splats={} dormidos={} splatSecciones={}/256 reboteRestante={} "
-                                + "atlasEntero={} albedo={} cache={} ladder={} bricks={} gi={} "
+                                + "atlasEntero={} albedo={} cache={} bricks={} gi={} "
                                 + "horneadoMax={}@{}ms horneadoVentana={} presupuesto={}ms "
                                 + "prioridad={} jugadorEnLaCaja=({},{},{})",
                         SectionEmitters.totalInBox(), SectionEmitters.sectionsWithEmittersInBox(),
@@ -1622,15 +1495,6 @@ public final class OrganelliumField {
                         // solo se publicaba el numerador y el denominador estaba en otro campo de la
                         // misma linea, que es como se publica un 100 % que no lo es.
                         cacheResumen(),
-                        // [DELTA] (2026-11-19) LA ESCALERA, EN LA TELEMETRIA PERIODICA.
-                        //
-                        // POR QUE AQUI: el reporte del 19-11 dice "a la lejania se pierde el color de
-                        // la luz, cosa que ya habiamos arreglado". El tono lejano lo pone la CELDA de
-                        // la rejilla (`orgTonoLuz`), y una celda sin fuente se escribe BLANCA (F10):
-                        // si `n` (nodos) o `conLuz` (secciones con luz del barrido) son 0 a la
-                        // distancia, el color se pierde por AUSENCIA de dato, no por el tinte. Este
-                        // numero solo existia en la linea de `stats()`, que nadie imprime. (o_-)
-                        LadderEmitters.stats(),
                         // [DELTA] LUMINA 2.0 P2 (2026-11-18): EL ESTADO DE LOS BRICKS, EN EL LOG.
                         // Un camino que no dice si esta encendido ni cuanto trabaja es un camino que
                         // miente (landmine 131). `off` = el vertice lee el atlas de secciones; `on
@@ -2008,9 +1872,6 @@ public final class OrganelliumField {
         despiertoFrames = 0;
         lastSplatSources = 0;
         lastSplatFirma = 0;
-        ladderDirty = true;
-        lastLadderPub = -1;
-        lastNodosPub = -1;
         // ---- el far tier depende de `worldVersion` ----
         worldVersion++;
         lastFarVersion = -1;
@@ -3724,11 +3585,14 @@ public final class OrganelliumField {
         if (pipelineFailed) {
             return false;
         }
-        if (SLOTS != 256) {
-            // El shader hardcodea SLOTS = 256. Si la caja cambia hay que cambiarlo en los DOS lados;
-            // fallar fuerte y temprano es mejor que escribir fuera de rango en silencio.
-            throw new IllegalStateException("SLOTS=" + SLOTS + " pero field_bake.csh hardcodea 256");
-        }
+        // [DELTA] S4 (2026-11-20): AQUI HABIA `if (SLOTS != 256) throw ...` porque el shader llevaba
+        // `const uint SLOTS = 256u` escrito a mano y con la caja grande habria escrito fuera de rango.
+        // MEDIDO: con la caja a 16x4x16 eso fue exactamente lo que paso -"el horneado fallo:
+        // SLOTS=1024 pero field_bake.csh hardcodea 256"- y el campo se quedo VACIO toda la corrida
+        // (la foto salio con vanilla y nada mas, y por eso la redondez no se movio).
+        // Ahora el include lo DERIVA (`SLOTS = uint(BOX_X*BOX_Y*BOX_Z)`), asi que la discrepancia es
+        // imposible por construccion y la puerta vive en `SinEscaleraTest` (texto), no en un throw que
+        // hay que acordarse de editar cada vez que cambia la caja. (o_-)
         // [DELTA] LUMINA 2.0 P10b-1 (2026-11-18): EL HORNEADO LEE EL ALBEDO (binding 2) para TIRAR
         // el color a traves del cristal. Es el MISMO albedo que sube `SectionAlbedo` y que ya lee el
         // rebote fino: no hay imagen nueva, hay un descriptor mas.
@@ -4393,151 +4257,6 @@ public final class OrganelliumField {
                     VK_ACCESS_SHADER_READ_BIT);
         } catch (Throwable t) {
             Initializer.LOGGER.error("[OrganelliumField] fallo la sombra de las entidades", t);
-        }
-    }
-
-    /**
-     * [DELTA] (2026-11-14) LA ESCALERA: un NIVEL por frame (ver {@link #LADDER_LEVELS}).
-     *
-     * <p>Escribe en el COMPOSITO (el mismo atlas, las filas de abajo) asi que tiene que correr con la
-     * imagen en {@code GENERAL} y ANTES de {@link #publishToShaders}. Un nivel por frame: 3 frames por
-     * vuelta, ~1 ms cada uno, y cuando la vuelta termina no corre nada. (o_-)</p>
-     */
-    /**
-     * [DELTA] (2026-11-14) KILL-SWITCH DE LA ESCALERA POR PROFUNDIDAD. Default ON.
-     *
-     * <p>Con {@code -Dorganellium.light.ladder=false} el campo vuelve a terminar en la caja (lo de
-     * antes): es el brazo de A/B de las capturas, y la via de escape si algo sale mal lejos. Se lee
-     * UNA vez (como el resto de las constantes del motor). (o_-)</p>
-     */
-    /**
-     * [DELTA] LUMINA 2.0 (2026-11-19, T6) **LA ESCALERA ESTABA APAGADA Y NADIE LO SABIA.**
-     *
-     * <p>Estaba escrita asi: {@code "true".equalsIgnoreCase(flagString("organellium.light.ladder"))}.
-     * `flagString` devuelve `null`/"" cuando la clave NO esta en ningun sitio, y esa comparacion da
-     * **false**: el default efectivo era APAGADO, no encendido. MEDIDO el 19-11 en las DOS sesiones
-     * (banco y cliente del General): la linea de telemetria `[escalera] n=... pasadas=...` **no
-     * aparecio ni una vez** en 4.000 lineas, o sea que el kernel de la cola nunca se desperto. Todo el
-     * campo lejano -la luz de una lava o de un pueblo a 100+ bloques- NO EXISTIA, y por eso el mundo
-     * se degradaba de golpe a los 64: fuera de la caja solo quedaba el lightmap de vanilla (15
-     * bloques). Es la landmine 102 (un camino con puerta y apagado por defecto no existe) otra vez, y
-     * con el lector equivocado (72/165: el canonico es `getBoolean(key, default)`). (x_x)</p>
-     */
-    public static final boolean LADDER_ENABLED =
-            team.visceral.organellium.glue.config.OrganelliumFlags
-                    .getBoolean("organellium.light.ladder", true);
-
-    private static void ladder(VkCommandBuffer cb) {
-        if (!LADDER_ENABLED || !ladderDirty || image == null || composite == null) {
-            return;
-        }
-        if (!ensureLadderPipeline()) {
-            return;
-        }
-        try (MemoryStack stack = stackPush()) {
-            VulkanImage.transitionLayout(stack, cb, composite, 0, composite.getCurrentLayout(),
-                    VK_IMAGE_LAYOUT_GENERAL,
-                    VK_PIPELINE_STAGE_ALL_COMMANDS_BIT,
-                    VK_ACCESS_MEMORY_READ_BIT | VK_ACCESS_MEMORY_WRITE_BIT,
-                    VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
-                    VK_ACCESS_SHADER_WRITE_BIT | VK_ACCESS_SHADER_READ_BIT);
-            // Los emisores los sube `LadderEmitters.upload` por TRANSFERENCIA: sin barrera la GPU lee
-            // ceros (la landmine de siempre). Van los TRES buffers: los buckets, el mapa de alturas y
-            // la piramide de nodos. (o_-)
-            VkBufferMemoryBarrier.Buffer inBarrier = VkBufferMemoryBarrier.calloc(3, stack);
-            inBarrier.get(0).sType$Default();
-            inBarrier.get(0).srcQueueFamilyIndex(VK_QUEUE_FAMILY_IGNORED);
-            inBarrier.get(0).dstQueueFamilyIndex(VK_QUEUE_FAMILY_IGNORED);
-            inBarrier.get(0).buffer(LadderEmitters.buffer().getId());
-            inBarrier.get(0).offset(0L);
-            inBarrier.get(0).size(VK_WHOLE_SIZE);
-            inBarrier.get(0).srcAccessMask(VK_ACCESS_TRANSFER_WRITE_BIT);
-            inBarrier.get(0).dstAccessMask(VK_ACCESS_SHADER_READ_BIT);
-            inBarrier.get(1).sType$Default();
-            inBarrier.get(1).srcQueueFamilyIndex(VK_QUEUE_FAMILY_IGNORED);
-            inBarrier.get(1).dstQueueFamilyIndex(VK_QUEUE_FAMILY_IGNORED);
-            inBarrier.get(1).buffer(LadderHeights.buffer().getId());
-            inBarrier.get(1).offset(0L);
-            inBarrier.get(1).size(VK_WHOLE_SIZE);
-            inBarrier.get(1).srcAccessMask(VK_ACCESS_TRANSFER_WRITE_BIT);
-            inBarrier.get(1).dstAccessMask(VK_ACCESS_SHADER_READ_BIT);
-            inBarrier.get(2).sType$Default();
-            inBarrier.get(2).srcQueueFamilyIndex(VK_QUEUE_FAMILY_IGNORED);
-            inBarrier.get(2).dstQueueFamilyIndex(VK_QUEUE_FAMILY_IGNORED);
-            inBarrier.get(2).buffer(ArbolLuz.buffer().getId());
-            inBarrier.get(2).offset(0L);
-            inBarrier.get(2).size(VK_WHOLE_SIZE);
-            inBarrier.get(2).srcAccessMask(VK_ACCESS_TRANSFER_WRITE_BIT);
-            inBarrier.get(2).dstAccessMask(VK_ACCESS_SHADER_READ_BIT);
-            vkCmdPipelineBarrier(cb, VK_PIPELINE_STAGE_TRANSFER_BIT,
-                    VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, 0, null, inBarrier, null);
-            // [DELTA] (2026-11-16) EL PASE UNICO (docs/plans/luz-clusters.md, F6): UN dispatch.
-            //
-            // Sustituye los 6 dispatches con su cadena (interior = promedio de las 8 hijas, anillo cosido
-            // con el borde de la capa anterior). De ahi salieron todas las costuras de la semana. Ahora
-            // una sola rejilla de celdas de `LADDER_PASE` bloques (64x1x64 = 256x1x256 bloques desde el
-            // origen calculado abajo) y el kernel recorre el arbol de clusters con un criterio de error
-            // acotado. (Los 16 bloques de la primera version y los 8 de T8 son historia: ver el javadoc
-            // de `LADDER_PASE` para el porque del 4.) (o_-)
-            // [DELTA] (2026-11-16) LA BANDA EN Y DESAPARECE: la cola es un campo 2D sobre XZ (ver
-            // `LADDER_GRID_Y`), asi que el origen vertical es el de la caja y no hay 8 celdas que recorrer.
-            int lado = LADDER_PASE;               // TRES SITIOS: ver el javadoc de LADDER_PASE
-            int ox = VoxelOccupancyBuffer.originSx() * 16 - ((LADDER_GRID / 2) * lado - 64);
-            int oy = VoxelOccupancyBuffer.originSy() * 16;
-            int oz = VoxelOccupancyBuffer.originSz() * 16 - ((LADDER_GRID / 2) * lado - 64);
-            LADDER_PUSH.clear();
-            // Las X/Z del arbol viajan RELATIVAS al centro de la ventana (y con bias, para que sean
-            // uints positivos: `int(uint)` con valores > 2^31 es indefinido en GLSL).
-            LADDER_PUSH.putInt(LadderEmitters.centroX() * 16);
-            LADDER_PUSH.putInt(LadderEmitters.centroZ() * 16);
-            LADDER_PUSH.putInt(LADDER_BASE);
-            LADDER_PUSH.putInt(ox);
-            LADDER_PUSH.putInt(oy);
-            LADDER_PUSH.putInt(oz);
-            LADDER_PUSH.putInt(ATLAS_W);
-            LADDER_PUSH.putFloat(LADDER_GANANCIA);       // T11: offset 28, ESPEJO de `pc.ganancia`
-            LADDER_PUSH.flip();
-            ladderPipeline.bind(cb);
-            ladderPipeline.pushConstants(cb, LADDER_PUSH);
-            ladderPipeline.bindResources(cb,
-                    new ComputePipeline.StorageImageResource(composite.getImageView()),
-                    new ComputePipeline.BufferResource(ArbolLuz.buffer().getId(), 0,
-                            VK_WHOLE_SIZE),
-                    new ComputePipeline.BufferResource(LadderHeights.buffer().getId(), 0,
-                            VK_WHOLE_SIZE),
-                    new ComputePipeline.BufferResource(LadderEmitters.buffer().getId(), 0,
-                            VK_WHOLE_SIZE));
-            ladderPipeline.dispatch(cb, LADDER_CELLS / 64, 1, 1);
-            ladderRuns++;
-            ladderDirty = false;
-        } catch (Throwable t) {
-            pipelineFailed = true;
-            Initializer.LOGGER.error("[OrganelliumField] fallo la escalera por profundidad", t);
-        }
-    }
-
-    private static boolean ensureLadderPipeline() {
-        if (ladderPipeline != null) {
-            return true;
-        }
-        if (pipelineFailed) {
-            return false;
-        }
-        try {
-            ladderPipeline = new ComputePipeline("basic/field_ladder/field_ladder",
-                    // [DELTA] (2026-11-16) CUATRO descriptores: la imagen del atlas (0), los buckets de
-                    // emisores (1), el mapa de alturas (2) y la piramide de luces clusterizadas (3). Si la
-                    // lista no dice lo mismo que los `layout(binding = N)` del kernel, el dispatch LANZA
-                    // en cada frame (medido: "fallo la escalera por profundidad" 85 veces en 20 s y
-                    // `pasadas=0`). Lo vigila `LadderOcclusionTest`.
-                    new int[]{VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,
-                            VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER},
-                    LADDER_PUSH_SIZE);
-            return true;
-        } catch (Throwable t) {
-            pipelineFailed = true;
-            Initializer.LOGGER.error("[OrganelliumField] no se pudo crear el pipeline de la escalera", t);
-            return false;
         }
     }
 
@@ -5334,12 +5053,6 @@ public final class OrganelliumField {
     }
 
     public static String stats() {        return "campo: atlas=" + ATLAS_W + "x" + ATLAS_H + " muestras=" + TOTAL_SAMPLES
-                // [DELTA] (2026-11-14) LA ESCALERA POR PROFUNDIDAD: sus numeros y los del
-                // descubrimiento de emisores. Si `emisores=0` la escalera esta vacia (y el terreno
-                // lejano sale sin color): es el primer numero a mirar cuando "no se ve el color lejos".
-                + " escalera=" + LADDER_LEVELS + "x" + LADDER_CELLS + " atlas=" + ATLAS_W + "x" + ATLAS_H_TOTAL
-                + " pasadas=" + ladderRuns + " sucia=" + ladderDirty
-                + " [" + LadderEmitters.stats() + "]"
                 + " bytes=" + BYTES + " alcance=" + range() + " halo=" + halo()
                 + " horneados=" + bakes + " seccionesHorneadas=" + bakesTotal
                 + " pendientes=" + queueCount + " framesSinSucios=" + bakesSkippedFrames

@@ -163,8 +163,6 @@ layout(location = 4) flat in vec4 tileAM;
 layout(location = 5) in vec3 vSkyPart;
 // [DELTA] LUMINA 2.0 (2026-11-19, T7): la cola lejana como VECTOR DE IRRADIANCIA (direccion x
 // magnitud) y su color. `flat` porque la celda mide 16 bloques (ver terrain.vsh).
-layout(location = 6) flat in vec4 vColaE;
-layout(location = 7) flat in vec3 vColaTone;
 
 layout(location = 0) out vec4 fragColor;
 layout(location = 1) out vec4 outNormal;
@@ -292,15 +290,6 @@ void main() {
         // vista -`worldPos` es relativo a la camara, asi que la cara que VEMOS cumple `dot(n, worldPos) <
         // 0`- y se hace en un LOCAL para no tocar `outNormal`: la constante de plano de la mascara de AA
         // se queda bit a bit como estaba. (⌒‿⌒)
-        vec3 nCola = planeN;
-        if (dot(nCola, worldPos) > 0.0) {
-            nCola = -nCola;
-        }
-        // [DELTA] T13 (2026-11-19): `nl` = directa respetando el signo + una parte ISOTROPA. Sin la
-        // isotropa el suelo (N.L = 0) no recibe nada y la luz "se acaba" al caminar (medido: 0,0000).
-        float nlCola = mix(max(dot(nCola, vColaE.xyz), 0.0), 1.0, ORG_COLA_AMBIENTE);
-        vanillaColor.rgb = min(vanillaColor.rgb
-                + texelColor.rgb * vColaTone * (nlCola * LADDER_COLA_MAX), vec3(1.0));
 
         // [DELTA] P2 (2026-10-20): EL TERMINO DE LUZ DINAMICA DEL FRAGMENT DESAPARECE.
         //
@@ -470,9 +459,5 @@ void main() {
         // el bloque del UBO tiene que coincidir EXACTAMENTE con el espejo Java
         // (`TerrainPipelineBase.FragmentUbo`): los dos o ninguno.
 
-    // [DELTA] LUMINA 2.0 (2026-11-19, T7): la cola lejana tambien en la rama Camille (si no, con ese AA
-    // encendido el mundo perderia la luz de la escalera). `geoN` ya apunta al observador.
-    color.rgb = min(color.rgb + texel.rgb * vColaTone
-            * (max(dot(geoN, vColaE.xyz), 0.0) * LADDER_COLA_MAX), vec3(1.0));
     fragColor = linear_fog(color, vertexDistance, FogStart, FogEnd, FogColor);
 }

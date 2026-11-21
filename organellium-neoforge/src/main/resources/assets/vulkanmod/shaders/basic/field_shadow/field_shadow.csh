@@ -199,8 +199,10 @@ void marcarBloque(vec3 p, float amount) {
         return;
     }
     int slot = orgRingSlot(sec);
-    int tileX = slot % TILES_PER_ROW;
-    int tileY = slot / TILES_PER_ROW;
+    // [DELTA] S4 (2026-11-20): SHADOW_TILES_ROW (32), no TILES_PER_ROW (16): el anillo tiene 1.024
+    // secciones y cada una necesita SU tile. Espejo de `organellium_shadow.glsl`.
+    int tileX = slot % SHADOW_TILES_ROW;
+    int tileY = slot / SHADOW_TILES_ROW;
     int slice = l.z;
     ivec2 texel = ivec2(tileX * TILE + (slice / GRID) * SUB + l.x,
                         tileY * TILE + (slice % GRID) * SUB + l.y);

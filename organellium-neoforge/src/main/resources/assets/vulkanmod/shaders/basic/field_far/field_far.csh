@@ -166,10 +166,21 @@ void main() {
                     if (level <= 0) {
                         continue;
                     }
-                    // [DELTA] P7: LA DISTANCIA ES CHEBYSHEV (la del near tier: la ley tiene que ser la
-                    // misma en las dos capas, si no el valor no encaja en la frontera).
+                    // [DELTA] S3 (2026-11-20) **EUCLIDEA, NO CHEBYSHEV: EL CHARCO ES UN CIRCULO.**
+                    //
+                    // Aqui estaba `max(|dx|,|dy|,|dz|)` (Chebyshev) "para que coincida con el near
+                    // tier". Pero el near tier YA cambio a euclidea el 17-11 (`field_bake.csh`:
+                    // "EUCLIDIANA, NO L1: EL CHARCO ES UN CIRCULO", `dist = int(sqrt(d2))`), asi que
+                    // desde entonces las dos capas NO median lo mismo: el far tier dibujaba un
+                    // CUADRADO de 8 bloques por celda y era lo que el General veia como "campo de
+                    // irradiancia cuadrado feo" en cuanto la cola dejaba de taparlo.
+                    //
+                    // MEDIDO el 20-11 en `charco-cenital`: con Chebyshev los lados del charco son
+                    // rectos y las esquinas se quedan cortas; la redondez no baja aunque la fuente sea
+                    // el mismo cuadrado de 9x9. Es la MISMA ley que el horneado, ahora de verdad: un
+                    // emisor emite en todas direcciones y su irradiancia cae con la distancia REAL.
                     ivec3 d3 = center - ep;
-                    int dist = max(abs(d3.x), max(abs(d3.y), abs(d3.z)));
+                    int dist = int(sqrt(float(dot(d3, d3))));
                     if (float(dist) > reach) {
                         continue;               // fuera del alcance
                     }
@@ -203,8 +214,12 @@ void main() {
                     // centro, una celda a medio camino se colaba con su valor (que es de la celda
                     // ENTERA) y pisaba al near tier justo en la zona que este tiene que tapar.
                     int nearReachEmitter = min(level, int(pc.nearReach));
-                    int distMin = max(max(abs(d3.x) - 4, 0),
-                                      max(max(abs(d3.y) - 4, 0), abs(d3.z) - 4));
+                    // [DELTA] S3 (2026-11-20): la MISMA metrica que arriba (euclidea). La cota del
+                    // punto mas cercano de la celda al emisor es `dist - media diagonal` (la celda es
+                    // de 8 bloques: sqrt(3)*4 ~ 6,9 => 7). Se redondea a la baja para no dejar ninguna
+                    // celda sin marcar: aqui ser conservador significa "el near manda", que es el lado
+                    // seguro (el otro deja pasar luz por el muro, que fue el bug del 20-10).
+                    int distMin = max(dist - 7, 0);
                     if (distMin < nearReachEmitter) {
                         nearAuthority = true;      // aqui el near tier manda: no le pises
                     }

@@ -131,8 +131,8 @@ public final class ReseteoNivel {
         BrickAtlasGpu.reiniciarMundo();
         // (7) LAS TRANSITORIAS: una TNT del otro mundo no ilumina este.
         TransientLightSources.reiniciarMundo();
-        // (8) LA ESCALERA: columnas, arbol de agregados, alturas y el fichero de SU dimension.
-        LadderEmitters.reiniciarMundo();
+        // [DELTA] S3 (2026-11-20): (8) era LA ESCALERA (`LadderEmitters.reiniciarMundo`). Ya no
+        // existe: sus columnas, su arbol de agregados y sus alturas se han borrado con ella.
         if (cuenta) {
             reseteos++;
         }
@@ -149,8 +149,7 @@ public final class ReseteoNivel {
         // UNA linea por cambio de mundo. No es spam (un jugador cambia de dimension cada mucho) y es
         // el instrumento de G19: sin contadores, "se reseteo" y "no se reseteo nada" se ven igual.
         Initializer.LOGGER.info("[LUMINA] {}: {} -> {} ; {}. "
-                        + "Siguiente: las 256 secciones se rehornean (presupuesto de P9) y la escalera "
-                        + "rebarre sus columnas",
+                        + "Siguiente: las secciones de la caja se rehornean (presupuesto de P9)",
                 motivo == null ? "cambio de nivel" : "refresco", dimVieja, dimNueva, detalle);
     }
 

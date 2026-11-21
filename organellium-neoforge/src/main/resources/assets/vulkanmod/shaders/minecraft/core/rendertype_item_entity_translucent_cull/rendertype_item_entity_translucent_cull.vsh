@@ -50,8 +50,8 @@ vec4 orgLuzEntidad(vec3 camRelPos, ivec2 lightUV) {
     // la luz de bloque de vanilla. La cola se sigue sumando aparte: es la que mantiene el color a la
     // distancia y esta acotada por el kernel (0,12). Sin `orgHueco`: la rampa sobre la luz de vanilla
     // era la que dejaba el anillo mas brillante que la fuente. (⌒‿⌒)
-    vec4 colaLuz = plena ? vec4(1.0, 1.0, 1.0, 0.0) : orgColaLuz(camRelPos);
-    vec3 tono = orgTinte(orgTonoLuz(fld, colaLuz), LADDER_TONO_FUERZA);
+    vec4 colaLuz = vec4(1.0, 1.0, 1.0, 0.0);
+    vec3 tono = orgTinte(orgTonoLuz(fld), ORG_TONO_FUERZA);
     // [DELTA] LUMINA 2.0 P5 (2026-11-18): **AQUI NO VA EL DIFUSO, Y ESTA MEDIDO.**
     //
     // Esta shader dibuja el OBJETO EN LA MANO (y los items del suelo). Con el difuso del emisor
@@ -65,7 +65,7 @@ vec4 orgLuzEntidad(vec3 camRelPos, ivec2 lightUV) {
     // mejora como la de un mob. (o_-)
     vec3 propio = orgPropio(fld.rgb);
     float cobertura = clamp(fld.a, 0.0, 1.0);
-    vec3 bloque = mix(block * tono, propio, cobertura) + orgColaRgb(colaLuz) * (1.0 - cobertura);
+    vec3 bloque = mix(block * tono, propio, cobertura);
     return vec4(sky + bloque, 1.0);
 }
 

@@ -18,7 +18,23 @@
 // `orgRingSlot` y de las constantes (con los nombres ORG_BOX_*/FIELD_LATTICE): es el camino de LECTURA
 // y no incluye este archivo. Si tocas una de las dos copias, toca la otra.
 
-const uint SLOTS = 256u;
+// [DELTA] S4 (2026-11-20): DERIVADO, no literal. Era `256u` (la caja 8x4x8) y con 16x4x16 son 1.024;
+// un literal aqui y el kernel escribiendo fuera de rango en silencio es peor que fallar. El Java tiene
+// la puerta (`ensurePipeline` compara `SLOTS` con el numero del include) y el test de texto la
+// mantiene. (x_x)
+//
+// OJO: va DESPUES de `BOX_X/Y/Z` (mas abajo en este fichero). En GLSL una constante no puede usar un
+// identificador que aun no existe, y el error es `'BOX_X' : undeclared identifier` (medido).
+/**
+ * [DELTA] S4 (2026-11-20) **TILES POR FILA DEL ATLAS DE SOMBRA: ceil(sqrt(SLOTS)) = 32.**
+ *
+ * <p>El atlas de sombra tiene UN tile por seccion del anillo (es de 1 byte por bloque, no por muestra),
+ * asi que su rejilla tiene que cubrir las mismas secciones que el campo. Con 256 eran 16x16; con 1.024
+ * son 32x32. OJO: el lado del atlas es `TILES * TILE`, o sea que subir el lattice con 32 tiles es mucho
+ * mas caro (lattice 4 daria 16.384 px de lado = 1 GB) => el lattice por defecto es 1 (2.048 px, 4 MB).
+ * Espejo en `organellium_shadow.glsl` y en `OrganelliumField.SHADOW_TILES_ROW`. (o_-)</p>
+ */
+const int SHADOW_TILES_ROW = 32;
 /**
  * [DELTA] (2026-11-14) LA RESOLUCION DEL CAMPO, EN UN SOLO SITIO: <b>1 muestra por bloque</b>.
  *
@@ -49,6 +65,8 @@ const int TILES_PER_ROW = 16;
 const int BOX_X = 16;
 const int BOX_Y = 4;
 const int BOX_Z = 16;
+// [DELTA] S4 (2026-11-20): ver el comentario de arriba (`SLOTS` se declara aqui, despues de BOX_*).
+const uint SLOTS = uint(BOX_X * BOX_Y * BOX_Z);
 /** [DELTA] (2026-11-14) 2 bits por voxel: 4096 voxeles x 2 / 32 = 256 palabras por seccion. (o_-) */
 const int ORG_SLOT_WORDS = 256;
 

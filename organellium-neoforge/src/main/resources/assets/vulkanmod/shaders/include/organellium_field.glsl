@@ -65,58 +65,15 @@ const int TILE_W = FIELD_LATTICE * FIELD_LATTICE;
 const int TILE_H = FIELD_LATTICE;
 const int TILES_PER_ROW = 16;
 
-/**
- * [DELTA] (2026-11-16) LA REJILLA DE LA COLA (ya no hay "escalera por profundidad").
- *
- * <p>El atlas del campo mide `FIELD_ATLAS_W x 256` (16x16 tiles) y debajo tiene `LADDER_ROWS` filas mas:
- * la cola lejana. Con 64x1x64 celdas de 16 bloques son 4.096 texeles = **una sola fila** de 4.096
- * (antes eran 48 filas: seis capas que ya no existen). Mismo `Sampler6`, mismo formato y CERO
- * descriptores nuevos: es el mismo atlas, una fila mas alto. (⌒‿⌒)</p>
- */
 const int FIELD_ATLAS_W = TILES_PER_ROW * TILE_W;
-// [DELTA] S4 (2026-11-20): el campo ocupa `SLOTS` tiles, y cada tile son TILE_W*TILE_H texeles. Antes
-// estaba fijado a 256 tiles (la caja 8x4x8); con 16x4x16 son 1.024 y la escalera empezaba en el texel
-// equivocado (leeria el campo como cola). (x_x)
-const int LADDER_BASE = ORG_BOX_X * ORG_BOX_Y * ORG_BOX_Z * TILE_W * TILE_H;
-// [DELTA] (2026-11-16) 64x1x64 celdas: la cola es un campo 2D sobre XZ (una sola celda en Y), asi que
-// no hay banda vertical que seguir. ESPEJO de `OrganelliumField.LADDER_*`. El atlas BAJA de 48 filas a 1.
-const int LADDER_ROWS = 2;             // [DELTA] T7: tono+magnitud y DIRECCION (ver LADDER_DIR_BASE)
-const int LADDER_GRID = 64;
-const int LADDER_GRID_Y = 1;
-const int LADDER_CELLS = LADDER_GRID * LADDER_GRID_Y * LADDER_GRID;
-/** [DELTA] T7: la fila de DIRECCIONES (un texel por celda, 3 bytes de vector + alfa 255 = hay dato). */
-const int LADDER_DIR_BASE = LADDER_BASE + LADDER_CELLS;
-/** El tope de la magnitud de la cola (ESPEJO de `PaseLuz.TAIL_MAX` y de `COLA_MAX` del kernel): 31/255.
- *
- *  <p>[DELTA] (2026-11-16, noche 2) ERA 51/255. Con 51 el resplandor lejano de un campo de lava dejaba un
- *  VELO de un 20 % de luz sobre todo el terreno visible: se leia como una capa de pintura marron, no como
- *  luz (la captura del General). El tope no es una perilla de gusto: marca donde el campo lejano deja de
- *  poder alterar el aspecto de una superficie oscura. 31/255 = 12 %, que se ve como resplandor. (x_x)</p> */
-const float LADDER_COLA_MAX = 0.2;      // ESPEJO de PaseLuz.TAIL_MAX (lo vigila PaseUnicoTest)
-/** Cuanto manda el TONO sobre la luz de bloque de vanilla (que es blanca), DESPUES de compensar la
- *  luminancia. Al 100 % el color es el exacto de la fuente; al 0 % queda el blanco de vanilla, que es
- *  justo lo que el General no quiere. 0,8 da color inequivoco sin que la penumbra se vuelva sepia,
- *  porque `orgTinte` ya devuelve el brillo original. (⌒‿⌒) */
-/**
- * [DELTA] LUMINA 2.0 (2026-11-19, T13) **LA COLA NO ES SOLO DIRECTA: LLEVA UNA PARTE ISOTROPA.**
- *
- * <p>MEDIDO: el suelo daba `R-B = 0,0000` a CUALQUIER distancia en las dos escenas de prueba. No era un
- * bug del `N.L` (T10 lo arreglo y los muros se encendieron): es que la direccion a una fuente que esta a
- * la MISMA altura es horizontal, asi que el `cos` de un suelo vale 0 y la cola no le llega. El jugador
- * camina sobre superficies horizontales => "apenas me alejo se ve el degradamiento de la luz", que es
- * exactamente lo que reporto el General. Un resplandor lejano no es una lampara puntual: es luz difusa
- * de muchas fuentes y de un volumen, y su parte difusa NO depende del angulo.</p>
- *
- * <p>Modelo: `nl = mix(max(N.L, 0), 1, AMBIENTE)` = `(1-AMBIENTE)*max(N.L,0) + AMBIENTE`. Con 0,35 una
- * cara de espaldas recibe el 35 % y la que mira a la fuente el 100 %: la DIRECCION SIGUE LEYENDOSE (el
- * defecto de T7 era el 100 % para las dos caras) y el suelo deja de estar a cero. (o_-)</p>
- */
-const float ORG_COLA_AMBIENTE = 0.35;
+// [DELTA] S3 (2026-11-20): LA ESCALERA/CUALQUIER COLA YA NO VIVE EN ESTE ATLAS. Sus filas
+// (`LADDER_ROWS`), su rejilla (64x64), la fila de direcciones y el tope de magnitud se han
+// borrado con el pase que las escribia. El atlas es SOLO el campo (`SLOTS` tiles). (o_-)
 
-const float LADDER_TONO_FUERZA = 0.8;
+const float ORG_TONO_FUERZA = 0.8;
 /** La luminancia (Rec. 709). Es la que se conserva al teñir: si se conserva la ENERGIA y no la
  *  luminancia, la luz naranja (que pierde el azul) sale mas oscura y la penumbra se ve MARRON. (o_-) */
-const vec3 LADDER_LUM = vec3(0.2126, 0.7152, 0.0722);
+const vec3 ORG_LUM = vec3(0.2126, 0.7152, 0.0722);
 
 /**
  * [DELTA] (2026-11-16, noche 2) **LA MITAD QUE FALTABA PARA QUE EL COLOR LLEGUE**: el tono de un color de
@@ -149,7 +106,7 @@ vec3 orgTonoDe(vec3 rgb) {
  * 0,34- no pida multiplicar por 3. (⌒‿⌒)</p>
  */
 vec3 orgTinte(vec3 hue, float fuerza) {
-    float lum = dot(hue, LADDER_LUM);
+    float lum = dot(hue, ORG_LUM);
     vec3 comp = hue / max(lum, 0.5);
     return mix(vec3(1.0), comp, fuerza);
 }
@@ -167,8 +124,10 @@ vec3 orgTinte(vec3 hue, float fuerza) {
  * color se mantiene a la distancia (que es el encanto) sin volver naranja lo que no lo es. Dentro de la
  * caja manda la muestra de 1 bloque, que es exacta. (⌒‿⌒)</p>
  */
-vec3 orgTonoLuz(vec4 fld, vec4 colaLuz) {
-    return mix(orgTonoDe(colaLuz.rgb), orgTonoDe(fld.rgb), clamp(fld.a, 0.0, 1.0));
+vec3 orgTonoLuz(vec4 fld) {
+    // [DELTA] S3 (2026-11-20): ya no hay cola que mezclar. El tono es el de la muestra del
+    // campo (la fuente dominante del horneado); fuera de la caja, el del lightmap de vanilla.
+    return orgTonoDe(fld.rgb);
 }
 
 /**
@@ -196,9 +155,6 @@ vec3 orgTonoLuz(vec4 fld, vec4 colaLuz) {
  * `x = id % GRID, y = (id/GRID) % GRID_Y, z = id/(GRID*GRID_Y)`). Con dos permutaciones distintas el
  * muestreo lee otra celda y la cola parece vacia aunque el kernel escriba bien. (x_x)</p>
  */
-int LADDER_CELL_INDEX(ivec3 c) {
-    return c.x + LADDER_GRID * c.y + LADDER_GRID * LADDER_GRID_Y * c.z;
-}
 
 /**
  * El ANILLO: el slot del atlas de una seccion de MUNDO. Es la MISMA formula en Java
@@ -258,166 +214,6 @@ vec4 fieldSample(ivec3 worldSec, ivec3 ls) {
  * reporte. La interpolacion tiene que ponderar por lo que la celda APORTA (`w * magnitud`), que ademas es
  * la mezcla correcta entre dos fuentes: manda la que mas ilumina el punto. (x_x)</p>
  */
-/**
- * [DELTA] LUMINA 2.0 (2026-11-19, T9) **LOS BLOQUES POR CELDA, EN UN SOLO SITIO DE ESTE FICHERO.**
- *
- * <p>Es el ESPEJO de `field_ladder.csh:PASE_LADO` y de `OrganelliumField.LADDER_PASE`; las tres copias
- * tienen que decir el mismo numero (con dos desalineadas la rejilla se coloca 448 bloques fuera y la
- * cola se apaga sin un error, medido en T8). Aqui estaba escrito DOS veces (muestreo y direccion), que
- * es la mitad del camino a que se desincronicen: ahora es una constante y la usan las tres funciones.
- * La puerta `PaseUnicoTest` comprueba que vale lo que dice Java. (o_-)</p>
- *
- * <p>[DELTA] S2 (2026-11-20): vale **4** (era 8). La anisotropia del 43 % de la escena `charco-lago`
- * era resolucion: con celdas de 8 un lago de 9x9 cae a caballo entre DOS celdas. El alcance pasa de
- * +-256 a +-128 bloques. (⌒‿⌒)</p>
- */
-const int ORG_LADDER_LADO = 4;
-
-vec4 orgLadderSample(vec3 local) {
-    // ESPEJO de `field_ladder.csh` (`PASE_LADO`). Si los dos lados no dicen lo mismo, la cola se lee
-    // corrida la mitad de una celda y el sintoma es "la luz esta desplazada".
-    const int lado = ORG_LADDER_LADO;
-    // [DELTA] (2026-11-16) SIN Y: la cola es un campo 2D sobre XZ (una celda en Y). Antes habia 8 celdas
-    // en Y, o sea una BANDA de 128 bloques que ademas seguia al jugador: fuera de ella la cola
-    // desaparecia. Eso era "la luz aparece solo si me levanto mucho en el aire". (x_x)
-    const float off = float((LADDER_GRID / 2) * lado - 64);
-    vec2 q = vec2(local.x + off, local.z + off) / float(lado);
-    ivec2 c0 = ivec2(floor(q));
-    vec2 f = q - vec2(c0);
-    vec3 tono = vec3(0.0);
-    float mag = 0.0;
-    float peso = 0.0;
-    for (int dz = 0; dz <= 1; dz++) {
-        for (int dx = 0; dx <= 1; dx++) {
-            ivec2 c = c0 + ivec2(dx, dz);
-            if (c.x < 0 || c.x >= LADDER_GRID || c.y < 0 || c.y >= LADDER_GRID) {
-                continue;                       // fuera de la rejilla: sin dato
-            }
-            float w = (dx == 0 ? 1.0 - f.x : f.x) * (dz == 0 ? 1.0 - f.y : f.y);
-            if (w <= 0.0) {
-                continue;
-            }
-            // [DELTA] (2026-11-14) EL INDICE ES `x + GRID*y + GRID*GRID_Y*z`, EL MISMO QUE EL
-            // KERNEL. Con otra permutacion el muestreo lee OTRA celda (paso el 2026-11-14: la
-            // escalera parecia vacia aunque el kernel escribiera bien).
-            int slot = LADDER_CELL_INDEX(ivec3(c.x, 0, c.y));
-            int idx = LADDER_BASE + slot;
-            uvec4 t = texelFetch(Sampler6, ivec2(idx % FIELD_ATLAS_W, idx / FIELD_ATLAS_W), 0);
-            // [DELTA] (2026-11-19, T4-a) EL PESO DEL TONO ES LA MAGNITUD (ver la cabecera).
-            float mi = float(t.a) / 255.0;
-            tono += (w * mi) * (vec3(t.rgb) / 255.0);
-            mag += w * mi;
-            peso += w * mi;
-        }
-    }
-    if (peso <= 1e-6) {
-        return vec4(1.0, 1.0, 1.0, mag);         // sin aporte: tono NEUTRO (no tiñe nada)
-    }
-    return vec4(tono / peso, mag);
-}
-
-/**
- * [DELTA] (2026-11-16) **LA COLA LEJANA**: la luz que no existe en ningun otro sitio.
- *
- * <p>Devuelve `(tono, magnitud)`. El TONO es lo que mantiene el color de la luz a la distancia: se
- * aplica tambien a la luz de bloque de vanilla (que es blanca), asi que un pueblo iluminado se ve naranja
- * a 300 bloques y no gris. La MAGNITUD es el aporte que se SUMA (acotado por `LADDER_COLA_MAX`). (o_-)</p>
- *
- * <p>Ya no es "la luz lejana" completa: es la parte de la ley que pasa de `nivel` bloques (ver
- * `PaseLuz`). Lo de dentro del circulo lo entrega el lightmap de vanilla en el vertice y, cerca del
- * jugador, la caja horneada (1 muestra por bloque). (o_-)</p>
- */
-vec4 orgColaLuz(vec3 blockWorld) {
-    if (u_OrgField.w <= 0.0) {
-        return vec4(1.0, 1.0, 1.0, 0.0);
-    }
-    return orgLadderSample(blockWorld - u_OrgField.xyz);
-}
-
-/**
- * [DELTA] LUMINA 2.0 (2026-11-19, T7) **LA DIRECCION DE LA LUZ LEJANA (el vector de irradiancia).**
- *
- * <p>El kernel escribe, en la fila de direcciones del atlas, el vector unitario que va de la CELDA a la
- * fuente que mas la ilumina (la misma que vota el tono). Se muestrea con `texelFetch` de la celda MAS
- * CERCANA: es una cantidad POR CELDA (16 bloques), interpolarla sugeriria una precision que no existe.
- * Devuelve `(0,1,0)` cuando la celda no tiene dato, que es el neutro (luz de arriba) y ademas deja el
- * termino en ~0 porque la magnitud sera 0.</p>
- */
-vec3 orgLadderDir(vec3 local) {
-    const int lado = ORG_LADDER_LADO;         // ESPEJO de `PASE_LADO` (T8)
-    const float off = float((LADDER_GRID / 2) * lado - 64);
-    vec2 q = vec2(local.x + off, local.z + off) / float(lado);
-    ivec2 c0 = ivec2(floor(q));
-    vec2 f = q - vec2(c0);
-    // [DELTA] LUMINA 2.0 (2026-11-19, T8-bis) **LA DIRECCION SE INTERPOLA, NO SE TOMA DEL VECINO.**
-    //
-    // Con `texelFetch` de la celda mas cercana el `N.L` era CONSTANTE dentro de cada celda => una cara
-    // de 8x8 bloques por celda en TODO el terreno lejano (facetas), y con la ganancia de T8 se notan
-    // mas. Se promedian los CUATRO vectores con peso bilineal y se renormaliza: el promedio de vectores
-    // es lo correcto para un lobulo (y si dos fuentes se cancelan, el vector se acorta y el `N.L` se
-    // apaga, que es lo fisico). Cuatro lecturas en vez de una: la celda mide 8 bloques y el vertex del
-    // terreno ya paga ocho. (⌒‿⌒)
-    vec3 acc = vec3(0.0);
-    float wsum = 0.0;
-    for (int dz = 0; dz <= 1; dz++) {
-        for (int dx = 0; dx <= 1; dx++) {
-            ivec2 c = c0 + ivec2(dx, dz);
-            if (c.x < 0 || c.x >= LADDER_GRID || c.y < 0 || c.y >= LADDER_GRID) {
-                continue;
-            }
-            float w = (dx == 0 ? 1.0 - f.x : f.x) * (dz == 0 ? 1.0 - f.y : f.y);
-            if (w <= 0.0) {
-                continue;
-            }
-            int idx = LADDER_DIR_BASE + LADDER_CELL_INDEX(ivec3(c.x, 0, c.y));
-            uvec4 t = texelFetch(Sampler6, ivec2(idx % FIELD_ATLAS_W, idx / FIELD_ATLAS_W), 0);
-            if (t.a == 0u) {
-                continue;                     // celda sin dato: no vota (no es "direccion cero")
-            }
-            acc += w * (vec3(t.rgb) / 255.0 * 2.0 - 1.0);
-            wsum += w;
-        }
-    }
-    if (wsum <= 0.0) {
-        return vec3(0.0, 1.0, 0.0);
-    }
-    vec3 d = acc / wsum;
-    float l2 = dot(d, d);
-    return (l2 > 1.0e-6) ? d * inversesqrt(l2) : vec3(0.0, 1.0, 0.0);
-}
-
-/**
- * [DELTA] LUMINA 2.0 (2026-11-19, T9) **¿TIENE DATO DE DIRECCION ESA CELDA? (solo el instrumento).**
- *
- * <p>`orgLadderDir` devuelve `(0,1,0)` tanto si la celda no tiene dato como si la direccion real es
- * hacia arriba, asi que no sirve para diagnosticar. Esta pregunta la respuesta cruda: el alfa del texel
- * de direccion lo escribe el kernel SIEMPRE (255), y vale 0 solo cuando el kernel no llego a esa celda
- * (o la fila de direcciones no esta donde el muestreo la busca). (o_-)</p>
- */
-bool orgLadderDirDato(vec3 local) {
-    const int lado = ORG_LADDER_LADO;
-    const float off = float((LADDER_GRID / 2) * lado - 64);
-    ivec2 c = ivec2(floor(vec2(local.x + off, local.z + off) / float(lado)));
-    if (c.x < 0 || c.x >= LADDER_GRID || c.y < 0 || c.y >= LADDER_GRID) {
-        return false;
-    }
-    int idx = LADDER_DIR_BASE + LADDER_CELL_INDEX(ivec3(c.x, 0, c.y));
-    return texelFetch(Sampler6, ivec2(idx % FIELD_ATLAS_W, idx / FIELD_ATLAS_W), 0).a != 0u;
-}
-
-/** La direccion de la cola, en las mismas coordenadas que `orgColaLuz`. (o_-) */
-vec3 orgColaDir(vec3 blockWorld) {
-    if (u_OrgField.w <= 0.0) {
-        return vec3(0.0, 1.0, 0.0);
-    }
-    return orgLadderDir(blockWorld - u_OrgField.xyz);
-}
-
-/** El aporte ADITIVO de la cola, ya con su color: `tono * magnitud * tope`. (o_-) */
-vec3 orgColaRgb(vec4 colaLuz) {
-    return colaLuz.rgb * (colaLuz.a * LADDER_COLA_MAX);
-}
-
 /**
  * **EL CAMPO DE LA CAJA = EL NUCLEO**, y nada mas.
  *   rgb = la luz del campo (0 fuera de la caja)
@@ -603,7 +399,7 @@ vec4 orgCampoGrad(vec3 blockWorld, out vec3 grad, bool conGradiente) {
                 // `w == 0` tambien: en un vertice justo en la muestra, la derivada derecha vive en esos
                 // corners). (o_-)
                 if (conGradiente) {
-                    float lum = dot(m.rgb, LADDER_LUM);
+                    float lum = dot(m.rgb, ORG_LUM);
                     sumaGrad.x += ((dx == 0) ? -1.0 : 1.0) * wy * wz * lum;
                     sumaGrad.y += ((dy == 0) ? -1.0 : 1.0) * wx * wz * lum;
                     sumaGrad.z += ((dz == 0) ? -1.0 : 1.0) * wx * wy * lum;
@@ -782,7 +578,7 @@ vec3 orgPropio(vec3 nucleo) {
     //
     // Y NO se duplica con `ORG_GANANCIA`: aquella es el 1,5 de vanilla (`blockLightRedFlicker + 1.5`),
     // un factor del LIGHTMAP que va despues; esta es la energia que el color se llevaba por delante.
-    float lum = dot(max(nucleo, vec3(0.0)), LADDER_LUM);
+    float lum = dot(max(nucleo, vec3(0.0)), ORG_LUM);
     float mx = max(nucleo.r, max(nucleo.g, nucleo.b));
     float k = (lum > 1e-5) ? clamp(mx / lum, 1.0, 2.0) : 1.0;
     vec3 c = min(max(nucleo, vec3(0.0)) * (k * ORG_GANANCIA), vec3(1.0));

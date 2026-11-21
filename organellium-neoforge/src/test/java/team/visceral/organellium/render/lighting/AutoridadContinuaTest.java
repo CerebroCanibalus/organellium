@@ -123,64 +123,44 @@ class AutoridadContinuaTest {
     }
 
     /**
-     * **LA COLA NO ENTRA EN LA BANDA DE TRANSICION.** Se suma con `1 - autoridad`, y la autoridad es
-     * del NIVEL: si la cola entrara con el producto por la luz, volveria el velo calido detras de la
-     * sombra. Es una puerta de TEXTO porque el defecto es una linea.
+     * **[DELTA] S3 (2026-11-20) LA AUTORIDAD SIGUE SIENDO UNA RAMPA SOBRE EL NIVEL.**
+     *
+     * <p>Sobrevive al borrado de la cola porque no era de la cola: es la regla que decide si manda
+     * nuestro volumen (`autoridad = 1`) o la luz de bloque de vanilla (`0`). Los dos vertices tienen
+     * que decir lo mismo o el terreno y su version con fade se separan en el borde de la caja.</p>
      */
     @Test
-    void laColaSeApagaDondeMandaLaCaja() {
+    void laAutoridadEsUnaRampaSobreElNivelEnLosDosVertices() throws Exception {
         for (Path p : new Path[]{TERRENO, FADE}) {
             String src = leer(p);
             assertTrue(src.contains("smoothstep(0.0, 0.10, nivelN)"),
-                    p.getFileName() + ": la autoridad es la rampa sobre el NIVEL");
-            // [DELTA] T7 (2026-11-19): la cola ya no se suma como escalar; viaja al fragment como
-            // VECTOR DE IRRADIANCIA (direccion x magnitud). El `(1 - autoridad)` sigue siendo la
-            // regla: donde manda la caja, la cola calla.
-            assertTrue(src.contains("vColaE = vec4(orgColaDir(preWavePos) * (colaLuz.a * (1.0 - autoridad))"),
-                    p.getFileName() + ": la cola se suma fuera de la autoridad");
-            assertFalse(src.contains("cola * (1.0 - cobertura)"),
-                    p.getFileName() + ": la cola NO puede usar la cobertura antigua");
-            assertFalse(src.contains("orgRampaAutoridad("),
-                    p.getFileName() + ": la rampa sobre la luma borraba la sombra (el muro cedia)");
+                    p.getFileName() + ": la autoridad es la rampa sobre el NIVEL (no sobre la luma:"
+                            + " un muro tapado conserva el nivel y su sombra sigue siendo nuestra)");
         }
-        String inc = leer(INCLUDE);
-        assertFalse(inc.contains("float orgRampaAutoridad("),
-                "la rampa de la luma ya no existe: nadie la usa y su forma es el defecto");
     }
 
     /**
-     * **LA NORMAL DEL `N.L` DE LA COLA SE ORIENTA AL OBSERVADOR.**
+     * **[DELTA] S3 (2026-11-20) Y LA ESCALERA NO HA VUELTO POR LA PUERTA DE ATRAS.**
      *
-     * <p>MEDIDO el 19-11 con el instrumento `u_OrgField.w = 8` en la escena `borde`: la cola LLEGABA al
-     * vertex (el suelo y el muro salian BLANCOS en los tres canales: magnitud muestreada, fuera de la
-     * caja y con direccion escrita) y la imagen NO se movia ni un pixel respecto de la ganancia 1x. El
-     * fallo era el SIGNO de `cross(dFdx(worldPos), dFdy(worldPos))`, que no tiene orientacion prometida:
-     * con el signo al reves el `max(..., 0)` apaga TODAS las caras y la escalera entera queda escrita y
-     * muerta. La rama de Camille de `terrain_fade.fsh` ya hacia este flip; el camino normal no.</p>
-     *
-     * <p>Es una puerta de TEXTO porque el defecto es UNA linea, y el sintoma ("no cambia nada") es
-     * indistinguible de "el camino no existe". (x_x)</p>
+     * <p>Se borro entera (pase, registro de emisores, arbol, cache, alturas) y su sustituto es la caja
+     * a 1 muestra por bloque. Si alguien reintroduce un `orgColaLuz` o un `vColaE` en los shaders de
+     * terreno, este test lo dice en vez de dejar que la luz lejana se sume dos veces.</p>
      */
     @Test
-    void laNormalDelNlSeOrientaAlObservador() throws Exception {
-        for (Path p : new Path[]{TERRENO_FSH, FADE_FSH}) {
+    void losShadersDeTerrenoNoTienenCola() throws Exception {
+        for (Path p : new Path[]{TERRENO, FADE, TERRENO_FSH, FADE_FSH}) {
             String src = leer(p);
-            assertTrue(src.contains("vec3 nCola = planeN;"),
-                    p.getFileName() + ": la normal del N.L sale de la geometrica, en un local");
-            assertTrue(src.contains("if (dot(nCola, worldPos) > 0.0) {")
-                            && src.contains("nCola = -nCola;"),
-                    p.getFileName() + ": hay que orientarla CONTRA el rayo de vista "
-                            + "(`worldPos` es relativo a la camara): la cara que vemos mira al observador");
-            assertTrue(src.contains("max(dot(nCola, vColaE.xyz), 0.0)"),
-                    p.getFileName() + ": el N.L de la cola usa la normal orientada");
-            // [DELTA] T13 (2026-11-19): y lleva una parte ISOTROPA. Sin ella el suelo (N.L = 0) no
-            // recibe NADA y la luz se acaba al caminar: medido 0,0000 en las dos escenas de prueba.
-            assertTrue(src.contains("ORG_COLA_AMBIENTE"),
-                    p.getFileName() + ": la cola tiene que tener parte difusa o el suelo se queda a cero");
-            assertTrue(src.contains("mix(max(dot(nCola, vColaE.xyz), 0.0), 1.0, ORG_COLA_AMBIENTE)"),
-                    p.getFileName() + ": la parte difusa entra con `mix`, no sumando (sumar desborda)");
-            assertFalse(src.contains("max(dot(planeN, vColaE.xyz), 0.0)"),
-                    p.getFileName() + ": con `planeN` crudo el signo es una loteria (medido: cola muerta)");
+            for (String prohibido : new String[]{"vColaE", "vColaTone", "orgColaLuz(", "orgColaDir(",
+                    "orgColaRgb(", "LADDER_COLA_MAX", "ORG_COLA_AMBIENTE"}) {
+                assertFalse(src.contains(prohibido),
+                        p.getFileName() + ": la cola se borro en S3 (" + prohibido + ")");
+            }
+        }
+        String inc = leer(INCLUDE);
+        for (String prohibido : new String[]{"vec4 orgColaLuz(", "vec3 orgColaDir(",
+                "vec3 orgColaRgb(", "orgLadderSample(", "LADDER_DIR_BASE", "LADDER_GRID"}) {
+            assertFalse(inc.contains(prohibido),
+                    "organellium_field.glsl: la cola se borro en S3 (" + prohibido + ")");
         }
     }
 

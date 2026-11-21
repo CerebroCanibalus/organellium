@@ -81,11 +81,6 @@ layout (location = 4) flat out vec4 tileAM;
 // para que el FRAGMENT pueda multiplicarla por la sombra del sol (que es POR PIXEL) sin tocar el
 // termino de bloque. OJO: en `terrain_fade.vsh` esta varying va en el location 6 (el 5 es `fadeAlpha`).
 layout (location = 5) out vec3 vSkyPart;
-// [DELTA] LUMINA 2.0 (2026-11-19, T7): LA COLA LEJANA CON DIRECCION. `xyz` = direccion x magnitud
-// (vector de irradiancia de la celda) y `vColaTone` = su color. FLAT: la celda mide 16 bloques, asi que
-// interpolarlos sugeriria una precision que no existe y ademas gasta interpoladores. (⌒‿⌒)
-layout (location = 6) flat out vec4 vColaE;
-layout (location = 7) flat out vec3 vColaTone;
 
 layout (location = 0) in ivec4 Position;
 layout (location = 1) in vec4 Color;
@@ -153,11 +148,10 @@ void main() {
         // LECTURA: AZUL/CIAN = el atlas y la direccion estan bien y la magnitud viene 0 => falla la SUMA
         // del kernel. VERDE = el kernel no escribio esa celda (rejilla mal colocada, o sin barrer).
         // BLANCO = todo bien en el vertex => mirar el fragment. NEGRO = nada de nada. (o_-)
-        vec4 cola9 = orgColaLuz(preWavePos);
+        // [DELTA] S3 (2026-11-20): sin cola. R y B quedan a 0 (no hay cola ni
+        // direccion de celda); G sigue diciendo si manda vanilla (< 0,5) o el volumen.
         float aut9 = smoothstep(0.0, 0.10, clamp(orgFieldMaskTerreno(preWavePos).a, 0.0, 1.0));
-        lightCol = vec3(cola9.a > 0.004 ? 1.0 : 0.0,
-                aut9 < 0.5 ? 1.0 : 0.0,
-                orgLadderDirDato(preWavePos) ? 1.0 : 0.0);
+        lightCol = vec3(0.0, aut9 < 0.5 ? 1.0 : 0.0, 0.0);
     } else if (u_OrgField.w > 6.5) {
         // [DELTA] (2026-11-19) **EL INSTRUMENTO DEL COLOR: LOS TRES TERMINOS DE LA COMPOSICION.**
         //
@@ -172,9 +166,8 @@ void main() {
         // Se calculan las tres AQUI, no se leen de la composicion: un instrumento que depende de una
         // variable que su propio modo desvia miente (landmine 134).
         vec4 fldCol = orgFieldMaskTerreno(preWavePos);
-        vec4 colaCol = orgColaLuz(preWavePos);
         float autCol = smoothstep(0.0, 0.10, clamp(fldCol.a, 0.0, 1.0));
-        vec3 tonoCol = orgTinte(orgTonoLuz(fldCol, colaCol), LADDER_TONO_FUERZA);
+        vec3 tonoCol = orgTinte(orgTonoLuz(fldCol), ORG_TONO_FUERZA);
         vec3 proCol = orgPropio(fldCol.rgb);
         // [DELTA] (2026-11-19, T1-bis) **CRUDOS, SIN RAMPAS.** La version anterior pintaba la
         // AUTORIDAD (smoothstep(0, 0.10, fld.a)), que satura a 0,1: con 0,95 en R no se podia
@@ -184,7 +177,7 @@ void main() {
         vec3 cromaCampo = orgTonoDe(fldCol.rgb);
         lightCol = vec3(clamp(fldCol.a, 0.0, 1.0),
                 clamp(0.5 + 0.5 * (cromaCampo.b - cromaCampo.r), 0.0, 1.0),
-                clamp(dot(proCol, LADDER_LUM), 0.0, 1.0));
+                clamp(dot(proCol, ORG_LUM), 0.0, 1.0));
     } else if (u_OrgField.w > 4.5) {
         // [DELTA] LUMINA 2.0 (2026-11-18) **EL INSTRUMENTO DE LOS TRES TERMINOS, REHECHO: SE LEE.**
         //
@@ -197,16 +190,16 @@ void main() {
         //   ROJO  = el VOLUMEN, con INTENSIDAD = lo que aporta (`propio`). Un rojo PLANO no dice nada:
         //           en una sala cerrada la cobertura cubre todo y la pantalla sale roja entera (medido).
         //           Con el gradiente se ve donde la luz es nuestra y donde se apaga.
-        //   VERDE = manda vanilla y HAY COLA, con brillo proporcional (0..1 = 0..LADDER_COLA_MAX)
-        //   GRIS  = manda vanilla, sin cola -> la geometria, para situarse
+        //   VERDE = manda vanilla (el volumen no llega) -> la geometria, para situarse
+        //   GRIS  = manda el volumen con poco aporte
+        // [DELTA] S3 (2026-11-20): sin cola, el canal de la cola de este instrumento ya no existe.
         // Si sale un color que no sea rojo/verde/gris, el instrumento esta mal, no la luz. (o_-)
         vec4 fldC = orgFieldMaskTerreno(preWavePos);
         float autC = smoothstep(0.0, 0.10, clamp(fldC.a, 0.0, 1.0));
-        vec4 colaC = orgColaLuz(preWavePos);
-        float colaC1 = clamp(dot(orgColaRgb(colaC), LADDER_LUM) / LADDER_COLA_MAX, 0.0, 1.0);
+        float colaC1 = 0.0;             // [DELTA] S3: la cola no existe
         float vanC = dot(sample_lightmap2(Sampler2, Position.a).rgb, vec3(0.299, 0.587, 0.114));
         vec3 grisC = vec3(vanC * 0.6);
-        float proC = clamp(dot(fldC.rgb, LADDER_LUM) * ORG_LEY_GANANCIA, 0.0, 1.0);
+        float proC = clamp(dot(fldC.rgb, ORG_LUM) * ORG_LEY_GANANCIA, 0.0, 1.0);
         lightCol = (autC > 0.5)
                 ? vec3(0.08 + 0.92 * proC, 0.0, 0.0)
                 : (colaC1 > 0.02 ? mix(grisC, vec3(0.0, 1.0, 0.0), colaC1) : grisC);
@@ -356,12 +349,12 @@ void main() {
         // LA COMPOSICION ES `mix(vanillaTENIDO, propio, COBERTURA) + cola` (ver el bloque de abajo).
         // El `mix` respeta la autoridad por muestra; la cobertura es 0 donde no hay emisor que alcance
         // (o fuera de la caja) y ahi manda vanilla, que es exacta a 1 bloque y no se degrada.
-        vec4 colaLuz = orgColaLuz(preWavePos);
+        vec4 colaLuz = vec4(1.0, 1.0, 1.0, 0.0);   // [DELTA] S3: sin cola (tono neutro)
         // [DELTA] (2026-11-16, tarde) EL TONO: la luz de bloque de vanilla tenida con el COLOR de las
         // fuentes que hay aqui. Es lo que mantiene el color a la distancia sin necesitar un campo fino
         // hasta el horizonte: la FORMA y el detalle son de vanilla (1 bloque, exactos), el COLOR es
         // nuestro. Y como el termino tenido es el mismo dentro y fuera de la caja, no hay costura.
-        vec3 tono = orgTinte(orgTonoLuz(fld, colaLuz), LADDER_TONO_FUERZA);
+        vec3 tono = orgTinte(orgTonoLuz(fld), ORG_TONO_FUERZA);
         // [DELTA] (2026-11-17, noche 8) **SIN RECORTE: VANILLA SUMA Y SATURA.** Aqui estaba
         // `orgScaleToBudget(nucleo * ORG_GANANCIA, room)` y era el "el charco se ve apagado": recortaba
         // el aporte a `1 - cielo` ANTES de sumarle el cielo, mientras vanilla suma los dos y deja que
@@ -420,8 +413,6 @@ void main() {
         // mismo); en el fragment se aplica contra la normal geometrica del pixel y la cara que mira a
         // la fuente se enciende. La magnitud ya lleva el `(1 - autoridad)` para que el traspaso a
         // vanilla en el borde de la caja siga siendo continuo. (o_-)
-        vColaE = vec4(orgColaDir(preWavePos) * (colaLuz.a * (1.0 - autoridad)), 0.0);
-        vColaTone = colaLuz.rgb;
         // `min` canal a canal es el MISMO `clampColor` de vanilla (que tambien recorta por canal y
         // despues pasa a gris al 4 %, cosa que `orgAcabado` haria y aqui no hace falta: `leyVanilla`
         // YA viene del lightmap con su acabado hecho).

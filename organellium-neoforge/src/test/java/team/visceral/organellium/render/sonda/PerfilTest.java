@@ -73,7 +73,10 @@ class PerfilTest {
                 "el enganche tiene que estar en AFTER_SKY (una vez por frame)");
 
         String campo = leer("team/visceral/organellium/render/lighting/OrganelliumField.java");
-        for (String pieza : new String[]{"CAMPO", "HORNEADO", "SPLAT", "BLUR", "ESCALERA"}) {
+        // [DELTA] S3 (2026-11-20): ESCALERA sale de la lista. La pieza ya no existe (se borro con el
+        // pase, sus emisores y su arbol); si alguien la vuelve a medir, que la anada aqui y en
+        // `Perfil` a la vez.
+        for (String pieza : new String[]{"CAMPO", "HORNEADO", "SPLAT", "BLUR"}) {
             assertTrue(campo.contains("Perfil." + pieza),
                     "la pieza " + pieza + " no esta medida en OrganelliumField");
         }

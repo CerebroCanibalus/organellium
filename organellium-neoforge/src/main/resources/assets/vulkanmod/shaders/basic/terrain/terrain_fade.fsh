@@ -144,8 +144,6 @@ layout(location = 5) flat in float fadeAlpha;
 // `fadeAlpha`) => tiene que coincidir con el `out` del vertex (terrain_fade.vsh).
 layout(location = 6) in vec3 vSkyPart;
 // [DELTA] LUMINA 2.0 (2026-11-19, T7): cola lejana como vector de irradiancia + su color.
-layout(location = 7) flat in vec4 vColaE;
-layout(location = 8) flat in vec3 vColaTone;
 
 layout(location = 0) out vec4 fragColor;
 layout(location = 1) out vec4 outNormal;
@@ -293,13 +291,6 @@ void main() {
         // `terrain.fsh`: el `cross` de las derivadas no promete el signo, y sin esto el `max(...,0)`
         // apaga la cola en el shader del FADE aunque funcione en el otro. Aqui SI es el mismo flip que
         // esta misma rama ya hace unas lineas mas abajo para `geoN`. (⌒‿⌒)
-    vec3 nCola = planeN;
-    if (dot(nCola, worldPos) > 0.0) {
-        nCola = -nCola;
-    }
-    vanillaColor.rgb = min(vanillaColor.rgb + texelColor.rgb * vColaTone
-            * (mix(max(dot(nCola, vColaE.xyz), 0.0), 1.0, ORG_COLA_AMBIENTE)
-                    * LADDER_COLA_MAX), vec3(1.0));
     fragColor = linear_fog(vanillaColor, vertexDistance, FogStart, FogEnd, FogColor);
         return;
     }

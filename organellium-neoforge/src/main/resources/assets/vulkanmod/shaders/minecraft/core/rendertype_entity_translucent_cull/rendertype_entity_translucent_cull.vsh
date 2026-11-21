@@ -51,8 +51,8 @@ vec4 orgLuzEntidad(vec3 camRelPos, ivec2 lightUV) {
     // la luz de bloque de vanilla. La cola se sigue sumando aparte: es la que mantiene el color a la
     // distancia y esta acotada por el kernel (0,12). Sin `orgHueco`: la rampa sobre la luz de vanilla
     // era la que dejaba el anillo mas brillante que la fuente. (⌒‿⌒)
-    vec4 colaLuz = plena ? vec4(1.0, 1.0, 1.0, 0.0) : orgColaLuz(camRelPos);
-    vec3 tono = orgTinte(orgTonoLuz(fld, colaLuz), LADDER_TONO_FUERZA);
+    vec4 colaLuz = vec4(1.0, 1.0, 1.0, 0.0);
+    vec3 tono = orgTinte(orgTonoLuz(fld), ORG_TONO_FUERZA);
     // [DELTA] LUMINA 2.0 P5 (2026-11-18): **EL DIFUSO POR CARA CONTRA EL EMISOR DOMINANTE.**
     //
     // El campo es la IRRADIANCIA de la entidad, y la irradiancia es plana: la cara que mira a la
@@ -67,7 +67,7 @@ vec4 orgLuzEntidad(vec3 camRelPos, ivec2 lightUV) {
     // la cara que no ve la fuente se queda al 10 % y ninguna cara supera el 100 % (G8 intacta).
     vec3 propio = orgPropio(fld.rgb) * orgDifusoEntidad(camRelPos, Normal);
     float cobertura = clamp(fld.a, 0.0, 1.0);
-    vec3 bloque = mix(block * tono, propio, cobertura) + orgColaRgb(colaLuz) * (1.0 - cobertura);
+    vec3 bloque = mix(block * tono, propio, cobertura);
     return vec4(sky + bloque, 1.0);
 }
 
