@@ -500,6 +500,104 @@ elseif ($Escena -eq 'lejos-sombra') {
         'tp @s 0 202 -6 0 2;wait 1500')
     Write-Host '[captura] escena=lejos-sombra (lava a ~100; receptor al aire, con tapadera y suelo bajo techo)'
 }
+elseif ($Escena -eq 'lejos-100') {
+    # ============== S4-quater: LA LUZ Y LA SOMBRA A ~100 BLOQUES, EN CUADRO (2026-11-21) ==============
+    # QUE MIDE: que la luz de una lava a 95 bloques LLEGUE a una superficie a 8 bloques de altura
+    # (distancia VERTICAL ademas de horizontal) y que un muro la TAPE. Dos columnas gemelas, mismo
+    # material y misma distancia a la lava; la derecha lleva un muro entre ella y el lago.
+    #
+    # POR QUE UNA ESCENA NUEVA: en `lejos-sombra` los receptores quedan a 60 grados del eje de la
+    # camara (FOV 50) => NO SALEN EN LA FOTO, y las dos regiones que se median eran las caras de los
+    # mismos pilares de piedra: R-B identico por construccion. Se mide lo que se ve, no lo que se cree.
+    #
+    # GEOMETRIA (camara en (0,215,42) mirando -Z con pitch 38; la lava al fondo):
+    #   lava        z -90..-82, x -6..6, y 199          -> a 95 bloques de las columnas
+    #   columna A   x -14..-8,  z 8..10, y 200..207     AL AIRE
+    #   columna B   x   6..12,  z 8..10, y 200..207     CON MURO delante
+    #   muro        x   5..13,  z -2..-1, y 195..215    (entre la lava y la columna B)
+    $Cmds = ('gamerule sendCommandFeedback false;gamerule doDaylightCycle false;' +
+        'gamemode spectator;wait 20;')
+    # Barrido del aire en losetas de 10 en Z (121 x 23 x 10 = 27.830 < 32.768: `/fill` topa ahi y
+    # un comando de mas se RECHAZA EN SILENCIO, landmine 178). (o_-)
+    for ($z = -92; $z -le 44; $z += 10) {
+        $z1 = [Math]::Min($z + 9, 44)
+        $Cmds += "fill -60 196 $z 60 218 $z1 minecraft:air;wait 3;"
+    }
+    $Cmds += ('fill -60 199 -92 60 199 44 minecraft:smooth_stone;wait 6;' +
+        'fill -6 199 -90 6 199 -82 minecraft:lava;wait 4;' +
+        'fill -14 200 8 -8 207 10 minecraft:smooth_stone;wait 2;' +
+        'fill 6 200 8 12 207 10 minecraft:smooth_stone;wait 2;' +
+        'fill 5 195 -2 13 215 -1 minecraft:smooth_stone;wait 2;' +
+        'tp @s 0 215 42 180 22;wait 1500')
+    Write-Host '[captura] escena=lejos-100 (dos columnas a 95 bloques y 8 de alto: una al aire, una tras muro)'
+}
+elseif ($Escena -eq 'lejos-sombra2') {
+    # ============== S4-quater-bis: LA SOMBRA A 95 BLOQUES, MEDIBLE POR PARCHES (2026-11-21) ==============
+    # QUE MIDE: la MISMA pregunta que `lejos-100` pero sin columnas: dos PARCHES DE SUELO simetricos a
+    # 95 bloques de la lava, uno al aire (izquierda) y otro detras de un muro de 21x21 (derecha). La
+    # foto da dos regiones grandes y comparables, y el muro es ancho y alto para que tape el CENTRO DE
+    # CELDA de las dos columnas de celdas del parche tapado (el far tier decide en el centro de una
+    # celda de 8: un obstaculo estrecho puede dejar el centro al aire y no tapar nada).
+    #
+    # GEOMETRIA (camara en (0,214,30) mirando -Z, pitch 25):
+    #   lava        z -90..-82, x -6..6, y 199        -> a 95 bloques de los parches
+    #   parche A    x -30..-18, z 2..14 (SUELO)       AL AIRE        -> debe salir ambar
+    #   parche B    x  18..30, z 2..14 (SUELO)        CON MURO       -> debe salir gris
+    #   muro        x  14..34, z -6..-5, y 195..215   (entre la lava y el parche B)
+    $Cmds = ('gamerule sendCommandFeedback false;gamerule doDaylightCycle false;' +
+        'gamemode spectator;wait 20;')
+    for ($z = -92; $z -le 44; $z += 10) {
+        $z1 = [Math]::Min($z + 9, 44)
+        $Cmds += "fill -60 196 $z 60 218 $z1 minecraft:air;wait 3;"
+    }
+    $Cmds += ('fill -60 199 -92 60 199 44 minecraft:smooth_stone;wait 6;' +
+        'fill -6 199 -90 6 199 -82 minecraft:lava;wait 4;' +
+        'fill 14 195 -6 34 215 -5 minecraft:smooth_stone;wait 2;' +
+        # [DELTA] (2026-11-21) DOS FOTOS, UNA POR PARCHE. A 95 bloques y con el parche a 24 del eje, la
+        # vista ancha deja los dos en los BORDES del encuadre (47 grados de 51 de medio-FOV) y el de la
+        # derecha se sale. Dos fotos con la camara centrada en cada parche dan la misma region de
+        # pixeles en las dos => el A/B no depende del encuadre. (o_-)
+        'tp @s -24 205 18 180 45;wait 200;organellium shot lejos-a;wait 60;' +
+        'tp @s 24 205 18 180 45;wait 200;organellium shot lejos-b;wait 60;' +
+        'tp @s 0 214 30 180 25;wait 1500')
+    Write-Host '[captura] escena=lejos-sombra2 (dos parches de suelo a 95: uno al aire, uno tras muro 21x21)'
+}
+elseif ($Escena -eq 'lejos-altura') {
+    # ============== S4-quater-ter: LA SOMBRA EN ALTURA A 95 BLOQUES (2026-11-21) ==============
+    # QUE MIDE: lo mismo que `lejos-sombra2` pero con los DOS receptores ELEVADOS 8 bloques: el rayo
+    # desde la lava (y 200) hasta la superficie del pad (y 208) tiene componente VERTICAL, asi que si
+    # la sombra aguanta aqui, aguanta en las dos direcciones.
+    #
+    # LA TRAMPA DE LA CELDA (landmine del far tier): el gather decide en el CENTRO de una celda de 8.
+    # Por eso los pads son de 8 bloques de alto (y 200..207): la muestra de la superficie (y 208) cae
+    # en la celda 208..215, cuyo centro (211,5) esta en AIRE. Un pad de 6 dejaria el centro DENTRO del
+    # solido y el far tier lo descartaria (objeto mas fino que su celda).
+    #
+    # GEOMETRIA (camaras en (+-24,216,18) mirando -Z, pitch 40):
+    #   lava        z -90..-82, x -6..6, y 199
+    #   pad A       x -30..-18, z 2..14, y 200..207   AL AIRE
+    #   pad B       x  18..30, z 2..14, y 200..207   CON MURO
+    #   muro        x  14..34, z -6..-5, y 195..225  (mas alto que el pad: corta el rayo que sube)
+    $Cmds = ('gamerule sendCommandFeedback false;gamerule doDaylightCycle false;' +
+        'gamemode spectator;wait 20;')
+    # El barrido del aire va en losetas de 10 en Z y DOS bandas de Y: `fill -60 196 .. 60 230` son
+    # 42.350 bloques y `/fill` topa en 32.768 y RECHAZA EN SILENCIO (landmine 178). (o_-)
+    foreach ($yb in @(@(196, 212), @(213, 230))) {
+        for ($z = -92; $z -le 44; $z += 10) {
+            $z1 = [Math]::Min($z + 9, 44)
+            $Cmds += ("fill -60 " + $yb[0] + " $z 60 " + $yb[1] + " $z1 minecraft:air;wait 3;")
+        }
+    }
+    $Cmds += ('fill -60 199 -92 60 199 44 minecraft:smooth_stone;wait 6;' +
+        'fill -6 199 -90 6 199 -82 minecraft:lava;wait 4;' +
+        'fill -30 200 2 -18 207 14 minecraft:smooth_stone;wait 2;' +
+        'fill 18 200 2 30 207 14 minecraft:smooth_stone;wait 2;' +
+        'fill 14 195 -6 34 225 -5 minecraft:smooth_stone;wait 2;' +
+        'tp @s -24 216 18 180 40;wait 200;organellium shot alt-a;wait 60;' +
+        'tp @s 24 216 18 180 40;wait 200;organellium shot alt-b;wait 60;' +
+        'tp @s 0 214 30 180 25;wait 1500')
+    Write-Host '[captura] escena=lejos-altura (dos pads ELEVADOS 8 a 95 bloques: uno al aire, uno tras muro)'
+}
 elseif ($Escena -eq 'escalon-caja') {
     # ================== S0: DONDE MUERE LA SOMBRA (2026-11-20) ==================
     # QUE MIDE: el escalon de los ~32-36 bloques, que es lo que el General ve como "me alejo 30-40
@@ -797,7 +895,7 @@ $intento = 0
 while ($true) {
     $intento++
     $proc = Start-Process -FilePath 'cmd.exe' -PassThru -WindowStyle Hidden `
-        -ArgumentList ('/c ' + $gargs + ' > "' + $log + '" 2>&1')
+        -ArgumentList ('/c gradlew.bat ' + $gargs + ' > "' + $log + '" 2>&1')
     Wait-Process -Id $proc.Id -Timeout ($limiteMin * 60) -ErrorAction SilentlyContinue
     if ($proc.HasExited) {
         break
