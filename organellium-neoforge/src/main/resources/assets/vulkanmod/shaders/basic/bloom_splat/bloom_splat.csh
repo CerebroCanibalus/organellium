@@ -70,7 +70,11 @@ void main() {
         vec2 d = (uv - centro) * pc.tam;    // distancia en TEXELES de este buffer
         float r = pc.radio + pc.radioNivel * level;
         float d2 = dot(d, d);
-        if (d2 > r * r) {
+        // EL CORTE DEPENDE DE LA FORMA. Con la gaussiana, R ya es el borde visible. Con la
+        // Lorentziana el corte tiene que ser MUCHO mas lejos o el halo no tiene cola: y una cola
+        // cortada en seco es exactamente el "borde duro de bola" que se vio en la foto. (x_x)
+        float corte = (pc.forma == 3u) ? (3.5 * r) : r;
+        if (d2 > corte * corte) {
             continue;
         }
 
@@ -80,13 +84,22 @@ void main() {
         float w;
         if (pc.forma == 1u) {
             w = 1.0;                                    // disco duro: PRUEBA de la proyeccion
+        } else if (pc.forma == 3u) {
+            // [DELTA] S4-decies-nonies (2026-11-22) **LA LEY DEL BLOOM DE LENTE: LORENTZIANA^2.**
+            //
+            // MEDIDO en la foto de `bloom-suave-gauss`: el halo era un DISCO con borde duro en `r`
+            // (el `if (d2 > r*r) continue`) y se leia como una bola de color pegada al suelo. Un
+            // bloom no termina: decae. `1/(1+q)^2` con q = (d/R)^2 da 1 en el centro, 0,25 en R y
+            // 0,04 en 2R; con el corte a 3,5R el borde vale 0,006 => invisible. Es la forma de una
+            // dispersion real (una cola de ley de potencias) y no necesita piramide ni blur: el
+            // kernel ya es ancho. (^o^)
+            float q = d2 / (r * r);
+            float s = 1.0 / (1.0 + q);
+            w = s * s;
         } else if (pc.forma == 2u) {
-            // [DELTA] S4-decies-nonies (2026-11-22) **NUCLEO + FALDA.** Un bloom de lente no es una
-            // gaussiana sola: es un nucleo pequeno y brillante (la fuente) sobre una falda ancha y
-            // tenue (la dispersion). Con una sola gaussiana el halo se lee como una BOLA de color
-            // (medido en la foto de bloom-v2: el alma sumaba +0,31 de luma en el centro, 2,5x el
-            // suelo, y el borde caia en 3 bloques). Dos lobulos cuestan dos `exp` (una pasada de
-            // compute de un cuarto de resolucion, barato) y dan la cola larga sin subir el pico.
+            // NUCLEO + FALDA con dos gaussianas. Se queda como instrumento: MEDIDO el 22-11, con
+            // el corte en `r` esta forma sale MAS ESTRECHA que la gaussiana sola (0,41 contra 0,47
+            // a media distancia) porque la falda no puede pasar del corte. (o_-)
             w = 0.55 * exp(-7.0 * d2 / (r * r)) + 0.45 * exp(-1.4 * d2 / (r * r));
         } else {
             w = exp(-3.0 * d2 / (r * r));

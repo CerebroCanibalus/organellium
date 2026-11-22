@@ -70,13 +70,16 @@ public final class OrganelliumBloom {
     public static final String FLAG = "organellium.bloom";
     /** Ganancia del halo (un solo sitio: aqui; el splat escribe energia cruda). */
     public static final String FLAG_GANANCIA = "organellium.bloom.ganancia";
-    /** Radio base del halo, en texeles del buffer (cuarto de resolucion). */
+    /** Radio del NUCLEO (R), en texeles del buffer (cuarto de resolucion). */
     public static final String FLAG_RADIO = "organellium.bloom.radio";
+    /** Texeles de R por nivel de luz: el nucleo de un nivel 15 es mas ancho que el de uno de 7. */
+    public static final String FLAG_RADIO_NIVEL = "organellium.bloom.radioNivel";
     /** Alcance desde la camara, en bloques: mas lejos no aporta halo. */
     public static final String FLAG_ALCANCE = "organellium.bloom.alcance";
     /** 0 normal, 1 SONDA (gradiente), 2 ATLAS (el bloom en crudo). Instrumentos del PASE. */
     public static final String FLAG_MODO = "organellium.bloom.modo";
-    /** 0 gaussiana, 1 disco duro. Instrumento de la PROYECCION. */
+    /** 0 gaussiana, 1 disco duro (prueba de proyeccion), 2 nucleo+falda, 3 = LENTE
+     *  (Lorentziana^2 con cola larga: el DEFAULT y el que se ve en las fotos). */
     public static final String FLAG_FORMA = "organellium.bloom.forma";
     /** 1 = invertir la Y de la proyeccion (la convencion de clip de este motor se MIDE). */
     public static final String FLAG_VOLTEAR = "organellium.bloom.voltear";
@@ -92,10 +95,14 @@ public final class OrganelliumBloom {
     // centro sobre un suelo de 0,125 (2,5x el suelo) y el halo se leia como una BOLA de color, no
     // como un resplandor. 0,35 deja el pico en +0,20 y sigue viendose con la escena a oscuras.
     private static final float GANANCIA = OrganelliumFlags.getFloat(FLAG_GANANCIA, 0.35f);
-    private static final float RADIO = OrganelliumFlags.getFloat(FLAG_RADIO, 9.0f);
+    // R del NUCLEO. MEDIDO el 22-11 en `bloom-suave-gauss`: con R=9 la gaussiana cortaba en seco
+    // y el halo era una BOLA de 72 px. Con la forma de lente (Lorentziana^2, corte a 3,5R) R=4,5
+    // deja el nucleo en ~36 px y la cola llega a ~157 px apagandose sin borde.
+    private static final float RADIO = OrganelliumFlags.getFloat(FLAG_RADIO, 4.5f);
+    private static final float RADIO_NIVEL = OrganelliumFlags.getFloat(FLAG_RADIO_NIVEL, 0.35f);
     private static final float ALCANCE = OrganelliumFlags.getFloat(FLAG_ALCANCE, 96.0f);
     private static final int MODO = OrganelliumFlags.getInt(FLAG_MODO, 0);
-    private static final int FORMA = OrganelliumFlags.getInt(FLAG_FORMA, 0);
+    private static final int FORMA = OrganelliumFlags.getInt(FLAG_FORMA, 3);
     private static final int VOLTEAR = OrganelliumFlags.getInt(FLAG_VOLTEAR, 0);
 
     private static final String NOMBRE_ADD = "organellium_bloom_add";
@@ -196,9 +203,9 @@ public final class OrganelliumBloom {
                 pAdd = PipelineRegistry.get(BloomAddPipeline.class);
                 PipelineManager manager = Renderer.getInstance().getPipelineManager();
                 manager.registerPipeline(NOMBRE_ADD, pAdd);
-                LOGGER.info("[bloom] cadena lista: ganancia={} radio={} alcance={} modo={} forma={}"
-                                + " voltear={} tope={}",
-                        GANANCIA, RADIO, ALCANCE, MODO, FORMA, VOLTEAR, TOPE);
+                LOGGER.info("[bloom] cadena lista: ganancia={} radio={} radioNivel={} alcance={}"
+                                + " modo={} forma={} voltear={} tope={}",
+                        GANANCIA, RADIO, RADIO_NIVEL, ALCANCE, MODO, FORMA, VOLTEAR, TOPE);
             }
             return pAdd != null && pLista != null && pSplat != null && bloom != null && lista != null;
         } catch (Throwable t) {
@@ -287,7 +294,7 @@ public final class OrganelliumBloom {
             PUSH_SPLAT.putFloat((float) ancho);
             PUSH_SPLAT.putFloat((float) alto);
             PUSH_SPLAT.putFloat(RADIO);
-            PUSH_SPLAT.putFloat(0.9f);          // texeles de radio por nivel de luz
+            PUSH_SPLAT.putFloat(RADIO_NIVEL);   // texeles de R por nivel de luz (flag)
             PUSH_SPLAT.putInt(TOPE);
             PUSH_SPLAT.putInt(FORMA);
             PUSH_SPLAT.putInt(VOLTEAR);
