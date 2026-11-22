@@ -27,8 +27,9 @@ void main() {
         color += texture(Sampler1, texCoord).rgb * KawaseComposite.x;
     }
     if (KawaseComposite.w > 2.5) {
-        // INSTRUMENTO "atlas": el atlas del bloom, crudo y x64 (sin escena). (x_x)
-        fragColor = vec4(clamp(texture(Sampler2, texCoord).rgb * 64.0, 0.0, 1.0), 1.0);
+        // INSTRUMENTO "atlas": el atlas del bloom, CRUDO (x1). Con x64 clipaba todo lo que pasara de
+        // 0,0156 y solo se veian los puntos mas brillantes; a x1 se ve la FORMA de lo que hay.
+        fragColor = vec4(clamp(texture(Sampler2, texCoord).rgb, 0.0, 1.0), 1.0);
         return;
     }
     if (KawaseComposite.w > 1.5) {
