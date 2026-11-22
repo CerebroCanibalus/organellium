@@ -177,7 +177,8 @@
       "gate": "luzG12Ok"
     },
     "luz-borde": {
-      "description": "LUMINA: la luz LEJANA (escena borde: lava a 72 bloques FUERA de la caja). El veredicto exige que la escalera este VIVA (n>0, raices>0): una foto perfecta con la cola apagada es la landmine 102",
+      "description": "LUMINA: luz LEJANA - OBSOLETO desde S3 (20-11): el verificador exigia la linea [escalera] y la escalera se borro entera. La luz lejana se re-mide cuando exista S5 (agregacion jerarquica, docs/plans/luz-campo-medio.md 10). NO forma parte de luz-all",
+      "obsolete": "la escalera se borro en S3; la luz lejana exige S5. Si se corre a mano, falla DICIENDO esto (no finge una regresion)",
       "command": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts\\luz_captura.ps1 -Tag master-borde -Sha HEAD -Wt <neoforge-workspace>/organellium-luz2 -Escena borde -KeepSaves",
       "postScript": "Verify-LuzBorde",
       "ignoreExitCode": true,
@@ -185,11 +186,10 @@
       "gate": "luzBordeOk"
     },
     "luz-all": {
-      "description": "LUMINA: unit + escena + borde + G12 (secuencial)",
+      "description": "LUMINA: unit + escena + G12 (secuencial). luz-borde NO va: esta OBSOLETO desde S3 y su medicion la recupera S5",
       "sequence": [
         "luz-unit",
         "luz-escena",
-        "luz-borde",
         "luz-g12"
       ],
       "timeoutSec": 5100

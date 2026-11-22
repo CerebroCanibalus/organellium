@@ -157,6 +157,23 @@ public final class BenchmarkAutoPilot {
     /** Reintentos de la camara antes de declarar la corrida invalida. */
     private int camReintentos;
 
+    /**
+     * [DELTA] 2026-11-22 <b>REINTENTOS EN EL DISPARO, NO SOLO AL EMPEZAR EL PASO.</b>
+     *
+     * <p>Medido hoy: de 4 corridas de la escena {@code sala} a HEAD, 1 tomo la foto con el jugador a
+     * 3,75 bloques del {@code tp} (la tolerancia es 3). El aviso existia, la foto se tomaba igual y la
+     * puerta tumbaba la corrida: el banco entregaba un PNG de OTRO sitio. Un instrumento que a veces
+     * miente no se arregla bajando la tolerancia (una foto a 3,75 bloques es otra foto): se re-manda
+     * el {@code tp}, se espera un poco mas y, si insiste, se dice y se dispara. (o_-)</p>
+     */
+    private int camReintentosDisparo;
+
+    /** Cuantos re-mandos del `tp` se permiten antes del disparo (cada uno espera {@link #CAM_ESPERA_REINTENTO}). */
+    private static final int CAM_REINTENTOS_DISPARO = 2;
+
+    /** Ticks que se alarga la espera en cada re-mando (25 ticks = 1,25 s a 20 tps). */
+    private static final int CAM_ESPERA_REINTENTO = 25;
+
     /** True si el jugador esta donde la camara pidio (3 bloques de margen). (o_-) */
     private boolean camaraAplicada() {
         Minecraft juego = Minecraft.getInstance();
@@ -945,6 +962,7 @@ public final class BenchmarkAutoPilot {
             case 3 -> {
                 if (++shotTick >= pendingSettle) {
                     shotTick = 0;
+                    camReintentosDisparo = 0;      // [DELTA] 2026-11-22: cada foto tiene sus reintentos (o_-)
                     shotState = 4;
                 }
             }
@@ -963,7 +981,13 @@ public final class BenchmarkAutoPilot {
                         && mc.player != null && mc.player.connection != null) {
                     if (!camaraAplicada() && camReintentos < 2) {
                         camReintentos++;
-                        LOGGER.warn("[Shot] la camara no estaba aplicada; reintento {}", camReintentos);
+                        // [DELTA] 2026-11-22: la posicion y el MODO, no solo el aviso. Sin el modo,
+                        // "el tp no se aplico" y "el jugador se movio despues" son la misma foto
+                        // (landmine 131: el valor efectivo tiene que salir en el log). (o_-)
+                        LOGGER.warn("[Shot] la camara no estaba aplicada al empezar el paso"
+                                        + " (jugador en {} {} {}, modo {}, enSuelo={}); reintento {}",
+                                mc.player.getX(), mc.player.getY(), mc.player.getZ(),
+                                mc.gameMode.getPlayerMode(), mc.player.onGround(), camReintentos);
                     }
                     mc.player.connection.sendCommand("time set " + pendingDaytime);
                     mc.player.connection.sendCommand("tp @s " + camMandada);
@@ -992,6 +1016,27 @@ public final class BenchmarkAutoPilot {
                     }
                 }
                 if (++shotTick >= pendingShotStep) {
+                    // [DELTA] 2026-11-22 (ver `camReintentosDisparo`): UNA FOTO CON LA CAMARA EN OTRO
+                    // SITIO NO ES UNA MEDIDA. Antes se avisaba y se disparaba igual; como la puerta
+                    // tumba la corrida, el resultado era un banco que a veces no entrega nada y un
+                    // PNG que nadie debe mirar. Ahora se re-manda el `tp` y se alarga la espera.
+                    if (!camaraAplicada() && camMandada != null && mc.player != null
+                            && mc.player.connection != null
+                            && camReintentosDisparo < CAM_REINTENTOS_DISPARO) {
+                        camReintentosDisparo++;
+                        LOGGER.warn("[Shot] la camara no esta aplicada AL DISPARAR (pedida {}, jugador en"
+                                        + " {} {} {}, modo {}, enSuelo={}); se re-manda el tp y se esperan"
+                                        + " {} ticks (intento {}/{})",
+                                camMandada, mc.player.getX(), mc.player.getY(), mc.player.getZ(),
+                                mc.gameMode.getPlayerMode(), mc.player.onGround(),
+                                CAM_ESPERA_REINTENTO, camReintentosDisparo, CAM_REINTENTOS_DISPARO);
+                        mc.player.connection.sendCommand("time set " + pendingDaytime);
+                        mc.player.connection.sendCommand("tp @s " + camMandada);
+                        // Se queda a CAM_ESPERA_REINTENTO ticks del disparo (el ++ de arriba ya conto
+                        // este tick, asi que se recoloca en vez de volver a 0). (o_-)
+                        shotTick = Math.max(0, pendingShotStep - CAM_ESPERA_REINTENTO);
+                        return;
+                    }
                     shotTick = 0;
                     // [DELTA] (2026-10-29) NINGUNA PANTALLA EN LA FOTO. Medido: una captura salio con
                     // el menu de Opciones encima (el cliente arrastraba la pantalla de una sesion

@@ -666,38 +666,25 @@ function Verify-LuzBorde {
         Write-Host ("[luz-borde] FALLO: la camara no se aplico -> " + $cam.Line.Trim()) -ForegroundColor Red
         return $false
     }
-    # LA ESCALERA TIENE QUE ESTAR VIVA: `n=` > 0 (hay emisores) y `raices=` > 0 (el arbol los tiene) y
-    # `pasadas=` > 0 (el kernel corrio). Sin estas tres, la foto puede ser perfecta y la luz lejana no
-    # existir: es la landmine 102 (un camino con puerta y apagado por defecto no existe) y costo el 19-11
-    # entero. Se leen del ULTIMO aviso de telemetria. (x_x)
-    $esc = Select-String -Path $log -Pattern '\[escalera\] n=(\d+) pasadas=(\d+).*raices=(\d+)/' |
-        Select-Object -Last 1
-    if (-not $esc) {
-        Write-Host "[luz-borde] FALLO: no hay linea [escalera] (el kernel de la cola no corrio)" -ForegroundColor Red
-        return $false
-    }
-    Write-Host ("  " + ($esc.Line -replace '^.*\]: ', '')) -ForegroundColor Green
-    # [DELTA] T11 (2026-11-19): la GANANCIA de la cola tiene que salir en la telemetria. Sin ese numero,
-    # "no cambia nada" y "el flag no llego" son la misma foto (landmine 131): el A/B de la magnitud se
-    # hizo con 4x y con 16x y el log tenia que decir cual estaba puesto.
-    if ($esc.Line -notmatch 'ganancia=') {
-        Write-Host "[luz-borde] FALLO: la telemetria de la escalera no trae la ganancia" -ForegroundColor Red
-        return $false
-    }
-    if ([int]$esc.Matches[0].Groups[1].Value -le 0) {
-        Write-Host "[luz-borde] FALLO: la escalera no conoce ningun emisor (n=0)" -ForegroundColor Red
-        return $false
-    }
-    if ([int]$esc.Matches[0].Groups[3].Value -le 0) {
-        Write-Host "[luz-borde] FALLO: el arbol no tiene ninguna raiz con luz (raices=0)" -ForegroundColor Red
-        return $false
-    }
+    # [DELTA] 2026-11-22 (chequeo de estado) ESTE MODO ESTA OBSOLETO Y LO DICE.
+    #
+    # Antes exigia la linea `[escalera] n=.. raices=..` como prueba de que la luz lejana existia de
+    # verdad (landmine 102: una foto perfecta con la cola apagada no prueba nada). La escalera se
+    # BORRO ENTERA en S3 (20-11, 4.728 lineas: su cola leia luz vieja y usaba Chebyshev), asi que esa
+    # linea no puede aparecer y el modo fallaba SIEMPRE con un mensaje que parecia una regresion. Un
+    # gate que no puede pasar esconde los que si (y `luz-all` lo heredaba: no podia pasar nunca).
+    #
+    # Lo que queda por medir aqui es la LUZ LEJANA, y NO se recupera con `far.reach` ni `far.gain`
+    # (medido: a 86/134/180 bloques R-B = 0,0000 porque el gather solo mira emisores a +-32). Exige
+    # la AGREGACION JERARQUICA de S5; entonces esta funcion se reescribe contra SU telemetria y el
+    # modo vuelve a `luz-all`. (x_x)
+    Write-Host ("[luz-borde] OBSOLETO: la escalera se borro en S3 (20-11); la luz lejana exige S5 " +
+        "(agregacion jerarquica, docs/plans/luz-campo-medio.md 10). La foto NO se juzga.") -ForegroundColor Yellow
     $foto = Select-String -Path $log -Pattern 'Saved screenshot' | Select-Object -Last 1
-    if (-not $foto) {
-        Write-Host "[luz-borde] FALLO: la corrida no escribio la foto" -ForegroundColor Red
-        return $false
+    if ($foto) {
+        Write-Host ("  " + $foto.Line.Trim()) -ForegroundColor DarkGray
     }
-    Write-Host ("  " + $foto.Line.Trim()) -ForegroundColor Green
+    return $false
     return $true
 }
 
