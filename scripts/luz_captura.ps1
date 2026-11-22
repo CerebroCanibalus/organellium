@@ -730,12 +730,17 @@ elseif ($Escena -eq 'lava') {
     #
     # Se juzga con A/B sobre el MISMO mundo (`-KeepSaves`) y bloom ON/OFF, o con dos radios
     # (`organellium.bloom.radioBloques`): el orbe no se ve en un delta global, se ve en la FORMA.
+    # OJO CON EL VOLUMEN DE LOS `fill`: topa en 32.768 bloques y lo que pasa de ahi se RECHAZA EN
+    # SILENCIO (landmine 178). La primera version de esta escena limpiaba 49x15x49 = 36.015 => el aire
+    # NO se limpio y la foto salio con el terreno de delante tapando media piscina (medido). Ahora
+    # 33x21x33 = 22.869 y la camara baja a 212 (13 bloques sobre el suelo): el vertical de FOV 70 ve
+    # +-9 bloques y la piscina mide +-7,5. (x_x)
     $Cmds = ('gamerule sendCommandFeedback false;gamerule doDaylightCycle false;time set midnight;' +
         'gamemode spectator;wait 20;' +
-        'fill -24 196 -24 24 210 24 minecraft:air;wait 4;' +
-        'fill -20 199 -20 20 199 20 minecraft:smooth_stone;wait 4;' +
-        'fill -8 199 -8 8 199 8 minecraft:lava;wait 6;' +
-        'tp @s 0 214 0 180 89;wait 1500')
+        'fill -16 196 -16 16 216 16 minecraft:air;wait 4;' +
+        'fill -14 199 -14 14 199 14 minecraft:smooth_stone;wait 4;' +
+        'fill -7 199 -7 7 199 7 minecraft:lava;wait 6;' +
+        'tp @s 0 212 0 180 89;wait 1500')
     Write-Host '[captura] escena=lava (piscina 17x17 de lava: masa de emisores, sin orbes)'
 }
 elseif ($Escena -eq 'halos-tapado') {
