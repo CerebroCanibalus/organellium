@@ -267,8 +267,16 @@ public final class OrganelliumBloom {
                     VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, 0, null, b2, null);
 
             //    EL CICLO DE LAYOUT (landmine 133): una imagen que se escribe con `imageStore` tiene
-            //    que estar en GENERAL o las escrituras se DESCARTAN en silencio. (x_x)
-            bloom.transitionImageLayout(stack, cb, VK_IMAGE_LAYOUT_GENERAL);
+            //    que estar en GENERAL o las escrituras se DESCARTAN en silencio. Y se hace con
+            //    `VulkanImage.transitionLayout` (el helper con etapas EXPLICITAS), NO con el
+            //    `image.transitionImageLayout` del vendor: ese switch NO tiene el caso GENERAL y
+            //    lanza `Unexpected value:1` (medido el 22-11: la cadena se moria ahi y la foto
+            //    salia sin bloom). Es exactamente el ciclo de `BrickAtlasGpu.abrirEscritura`. (x_x)
+            VulkanImage.transitionLayout(stack, cb, bloom, 0,
+                    bloom.getCurrentLayout(), VK_IMAGE_LAYOUT_GENERAL,
+                    VK_PIPELINE_STAGE_ALL_COMMANDS_BIT,
+                    VK_ACCESS_MEMORY_READ_BIT | VK_ACCESS_MEMORY_WRITE_BIT,
+                    VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_ACCESS_SHADER_WRITE_BIT);
 
             PUSH_SPLAT.clear();
             for (int i = 0; i < 16; i++) {
@@ -289,9 +297,14 @@ public final class OrganelliumBloom {
                     new ComputePipeline.StorageImageResource(bloom.getImageView()));
             pSplat.dispatch(cb, (ancho + 7) / 8, (alto + 7) / 8, 1);
 
-            // 4) LISTO PARA EL FRAGMENT: de GENERAL a SHADER_READ_ONLY (el vendor NO conoce GENERAL
-            //    en su transicion: dejarla asi es CRASH al bindearla como sampler).
-            bloom.readOnlyLayout(stack, cb);
+            // 4) LISTO PARA EL FRAGMENT: de GENERAL a SHADER_READ_ONLY, con el MISMO helper y las
+            //    etapas explicitas (compute escribe -> vertex/fragment leen). Dejar la imagen en
+            //    GENERAL es CRASH al bindearla como sampler: el vendor no conoce ese layout. (o_O)
+            VulkanImage.transitionLayout(stack, cb, bloom, 0,
+                    VK_IMAGE_LAYOUT_GENERAL, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
+                    VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_ACCESS_SHADER_WRITE_BIT,
+                    VK_PIPELINE_STAGE_VERTEX_SHADER_BIT | VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT,
+                    VK_ACCESS_SHADER_READ_BIT);
         }
 
         OrganelliumBloomUniforms.actualizar(GANANCIA, MODO);

@@ -57,9 +57,22 @@ void main() {
         return;
     }
 
-    ivec3 sec = ivec3(pc.orgSecX + int(s & 15u),
-                      pc.orgSecY + int((s >> 8u) & 3u),
-                      pc.orgSecZ + int((s >> 4u) & 15u));
+    ivec3 org = ivec3(pc.orgSecX, pc.orgSecY, pc.orgSecZ);
+    // [DELTA] S4-decies-nonies (2026-11-22) **EL SLOT NO ES UNA POSICION EN LA CAJA.**
+    //
+    // El anillo es una mascara de la coordenada de MUNDO (`sx & 15`), no del desplazamiento desde
+    // el origen. Y el origen NO esta alineado: `ensureAnchor` lo pone en `anchorSx - BOX_X/2`, o
+    // sea desplazado 8 secciones. Con el despeje directo, un emisor de la seccion local 0 caia en
+    // la seccion 6 de la caja: el halo salia a 96 bloques del emisor. Es la landmine 163 (ya pago
+    // esto una vez con el albedo). La forma correcta es compensar el origen:
+    //
+    //     local = (crudo - (org & mascara)) & mascara
+    //
+    // Puerta: `BloomCoherenciaTest.elAnilloSeDespejaIgualEnLosTresSitios` hace el round-trip con
+    // un origen NO alineado a proposito. (x_x)
+    ivec3 mascara = ivec3(15, 3, 15);
+    ivec3 crudo = ivec3(int(s & 15u), int((s >> 8u) & 3u), int((s >> 4u) & 15u));
+    ivec3 sec = org + ((crudo - (org & mascara)) & mascara);
     vec3 cam = vec3(pc.camX, pc.camY, pc.camZ);
 
     for (uint e = 0u; e < count; e++) {

@@ -1,0 +1,162 @@
+// [DELTA] S4-decies-octies (2026-11-22) - Module: neoforge
+//
+// LA PUERTA DE COHERENCIA DEL BLOOM: el anillo, el empaquetado del emisor y la ganancia viven en
+// MAS DE UN SITIO y ninguno de esos desajustes da error.
+//
+// POR QUE EXISTE: el bloom de LUMINA cuelga de tres numeros que tambien existen fuera de el:
+//   * el DESPEJE del slot del anillo (`s & 15`, `s >> 4 & 15`, `s >> 8 & 3`) tiene que ser el inverso
+//     exacto de `VoxelOccupancyBuffer.ringSlot` / `orgRingSlot`. Si no lo es, el halo se cuelga de
+//     OTRA seccion y no hay un solo error: es la landmine 175 (un numero en tres sitios).
+//   * `EMITTER_UINTS`/`MAX_EMITTERS` son los del far tier y los del horneado (65 y 32).
+//   * el COLOR y el NIVEL se empaquetan como en `field_far.csh` (0x00RRGGBB y 4 bits).
+//   * la GANANCIA se aplica UNA vez (landmine 146: dos escalas que se multiplican y el numero deja
+//     de ser el elegido).
+// Es una puerta de TEXTO y de aritmetica: cuesta cero corridas y evita que el defecto aparezca como
+// "no hace nada" en una foto. (o_-)
+package team.visceral.organellium.render.lighting;
+
+import org.junit.jupiter.api.Test;
+
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+class BloomCoherenciaTest {
+
+    private static final Path SHADERS = Path.of("src/main/resources/assets/vulkanmod/shaders");
+    private static final Path JAVA = Path.of("src/main/java/team/visceral/organellium/render/lighting");
+
+    private static String leer(Path p) throws Exception {
+        return Files.readString(p).replace("\r", "");
+    }
+
+    private static String shader(String ruta) throws Exception {
+        return leer(SHADERS.resolve(ruta));
+    }
+
+    /** Lee una constante `static final int NOMBRE = valor;` del FUENTE (sin cargar la clase). */
+    private static int constante(String fuente, String nombre) {
+        Matcher m = Pattern.compile(
+                "static final int " + nombre + "\\s*=\\s*([0-9]+)").matcher(fuente);
+        assertTrue(m.find(), "no encuentro la constante " + nombre + " en el fuente");
+        return Integer.parseInt(m.group(1));
+    }
+
+    /**
+     * **EL ANILLO SE DESPEJA IGUAL EN LOS TRES SITIOS.**
+     *
+     * <p>El round-trip: para toda seccion de la caja, `ringSlot` y despues el despeje del shader
+     * tienen que devolver la MISMA seccion. Y el texto del shader tiene que usar las mascaras que
+     * corresponden a la caja de 16x4x16. (^o^)</p>
+     */
+    @Test
+    void elAnilloSeDespejaIgualEnLosTresSitios() throws Exception {
+        int bx = VoxelOccupancyBuffer.BOX_X;
+        int by = VoxelOccupancyBuffer.BOX_Y;
+        int bz = VoxelOccupancyBuffer.BOX_Z;
+        assertEquals(16, bx);
+        assertEquals(4, by);
+        assertEquals(16, bz);
+
+        int ox = -37;
+        int oy = 5;
+        int oz = 91;
+        for (int dx = 0; dx < bx; dx++) {
+            for (int dy = 0; dy < by; dy++) {
+                for (int dz = 0; dz < bz; dz++) {
+                    int sx = ox + dx;
+                    int sy = oy + dy;
+                    int sz = oz + dz;
+                    int s = (((sy & (by - 1)) * bz) + (sz & (bz - 1))) * bx + (sx & (bx - 1));
+                    // EL DESPEJE DEL SHADER (bloom_list.csh)
+                    int crudoX = s & 15;
+                    int crudoZ = (s >> 4) & 15;
+                    int crudoY = (s >> 8) & 3;
+                    // EL DESPEJE COMPENSADO (espejo de bloom_list.csh): el slot es una mascara de
+                    // la coordenada de MUNDO y el origen NO esta alineado (`ensureAnchor` lo pone
+                    // en `anchor - BOX/2`), asi que hay que restar `(org & mascara)` antes de
+                    // enmascarar. Sin esto el halo sale a 96 bloques del emisor: landmine 163,
+                    // que ya se pago una vez con el albedo. (x_x)
+                    assertEquals(dx, (crudoX - (ox & 15)) & 15, "X local del slot");
+                    assertEquals(dy, (crudoY - (oy & 3)) & 3, "Y local del slot");
+                    assertEquals(dz, (crudoZ - (oz & 15)) & 15, "Z local del slot");
+                }
+            }
+        }
+
+        String lista = shader("basic/bloom_list/bloom_list.csh");
+        assertTrue(lista.contains("int(s & 15u)"), "mascara de X");
+        assertTrue(lista.contains("(s >> 4u) & 15u"), "mascara de Z");
+        assertTrue(lista.contains("(s >> 8u) & 3u"), "mascara de Y");
+        assertTrue(lista.contains("const uint SLOTS = 1024u;"), "SLOTS del anillo");
+    }
+
+    /**
+     * **EL TOPE, LA ENTRADA Y EL EMPAQUETADO SON LOS DEL CAMPO.**
+     *
+     * <p>Si `ENTRADA` del shader y `LISTA_UINTS` de Java divergen, el splat lee posiciones de
+     * emisores que no existen (o se sale del buffer) y el halo sale en sitios aleatorios. (x_x)</p>
+     */
+    @Test
+    void elTopeYLaEntradaCuadranConElShader() throws Exception {
+        String fuente = leer(JAVA.resolve("OrganelliumBloom.java"));
+        int tope = constante(fuente, "TOPE");
+        int entrada = constante(fuente, "ENTRADA_UINTS");
+        int slots = constante(fuente, "SLOTS");
+
+        assertEquals(1024, slots, "SLOTS = BOX_X * BOX_Y * BOX_Z");
+        assertEquals(VoxelOccupancyBuffer.BOX_X * VoxelOccupancyBuffer.BOX_Y
+                * VoxelOccupancyBuffer.BOX_Z, slots);
+        // `LISTA_UINTS` no es un literal: tiene que DERIVARSE del tope y de la entrada.
+        assertTrue(fuente.contains("LISTA_UINTS = 1 + TOPE * ENTRADA_UINTS"),
+                "el tamano de la lista tiene que derivarse, no escribirse a mano");
+
+        String lista = shader("basic/bloom_list/bloom_list.csh");
+        String splat = shader("basic/bloom_splat/bloom_splat.csh");
+        assertTrue(lista.contains("const uint ENTRADA = " + entrada + "u;"));
+        assertTrue(splat.contains("const uint ENTRADA = " + entrada + "u;"));
+        // el tope del shader es el de Java (el push lo lleva, pero el literal tambien tiene que estar)
+        assertEquals(32, SectionEmitters.MAX_PER_SECTION);
+        assertTrue(lista.contains("const uint MAX_EMITTERS = 32u;"));
+        assertTrue(lista.contains("const uint EMITTER_UINTS = 65u;"));
+        assertEquals(1 + 2 * SectionEmitters.MAX_PER_SECTION, 65);
+    }
+
+    /**
+     * **EL COLOR Y EL NIVEL SE DESEMPAQUETAN COMO EN EL FAR TIER.**
+     *
+     * <p>Un bit desplazado aqui pinta el halo del color equivocado (o del emisor que no es) sin
+     * error, y el ojo lo lee como "el bloom tine mal". (o_-)</p>
+     */
+    @Test
+    void elColorYElNivelSeDesempaquetanIgualQueEnElFar() throws Exception {
+        String far = shader("basic/field_far/field_far.csh");
+        String lista = shader("basic/bloom_list/bloom_list.csh");
+        String splat = shader("basic/bloom_splat/bloom_splat.csh");
+
+        // nivel: 4 bits altos de u0, espejo del far tier
+        assertTrue(far.contains("u0 >> 12"), "el far tiene que ser la referencia");
+        assertTrue(lista.contains("u0 >> 12"), "la lista desempaca el nivel igual");
+        assertTrue(splat.contains("(col >> 8u) & 255u"), "G del color");
+        assertTrue(splat.contains("(col >> 16u) & 255u"), "B del color");
+    }
+
+    /**
+     * **LA GANANCIA SE APLICA UNA VEZ.**
+     *
+     * <p>El splat escribe ENERGIA CRUDA y la ganancia vive en el UBO del pase aditivo. Dos escalas
+     * que se multiplican hacen que el numero que se elige no sea el que se ve (landmine 146). (o_O)</p>
+     */
+    @Test
+    void laGananciaSeAplicaUnaVezSola() throws Exception {
+        String splat = shader("basic/bloom_splat/bloom_splat.csh");
+        String add = shader("basic/bloom_add/bloom_add.fsh");
+        assertFalse(splat.toLowerCase().contains("ganancia"), "el splat no escala por la ganancia");
+        assertTrue(add.contains("BloomParams.x"), "la ganancia se aplica en el aditivo");
+    }
+}
