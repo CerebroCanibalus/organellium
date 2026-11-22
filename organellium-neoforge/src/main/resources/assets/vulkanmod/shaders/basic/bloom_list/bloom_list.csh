@@ -4,20 +4,26 @@
 //
 // QUE HACE: recorre el ANILLO de emisores que LUMINA ya tiene en GPU (el mismo buffer que lee el
 // far tier: `SectionEmitters.buffer()`), y deja una lista COMPACTA de los que estan cerca de la
-// camara. El splat la recorre despues.
+// camara y SE VEN. El splat la recorre despues.
 //
 // POR QUE UNA LISTA Y NO EL ANILLO DIRECTO: el anillo tiene 1024 slots (16x4x16 secciones = +-128
 // bloques) y hasta 32 emisores por slot => recorrerlo POR PIXEL serian millones de iteraciones. Con
 // la lista, el coste del splat es "pixeles x emisores cercanos" y casi siempre son 0-5. (^o^)
 //
-// EL ANILLO ES UNA MASCARA: el slot de una seccion de mundo es `((sy&3)*16 + (sz&15))*16 + (sx&15)`
-// (espejo de `VoxelOccupancyBuffer.ringSlot` y de `orgRingSlot` del include). O sea que el slot se
-// DESPEJA: sx = s & 15, sz = (s >> 4) & 15, sy = (s >> 8) & 3, y la seccion de mundo es
-// `origen + eso`. Si esta cuenta no coincide con la del include, el bloom se cuelga de la seccion
-// equivocada y el halo sale en otro sitio: es la landmine 175 (un numero en tres sitios). (x_x)
+// LA OCLUSION VA AQUI, NO EN EL SPLAT: una linea de vista por EMISOR (<=256 rayos de <=96 pasos =
+// 24k muestras de la rejilla) en vez de una por PIXEL. Y es la misma rejilla y la misma funcion que
+// usa el campo (`orgTransmitencia255` del include): una sola verdad de oclusion en todo el sistema.
+// Un emisor tapado del todo NO entra en la lista; uno tapado a medias entra con su transmitancia y
+// el halo sale mas flojo. (o_-)
+//
+// EL ANILLO ES UNA MASCARA: el slot de una seccion de mundo es
+// `((sy&3)*16 + (sz&15))*16 + (sx&15)` (espejo de `orgRingSlot` del include). Y ojo con el despeje:
+// el slot es una mascara de la coordenada de MUNDO, no del desplazamiento desde el origen, y
+// `ensureAnchor` deja el origen desplazado BOX/2 => hay que COMPENSAR (`local = (crudo - (org &
+// mascara)) & mascara`) o el halo se cuelga de otra seccion (landmine 163). (x_x)
 //
 // EL EMISOR: `u0` lleva la posicion local (4 bits por eje) y el NIVEL (4 bits); `u1` el COLOR en
-// 0x00RRGGBB, el MISMO empaquetado que desempana el far tier (`colMax & 255` = R). (o_-)
+// 0x00RRGGBB, el MISMO empaquetado que desempana el far tier (`colMax & 255` = R).
 
 layout (local_size_x = 64) in;
 
@@ -31,6 +37,15 @@ layout (std430, binding = 1) buffer ListData {
     uint lista[];
 };
 
+// binding 2 = la rejilla de ocupacion, LA MISMA que lee el campo (voxeles solidos por palabra).
+layout (std430, binding = 2) readonly buffer OccupancyData {
+    uint words[];
+};
+
+// De aqui salen BOX_X/Y/Z, `SLOTS` y `orgRingSlot`, y la oclusion (`orgTransmitencia255`). El
+// include se escribe DESPUES del buffer porque sus funciones leen `words[]`. (o_-)
+#include "organellium_occlusion.glsl"
+
 layout (push_constant) uniform ListPush {
     int orgSecX;
     int orgSecY;
@@ -40,11 +55,11 @@ layout (push_constant) uniform ListPush {
     float camZ;
     float alcance;          // en bloques: mas lejos que esto no aporta halo
     uint tope;              // emisores que caben en la lista
+    uint estricta;          // 1 = la oclusion ESTRICTA del campo (`light.field.strictOcclusion`)
 } pc;
 
 const uint EMITTER_UINTS = 65u;
 const uint MAX_EMITTERS = 32u;
-const uint SLOTS = 1024u;
 const uint ENTRADA = 8u;
 
 void main() {
@@ -57,23 +72,18 @@ void main() {
         return;
     }
 
+    // EL DESPEJE, con las constantes del include (nada de 16/4/15 cableados: landmine 175).
+    int si = int(s);
+    int lx = si % BOX_X;
+    int lz = (si / BOX_X) % BOX_Z;
+    int ly = (si / (BOX_X * BOX_Z)) % BOX_Y;
     ivec3 org = ivec3(pc.orgSecX, pc.orgSecY, pc.orgSecZ);
-    // [DELTA] S4-decies-nonies (2026-11-22) **EL SLOT NO ES UNA POSICION EN LA CAJA.**
-    //
-    // El anillo es una mascara de la coordenada de MUNDO (`sx & 15`), no del desplazamiento desde
-    // el origen. Y el origen NO esta alineado: `ensureAnchor` lo pone en `anchorSx - BOX_X/2`, o
-    // sea desplazado 8 secciones. Con el despeje directo, un emisor de la seccion local 0 caia en
-    // la seccion 6 de la caja: el halo salia a 96 bloques del emisor. Es la landmine 163 (ya pago
-    // esto una vez con el albedo). La forma correcta es compensar el origen:
-    //
-    //     local = (crudo - (org & mascara)) & mascara
-    //
-    // Puerta: `BloomCoherenciaTest.elAnilloSeDespejaIgualEnLosTresSitios` hace el round-trip con
-    // un origen NO alineado a proposito. (x_x)
-    ivec3 mascara = ivec3(15, 3, 15);
-    ivec3 crudo = ivec3(int(s & 15u), int((s >> 8u) & 3u), int((s >> 4u) & 15u));
+    ivec3 mascara = ivec3(BOX_X - 1, BOX_Y - 1, BOX_Z - 1);
+    ivec3 crudo = ivec3(lx, ly, lz);
     ivec3 sec = org + ((crudo - (org & mascara)) & mascara);
+
     vec3 cam = vec3(pc.camX, pc.camY, pc.camZ);
+    ivec3 camBlk = ivec3(floor(cam));
 
     for (uint e = 0u; e < count; e++) {
         uint u0 = emitter[s * EMITTER_UINTS + 1u + e * 2u];
@@ -82,13 +92,20 @@ void main() {
         if (level <= 0) {
             continue;
         }
+        ivec3 local = ivec3(int(u0 & 15u), int((u0 >> 4u) & 15u), int((u0 >> 8u) & 15u));
+        ivec3 bloque = sec * 16 + local;
         // EL CENTRO DEL BLOQUE (+0.5) y no su esquina: con la esquina la proyeccion se va medio
         // bloque y en un halo de 10 px eso es un cuarto del radio. (o_-)
-        vec3 p = vec3(sec * 16) + vec3(float(int(u0 & 15u)), float(int((u0 >> 4u) & 15u)),
-                                       float(int((u0 >> 8u) & 15u))) + 0.5;
+        vec3 p = vec3(bloque) + 0.5;
         vec3 rel = p - cam;
         if (dot(rel, rel) > pc.alcance * pc.alcance) {
             continue;
+        }
+
+        // LA LINEA DE VISTA: del OJO al emisor, por la misma rejilla que la luz.
+        uint tr = orgTransmitencia255(camBlk, bloque, org, pc.estricta != 0u);
+        if (tr == 0u) {
+            continue;                   // tapado del todo: no hay halo que dar
         }
 
         uint slot = atomicAdd(lista[0], 1u);
@@ -101,5 +118,8 @@ void main() {
         lista[b + 2u] = floatBitsToUint(rel.z);
         lista[b + 3u] = u1;
         lista[b + 4u] = uint(level);
+        // La VISIBILIDAD (0..1): el splat multiplica el halo por ella => tapado a medias, halo
+        // flojo; tapado del todo, ni entra en la lista. (o_-)
+        lista[b + 5u] = floatBitsToUint(float(tr) / 255.0);
     }
 }

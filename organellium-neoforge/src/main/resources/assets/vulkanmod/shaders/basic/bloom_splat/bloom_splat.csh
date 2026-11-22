@@ -59,6 +59,9 @@ void main() {
                         uintBitsToFloat(lista[b + 2u]));
         uint col = lista[b + 3u];
         float level = float(lista[b + 4u]);
+        // [DELTA] 2026-11-22: LA VISIBILIDAD del emisor (la midio la lista con la MISMA rejilla de
+        // oclusion que usa la luz). 1 = se ve, 0 = tapado (esos ni entran). (o_-)
+        float vis = uintBitsToFloat(lista[b + 5u]);
 
         vec4 clip = pc.mvp * vec4(rel, 1.0);
         if (clip.w <= 0.05) {
@@ -106,7 +109,7 @@ void main() {
         }
         // La ENERGIA por nivel: un nivel 15 (lava) pesa 1 y uno de 7 (redstone) 0,47. Es la misma
         // idea que el alcance `level*2` del far tier: lo debil no puede tener un halo de lava. (o_-)
-        acc += c * w * (level / 15.0);
+        acc += c * w * (level / 15.0) * vis;
     }
 
     imageStore(bloomDest, px, vec4(clamp(acc, 0.0, 8.0), 1.0));

@@ -90,10 +90,14 @@ class BloomCoherenciaTest {
         }
 
         String lista = shader("basic/bloom_list/bloom_list.csh");
-        assertTrue(lista.contains("int(s & 15u)"), "mascara de X");
-        assertTrue(lista.contains("(s >> 4u) & 15u"), "mascara de Z");
-        assertTrue(lista.contains("(s >> 8u) & 3u"), "mascara de Y");
-        assertTrue(lista.contains("const uint SLOTS = 1024u;"), "SLOTS del anillo");
+        // EL DESPEJE SE DERIVA DEL INCLUDE (`BOX_*`), no de literales cableados: si alguien vuelve
+        // a escribir 16/4/15 a mano, esto lo dice (landmine 175). (o_-)
+        assertTrue(lista.contains("si % BOX_X"), "X del slot derivada de BOX_X");
+        assertTrue(lista.contains("(si / BOX_X) % BOX_Z"), "Z del slot derivada de BOX_X/BOX_Z");
+        assertTrue(lista.contains("(si / (BOX_X * BOX_Z)) % BOX_Y"), "Y del slot");
+        assertTrue(lista.contains("(crudo - (org & mascara)) & mascara"), "despeje COMPENSADO");
+        assertFalse(lista.contains("const uint SLOTS = 1024u;"),
+                "SLOTS tiene que venir del include (declararlo otra vez NI COMPILA: mismo nombre)");
     }
 
     /**
@@ -144,6 +148,29 @@ class BloomCoherenciaTest {
         assertTrue(lista.contains("u0 >> 12"), "la lista desempaca el nivel igual");
         assertTrue(splat.contains("(col >> 8u) & 255u"), "G del color");
         assertTrue(splat.contains("(col >> 16u) & 255u"), "B del color");
+    }
+
+    /**
+     * **EL BLOOM NO DIBUJA EL HALO DE LO QUE NO SE VE.**
+     *
+     * <p>La oclusion es de la LISTA (una linea de vista por emisor, con la MISMA rejilla y la MISMA
+     * funcion que la luz), y el splat multiplica por la visibilidad. Quitar cualquiera de las dos
+     * piezas deja el halo atravesando los muros y NO da error: es la clase de fallo que esta puerta
+     * existe para impedir. (x_x)</p>
+     */
+    @Test
+    void elHaloSeApagaConLaMismaOclusionQueLaLuz() throws Exception {
+        String lista = shader("basic/bloom_list/bloom_list.csh");
+        String splat = shader("basic/bloom_splat/bloom_splat.csh");
+        assertTrue(lista.contains("#include \"organellium_occlusion.glsl\""),
+                "la lista tiene que usar el include de la rejilla del campo");
+        assertTrue(lista.contains("orgTransmitencia255("), "la MISMA funcion de oclusion que la luz");
+        assertTrue(lista.contains("pc.estricta"), "el MISMO flag de oclusion estricta");
+        assertTrue(splat.contains("lista[b + 5u]"), "el splat tiene que leer la visibilidad");
+        assertTrue(splat.contains("* vis"), "y multiplicar el halo por ella");
+        String java = leer(JAVA.resolve("OrganelliumBloom.java"));
+        assertTrue(java.contains("VoxelOccupancyBuffer.buffer().getId()"),
+                "el Java tiene que BINDEAR la rejilla (si no, el descriptor 2 no existe)");
     }
 
     /**

@@ -719,6 +719,31 @@ elseif ($Escena -eq 'halos') {
         'tp @s 0 230 0 180 90;wait 1500')
     Write-Host '[captura] escena=halos (redstone nivel 7 y alma nivel 10, separadas 28, cenital a medianoche)'
 }
+elseif ($Escena -eq 'halos-tapado') {
+    # ============== LA OCLUSION DEL BLOOM, CON UNA LOSA EN MEDIO (2026-11-22) ==============
+    # La MISMA escena que `halos` (dos emisores debiles separados 28, cenital a medianoche) mas una
+    # LOSA de 15x1x15 a y=205 sobre la antorcha de REDSTONE. La camara (0,230,0) ya NO ve esa
+    # antorcha (el rayo pasa por x=-11,7 en y=205) y sigue viendo la de ALMA (x=+14, fuera de la
+    # losa) => si la oclusion del bloom funciona, el halo de la redstone DESAPARECE y el del alma se
+    # queda. Con la oclusion rota salen los dos y no hay ni un error en el log: por eso la escena
+    # es un A/B (bloom ON contra bloom OFF sobre ESTE mundo) y se juzga el delta, no la foto sola.
+    #
+    # La losa va POR ENCIMA de la antorcha (y=205 contra y=200) y por debajo de la camara: no le
+    # quita luz al suelo (el pozo del campo se queda igual), solo tapa la LINEA DE VISTA, que es
+    # justo lo que el bloom tiene que respetar.
+    $Cmds = ('gamerule sendCommandFeedback false;gamerule doDaylightCycle false;time set midnight;' +
+        'gamemode spectator;wait 20;')
+    for ($z = -34; $z -le 34; $z += 20) {
+        $z1 = [Math]::Min($z + 19, 34)
+        $Cmds += "fill -34 194 $z 34 214 $z1 minecraft:air;wait 3;"
+    }
+    $Cmds += ('fill -30 199 -30 30 199 30 minecraft:smooth_stone;wait 6;' +
+        'setblock -14 200 0 minecraft:redstone_torch;wait 3;' +
+        'setblock 14 200 0 minecraft:soul_torch;wait 3;' +
+        'fill -20 205 -7 -6 205 7 minecraft:smooth_stone;wait 6;' +
+        'tp @s 0 230 0 180 90;wait 1500')
+    Write-Host '[captura] escena=halos-tapado (losa sobre la redstone: el halo tiene que desaparecer)'
+}
 elseif ($Escena -eq 'noche') {
     # Meseta de 25x25 a medianoche. Cuatro antorchas (union de charcos), alma azul y linterna blanca,
     # agua y hierba (tintes), un muro para la penumbra y dos bichos (sombra de entidad y N.L).
