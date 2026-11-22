@@ -82,6 +82,12 @@ public final class LuminaConfig {
      * sesion (`docs/plans/luz-piramide.md`, fase P1). Cuando P2 la use, el default cambia.
      */
     public static final String KEY_PIRAMIDE = "organellium.lumina.piramide";
+    /**
+     * [DELTA] S4-decies-nonies (2026-11-22): el BLOOM de las luces (el halo de los emisores).
+     * Va en el ARCHIVO DEL JUGADOR porque es una perilla de gusto (se ve), no un flag de banco.
+     * El flag de desarrollo es `organellium.bloom` (archivo del motor / -D) y MANDA sobre este.
+     */
+    public static final String KEY_BLOOM3D = "organellium.lumina.bloom3d";
 
     /**
      * [DELTA] 2026-10-21: la resolucion por defecto. El General la subio a <b>2</b> (media) tras
@@ -120,6 +126,8 @@ public final class LuminaConfig {
     private static boolean bounce;
     /** [DELTA] P1 LUMINA-P (2026-11-17, noche 12): construir la piramide (no se usa todavia). */
     private static boolean piramide;
+    /** [DELTA] S4-decies-nonies (2026-11-22): el bloom de las luces (default ON). */
+    private static boolean bloom3d;
 
     /** El motor entero (ON = nuestra iluminacion; OFF = la de vanilla). */
     public static boolean engineEnabled() {
@@ -137,6 +145,15 @@ public final class LuminaConfig {
     public static boolean entityShadowsEnabled() {
         resolve();
         return entityShadows;
+    }
+
+    /**
+     * EL BLOOM de las luces (default ON): el halo de los emisores del campo. Lo puede apagar el
+     * jugador en Opciones -> LUMINA ("Bloom 3D"). Es `getNewValue`-able: se aplica al reiniciar.
+     */
+    public static boolean bloom3dEnabled() {
+        resolve();
+        return bloom3d;
     }
 
     /**
@@ -194,7 +211,7 @@ public final class LuminaConfig {
      */
     private static final java.util.Set<String> OWNED_KEYS = java.util.Set.of(
             KEY_ENABLED, KEY_RESOLUTION, KEY_ENTITY_SHADOWS, KEY_BLOCK_SHADOWS, KEY_BOUNCE,
-            KEY_PIRAMIDE, LEGACY_RESOLUTION, LEGACY_ENTITY_SHADOWS);
+            KEY_PIRAMIDE, KEY_BLOOM3D, LEGACY_RESOLUTION, LEGACY_ENTITY_SHADOWS);
 
     /** Si LUMINA es la que lee (y posee) esta clave. */
     public static boolean ownsKey(String key) {
@@ -247,6 +264,10 @@ public final class LuminaConfig {
         // construye para MEDIR su coste; nadie la lee todavia. Con esto apagado, el frame es
         // exactamente el de antes de P1 (la fase no puede cambiar lo que se ve).
         piramide = bool(new String[] { KEY_PIRAMIDE }, false);
+        // [DELTA] S4-decies-nonies (2026-11-22): el bloom nace ON (lo pidio el General y esta
+        // medido en `halos`). NO se escribe en `writeFirstRun` a proposito, igual que la
+        // piramide: un default escrito UNA vez no se puede corregir despues (landmine 129).
+        bloom3d = bool(new String[] { KEY_BLOOM3D }, true);
     }
 
     private static boolean resolved;

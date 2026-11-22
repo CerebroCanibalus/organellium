@@ -14,22 +14,17 @@ import team.visceral.organellium.glue.config.LuminaSettings;
 /**
  * [DELTA] LUMINA (2026-10-21): LAS PERILLAS DE LUMINA EN LA PANTALLA QUE SE ABRE DE VERDAD.
  *
- * <p><b>POR QUE EXISTE ESTE FICHERO (el bug que|reporto el General: "las configuraciones no se
- * ven")</b>: con el backend canonico <b>Vulkan</b>, {@code Opciones -> Video} abre la pantalla del
- * <b>VENDOR</b> ({@code net.vulkanmod.config.gui.VOptionScreen}), NO la nuestra
- * ({@code OrganelliumVideoOptionsScreen}). El motivo: nuestro mixin
- * ({@code render/mixin/gui/hooks/OptionsScreenMixin}) vive bajo el prefijo {@code "gui/"}, que el
- * {@code MixinPlugin} descarta cuando el backend es Vulkan (es un mixin del camino GL), mientras que
- * el del vendor ({@code net/vulkanmod/mixin/screen/OptionsScreenM}) si aplica. Resultado: la pagina
- * LUMINA (y las demas nuestras) NO aparecian en Opciones -> Video, solo en
- * {@code Mods -> Organellium -> Config}.</p>
- *
- * <p><b>LA VIA</b>: el vendor tiene un registro publico de entradas de mod
+ * <p><b>DE DONDE SALE CADA COSA</b>: el vendor tiene un registro publico de entradas de mod
  * ({@link ModSettingsRegistry#addModEntry}) que es lo que dibuja el icono y los botones de pagina
  * en la columna izquierda de su pantalla. Desde 2026-10-22 la entrada la instala
  * {@link OrganelliumVendorMenu} (UNA sola, con nuestro nombre) y esta clase solo APORTA sus bloques
  * ({@link #luminaBlocks()}, que van dentro de Graficos, y {@link #performanceBlocks()}).
  * </p>
+ *
+ * <p>[DELTA] (2026-11-15) ESTO ES EL UNICO MENU: la pantalla paralela del camino GL
+ * ({@code OrganelliumVideoOptionsScreen}, retirada en la auditoria del playtest) obligaba a mantener
+ * cada perilla DOS veces. Ahora el backend canonico es Vulkan y esta clase alimenta la unica
+ * pantalla que existe.</p>
  *
  * <p><b>EL ESTADO</b>: el MISMO {@link LuminaSettings} (el POJO del archivo
  * {@code config/organellium-light.properties}). El getter de cada opcion lee el valor EFECTIVO del
@@ -64,14 +59,27 @@ public final class LuminaVendorOptions {
      */
     public static OptionBlock[] luminaBlocks() {
         settings = LuminaSettings.load();          // recarga del archivo (el jugador pudo editarlo a mano)
+        // [DELTA] (2026-11-15) DOS BLOQUES: el MOTOR (LUMINA y sus sombras) y la LUZ DEL JUGADOR
+        // (radio de la luz dinamica, brillo del dia y de la noche). Los tres ultimos vivian SOLO en
+        // la pantalla del camino GL, que se retiro: son perillas del motor de luz de verdad
+        // (`DynLightState` y `OrganelliumLightmap` los leen en el camino Vulkan), asi que sin esto
+        // el jugador del playtest se quedaba sin ellas. (o_O)
         return new OptionBlock[] {
                 new OptionBlock(
-                        Component.translatable("organellium.options.pages.lumina").getString(),
+                        Component.translatable("organellium.options.blocks.lighting").getString(),
                         new net.vulkanmod.config.option.Option<?>[] {
                                 engineOption(),
                                 resolutionOption(),
                                 entityShadowsOption(),
-                                blockShadowsOption()
+                                blockShadowsOption(),
+                                bloom3dOption()
+                        }),
+                new OptionBlock(
+                        Component.translatable("organellium.options.blocks.light_world").getString(),
+                        new net.vulkanmod.config.option.Option<?>[] {
+                                dynamicLightRadiusOption(),
+                                dayLuminosityOption(),
+                                nightLuminosityOption()
                         })
         };
     }
@@ -154,11 +162,78 @@ public final class LuminaVendorOptions {
                 .setTooltip(Component.translatable("organellium.options.lumina.entity_shadows.tooltip"));
     }
 
+    /**
+     * [DELTA] S4-decies-nonies (2026-11-22) EL BLOOM DE LAS LUCES, con su nombre de jugador:
+     * "Bloom 3D" (es un halo de VOLUMEN, no un difuminado de la imagen). Default ON.
+     *
+     * <p>Se aplica al REINICIAR, como el resto de la pagina: `OrganelliumBloom.ON` es un
+     * `static final` que lee el archivo del jugador al cargar la clase (el contrato de esta
+     * pantalla, ver la cabecera). El getter es `LuminaConfig.bloom3dEnabled()`, el MISMO que
+     * lee el motor: una sola verdad. (o_-)</p>
+     */
+    private static net.vulkanmod.config.option.Option<Boolean> bloom3dOption() {
+        return new SwitchOption(
+                Component.translatable("organellium.options.lumina.bloom3d.name"),
+                v -> settings.bloom3d = v,
+                LuminaConfig::bloom3dEnabled)
+                .setTooltip(Component.translatable("organellium.options.lumina.bloom3d.tooltip"));
+    }
+
     private static net.vulkanmod.config.option.Option<Boolean> blockShadowsOption() {
         return new SwitchOption(
                 Component.translatable("organellium.options.lumina.block_shadows.name"),
                 v -> settings.blockShadows = v,
                 LuminaConfig::blockShadowsEnabled)
                 .setTooltip(Component.translatable("organellium.options.lumina.block_shadows.tooltip"));
+    }
+
+    /**
+     * [DELTA] (2026-11-15) EL RADIO DE LA LUZ DINAMICA, del menu del camino GL a este.
+     *
+     * <p>El slider recorre INDICES de la escalera geometrica ({@code DynLightRadius.STEPS}): la
+     * posicion del thumb es lineal en el indice y el RADIO resultante no lo es (8, 12, 16 ... 512),
+     * porque cada escalon casi duplica el area iluminada. El formatter traduce indice -&gt; radio.
+     * (⌒‿⌒)</p>
+     */
+    private static net.vulkanmod.config.option.Option<Integer> dynamicLightRadiusOption() {
+        net.vulkanmod.config.option.RangeOption option = new net.vulkanmod.config.option.RangeOption(
+                Component.translatable("organellium.options.dynamic_light_radius.name"),
+                0, team.visceral.organellium.render.chunk.DynLightRadius.count() - 1, 1,
+                index -> Component.translatable("organellium.options.dynamic_light_radius.value",
+                        team.visceral.organellium.render.chunk.DynLightRadius.step(index)),
+                index -> Organellium.options().quality.dynamicLightRadius =
+                        team.visceral.organellium.render.chunk.DynLightRadius.step(index),
+                () -> team.visceral.organellium.render.chunk.DynLightRadius.indexOf(
+                        Organellium.options().quality.dynamicLightRadius));
+        option.setTooltip(Component.translatable("organellium.options.dynamic_light_radius.tooltip"));
+        return option;
+    }
+
+    /** [DELTA] (2026-11-15) El brillo del DIA (4 escalones; el 0 es vanilla). (o_-) */
+    private static net.vulkanmod.config.option.Option<Integer> dayLuminosityOption() {
+        net.vulkanmod.config.option.RangeOption option = new net.vulkanmod.config.option.RangeOption(
+                Component.translatable("organellium.options.day_luminosity.name"),
+                0, team.visceral.organellium.render.lighting.SkyLuminosity.count() - 1, 1,
+                index -> Component.translatable(
+                        team.visceral.organellium.render.lighting.SkyLuminosity.labelKey("day_luminosity", index)),
+                index -> Organellium.options().quality.dayLuminosity = index,
+                () -> team.visceral.organellium.render.lighting.SkyLuminosity.clampIndex(
+                        Organellium.options().quality.dayLuminosity));
+        option.setTooltip(Component.translatable("organellium.options.day_luminosity.tooltip"));
+        return option;
+    }
+
+    /** [DELTA] (2026-11-15) El brillo de la NOCHE (4 escalones; el ultimo es negro puro). (o_-) */
+    private static net.vulkanmod.config.option.Option<Integer> nightLuminosityOption() {
+        net.vulkanmod.config.option.RangeOption option = new net.vulkanmod.config.option.RangeOption(
+                Component.translatable("organellium.options.night_luminosity.name"),
+                0, team.visceral.organellium.render.lighting.SkyLuminosity.count() - 1, 1,
+                index -> Component.translatable(
+                        team.visceral.organellium.render.lighting.SkyLuminosity.labelKey("night_luminosity", index)),
+                index -> Organellium.options().quality.nightLuminosity = index,
+                () -> team.visceral.organellium.render.lighting.SkyLuminosity.clampIndex(
+                        Organellium.options().quality.nightLuminosity));
+        option.setTooltip(Component.translatable("organellium.options.night_luminosity.tooltip"));
+        return option;
     }
 }

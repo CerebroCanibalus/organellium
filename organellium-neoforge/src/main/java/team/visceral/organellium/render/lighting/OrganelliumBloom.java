@@ -90,7 +90,27 @@ public final class OrganelliumBloom {
 
     // LOS VALORES EFECTIVOS, LEIDOS UNA VEZ: EngineAutoConfig lee el fichero ENTERO por llamada y
     // esto se consulta por frame (un readAllLines por frame no se negocia). (o_-)
-    public static final boolean ON = VULKAN && OrganelliumFlags.getBoolean(FLAG, false);
+    /**
+     * [DELTA] S4-decies-nonies (2026-11-22) <b>ON POR DEFECTO, Y LO APAGA EL JUGADOR.</b>
+     *
+     * <p>El DEFAULT sale del archivo del jugador (`config/organellium-light.properties`), que es lo
+     * que escribe el interruptor <b>"Bloom 3D"</b> de Opciones -&gt; LUMINA
+     * (`LuminaConfig.bloom3dEnabled()`). El flag de desarrollo `organellium.bloom` (archivo del
+     * motor o `-D`) SIGUE MANDANDO: el arnes escribe ahi y un A/B no puede depender del archivo
+     * del jugador (landmines 143 y 160). (o_-)</p>
+     *
+     * <p>Si el archivo no se puede leer (la ruta aun no esta ligada), el default es ON: el efecto
+     * esta medido y es lo que el General quiere de fabrica. (^o^)</p>
+     */
+    public static final boolean ON = VULKAN && OrganelliumFlags.getBoolean(FLAG, onPorDefecto());
+
+    private static boolean onPorDefecto() {
+        try {
+            return team.visceral.organellium.glue.config.LuminaConfig.bloom3dEnabled();
+        } catch (Throwable t) {
+            return true;
+        }
+    }
     // GANANCIA. MEDIDO en `halos` (22-11, bloom-v2): con 0,55 el alma sumaba +0,31 de luma en el
     // centro sobre un suelo de 0,125 (2,5x el suelo) y el halo se leia como una BOLA de color, no
     // como un resplandor. 0,35 deja el pico en +0,20 y sigue viendose con la escena a oscuras.
@@ -104,6 +124,15 @@ public final class OrganelliumBloom {
     private static final int MODO = OrganelliumFlags.getInt(FLAG_MODO, 0);
     private static final int FORMA = OrganelliumFlags.getInt(FLAG_FORMA, 3);
     private static final int VOLTEAR = OrganelliumFlags.getInt(FLAG_VOLTEAR, 0);
+    /**
+     * LA OCLUSION ESTRICTA, el MISMO flag que usa el campo (`OrganelliumField.STRICT_OCCLUSION`).
+     *
+     * <p>Se lee por separado a proposito: si el bloom usara otra regla, un emisor tapado para la
+     * luz podria dejar halo (o al reves) y el sistema tendria DOS verdades de oclusion. Mismo
+     * flag, mismo default. (x_x)</p>
+     */
+    private static final boolean ESTRICTA =
+            OrganelliumFlags.getBoolean("organellium.light.field.strictOcclusion", true);
 
     private static final String NOMBRE_ADD = "organellium_bloom_add";
 
@@ -114,7 +143,7 @@ public final class OrganelliumBloom {
     private static final int LISTA_BYTES = LISTA_UINTS * Integer.BYTES;
     private static final int SLOTS = 1024;              // 16 x 4 x 16 secciones (BOX del anillo)
 
-    private static final int PUSH_LISTA_BYTES = 32;     // 3 ints + 3 floats + float + uint
+    private static final int PUSH_LISTA_BYTES = 36;     // 3 ints + 3 floats + float + 2 uints
     private static final int PUSH_SPLAT_BYTES = 96;     // mat4 + vec2 + 2 floats + 2 uints
 
     private static final ByteBuffer PUSH_LISTA =
@@ -189,7 +218,8 @@ public final class OrganelliumBloom {
             }
             if (pLista == null) {
                 pLista = new ComputePipeline("basic/bloom_list/bloom_list",
-                        new int[]{VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER},
+                        new int[]{VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,
+                                VK_DESCRIPTOR_TYPE_STORAGE_BUFFER},
                         PUSH_LISTA_BYTES);
             }
             if (pSplat == null) {
@@ -204,8 +234,8 @@ public final class OrganelliumBloom {
                 PipelineManager manager = Renderer.getInstance().getPipelineManager();
                 manager.registerPipeline(NOMBRE_ADD, pAdd);
                 LOGGER.info("[bloom] cadena lista: ganancia={} radio={} radioNivel={} alcance={}"
-                                + " modo={} forma={} voltear={} tope={}",
-                        GANANCIA, RADIO, RADIO_NIVEL, ALCANCE, MODO, FORMA, VOLTEAR, TOPE);
+                                + " modo={} forma={} voltear={} tope={} oclusionEstricta={}",
+                        GANANCIA, RADIO, RADIO_NIVEL, ALCANCE, MODO, FORMA, VOLTEAR, TOPE, ESTRICTA);
             }
             return pAdd != null && pLista != null && pSplat != null && bloom != null && lista != null;
         } catch (Throwable t) {
@@ -239,12 +269,16 @@ public final class OrganelliumBloom {
             // 1) EL CONTADOR A CERO. `vkCmdFillBuffer` en device: 4 bytes, y hace falta barrera
             //    porque la escribe TRANSFER y la leen los atomicAdd del compute.
             vkCmdFillBuffer(cb, lista.getId(), 0L, Integer.BYTES, 0);
-            VkBufferMemoryBarrier.Buffer b1 = VkBufferMemoryBarrier.calloc(2, stack);
+            VkBufferMemoryBarrier.Buffer b1 = VkBufferMemoryBarrier.calloc(3, stack);
             fillBarrier(b1.get(0), lista.getId(), 0L, VK_WHOLE_SIZE,
                     VK_ACCESS_TRANSFER_WRITE_BIT, VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT);
             //    El registro de emisores lo sube `SectionEmitters` por TRANSFER: sin esta barrera el
             //    compute puede leer la version anterior (o basura). (o_-)
             fillBarrier(b1.get(1), SectionEmitters.buffer().getId(), 0L, VK_WHOLE_SIZE,
+                    VK_ACCESS_TRANSFER_WRITE_BIT, VK_ACCESS_SHADER_READ_BIT);
+            //    Y la REJILLA DE OCUPACION, que la sube `VoxelOccupancyProbe` por TRANSFER: la
+            //    oclusion del bloom la lee, y sin barrera podria leer la version de antes. (o_-)
+            fillBarrier(b1.get(2), VoxelOccupancyBuffer.buffer().getId(), 0L, VK_WHOLE_SIZE,
                     VK_ACCESS_TRANSFER_WRITE_BIT, VK_ACCESS_SHADER_READ_BIT);
             vkCmdPipelineBarrier(cb, VK_PIPELINE_STAGE_TRANSFER_BIT,
                     VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, 0, null, b1, null);
@@ -259,12 +293,15 @@ public final class OrganelliumBloom {
             PUSH_LISTA.putFloat((float) cam.z);
             PUSH_LISTA.putFloat(ALCANCE);
             PUSH_LISTA.putInt(TOPE);
+            PUSH_LISTA.putInt(ESTRICTA ? 1 : 0);
             PUSH_LISTA.flip();
             pLista.bind(cb);
             pLista.pushConstants(cb, PUSH_LISTA);
             pLista.bindResources(cb,
                     new ComputePipeline.BufferResource(SectionEmitters.buffer().getId(), 0, VK_WHOLE_SIZE),
-                    new ComputePipeline.BufferResource(lista.getId(), 0, VK_WHOLE_SIZE));
+                    new ComputePipeline.BufferResource(lista.getId(), 0, VK_WHOLE_SIZE),
+                    new ComputePipeline.BufferResource(VoxelOccupancyBuffer.buffer().getId(), 0,
+                            VK_WHOLE_SIZE));
             pLista.dispatch(cb, SLOTS / 64, 1, 1);
 
             // 3) EL SPLAT: la lista escribe con SHADER_WRITE y esto la lee => barrera compute->compute
