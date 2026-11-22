@@ -719,6 +719,25 @@ elseif ($Escena -eq 'halos') {
         'tp @s 0 230 0 180 90;wait 1500')
     Write-Host '[captura] escena=halos (redstone nivel 7 y alma nivel 10, separadas 28, cenital a medianoche)'
 }
+elseif ($Escena -eq 'lava') {
+    # ============ UNA MASA DE EMISORES: LA PISCINA DE LAVA (2026-11-22) ============
+    # POR QUE EXISTE: reporte del General jugando -"en masas de luz como la lava se ven estos orbes
+    # de bloom muy pedorros"-, con la foto de una piscina. Cada bloque de lava es un emisor de nivel
+    # 15, asi que un halo POR BLOQUE con el radio en texeles (medio bloque) daba una cuspide por
+    # bloque: una cuadricula de orbes. Esta escena es la MISMA foto (piscina 17x17, camara 15
+    # bloques encima mirando abajo) para juzgar la forma: la meta no es "mas brillo", es UNA meseta
+    # con el borde redondeado y sin cuspides dentro.
+    #
+    # Se juzga con A/B sobre el MISMO mundo (`-KeepSaves`) y bloom ON/OFF, o con dos radios
+    # (`organellium.bloom.radioBloques`): el orbe no se ve en un delta global, se ve en la FORMA.
+    $Cmds = ('gamerule sendCommandFeedback false;gamerule doDaylightCycle false;time set midnight;' +
+        'gamemode spectator;wait 20;' +
+        'fill -24 196 -24 24 210 24 minecraft:air;wait 4;' +
+        'fill -20 199 -20 20 199 20 minecraft:smooth_stone;wait 4;' +
+        'fill -8 199 -8 8 199 8 minecraft:lava;wait 6;' +
+        'tp @s 0 214 0 180 89;wait 1500')
+    Write-Host '[captura] escena=lava (piscina 17x17 de lava: masa de emisores, sin orbes)'
+}
 elseif ($Escena -eq 'halos-tapado') {
     # ============== LA OCLUSION DEL BLOOM, CON UNA LOSA EN MEDIO (2026-11-22) ==============
     # La MISMA escena que `halos` (dos emisores debiles separados 28, cenital a medianoche) mas una

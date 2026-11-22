@@ -70,10 +70,17 @@ public final class OrganelliumBloom {
     public static final String FLAG = "organellium.bloom";
     /** Ganancia del halo (un solo sitio: aqui; el splat escribe energia cruda). */
     public static final String FLAG_GANANCIA = "organellium.bloom.ganancia";
-    /** Radio del NUCLEO (R), en texeles del buffer (cuarto de resolucion). */
-    public static final String FLAG_RADIO = "organellium.bloom.radio";
+    /**
+     * Radio del NUCLEO (R) en <b>BLOQUES del mundo</b>, no en texeles.
+     *
+     * <p>[DELTA] S4-undecies (2026-11-22) MEDIDO con la foto de una piscina de lava: en texeles el
+     * radio valia medio bloque y cada bloque de lava pintaba su propio orbe. El radio de un
+     * resplandor es del mundo; el splat lo proyecta con la profundidad. (x_x)</p>
+     */
+    public static final String FLAG_RADIO = "organellium.bloom.radioBloques";
     /** Texeles de R por nivel de luz: el nucleo de un nivel 15 es mas ancho que el de uno de 7. */
-    public static final String FLAG_RADIO_NIVEL = "organellium.bloom.radioNivel";
+    /** Bloques de radio que anade cada nivel de luz (un nivel 15 brilla mas ancho que uno de 7). */
+    public static final String FLAG_RADIO_NIVEL = "organellium.bloom.radioNivelBloques";
     /** Alcance desde la camara, en bloques: mas lejos no aporta halo. */
     public static final String FLAG_ALCANCE = "organellium.bloom.alcance";
     /** 0 normal, 1 SONDA (gradiente), 2 ATLAS (el bloom en crudo). Instrumentos del PASE. */
@@ -118,8 +125,8 @@ public final class OrganelliumBloom {
     // R del NUCLEO. MEDIDO el 22-11 en `bloom-suave-gauss`: con R=9 la gaussiana cortaba en seco
     // y el halo era una BOLA de 72 px. Con la forma de lente (Lorentziana^2, corte a 3,5R) R=4,5
     // deja el nucleo en ~36 px y la cola llega a ~157 px apagandose sin borde.
-    private static final float RADIO = OrganelliumFlags.getFloat(FLAG_RADIO, 4.5f);
-    private static final float RADIO_NIVEL = OrganelliumFlags.getFloat(FLAG_RADIO_NIVEL, 0.35f);
+    private static final float RADIO = OrganelliumFlags.getFloat(FLAG_RADIO, 1.5f);
+    private static final float RADIO_NIVEL = OrganelliumFlags.getFloat(FLAG_RADIO_NIVEL, 0.07f);
     private static final float ALCANCE = OrganelliumFlags.getFloat(FLAG_ALCANCE, 96.0f);
     private static final int MODO = OrganelliumFlags.getInt(FLAG_MODO, 0);
     private static final int FORMA = OrganelliumFlags.getInt(FLAG_FORMA, 3);
@@ -144,13 +151,16 @@ public final class OrganelliumBloom {
     private static final int SLOTS = 1024;              // 16 x 4 x 16 secciones (BOX del anillo)
 
     private static final int PUSH_LISTA_BYTES = 36;     // 3 ints + 3 floats + float + 2 uints
-    private static final int PUSH_SPLAT_BYTES = 96;     // mat4 + vec2 + 2 floats + 2 uints
+    // mat4 (64) + vec2 (8) + 2 floats (8) + 3 uints (12) + float projY (4) = 96.
+    private static final int PUSH_SPLAT_BYTES = 96;
 
     private static final ByteBuffer PUSH_LISTA =
             ByteBuffer.allocateDirect(PUSH_LISTA_BYTES).order(ByteOrder.LITTLE_ENDIAN);
     private static final ByteBuffer PUSH_SPLAT =
             ByteBuffer.allocateDirect(PUSH_SPLAT_BYTES).order(ByteOrder.LITTLE_ENDIAN);
     private static final float[] MVP = new float[16];
+    /** P[1][1] de la proyeccion del frame (escala vertical): bloques -> texeles en el splat. (o_-) */
+    private static float PROJ_Y = 1.0f;
 
     private static StorageBuffer lista;
     private static VulkanImage bloom;
@@ -233,9 +243,10 @@ public final class OrganelliumBloom {
                 pAdd = PipelineRegistry.get(BloomAddPipeline.class);
                 PipelineManager manager = Renderer.getInstance().getPipelineManager();
                 manager.registerPipeline(NOMBRE_ADD, pAdd);
-                LOGGER.info("[bloom] cadena lista: ganancia={} radio={} radioNivel={} alcance={}"
-                                + " modo={} forma={} voltear={} tope={} oclusionEstricta={}",
-                        GANANCIA, RADIO, RADIO_NIVEL, ALCANCE, MODO, FORMA, VOLTEAR, TOPE, ESTRICTA);
+                LOGGER.info("[bloom] cadena lista: ganancia={} radio={}b radioNivel={}b/nivel alcance={}"
+                                + " modo={} forma={} voltear={} tope={} oclusionEstricta={} projY={}",
+                        GANANCIA, RADIO, RADIO_NIVEL, ALCANCE, MODO, FORMA, VOLTEAR, TOPE, ESTRICTA,
+                        PROJ_Y);
             }
             return pAdd != null && pLista != null && pSplat != null && bloom != null && lista != null;
         } catch (Throwable t) {
@@ -263,7 +274,12 @@ public final class OrganelliumBloom {
 
         // LA MISMA matriz que ve el terreno (el evento la trae): proyeccion x model-view. Las
         // posiciones de la lista ya son RELATIVAS A LA CAMARA, que es el espacio de este motor.
-        new Matrix4f(event.getProjectionMatrix()).mul(event.getModelViewMatrix()).get(MVP);
+            Matrix4f proj = new Matrix4f(event.getProjectionMatrix());
+            new Matrix4f(proj).mul(event.getModelViewMatrix()).get(MVP);
+            // [DELTA] S4-undecies (2026-11-22): la escala vertical de la proyeccion (1/tan(fovY/2)).
+            // La necesita el splat para pasar BLOQUES a texeles: sin ella el radio seria de pantalla
+            // y una masa de lava volveria a salir en orbes. (o_-)
+            PROJ_Y = proj.m11();
 
         try (MemoryStack stack = MemoryStack.stackPush()) {
             // 1) EL CONTADOR A CERO. `vkCmdFillBuffer` en device: 4 bytes, y hace falta barrera
@@ -335,6 +351,9 @@ public final class OrganelliumBloom {
             PUSH_SPLAT.putInt(TOPE);
             PUSH_SPLAT.putInt(FORMA);
             PUSH_SPLAT.putInt(VOLTEAR);
+            // [DELTA] S4-undecies (2026-11-22): la escala de la proyeccion (ver PROJ_Y). Sin este
+            // numero el shader no puede convertir el radio del mundo a texeles. (o_-)
+            PUSH_SPLAT.putFloat(PROJ_Y);
             PUSH_SPLAT.flip();
             pSplat.bind(cb);
             pSplat.pushConstants(cb, PUSH_SPLAT);

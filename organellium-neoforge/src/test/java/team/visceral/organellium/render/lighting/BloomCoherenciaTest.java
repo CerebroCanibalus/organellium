@@ -151,6 +151,30 @@ class BloomCoherenciaTest {
     }
 
     /**
+     * **EL RADIO DEL HALO ES DEL MUNDO, NO DE LA PANTALLA.**
+     *
+     * <p>Medido con la foto de una piscina de lava: con el radio en texeles (medio bloque) cada
+     * bloque de lava pintaba su propio orbe y la masa salia en cuadricula. El radio tiene que
+     * proyectarse con la profundidad (`projY`) y la masa tiene que combinarse por MAXIMO (la fuente
+     * que mas aporta, landmine 144). Si alguien vuelve a poner un radio fijo en texeles o la suma,
+     * el defecto vuelve SIN error: por eso la puerta. (x_x)</p>
+     */
+    @Test
+    void elRadioDelHaloEsDelMundoNoDeLaPantalla() throws Exception {
+        String splat = shader("basic/bloom_splat/bloom_splat.csh");
+        assertTrue(splat.contains("float projY;"), "el push tiene que llevar la escala de la proyeccion");
+        assertTrue(splat.contains("txPorBloque = pc.projY"), "el radio se proyecta con la profundidad");
+        assertTrue(splat.contains("* txPorBloque"), "el radio sale en BLOQUES por la escala proyectada");
+        assertTrue(splat.contains("acc = max(acc,"), "una masa de emisores se combina por MAXIMO");
+        assertFalse(splat.contains("acc += c * w"), "la suma deja festones en el borde de la masa");
+        String java = leer(JAVA.resolve("OrganelliumBloom.java"));
+        assertTrue(java.contains("PUSH_SPLAT.putFloat(PROJ_Y)"), "el Java tiene que escribir projY");
+        assertTrue(java.contains("PROJ_Y = proj.m11()"), "projY es la P[1][1] de la proyeccion");
+        assertTrue(java.contains("PUSH_SPLAT_BYTES = 96"),
+                "el push mide 96 B (mat4 64 + vec2 8 + 2f 8 + 3u 12 + projY 4)");
+    }
+
+    /**
      * **EL BLOOM NO DIBUJA EL HALO DE LO QUE NO SE VE.**
      *
      * <p>La oclusion es de la LISTA (una linea de vista por emisor, con la MISMA rejilla y la MISMA

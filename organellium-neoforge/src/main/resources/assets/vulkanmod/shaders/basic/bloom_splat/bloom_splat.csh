@@ -32,12 +32,13 @@ layout (binding = 1, rgba16f) writeonly uniform image2D bloomDest;
 layout (push_constant) uniform SplatPush {
     mat4 mvp;               // 64 B, columna mayor (JOML)
     vec2 tam;               // resolucion del buffer del bloom
-    float radio;            // radio base del halo, en texeles de ESTE buffer
-    float radioNivel;       // texeles de radio por nivel de luz
+    float radio;            // radio base del halo, en BLOQUES del mundo (se proyecta)
+    float radioNivel;       // bloques de radio por nivel de luz
     uint tope;              // emisores que se recorren como maximo
     uint forma;             // 0 = gaussiana, 1 = disco duro (PRUEBA de proyeccion),
                             // 2 = NUCLEO + FALDA (la forma de un bloom de lente)
     uint voltearY;          // 1 = invertir la Y de la proyeccion
+    float projY;            // P[1][1] de la proyeccion (1/tan(fovY/2)): pasa bloques a texeles
 } pc;
 
 const uint ENTRADA = 8u;
@@ -71,7 +72,21 @@ void main() {
         float y = (pc.voltearY == 1u) ? (0.5 + ndc.y * 0.5) : (0.5 - ndc.y * 0.5);
         vec2 uv = vec2(ndc.x * 0.5 + 0.5, y);
         vec2 d = (uv - centro) * pc.tam;    // distancia en TEXELES de este buffer
-        float r = pc.radio + pc.radioNivel * level;
+        // [DELTA] S4-undecies (2026-11-22) **EL RADIO ES DEL MUNDO, NO DE LA PANTALLA.**
+        //
+        // MEDIDO con la foto del General de una piscina de lava: el halo era un ORIBE por bloque de
+        // lava, en cuadricula. La causa: `radio` estaba en TEXELES (4,5 + 0,35*nivel ~ medio bloque
+        // a 10 bloques), asi que cada emisor pintaba su propia cuspide y los bloques de una masa
+        // (lava: TODOS son nivel 15 y estan a 1 bloque) se veian uno a uno. Un rayo de dispersion
+        // tiene un radio en BLOQUES: se proyecta con la profundidad y entonces una masa se solapa.
+        //
+        // La escala: `clip.w` es la profundidad de vista, `projY = 1/tan(fovY/2)`, y un bloque a
+        // profundidad w ocupa `projY * 0.5 * tam.y / w` texeles (ndc = projY/w, y el buffer cubre
+        // 2 unidades de ndc). Se acota por abajo para que una fuente lejana no desaparezca y por
+        // arriba para que un bloque pegado a la camara no se coma la pantalla. (x_x)
+        float prof = max(clip.w, 0.5);
+        float txPorBloque = pc.projY * 0.5 * pc.tam.y / prof;
+        float r = clamp((pc.radio + pc.radioNivel * level) * txPorBloque, 2.0, 160.0);
         float d2 = dot(d, d);
         // EL CORTE DEPENDE DE LA FORMA. Con la gaussiana, R ya es el borde visible. Con la
         // Lorentziana el corte tiene que ser MUCHO mas lejos o el halo no tiene cola: y una cola
@@ -109,7 +124,15 @@ void main() {
         }
         // La ENERGIA por nivel: un nivel 15 (lava) pesa 1 y uno de 7 (redstone) 0,47. Es la misma
         // idea que el alcance `level*2` del far tier: lo debil no puede tener un halo de lava. (o_-)
-        acc += c * w * (level / 15.0) * vis;
+        //
+        // [DELTA] S4-undecies (2026-11-22) **SE COMBINA POR MAXIMO, NO POR SUMA.**
+        //
+        // Una masa de emisores (lava, un incendio) suma decenas de halos en el mismo texel: con la
+        // suma el interior se va a 8 y el recorte lo aplana, y en los BORDES de la masa quedan
+        // festones (los halos que sobresalen uno a uno). Con el maximo, la masa da UNA meseta del
+        // color del emisor mas fuerte y el borde lo redondea el propio kernel: es la misma politica
+        // que la ley de la luz (landmine 144: manda la fuente que MAS aporta). (o_-)
+        acc = max(acc, c * w * (level / 15.0) * vis);
     }
 
     imageStore(bloomDest, px, vec4(clamp(acc, 0.0, 8.0), 1.0));
