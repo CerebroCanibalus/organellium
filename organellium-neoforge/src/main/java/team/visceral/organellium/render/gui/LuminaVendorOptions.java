@@ -77,6 +77,7 @@ public final class LuminaVendorOptions {
                 new OptionBlock(
                         Component.translatable("organellium.options.blocks.light_world").getString(),
                         new net.vulkanmod.config.option.Option<?>[] {
+                                dynamicLightOption(),
                                 dynamicLightRadiusOption(),
                                 dayLuminosityOption(),
                                 nightLuminosityOption()
@@ -195,6 +196,26 @@ public final class LuminaVendorOptions {
      * porque cada escalon casi duplica el area iluminada. El formatter traduce indice -&gt; radio.
      * (⌒‿⌒)</p>
      */
+    /**
+     * [DELTA] S4-undecies (2026-11-22) **EL INTERRUPTOR QUE FALTABA: la luz dinamica.**
+     *
+     * <p>El General lo reporto jugando: "no me estaba funcionando la luz dinamica (ir con una
+     * antorcha en la mano)". La pagina tenia el RADIO y el BRILLO pero no el ON/OFF: el flag vivia
+     * solo en {@code config/organellium-engine.properties} con default OFF (landmine 102: un camino
+     * que se enciende editando un archivo no existe). Ahora default ON y con boton.</p>
+     *
+     * <p>Se aplica al REINICIAR: {@code DynLightSource.ENABLED} es {@code static final} (el
+     * contrato de esta pagina). El getter/setter van a {@code DynLightSource} para no tener dos
+     * verdades. (o_-)</p>
+     */
+    private static net.vulkanmod.config.option.Option<Boolean> dynamicLightOption() {
+        return new SwitchOption(
+                Component.translatable("organellium.options.dynamic_light.name"),
+                team.visceral.organellium.render.chunk.DynLightSource::setDynamicLightEnabled,
+                team.visceral.organellium.render.chunk.DynLightSource::dynamicLightEnabled)
+                .setTooltip(Component.translatable("organellium.options.dynamic_light.tooltip"));
+    }
+
     private static net.vulkanmod.config.option.Option<Integer> dynamicLightRadiusOption() {
         net.vulkanmod.config.option.RangeOption option = new net.vulkanmod.config.option.RangeOption(
                 Component.translatable("organellium.options.dynamic_light_radius.name"),

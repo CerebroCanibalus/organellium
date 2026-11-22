@@ -128,10 +128,46 @@ public final class DynLightSource {
      * por Gradle, y el CACHE DE CONFIGURACION de Gradle puede reusar una configuracion vieja =&gt; el
      * cliente recibe el valor de otra corrida (medido el 2026-10-21).</p>
      */
+    public static final String FLAG = "organellium.render.dynamicLight";
+
+    /**
+     * [DELTA] S4-undecies (2026-11-22) <b>ON POR DEFECTO, Y CON INTERRUPTOR EN EL MENU.</b>
+     *
+     * <p>El General lo reporto jugando ("no me estaba funcionando la luz dinamica: ir con una
+     * antorcha en la mano") y el motivo era el de la landmine 102: el flag vivia SOLO en el archivo
+     * del motor, con default OFF, y la pagina de LUMINA tenia el radio y el brillo pero NO el
+     * interruptor. Un camino que solo se enciende editando un archivo no existe.</p>
+     *
+     * <p>El valor efectivo sale de {@link OrganelliumFlags} (el {@code -D} explicito manda y el
+     * arnes lo usa) con el default de fabrica ON. Es un {@code static final}: se aplica al
+     * reiniciar, como el resto de la pagina. (o_-)</p>
+     */
     private static final boolean ENABLED =
             team.visceral.organellium.glue.config.LuminaConfig.engineEnabled()
-                    && team.visceral.organellium.glue.config.OrganelliumFlags
-                            .getBoolean("organellium.render.dynamicLight", false);
+                    && team.visceral.organellium.glue.config.OrganelliumFlags.getBoolean(FLAG, true);
+
+    /**
+     * El valor EFECTIVO del flag, releido del archivo (lo que muestra el interruptor del menu).
+     *
+     * <p>NO se puede leer {@link #ENABLED}: es {@code static final} y el jugador acaba de tocar el
+     * boton; el archivo es la verdad que sobrevive al reinicio. Mismo contrato que
+     * {@code LuminaConfig.bloom3dEnabled()}. (o_-)</p>
+     */
+    public static boolean dynamicLightEnabled() {
+        return team.visceral.organellium.glue.config.LuminaConfig.engineEnabled()
+                && team.visceral.organellium.glue.config.OrganelliumFlags.getBoolean(FLAG, true);
+    }
+
+    /** Escribe el interruptor en el archivo del motor (la proxima sesion lo lee al cargar la clase). (o_-) */
+    public static void setDynamicLightEnabled(boolean on) {
+        try {
+            team.visceral.organellium.glue.config.EngineAutoConfig
+                    .writeUserValue(FLAG, Boolean.toString(on));
+        } catch (java.io.IOException e) {
+            org.apache.logging.log4j.LogManager.getLogger("Organellium")
+                    .warn("[DynLight] no pude guardar {}={}", FLAG, on, e);
+        }
+    }
 
     /**
      * [DELTA] L2b: GANANCIA de la luz dinamica. Es la unica perilla de brillo y se lee de una

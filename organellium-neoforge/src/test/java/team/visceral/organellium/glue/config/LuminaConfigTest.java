@@ -179,6 +179,35 @@ public class LuminaConfigTest {
                 "si persist() no escribe el bloom, el interruptor del menu no sobrevive al reinicio");
     }
 
+    /**
+     * [DELTA] S4-undecies (2026-11-22) **LA LUZ DINAMICA TIENE INTERRUPTOR Y NACE ENCENDIDA.**
+     *
+     * <p>El General lo reporto jugando: "no me estaba funcionando la luz dinamica (ir con una
+     * antorcha en la mano)". El flag existia (`organellium.render.dynamicLight`) pero vivia SOLO en
+     * el archivo del motor con default OFF, y la pagina de LUMINA tenia el radio y el brillo sin el
+     * ON/OFF: landmine 102 (un camino que se enciende editando un archivo no existe). Esta puerta
+     * vigila las tres piezas: el default ON, el getter/setter publicos y el boton en la pagina.
+     * Es lectura de fuente (0 corridas): el efecto en pantalla se juzga con una captura. (o_-)</p>
+     */
+    @Test
+    void laLuzDinamicaNaceEncendidaYTieneInterruptorEnElMenu() throws Exception {
+        String dyn = Files.readString(Path.of(
+                "src/main/java/team/visceral/organellium/render/chunk/DynLightSource.java"));
+        assertTrue(dyn.contains("getBoolean(FLAG, true)"),
+                "el default del flag tiene que ser ON (era false y no habia boton)");
+        assertTrue(dyn.contains("public static boolean dynamicLightEnabled()"),
+                "el menu necesita un getter del valor EFECTIVO (no del static final)");
+        assertTrue(dyn.contains("public static void setDynamicLightEnabled(boolean on)"),
+                "y un setter que escriba el archivo del motor");
+
+        String gui = Files.readString(Path.of(
+                "src/main/java/team/visceral/organellium/render/gui/LuminaVendorOptions.java"));
+        assertTrue(gui.contains("dynamicLightOption(),"),
+                "el interruptor tiene que estar en la pagina de LUMINA, no solo en el archivo");
+        assertTrue(gui.contains("DynLightSource::dynamicLightEnabled"),
+                "el boton lee el MISMO getter que el motor: una sola verdad");
+    }
+
     /** El nombre del motor y su acronimo. */
     @Test
     void theEngineIsCalledLumina() {
