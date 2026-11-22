@@ -27,7 +27,20 @@ void main() {
         color += texture(Sampler1, texCoord).rgb * KawaseComposite.x;
     }
     if (KawaseComposite.w > 0.5) {
-        color += texture(Sampler2, texCoord).rgb * KawaseComposite.y;
+        vec3 bloomTexel = texture(Sampler2, texCoord).rgb;
+        // [DELTA] S4-decies-quinquies (2026-11-21) **EL INSTRUMENTO DEL ATLAS: GANANCIA NEGATIVA.**
+        //
+        // POR QUE: con `umbral=0` la cadena LAVA la imagen, y con CUALQUIER umbral > 0 (0,70 / 0,45 /
+        // 0,18) el resultado es negro AL BIT. Eso deja dos causas y una foto no las separa: (a) el
+        // bright pass no deja pasar ni un texel, o (b) deja pasar un valor tan pequeno que se pierde.
+        // Con la ganancia NEGATIVA se pinta el ATLAS del bloom ampliado |ganancia|x y sin escena: o se
+        // ve el halo (b, el umbral entra y hace falta mas ganancia) o se ve NEGRO (a, el bright pass
+        // esta muerto). Es el mismo alfabeto que el `gain<0` del gather de la luz. (o_-)
+        if (KawaseComposite.y < 0.0) {
+            fragColor = vec4(clamp(bloomTexel * (-KawaseComposite.y), 0.0, 1.0), 1.0);
+            return;
+        }
+        color += bloomTexel * KawaseComposite.y;
     }
 
     fragColor = vec4(color, 1.0);

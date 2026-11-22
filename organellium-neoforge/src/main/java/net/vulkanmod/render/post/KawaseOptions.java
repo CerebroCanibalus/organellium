@@ -41,23 +41,19 @@ public final class KawaseOptions {
 
     // Defaults. GLOW: umbral ALTO (solo lo realmente brillante) + ganancia media.
     //
-    // BLOOM: **EL UMBRAL VIVE EN EL ESPACIO DEL SHADER, NO EN EL DEL PNG.** MEDIDO el 21-11 en la
-    // escena `halos` (medianoche, antorchas de redstone y alma), y se llevo cuatro corridas:
-    //   * en el PNG el maximo es 0,760, el p99 0,311 y el suelo sin luz 0,125;
-    //   * con `umbral=0` la cadena LAVA la imagen entera (luma media 0,931 con ganancia 4) => el pase
-    //     corre, lee la escena y el compuesto se aplica;
-    //   * con `umbral=0,45` y con `umbral=0,70` el resultado es EXACTAMENTE negro, incluso con
-    //     ganancia 4 (media 0,08670 contra 0,08673 del brazo apagado) => no pasa ni un texel.
-    // La unica explicacion que cuadra con las dos: **el pase lee la escena en LINEAL** (el PNG esta
-    // codificado) y el umbral 0,45 del shader equivale a ~0,70 del PNG, donde solo hay SIETE pixeles
-    // (las puntas de las llamas). Por eso el umbral se calibra AQUI, en lineal: 0,18 es ~0,46 del PNG,
-    // o sea "la llama y el corazon de un charco grande, no la pared".
-    // Ganancia 0,35: con 5 niveles el `up` acumula los niveles, asi que la llama ya clipea a blanco en
-    // su nucleo y el halo cae en 2-3 bloques. "Muy suave" = el radio, no el silencio.
+    // BLOOM: **LOS HECHOS MEDIDOS, sin teoria** (escena `halos`, medianoche, antorchas de redstone y
+    // alma; cuatro corridas el 21-11):
+    //   * `umbral=0`: la cadena LAVA la imagen entera (luma media 0,931 con ganancia 4) => el pase
+    //     corre, lee la escena, el compuesto se aplica y la captura del banco SI contiene el post.
+    //   * `umbral=0,70`, `0,45` y `0,18`, INCLUSO con ganancia 4: resultado EXACTAMENTE negro (media
+    //     0,08670 contra 0,08673 del brazo apagado; perfil radial identico al bit).
+    // O sea: **cualquier umbral > 0 deja de pasar**, y eso NO es una escala mal elegida (bajar de 0,70
+    // a 0,18 no cambio nada). Esta ABIERTO: el instrumento es la GANANCIA NEGATIVA (pinta el atlas del
+    // bloom ampliado |ganancia|x y sin escena; ver `clampGain` y `kawase_composite.fsh`).
+    // El valor de abajo es PROVISIONAL hasta que ese instrumento diga si el atlas esta vacio o solo
+    // tenue. En el PNG de la escena: maximo 0,760, p99 0,311, suelo sin luz 0,125.
     // OJO, EL AVISO SIGUE EN PIE (docs/plans/light-quality.md 2.5): un blur POST difumina la IMAGEN,
-    // no solo la luz; el umbral es lo unico que separa "fuente" de "superficie muy iluminada", y de dia
-    // el cielo y la nieve pasan de 0,46 en el PNG. Si molesta, `organellium.render.bloom.threshold`
-    // arriba (en la misma escala lineal) o `...bloom=false`.
+    // no solo la luz; el umbral es lo unico que separa "fuente" de "superficie muy iluminada".
     public static final float DEFAULT_GLOW_GAIN = 0.60f;
     public static final float DEFAULT_BLOOM_GAIN = 0.35f;
     public static final float DEFAULT_GLOW_THRESHOLD = 0.75f;
@@ -126,9 +122,17 @@ public final class KawaseOptions {
         }
     }
 
-    /** Ganancia acotada a [0, 4] (fuera de rango = error de tipeo, no una intencion). */
+    /**
+     * Ganancia acotada a [-64, 4].
+     *
+     * <p>[DELTA] S4-decies-quinquies (2026-11-21): el limite INFERIOR es negativo a proposito. Una
+     * ganancia NEGATIVA es el INSTRUMENTO del atlas: el composite pinta el atlas del bloom ampliado
+     * |ganancia|x y sin escena (ver `kawase_composite.fsh`), que es lo que separa "el bright pass no
+     * deja pasar nada" de "deja pasar un valor pequeno". Es el mismo alfabeto que el `gain&lt;0` del
+     * gather de la luz (`field_far.csh`). Con ganancia 0 el efecto es inerte, como siempre. (o_-)</p>
+     */
     private static float clampGain(float v) {
-        if (!(v >= 0.0f)) {
+        if (!(v >= -64.0f)) {
             return 0.0f;
         }
         return Math.min(v, 4.0f);
