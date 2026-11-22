@@ -40,13 +40,21 @@ public final class KawaseOptions {
     public static final int BLOOM_LEVELS = 5;
 
     // Defaults. GLOW: umbral ALTO (solo lo realmente brillante) + ganancia media.
-    // BLOOM: **UMBRAL ALTO** (0,70: solo la FUENTE, no la pared iluminada) + ganancia baja => "muy
-    // suave". Antes era 0,35 (casi todo entraba) y eso pinta un halo sobre las texturas iluminadas, que
-    // es el aviso de `docs/plans/light-quality.md` 2.5: un blur POST difumina la IMAGEN, no solo la luz.
+    // BLOOM: **el umbral sale de la DISTRIBUCION de la imagen, no de una intuicion.** MEDIDO el 21-11
+    // en la escena `halos` (medianoche, antorchas de redstone y alma): el maximo ABSOLUTO de la imagen
+    // es 0,760, el p99 es 0,311 y el suelo sin luz 0,125. O sea que la escena es LDR y no llega a 1:
+    // un umbral "de HDR" (0,70, el primer intento) no enciende NADA -las dos fotos salieron identicas
+    // al bit- y uno de 0,35 (el viejo) mete casi toda la pared iluminada. 0,45 deja fuera el suelo y
+    // las paredes y entra la LLAMA con suavidad.
+    // Ganancia: con 5 niveles el `up` acumula varios niveles, asi que 0,45 sobre una llama ya se ve.
+    // OJO, EL AVISO SIGUE EN PIE (docs/plans/light-quality.md 2.5): un blur POST difumina la IMAGEN,
+    // no solo la luz; el umbral es lo unico que separa "fuente" de "superficie muy iluminada", y de dia
+    // las superficies al sol pasan de 0,45 => el cielo y el terreno claro tambien se suavizan. Si eso
+    // molesta, `organellium.render.bloom.threshold` arriba (o `...bloom=false`).
     public static final float DEFAULT_GLOW_GAIN = 0.60f;
-    public static final float DEFAULT_BLOOM_GAIN = 0.35f;
+    public static final float DEFAULT_BLOOM_GAIN = 0.45f;
     public static final float DEFAULT_GLOW_THRESHOLD = 0.75f;
-    public static final float DEFAULT_BLOOM_THRESHOLD = 0.70f;
+    public static final float DEFAULT_BLOOM_THRESHOLD = 0.45f;
 
     /**
      * LOS VALORES EFECTIVOS (`-D` > archivo del jugador > default), leidos UNA vez.
