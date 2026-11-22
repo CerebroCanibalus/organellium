@@ -719,6 +719,29 @@ elseif ($Escena -eq 'halos') {
         'tp @s 0 230 0 180 90;wait 1500')
     Write-Host '[captura] escena=halos (redstone nivel 7 y alma nivel 10, separadas 28, cenital a medianoche)'
 }
+elseif ($Escena -eq 'pilar') {
+    # ================== EL PILAR DE LAVA: LA MASA QUE ATASCA (2026-11-22) ==================
+    # Reporte del General jugando, con la foto del pilar: "me da muchísimo lag intentando cargarlo, y
+    # eso que ya está en caché". Es una columna de 5x5x55 (1.375 bloques de lava = 1.375 emisores de
+    # nivel 15), o sea el caso peor de ENTRADA de luz: secciones enteras llenas de emisores.
+    #
+    # PARA QUE SIRVE: (a) atribuir el lag -se corre con `organellium.lumina.enabled=false` en el otro
+    # brazo y se comparan `[rebuild]` y `[perfil]`-, y (b) juzgar el ALCANCE del far tier con la
+    # columna entera (el defecto que queda: a mas de ~32-48 bloques de un emisor no hay luz propia).
+    #
+    # EL AIRE VA EN LOSETAS DE 12: 41x12x41 = 20.172 bloques por fill (el tope es 32.768 y lo que
+    # pasa se rechaza EN SILENCIO, landmine 178).
+    $Cmds = ('gamerule sendCommandFeedback false;gamerule doDaylightCycle false;time set noon;' +
+        'gamemode spectator;wait 20;')
+    for ($y = 196; $y -lt 262; $y += 12) {
+        $y1 = [Math]::Min($y + 11, 261)
+        $Cmds += "fill -20 $y -20 20 $y1 20 minecraft:air;wait 3;"
+    }
+    $Cmds += ('fill -14 199 -14 14 199 14 minecraft:smooth_stone;wait 4;' +
+        'fill -2 200 -2 2 254 2 minecraft:lava;wait 6;' +
+        'tp @s 0 201 16 180 -25;wait 1500')
+    Write-Host '[captura] escena=pilar (columna de lava 5x5x55: el caso peor de entrada de luz)'
+}
 elseif ($Escena -eq 'lava') {
     # ============ UNA MASA DE EMISORES: LA PISCINA DE LAVA (2026-11-22) ============
     # POR QUE EXISTE: reporte del General jugando -"en masas de luz como la lava se ven estos orbes
