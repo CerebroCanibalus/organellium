@@ -190,6 +190,25 @@ public final class KawasePostChain {
             target.transitionImageLayout(inner, cb, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL);
         }
 
+        // [DELTA] S4-decies-quinquies (2026-11-21) **EL PIPELINE SE CREA ANTES DE BINDEAR LAS TEXTURAS.**
+        //
+        // EL BUG, y es el que hacia que el bloom no hiciera NADA con cualquier umbral > 0: aqui se
+        // bindeaban las entradas y DESPUES se llamaba a `pipelineLazy`, que en su PRIMER uso compila el
+        // SPIR-V y registra el pipeline. Esa creacion deja el selector de texturas en otro estado, asi
+        // que la PRIMERA pasada de cada cadena (la del downsample de nivel 0, que es la UNICA que lleva
+        // el umbral de brillo y la que lee la ESCENA) muestreaba una textura heredada del pase anterior:
+        // una imagen oscura con unos pocos puntos claros, que es exactamente lo que se veia en el atlas
+        // (seis puntos en el cielo, CERO en las antorchas). Las cuatro pasadas siguientes ya usaban el
+        // pipeline existente y por eso el resto de la piramide "funcionaba".
+        //
+        // LA PRUEBA EMPIRICA: la escena que lee el COMPOSITO (que crea su pipeline ANTES de bindear,
+        // ver `DefaultMainPass.blitKawaseGlowBloom`) sale IDENTICA a la foto del brazo apagado, con las
+        // llamas dentro. La misma imagen, leida por el downsample, no tenia llamas.
+        // La regla: crear el pipeline primero, bindear despues. (x_x)
+        GraphicsPipeline pipeline = pipelineLazy(pipelineName, defClass);
+        if (pipeline == null) {
+            return false;
+        }
         fb.beginRenderPass(cb, rp, stack);
         Renderer.clearViewportScale();
         Renderer.resetViewport();
@@ -197,12 +216,6 @@ public final class KawasePostChain {
 
         for (int i = 0; i < inputs.length; i++) {
             VTextureSelector.bindTexture(i, inputs[i]);
-        }
-
-        GraphicsPipeline pipeline = pipelineLazy(pipelineName, defClass);
-        if (pipeline == null) {
-            Renderer.getInstance().endRenderPass(cb);
-            return false;
         }
 
         // DrawUtil.blit fija depthTest/depthMask OFF, blend OFF y colorMask ALL: sin eso el
