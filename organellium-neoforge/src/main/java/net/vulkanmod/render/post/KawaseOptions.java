@@ -1,17 +1,29 @@
 // [DELTA] L3-Vulkan: flags y parametros de glow/bloom (post-proceso Dual-Kawase sobre el
-// backend VULKAN, canonico). Ambos efectos van DETRAS de flag con default OFF: con los flags
-// apagados el present queda BYTE-IDENTICO a hoy (no se corre ningun pase de mas).
+// backend VULKAN, canonico).
 //
-// Convencion del proyecto (AGENTS.md): kill-switch boolean + perillas float para CALIBRAR
-// sin recompilar (la iteracion visual cuesta una corrida entera por captura). TODO flag de
-// aca DEBE reenviarse en organellium-neoforge/build.gradle.kts (bloque de reforward).
+// [DELTA] S4-decies-quater (2026-11-21, pedido del General): **EL BLOOM PASA A ON POR DEFECTO** y con
+// parametros de "muy suave": entra solo lo que de verdad es una FUENTE (umbral 0,70 del canal mas alto)
+// con ganancia baja y el radio LARGO de 5 niveles (un halo ancho y tenue, no un cerco). El GLOW (radio
+// chico, umbral alto) sigue OFF: es otro efecto.
+//
+// DOS CAMBIOS DE FONDO, los dos por landmines ya pagadas:
+//   1. LOS FLAGS PASAN POR `OrganelliumFlags` (el `-D` explicito MANDA y, si no hay -D, el archivo del
+//      jugador `config/organellium-engine.properties`). Con `System.getProperty` a secas el flag no lo
+//      apagaba `-ExtraCfg` y un A/B acababa midiendo DOS VECES el mismo camino (landmine 160).
+//   2. SE LEEN UNA VEZ (campos estaticos): `EngineAutoConfig.readUserValue` lee el fichero ENTERO en
+//      cada llamada, y esto se consulta por frame. Un `readAllLines` por frame no se negocia.
+//
+// CON LOS FLAGS APAGADOS el present queda BYTE-IDENTICO a no tener post (no se corre ningun pase de
+// mas): `KawaseOptions.active()` es el unico gate y esta en `DefaultMainPass`.
 package net.vulkanmod.render.post;
+
+import team.visceral.organellium.glue.config.OrganelliumFlags;
 
 import java.util.Locale;
 
 public final class KawaseOptions {
 
-    // Kill-switch de cada efecto (default OFF => camino vanilla byte-identico).
+    // Kill-switch de cada efecto. GLOW: default OFF. BLOOM: default ON (ver la cabecera).
     public static final String GLOW_FLAG = "organellium.render.glow";
     public static final String BLOOM_FLAG = "organellium.render.bloom";
 
@@ -27,43 +39,60 @@ public final class KawaseOptions {
     public static final int GLOW_LEVELS = 3;
     public static final int BLOOM_LEVELS = 5;
 
-    // Defaults suaves. GLOW: umbral ALTO (solo lo realmente brillante) + ganancia media.
-    // BLOOM: umbral BAJO (casi todo entra) + ganancia MUY baja (halo sutil).
+    // Defaults. GLOW: umbral ALTO (solo lo realmente brillante) + ganancia media.
+    // BLOOM: **UMBRAL ALTO** (0,70: solo la FUENTE, no la pared iluminada) + ganancia baja => "muy
+    // suave". Antes era 0,35 (casi todo entraba) y eso pinta un halo sobre las texturas iluminadas, que
+    // es el aviso de `docs/plans/light-quality.md` 2.5: un blur POST difumina la IMAGEN, no solo la luz.
     public static final float DEFAULT_GLOW_GAIN = 0.60f;
-    public static final float DEFAULT_BLOOM_GAIN = 0.30f;
+    public static final float DEFAULT_BLOOM_GAIN = 0.35f;
     public static final float DEFAULT_GLOW_THRESHOLD = 0.75f;
-    public static final float DEFAULT_BLOOM_THRESHOLD = 0.35f;
+    public static final float DEFAULT_BLOOM_THRESHOLD = 0.70f;
+
+    /**
+     * LOS VALORES EFECTIVOS (`-D` > archivo del jugador > default), leidos UNA vez.
+     *
+     * <p>LOG: `KawasePostChain` publica `bloom=... umbral=... ganancia=...` al construir la cadena, o
+     * sea que el valor efectivo sale en el log antes de mirar un solo pixel (landmine 131). (o_-)</p>
+     */
+    public static final boolean GLOW_ON = OrganelliumFlags.getBoolean(GLOW_FLAG, false);
+    public static final boolean BLOOM_ON = OrganelliumFlags.getBoolean(BLOOM_FLAG, true);
+    public static final float GLOW_GAIN_EF = clampGain(OrganelliumFlags.getFloat(GLOW_GAIN_FLAG, DEFAULT_GLOW_GAIN));
+    public static final float BLOOM_GAIN_EF = clampGain(OrganelliumFlags.getFloat(BLOOM_GAIN_FLAG, DEFAULT_BLOOM_GAIN));
+    public static final float GLOW_THRESHOLD_EF = clampThreshold(
+            OrganelliumFlags.getFloat(GLOW_THRESHOLD_FLAG, DEFAULT_GLOW_THRESHOLD));
+    public static final float BLOOM_THRESHOLD_EF = clampThreshold(
+            OrganelliumFlags.getFloat(BLOOM_THRESHOLD_FLAG, DEFAULT_BLOOM_THRESHOLD));
 
     private KawaseOptions() {
     }
 
     public static boolean glow() {
-        return parseFlag(System.getProperty(GLOW_FLAG, "false"));
+        return GLOW_ON;
     }
 
     public static boolean bloom() {
-        return parseFlag(System.getProperty(BLOOM_FLAG, "false"));
+        return BLOOM_ON;
     }
 
     /** Gate unico: alguno de los dos efectos encendido => hay trabajo de post. */
     public static boolean active() {
-        return glow() || bloom();
+        return GLOW_ON || BLOOM_ON;
     }
 
     public static float glowGain() {
-        return clampGain(parseFloat(System.getProperty(GLOW_GAIN_FLAG), DEFAULT_GLOW_GAIN));
+        return GLOW_GAIN_EF;
     }
 
     public static float bloomGain() {
-        return clampGain(parseFloat(System.getProperty(BLOOM_GAIN_FLAG), DEFAULT_BLOOM_GAIN));
+        return BLOOM_GAIN_EF;
     }
 
     public static float glowThreshold() {
-        return clampThreshold(parseFloat(System.getProperty(GLOW_THRESHOLD_FLAG), DEFAULT_GLOW_THRESHOLD));
+        return GLOW_THRESHOLD_EF;
     }
 
     public static float bloomThreshold() {
-        return clampThreshold(parseFloat(System.getProperty(BLOOM_THRESHOLD_FLAG), DEFAULT_BLOOM_THRESHOLD));
+        return BLOOM_THRESHOLD_EF;
     }
 
     /** true si el string es "true" (sin importar mayusculas ni espacios). */
