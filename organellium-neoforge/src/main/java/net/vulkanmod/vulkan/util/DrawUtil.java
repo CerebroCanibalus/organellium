@@ -166,7 +166,13 @@ public class DrawUtil {
     // imagen del mundo (docs/plans/niebla-gpu.md). Lazy como los demas: con el flag
     // organellium.fog.pas apagado no se compila SPIR-V ni existe la variante en el camino. Si la
     // compilacion del shader falla: log one-shot y el frame sigue SIN niebla (kill-switch suave).
-    public static void blitNiebla() {
+    /**
+     * [DELTA] (2026-10-30) Registra el pipeline de la niebla (si no esta) y devuelve si se pudo.
+     *
+     * <p>POR QUE ESTA SEPARADO: el grafo necesita el pipeline ANTES de {@code pipelinesReady()}
+     * (el vendor lo registraba perezosamente al DIBUJAR, y el grafo no dibuja: comprueba).</p>
+     */
+    public static boolean ensureNieblaPipeline() {
         PipelineManager manager = Renderer.getInstance().getPipelineManager();
         GraphicsPipeline pipeline = manager.getPipeline(PipelineManager.PIPELINE_NIEBLA);
 
@@ -185,6 +191,12 @@ public class DrawUtil {
                 pipeline = null;
             }
         }
+        return pipeline != null;
+    }
+
+    public static void blitNiebla() {
+        ensureNieblaPipeline();
+        GraphicsPipeline pipeline = Renderer.getInstance().getPipelineManager().getPipeline(PipelineManager.PIPELINE_NIEBLA);
 
         if (pipeline != null) {
             if (!nieblaDibujado) {
@@ -201,11 +213,48 @@ public class DrawUtil {
         }
     }
 
+    /**
+     * [DELTA] (2026-10-31) EL PASE DE LA NIEBLA CON MEZCLA (docs/plans/multipass.md, Ruta B).
+     *
+     * <p>El shader escribe la FUENTE del blend (el aire y la densidad) y el hardware la mezcla con
+     * el attachment del mundo => el pase no necesita la copia del color.</p>
+     */
+    public static void blitNieblaConBlend() {
+        ensureNieblaPipeline();
+        GraphicsPipeline pipeline = Renderer.getInstance().getPipelineManager().getPipeline(PipelineManager.PIPELINE_NIEBLA);
+
+        if (pipeline != null) {
+            blitConBlend(pipeline);
+        } else if (!nieblaAvisado) {
+            nieblaAvisado = true;
+            net.vulkanmod.Initializer.LOGGER.error(
+                    "[niebla] el pipeline de la niebla es NULL: el pase NO dibuja nada");
+        }
+    }
+
     private static boolean nieblaBuildFailed;
     private static boolean nieblaDibujado;
     private static boolean nieblaAvisado;
 
     public static void blit(GraphicsPipeline blitPipeline) {
+        blit(blitPipeline, false);
+    }
+
+    /**
+     * [DELTA] (2026-10-31) EL BLIT CON MEZCLA (docs/plans/multipass.md, Ruta B).
+     *
+     * <p>El pase que mezcla NO escribe el color entero: escribe la FUENTE del blend y deja que el
+     * hardware la mezcle con el attachment que ya esta ahi. Asi la niebla se aplica EN SITIO sobre
+     * el framebuffer del mundo sin copiarlo antes (~8,3 MB/frame a 1080p).</p>
+     *
+     * <p>EL ALPHA: los factores de alpha son ZERO/ONE => el alpha del DESTINO no se toca (el canal
+     * alpha del mundo lo usa el historial del TAA; el camino viejo lo escribia intacto).</p>
+     */
+    public static void blitConBlend(GraphicsPipeline blitPipeline) {
+        blit(blitPipeline, true);
+    }
+
+    private static void blit(GraphicsPipeline blitPipeline, boolean conBlend) {
         RenderSystem.disableCull();
         VRenderSystem.setPrimitiveTopologyGL(GL11.GL_TRIANGLES);
 
@@ -219,12 +268,35 @@ public class DrawUtil {
         // force blend off / all channels: translucent geometry may have left blending on, which would
         // mangle the alpha channel the fog shader uses for the TAA shadow history
         boolean savedBlend = net.vulkanmod.vulkan.shader.PipelineState.blendInfo.enabled;
+        var savedBlendInfo = net.vulkanmod.vulkan.shader.PipelineState.blendInfo;
         int savedColorMask = VRenderSystem.colorMask;
-        net.vulkanmod.vulkan.shader.PipelineState.blendInfo.enabled = false;
+        if (conBlend) {
+            // [DELTA] (2026-10-31) EL BLEND DE LA NIEBLA: src=SRC_ALPHA, dst=ONE_MINUS_SRC_ALPHA
+            // (rgb) y ZERO/ONE (alpha: el del destino no se toca).
+            net.vulkanmod.vulkan.shader.PipelineState.blendInfo = new net.vulkanmod.vulkan.shader.PipelineState.BlendInfo(
+                    true,
+                    org.lwjgl.vulkan.VK10.VK_BLEND_FACTOR_SRC_ALPHA,
+                    org.lwjgl.vulkan.VK10.VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA,
+                    org.lwjgl.vulkan.VK10.VK_BLEND_FACTOR_ZERO,
+                    org.lwjgl.vulkan.VK10.VK_BLEND_FACTOR_ONE,
+                    org.lwjgl.vulkan.VK10.VK_BLEND_OP_ADD);
+        } else {
+            net.vulkanmod.vulkan.shader.PipelineState.blendInfo.enabled = false;
+        }
         VRenderSystem.colorMask = net.vulkanmod.vulkan.shader.PipelineState.ColorMask.getColorMask(true, true, true, true);
 
         Renderer renderer = Renderer.getInstance();
-        renderer.bindGraphicsPipeline(blitPipeline);
+        // [DELTA] S4-decies-quinquies (2026-11-21) **EL `false` SE MIRA.** `bindGraphicsPipeline`
+        // devuelve false SIN LOG cuando la variante del pipeline no se puede construir (`getHandle`
+        // da 0) y entonces el `vkCmdDraw` sale con el pipeline ANTERIOR: un pase de pantalla completa
+        // que dibuja la imagen equivocada y deja un log limpio. Costo seis corridas encontrarlo (la
+        // cadena del bloom pintaba el color de la niebla y el atlas parecia vacio).
+        if (!renderer.bindGraphicsPipeline(blitPipeline)) {
+            net.vulkanmod.Initializer.LOGGER.error(
+                    "[blit] bindGraphicsPipeline devolvio false: el draw saldria con OTRO pipeline"
+                            + " (variante no construida). Se aborta el draw.");
+            return;
+        }
         renderer.uploadAndBindUBOs(blitPipeline);
 
         VkCommandBuffer commandBuffer = Renderer.getCommandBuffer();
@@ -232,6 +304,7 @@ public class DrawUtil {
 
         VRenderSystem.depthTest = savedDepthTest;
         VRenderSystem.depthMask = savedDepthMask;
+        net.vulkanmod.vulkan.shader.PipelineState.blendInfo = savedBlendInfo;
         net.vulkanmod.vulkan.shader.PipelineState.blendInfo.enabled = savedBlend;
         VRenderSystem.colorMask = savedColorMask;
         RenderSystem.enableCull();

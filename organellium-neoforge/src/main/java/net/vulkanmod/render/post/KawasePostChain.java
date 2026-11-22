@@ -273,14 +273,23 @@ public final class KawasePostChain {
             for (int i = 0; i < levels; i++) {
                 int w = Math.max(1, sceneW >> (i + 1));
                 int h = Math.max(1, sceneH >> (i + 1));
-                downFb[i] = Framebuffer.builder(w, h, 1, false).setFormat(TARGET_FORMAT).build();
+                // [DELTA] S4-decies-quinquies (2026-11-21) **CON PROFUNDIDAD.**
+                //
+                // MEDIDO: con `hasDepthAttachment = false` la cadena NO DIBUJABA NADA y no avisaba.
+                // Aislado con el instrumento `debug=down` (la muestra cruda de Sampler0 pintada desde
+                // el propio shader): la pasada leia un color CONSTANTE (la luma del cielo/niebla,
+                // 0,0449) => el draw salia con el pipeline ANTERIOR porque
+                // `Renderer.bindGraphicsPipeline` devuelve false SIN LOG cuando `getHandle` da 0, y
+                // `DrawUtil.blit` ignora ese false. La diferencia con el COMPOSITO -que si funciona-
+                // es que su render pass (el del swapchain) tiene profundidad y estos no. (x_x)
+                downFb[i] = Framebuffer.builder(w, h, 1, true).setFormat(TARGET_FORMAT).build();
                 down[i] = downFb[i].getColorAttachment();
                 downRp[i] = passFor(downFb[i]);
             }
             for (int i = 0; i < upCount; i++) {
                 int w = Math.max(1, sceneW >> (i + 1));
                 int h = Math.max(1, sceneH >> (i + 1));
-                upFb[i] = Framebuffer.builder(w, h, 1, false).setFormat(TARGET_FORMAT).build();
+                upFb[i] = Framebuffer.builder(w, h, 1, true).setFormat(TARGET_FORMAT).build();
                 up[i] = upFb[i].getColorAttachment();
                 upRp[i] = passFor(upFb[i]);
             }
