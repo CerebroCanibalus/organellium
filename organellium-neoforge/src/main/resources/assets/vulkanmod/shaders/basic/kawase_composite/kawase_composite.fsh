@@ -32,8 +32,11 @@ void main() {
         return;
     }
     if (KawaseComposite.w > 1.5) {
-        // INSTRUMENTO "escena": la escena TAL COMO LA LEE ESTE PASE, x4 (sin post). (x_x)
-        fragColor = vec4(clamp(texture(Sampler0, texCoord).rgb * 4.0, 0.0, 1.0), 1.0);
+        // INSTRUMENTO "escena": la escena TAL COMO LA LEE ESTE PASE, en IDENTIDAD (sin x4: a x4
+        // clipea todo lo que pase de 0,25 y la llama, que es lo que se quiere ver, desaparece). Se
+        // compara pixel a pixel con la foto del brazo apagado: si son iguales, la escena llega
+        // completa; si faltan las llamas, la imagen que lee el post no es la que se presenta. (x_x)
+        fragColor = vec4(texture(Sampler0, texCoord).rgb, 1.0);
         return;
     }
     if (KawaseComposite.w > 0.5) {
