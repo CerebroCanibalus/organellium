@@ -66,7 +66,12 @@ public final class KawaseOptions {
      * sea que el valor efectivo sale en el log antes de mirar un solo pixel (landmine 131). (o_-)</p>
      */
     public static final boolean GLOW_ON = OrganelliumFlags.getBoolean(GLOW_FLAG, false);
-    public static final boolean BLOOM_ON = OrganelliumFlags.getBoolean(BLOOM_FLAG, true);
+    // [DELTA] S4-decies-sexies (2026-11-21) **APAGADO HASTA QUE LA CADENA DIBUJE.**
+    // Estuvo ON por defecto unas horas y NO HACIA NADA: el pase de downsample lee una textura
+    // constante (landmine 202), asi que encenderlo solo pagaba el camino OFFScreen forzado. Se queda
+    // el codigo, los parametros y los dos instrumentos (`debug=escena|atlas|down`), y se enciende
+    // cuando el track de render cierre el descriptor set del downsample.
+    public static final boolean BLOOM_ON = OrganelliumFlags.getBoolean(BLOOM_FLAG, false);
     public static final float GLOW_GAIN_EF = clampGain(OrganelliumFlags.getFloat(GLOW_GAIN_FLAG, DEFAULT_GLOW_GAIN));
     public static final float BLOOM_GAIN_EF = clampGain(OrganelliumFlags.getFloat(BLOOM_GAIN_FLAG, DEFAULT_BLOOM_GAIN));
     public static final float GLOW_THRESHOLD_EF = clampThreshold(

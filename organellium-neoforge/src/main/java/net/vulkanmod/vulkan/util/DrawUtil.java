@@ -286,16 +286,17 @@ public class DrawUtil {
         VRenderSystem.colorMask = net.vulkanmod.vulkan.shader.PipelineState.ColorMask.getColorMask(true, true, true, true);
 
         Renderer renderer = Renderer.getInstance();
-        // [DELTA] S4-decies-quinquies (2026-11-21) **EL `false` SE MIRA.** `bindGraphicsPipeline`
-        // devuelve false SIN LOG cuando la variante del pipeline no se puede construir (`getHandle`
-        // da 0) y entonces el `vkCmdDraw` sale con el pipeline ANTERIOR: un pase de pantalla completa
-        // que dibuja la imagen equivocada y deja un log limpio. Costo seis corridas encontrarlo (la
-        // cadena del bloom pintaba el color de la niebla y el atlas parecia vacio).
+        // [DELTA] S4-decies-quinquies (2026-11-21) **EL `false` SE MIRA (y se dice).**
+        // `bindGraphicsPipeline` devuelve false SIN LOG cuando la variante del pipeline no se puede
+        // construir (`getHandle` da 0), y entonces el `vkCmdDraw` sale con el pipeline ANTERIOR: un
+        // pase de pantalla completa que dibuja la imagen equivocada y deja un log limpio. Costo seis
+        // corridas encontrarlo (la cadena del bloom pintaba el color de la niebla y el atlas parecia
+        // vacio). Se LOGUEA y se sigue dibujando como antes: abortar aqui cambiaria el comportamiento
+        // de pases ajenos a este diagnostico. (x_x)
         if (!renderer.bindGraphicsPipeline(blitPipeline)) {
             net.vulkanmod.Initializer.LOGGER.error(
-                    "[blit] bindGraphicsPipeline devolvio false: el draw saldria con OTRO pipeline"
-                            + " (variante no construida). Se aborta el draw.");
-            return;
+                    "[blit] bindGraphicsPipeline devolvio false (variante no construida):"
+                            + " este draw sale con el pipeline ANTERIOR");
         }
         renderer.uploadAndBindUBOs(blitPipeline);
 
