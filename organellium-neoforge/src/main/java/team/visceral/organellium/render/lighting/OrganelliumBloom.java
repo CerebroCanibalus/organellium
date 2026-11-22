@@ -9,43 +9,57 @@ import net.neoforged.fml.common.EventBusSubscriber;
 import net.neoforged.neoforge.client.event.RenderLevelStageEvent;
 import net.vulkanmod.vulkan.Renderer;
 import net.vulkanmod.vulkan.VRenderSystem;
+import net.vulkanmod.vulkan.memory.MemoryTypes;
+import net.vulkanmod.vulkan.memory.StorageBuffer;
+import net.vulkanmod.vulkan.shader.ComputePipeline;
 import net.vulkanmod.vulkan.shader.GraphicsPipeline;
 import net.vulkanmod.vulkan.shader.PipelineManager;
 import net.vulkanmod.vulkan.shader.PipelineState;
 import net.vulkanmod.vulkan.shader.pipeline.PipelineRegistry;
+import net.vulkanmod.vulkan.texture.VTextureSelector;
+import net.vulkanmod.vulkan.texture.VulkanImage;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
+import org.joml.Matrix4f;
 import org.lwjgl.opengl.GL11;
+import org.lwjgl.system.MemoryStack;
+import org.lwjgl.vulkan.VkBufferMemoryBarrier;
+import org.lwjgl.vulkan.VkCommandBuffer;
 import org.lwjgl.vulkan.VK11;
 import team.visceral.organellium.Organellium;
 import team.visceral.organellium.glue.config.OrganelliumFlags;
 
-import static org.lwjgl.vulkan.VK10.VK_BLEND_FACTOR_ONE;
-import static org.lwjgl.vulkan.VK10.VK_BLEND_FACTOR_ZERO;
-import static org.lwjgl.vulkan.VK10.VK_BLEND_OP_ADD;
+import java.nio.ByteBuffer;
+import java.nio.ByteOrder;
+
+import static org.lwjgl.vulkan.VK10.*;
 
 /**
  * [DELTA] S4-decies-septies (2026-11-22) <b>EL BLOOM DE LUMINA: pase ADITIVO propio.</b>
  *
  * <p><b>POR QUE UN PASE PROPIO Y NO EL DEL VENDOR.</b> El efecto que pide el General es "bloom muy
- * suave EN LAS LUCES", y la diferencia no es cosmetica: un blur de la IMAGEN (la cadena
- * Dual-Kawase del vendor) difumina tambien las TEXTURAS y necesita un umbral para separar "fuente"
- * de "superficie muy iluminada" (el aviso de {@code docs/plans/light-quality.md} 2.5). La luz de
- * LUMINA ya sabe donde esta la fuente y de que color es. Ademas esa cadena, medida el 21-11, NO
- * DIBUJA: sus pases intermedios leen una textura constante (landmine 202).</p>
+ * suave EN LAS LUCES", y la diferencia no es cosmetica: un blur de la IMAGEN difumina tambien las
+ * TEXTURAS y necesita un umbral para separar "fuente" de "superficie muy iluminada" (el aviso de
+ * {@code docs/plans/light-quality.md} 2.5). La luz de LUMINA ya sabe donde esta la fuente y de que
+ * color es. Ademas esa cadena, medida el 21-11, NO DIBUJA: sus pases intermedios leen una textura
+ * constante (landmine 202).</p>
  *
  * <p><b>POR QUE AQUI, EN AFTER_LEVEL.</b> Los tres caminos para escribir la imagen final estan
  * cerrados por motivos distintos: {@code imageStore} exige STORAGE en el color attachment (el
  * vendor no lo pone), copiar la escena exige TRANSFER_SRC (tampoco), y tocar
  * {@code Framebuffer}/{@code SwapChain}/{@code RenderPass} hoy es editar ficheros con trabajo sin
  * commitear de otro agente. Lo que SI queda es lo que hace la niebla: un {@code PipelineDefinition}
- * propio dibujado dentro del pase que ya esta abierto. {@code AFTER_LEVEL} es el ultimo evento
- * dentro de {@code renderLevel}, o sea que la escena esta completa y el pase del mundo sigue
- * abierto ({@code DefaultMainPass} lo cierra en el present, no aqui). (^o^)</p>
+ * propio dibujado dentro del pase que ya esta abierto. MEDIDO el 22-11 con la sonda (un gradiente
+ * aditivo): el draw llega y la uv cubre la pantalla en el sentido correcto. (^o^)</p>
  *
- * <p><b>FASE ACTUAL: LA SONDA.</b> El shader pinta un gradiente rojo aditivo. No es el efecto: es
- * la prueba de que el draw LLEGA. Se juzga con UNA foto (si sale tenida, la puerta esta abierta);
- * sin ella, montar la piramide seria construir sobre arena. (x_x)</p>
+ * <p><b>LA CADENA</b>: (1) {@code bloom_list.csh} compacta los emisores del anillo que ya esta en
+ * GPU; (2) {@code bloom_splat.csh} los proyecta y suma un halo por emisor en un buffer a cuarto de
+ * resolucion; (3) el pase aditivo lo suma sobre la escena. El bloom NO lee la imagen: la fuente
+ * son los emisores, o sea que de dia no se enciende el cielo ni la nieve. (o_-)</p>
+ *
+ * <p><b>LO QUE ESTA VERSION NO HACE, y hay que decirlo</b>: no prueba la OCLUSION (un emisor
+ * detras de un muro deja su halo), y la lista se corta a {@link #TOPE} emisores (un incendio
+ * grande pierde los que no caben). Las dos cosas se ven en la foto y se declaran en el commit.</p>
  */
 @EventBusSubscriber(modid = Organellium.MODID, value = Dist.CLIENT, bus = EventBusSubscriber.Bus.GAME)
 public final class OrganelliumBloom {
@@ -54,23 +68,60 @@ public final class OrganelliumBloom {
 
     /** Kill-switch. Sin flag NO se compila SPIR-V ni se dibuja nada: el frame queda identico. */
     public static final String FLAG = "organellium.bloom";
+    /** Ganancia del halo (un solo sitio: aqui; el splat escribe energia cruda). */
+    public static final String FLAG_GANANCIA = "organellium.bloom.ganancia";
+    /** Radio base del halo, en texeles del buffer (cuarto de resolucion). */
+    public static final String FLAG_RADIO = "organellium.bloom.radio";
+    /** Alcance desde la camara, en bloques: mas lejos no aporta halo. */
+    public static final String FLAG_ALCANCE = "organellium.bloom.alcance";
+    /** 0 normal, 1 SONDA (gradiente), 2 ATLAS (el bloom en crudo). Instrumentos del PASE. */
+    public static final String FLAG_MODO = "organellium.bloom.modo";
+    /** 0 gaussiana, 1 disco duro. Instrumento de la PROYECCION. */
+    public static final String FLAG_FORMA = "organellium.bloom.forma";
+    /** 1 = invertir la Y de la proyeccion (la convencion de clip de este motor se MIDE). */
+    public static final String FLAG_VOLTEAR = "organellium.bloom.voltear";
 
     /** Backend efectivo (mismo lector que el resto de la casa: el `-D` manda, luego el archivo). */
     private static final boolean VULKAN =
             "vulkan".equalsIgnoreCase(System.getProperty("organellium.render.backend", "vulkan"));
 
-    /**
-     * EL VALOR EFECTIVO, LEIDO UNA VEZ.
-     *
-     * <p>{@code EngineAutoConfig.readUserValue} lee el fichero del jugador ENTERO en cada llamada y
-     * esto se consulta por frame: un {@code readAllLines} por frame no se negocia. (o_-)</p>
-     */
+    // LOS VALORES EFECTIVOS, LEIDOS UNA VEZ: EngineAutoConfig lee el fichero ENTERO por llamada y
+    // esto se consulta por frame (un readAllLines por frame no se negocia). (o_-)
     public static final boolean ON = VULKAN && OrganelliumFlags.getBoolean(FLAG, false);
+    private static final float GANANCIA = OrganelliumFlags.getFloat(FLAG_GANANCIA, 0.55f);
+    private static final float RADIO = OrganelliumFlags.getFloat(FLAG_RADIO, 9.0f);
+    private static final float ALCANCE = OrganelliumFlags.getFloat(FLAG_ALCANCE, 96.0f);
+    private static final int MODO = OrganelliumFlags.getInt(FLAG_MODO, 0);
+    private static final int FORMA = OrganelliumFlags.getInt(FLAG_FORMA, 0);
+    private static final int VOLTEAR = OrganelliumFlags.getInt(FLAG_VOLTEAR, 0);
 
-    private static final String NOMBRE_PIPELINE = "organellium_bloom_add";
+    private static final String NOMBRE_ADD = "organellium_bloom_add";
 
-    private static GraphicsPipeline pipeline;
-    private static boolean falloConstruccion;
+    /** Emisores que caben en la lista compacta (8 uints cada uno: rel xyz, color, nivel). */
+    private static final int TOPE = 256;
+    private static final int ENTRADA_UINTS = 8;
+    private static final int LISTA_UINTS = 1 + TOPE * ENTRADA_UINTS;
+    private static final int LISTA_BYTES = LISTA_UINTS * Integer.BYTES;
+    private static final int SLOTS = 1024;              // 16 x 4 x 16 secciones (BOX del anillo)
+
+    private static final int PUSH_LISTA_BYTES = 32;     // 3 ints + 3 floats + float + uint
+    private static final int PUSH_SPLAT_BYTES = 96;     // mat4 + vec2 + 2 floats + 2 uints
+
+    private static final ByteBuffer PUSH_LISTA =
+            ByteBuffer.allocateDirect(PUSH_LISTA_BYTES).order(ByteOrder.LITTLE_ENDIAN);
+    private static final ByteBuffer PUSH_SPLAT =
+            ByteBuffer.allocateDirect(PUSH_SPLAT_BYTES).order(ByteOrder.LITTLE_ENDIAN);
+    private static final float[] MVP = new float[16];
+
+    private static StorageBuffer lista;
+    private static VulkanImage bloom;
+    private static ComputePipeline pLista;
+    private static ComputePipeline pSplat;
+    private static GraphicsPipeline pAdd;
+    private static int ancho;
+    private static int alto;
+
+    private static boolean fallo;
     private static boolean avisadoBind;
     private static boolean avisadoDraw;
     private static boolean avisadoExcepcion;
@@ -84,53 +135,181 @@ public final class OrganelliumBloom {
             return;
         }
         Minecraft mc = Minecraft.getInstance();
-        if (mc == null || mc.level == null) {
+        if (mc == null || mc.level == null || mc.gameRenderer == null) {
             return;                       // menu o carga: no hay escena que tenido. (o_o)
         }
-        dibujar();
-    }
-
-    /** Lazy: sin el flag encendido NUNCA se compila el SPIR-V (mismo contrato que la niebla). */
-    private static GraphicsPipeline pipelineLazy() {
-        if (pipeline != null || falloConstruccion) {
-            return pipeline;
-        }
         try {
-            PipelineManager manager = Renderer.getInstance().getPipelineManager();
-            GraphicsPipeline p = manager.getPipeline(NOMBRE_PIPELINE);
-            if (p == null) {
-                PipelineRegistry.register(BloomAddPipeline.class);
-                p = PipelineRegistry.get(BloomAddPipeline.class);
-                manager.registerPipeline(NOMBRE_PIPELINE, p);
-            }
-            pipeline = p;
-            if (p != null) {
-                LOGGER.info("[bloom] pipeline aditivo listo (nombre={}): la sonda dibuja un gradiente",
-                        NOMBRE_PIPELINE);
-            }
+            dibujar(event, mc);
         } catch (Throwable t) {
-            falloConstruccion = true;
-            LOGGER.error("[bloom] no se pudo construir el pipeline aditivo: {}", t.toString());
+            if (!avisadoExcepcion) {
+                avisadoExcepcion = true;
+                LOGGER.error("[bloom] excepcion en la cadena del bloom: {}", t.toString());
+            }
         }
-        return pipeline;
     }
 
     /**
-     * El draw. Es el MISMO cuerpo que {@code net.vulkanmod.vulkan.util.DrawUtil.blit} (que es
-     * privado y del vendor), con UNA diferencia: el blend es <b>ONE/ONE en rgb</b> (suma) en vez de
+     * Estado del device: imagenes y pipelines. Lazy (sin el flag encendido no se compila nada) y
+     * REHACE el atlas si cambia el tamano (redimension de ventana).
+     */
+    private static boolean asegurar(int w, int h) {
+        if (fallo) {
+            return false;
+        }
+        int aw = Math.max(4, w / 4);
+        int ah = Math.max(4, h / 4);
+        try {
+            if (bloom == null || aw != ancho || ah != alto) {
+                // rgba16f: la suma de emisores puede pasar de 1 y recortar aqui seria el error del
+                // `clampColor` del lightmap (landmine 130). Linear para el upsample del aditivo.
+                bloom = VulkanImage.builder(aw, ah)
+                        .setFormat(VK_FORMAT_R16G16B16A16_SFLOAT)
+                        .setUsage(VK_IMAGE_USAGE_STORAGE_BIT | VK_IMAGE_USAGE_SAMPLED_BIT)
+                        .setLinearFiltering(true)
+                        .setClamp(true)
+                        .createVulkanImage();
+                ancho = aw;
+                alto = ah;
+                LOGGER.info("[bloom] atlas del bloom {}x{} (cuarto de resolucion de {}x{})",
+                        aw, ah, w, h);
+            }
+            if (lista == null) {
+                // GPU_MEM: el fill del contador y los atomicAdd de la lista se hacen en device.
+                lista = new StorageBuffer(LISTA_BYTES, MemoryTypes.GPU_MEM);
+            }
+            if (pLista == null) {
+                pLista = new ComputePipeline("basic/bloom_list/bloom_list",
+                        new int[]{VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER},
+                        PUSH_LISTA_BYTES);
+            }
+            if (pSplat == null) {
+                pSplat = new ComputePipeline("basic/bloom_splat/bloom_splat",
+                        new int[]{VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE},
+                        PUSH_SPLAT_BYTES);
+            }
+            if (pAdd == null) {
+                OrganelliumBloomUniforms.registrar();
+                PipelineRegistry.register(BloomAddPipeline.class);
+                pAdd = PipelineRegistry.get(BloomAddPipeline.class);
+                PipelineManager manager = Renderer.getInstance().getPipelineManager();
+                manager.registerPipeline(NOMBRE_ADD, pAdd);
+                LOGGER.info("[bloom] cadena lista: ganancia={} radio={} alcance={} modo={} forma={}"
+                                + " voltear={} tope={} (emisoresEnCaja={})",
+                        GANANCIA, RADIO, ALCANCE, MODO, FORMA, VOLTEAR, TOPE,
+                        SectionEmitters.totalInBox());
+            }
+            return pAdd != null && pLista != null && pSplat != null && bloom != null && lista != null;
+        } catch (Throwable t) {
+            fallo = true;
+            LOGGER.error("[bloom] no se pudo construir la cadena del bloom: {}", t.toString());
+            return false;
+        }
+    }
+
+    private static void dibujar(RenderLevelStageEvent event, Minecraft mc) {
+        int w = mc.getWindow().getWidth();
+        int h = mc.getWindow().getHeight();
+        if (!asegurar(w, h)) {
+            return;
+        }
+        int ox = VoxelOccupancyBuffer.originSx();
+        if (ox == Integer.MIN_VALUE) {
+            return;                       // el anillo no tiene caja todavia: no hay emisores. (o_o)
+        }
+        int oy = VoxelOccupancyBuffer.originSy();
+        int oz = VoxelOccupancyBuffer.originSz();
+
+        var cam = mc.gameRenderer.getMainCamera().getPosition();
+        VkCommandBuffer cb = Renderer.getCommandBuffer();
+
+        // LA MISMA matriz que ve el terreno (el evento la trae): proyeccion x model-view. Las
+        // posiciones de la lista ya son RELATIVAS A LA CAMARA, que es el espacio de este motor.
+        new Matrix4f(event.getProjectionMatrix()).mul(event.getModelViewMatrix()).get(MVP);
+
+        try (MemoryStack stack = MemoryStack.stackPush()) {
+            // 1) EL CONTADOR A CERO. `vkCmdFillBuffer` en device: 4 bytes, y hace falta barrera
+            //    porque la escribe TRANSFER y la leen los atomicAdd del compute.
+            vkCmdFillBuffer(cb, lista.getId(), 0L, Integer.BYTES, 0);
+            VkBufferMemoryBarrier.Buffer b1 = VkBufferMemoryBarrier.calloc(2, stack);
+            fillBarrier(b1.get(0), lista.getId(), 0L, VK_WHOLE_SIZE,
+                    VK_ACCESS_TRANSFER_WRITE_BIT, VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT);
+            //    El registro de emisores lo sube `SectionEmitters` por TRANSFER: sin esta barrera el
+            //    compute puede leer la version anterior (o basura). (o_-)
+            fillBarrier(b1.get(1), SectionEmitters.buffer().getId(), 0L, VK_WHOLE_SIZE,
+                    VK_ACCESS_TRANSFER_WRITE_BIT, VK_ACCESS_SHADER_READ_BIT);
+            vkCmdPipelineBarrier(cb, VK_PIPELINE_STAGE_TRANSFER_BIT,
+                    VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, 0, null, b1, null);
+
+            // 2) LA LISTA: un hilo por slot del anillo (1024 = 16 workgroups de 64).
+            PUSH_LISTA.clear();
+            PUSH_LISTA.putInt(ox);
+            PUSH_LISTA.putInt(oy);
+            PUSH_LISTA.putInt(oz);
+            PUSH_LISTA.putFloat((float) cam.x);
+            PUSH_LISTA.putFloat((float) cam.y);
+            PUSH_LISTA.putFloat((float) cam.z);
+            PUSH_LISTA.putFloat(ALCANCE);
+            PUSH_LISTA.putInt(TOPE);
+            PUSH_LISTA.flip();
+            pLista.bind(cb);
+            pLista.pushConstants(cb, PUSH_LISTA);
+            pLista.bindResources(cb,
+                    new ComputePipeline.BufferResource(SectionEmitters.buffer().getId(), 0, VK_WHOLE_SIZE),
+                    new ComputePipeline.BufferResource(lista.getId(), 0, VK_WHOLE_SIZE));
+            pLista.dispatch(cb, SLOTS / 64, 1, 1);
+
+            // 3) EL SPLAT: la lista escribe con SHADER_WRITE y esto la lee => barrera compute->compute
+            //    (landmine 192: sin ella el gather leia el valor de antes).
+            VkBufferMemoryBarrier.Buffer b2 = VkBufferMemoryBarrier.calloc(1, stack);
+            fillBarrier(b2.get(0), lista.getId(), 0L, VK_WHOLE_SIZE,
+                    VK_ACCESS_SHADER_WRITE_BIT, VK_ACCESS_SHADER_READ_BIT);
+            vkCmdPipelineBarrier(cb, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
+                    VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, 0, null, b2, null);
+
+            //    EL CICLO DE LAYOUT (landmine 133): una imagen que se escribe con `imageStore` tiene
+            //    que estar en GENERAL o las escrituras se DESCARTAN en silencio. (x_x)
+            bloom.transitionImageLayout(stack, cb, VK_IMAGE_LAYOUT_GENERAL);
+
+            PUSH_SPLAT.clear();
+            for (int i = 0; i < 16; i++) {
+                PUSH_SPLAT.putFloat(MVP[i]);
+            }
+            PUSH_SPLAT.putFloat((float) ancho);
+            PUSH_SPLAT.putFloat((float) alto);
+            PUSH_SPLAT.putFloat(RADIO);
+            PUSH_SPLAT.putFloat(0.9f);          // texeles de radio por nivel de luz
+            PUSH_SPLAT.putInt(TOPE);
+            PUSH_SPLAT.putInt(FORMA);
+            PUSH_SPLAT.putInt(VOLTEAR);
+            PUSH_SPLAT.flip();
+            pSplat.bind(cb);
+            pSplat.pushConstants(cb, PUSH_SPLAT);
+            pSplat.bindResources(cb,
+                    new ComputePipeline.BufferResource(lista.getId(), 0, VK_WHOLE_SIZE),
+                    new ComputePipeline.StorageImageResource(bloom.getImageView()));
+            pSplat.dispatch(cb, (ancho + 7) / 8, (alto + 7) / 8, 1);
+
+            // 4) LISTO PARA EL FRAGMENT: de GENERAL a SHADER_READ_ONLY (el vendor NO conoce GENERAL
+            //    en su transicion: dejarla asi es CRASH al bindearla como sampler).
+            bloom.readOnlyLayout(stack, cb);
+        }
+
+        OrganelliumBloomUniforms.actualizar(GANANCIA, MODO);
+        VTextureSelector.bindTexture(0, bloom);
+        blitAditivo();
+    }
+
+    /**
+     * El draw. Es el MISMO cuerpo que {@code net.vulkanmod.vulkan.util.DrawUtil.blit} (privado y
+     * del vendor), con UNA diferencia: el blend es <b>ONE/ONE en rgb</b> (suma) en vez de
      * SRC_ALPHA/ONE_MINUS_SRC_ALPHA (mezcla). La mezcla apaga el destino, y una luz que se suma no
      * lo apaga: se suma. El alfa del destino NO se toca (ZERO/ONE), igual que la niebla, porque el
      * alfa del mundo lo usa el historial del TAA. (^_^)
      *
-     * <p>Se copia en vez de anadir un metodo al {@code DrawUtil} del vendor por la landmine 47:
-     * ese fichero es del track RENDER y puede estar en edicion ahora mismo. (o_-)</p>
+     * <p>Se copia en vez de anadir un metodo al {@code DrawUtil} del vendor por la landmine 47: ese
+     * fichero es del track RENDER y puede estar en edicion. (o_-)</p>
      */
-    private static void dibujar() {
-        GraphicsPipeline p = pipelineLazy();
-        if (p == null) {
-            return;
-        }
-
+    private static void blitAditivo() {
         boolean savedDepthTest = VRenderSystem.depthTest;
         boolean savedDepthMask = VRenderSystem.depthMask;
         boolean savedBlend = PipelineState.blendInfo.enabled;
@@ -149,7 +328,7 @@ public final class OrganelliumBloom {
             VRenderSystem.colorMask = PipelineState.ColorMask.getColorMask(true, true, true, true);
 
             Renderer renderer = Renderer.getInstance();
-            if (!renderer.bindGraphicsPipeline(p)) {
+            if (!renderer.bindGraphicsPipeline(pAdd)) {
                 if (!avisadoBind) {
                     avisadoBind = true;
                     LOGGER.error("[bloom] bindGraphicsPipeline=false: el pase del mundo NO esta"
@@ -164,17 +343,13 @@ public final class OrganelliumBloom {
             Renderer.resetViewport();
             Renderer.resetScissor();
 
-            renderer.uploadAndBindUBOs(p);
+            renderer.uploadAndBindUBOs(pAdd);
             VK11.vkCmdDraw(Renderer.getCommandBuffer(), 3, 1, 0, 0);
 
             if (!avisadoDraw) {
                 avisadoDraw = true;
-                LOGGER.info("[bloom] SONDA emitida: gradiente aditivo sobre la escena (AFTER_LEVEL)");
-            }
-        } catch (Throwable t) {
-            if (!avisadoExcepcion) {
-                avisadoExcepcion = true;
-                LOGGER.error("[bloom] excepcion en el pase aditivo: {}", t.toString());
+                LOGGER.info("[bloom] pase aditivo emitido (modo={} forma={}): el halo se SUMA a la escena",
+                        MODO, FORMA);
             }
         } finally {
             VRenderSystem.depthTest = savedDepthTest;
@@ -184,5 +359,18 @@ public final class OrganelliumBloom {
             VRenderSystem.colorMask = savedColorMask;
             RenderSystem.enableCull();
         }
+    }
+
+    /** Espejo de {@code OrganelliumField.fillBarrier}. */
+    private static void fillBarrier(VkBufferMemoryBarrier barrier, long buffer, long offset, long size,
+                                    int srcAccess, int dstAccess) {
+        barrier.sType$Default();
+        barrier.srcQueueFamilyIndex(VK_QUEUE_FAMILY_IGNORED);
+        barrier.dstQueueFamilyIndex(VK_QUEUE_FAMILY_IGNORED);
+        barrier.buffer(buffer);
+        barrier.offset(offset);
+        barrier.size(size);
+        barrier.srcAccessMask(srcAccess);
+        barrier.dstAccessMask(dstAccess);
     }
 }
