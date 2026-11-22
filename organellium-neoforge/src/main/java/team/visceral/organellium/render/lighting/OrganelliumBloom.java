@@ -88,7 +88,10 @@ public final class OrganelliumBloom {
     // LOS VALORES EFECTIVOS, LEIDOS UNA VEZ: EngineAutoConfig lee el fichero ENTERO por llamada y
     // esto se consulta por frame (un readAllLines por frame no se negocia). (o_-)
     public static final boolean ON = VULKAN && OrganelliumFlags.getBoolean(FLAG, false);
-    private static final float GANANCIA = OrganelliumFlags.getFloat(FLAG_GANANCIA, 0.55f);
+    // GANANCIA. MEDIDO en `halos` (22-11, bloom-v2): con 0,55 el alma sumaba +0,31 de luma en el
+    // centro sobre un suelo de 0,125 (2,5x el suelo) y el halo se leia como una BOLA de color, no
+    // como un resplandor. 0,35 deja el pico en +0,20 y sigue viendose con la escena a oscuras.
+    private static final float GANANCIA = OrganelliumFlags.getFloat(FLAG_GANANCIA, 0.35f);
     private static final float RADIO = OrganelliumFlags.getFloat(FLAG_RADIO, 9.0f);
     private static final float ALCANCE = OrganelliumFlags.getFloat(FLAG_ALCANCE, 96.0f);
     private static final int MODO = OrganelliumFlags.getInt(FLAG_MODO, 0);
@@ -194,9 +197,8 @@ public final class OrganelliumBloom {
                 PipelineManager manager = Renderer.getInstance().getPipelineManager();
                 manager.registerPipeline(NOMBRE_ADD, pAdd);
                 LOGGER.info("[bloom] cadena lista: ganancia={} radio={} alcance={} modo={} forma={}"
-                                + " voltear={} tope={} (emisoresEnCaja={})",
-                        GANANCIA, RADIO, ALCANCE, MODO, FORMA, VOLTEAR, TOPE,
-                        SectionEmitters.totalInBox());
+                                + " voltear={} tope={}",
+                        GANANCIA, RADIO, ALCANCE, MODO, FORMA, VOLTEAR, TOPE);
             }
             return pAdd != null && pLista != null && pSplat != null && bloom != null && lista != null;
         } catch (Throwable t) {
@@ -361,8 +363,9 @@ public final class OrganelliumBloom {
 
             if (!avisadoDraw) {
                 avisadoDraw = true;
-                LOGGER.info("[bloom] pase aditivo emitido (modo={} forma={}): el halo se SUMA a la escena",
-                        MODO, FORMA);
+                LOGGER.info("[bloom] pase aditivo emitido (modo={} forma={} emisoresEnCaja={}):"
+                                + " el halo se SUMA a la escena",
+                        MODO, FORMA, SectionEmitters.totalInBox());
             }
         } finally {
             VRenderSystem.depthTest = savedDepthTest;

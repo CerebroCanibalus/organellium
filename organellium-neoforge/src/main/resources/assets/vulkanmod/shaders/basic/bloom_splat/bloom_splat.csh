@@ -35,7 +35,8 @@ layout (push_constant) uniform SplatPush {
     float radio;            // radio base del halo, en texeles de ESTE buffer
     float radioNivel;       // texeles de radio por nivel de luz
     uint tope;              // emisores que se recorren como maximo
-    uint modo;              // 0 = gaussiana, 1 = disco duro (PRUEBA de proyeccion)
+    uint forma;             // 0 = gaussiana, 1 = disco duro (PRUEBA de proyeccion),
+                            // 2 = NUCLEO + FALDA (la forma de un bloom de lente)
     uint voltearY;          // 1 = invertir la Y de la proyeccion
 } pc;
 
@@ -76,7 +77,20 @@ void main() {
         // EL COLOR DEL EMISOR: 0x00RRGGBB, el mismo empaquetado que el far tier. (o_-)
         vec3 c = vec3(float(col & 255u), float((col >> 8u) & 255u), float((col >> 16u) & 255u))
                 / 255.0;
-        float w = (pc.modo == 1u) ? 1.0 : exp(-3.0 * d2 / (r * r));
+        float w;
+        if (pc.forma == 1u) {
+            w = 1.0;                                    // disco duro: PRUEBA de la proyeccion
+        } else if (pc.forma == 2u) {
+            // [DELTA] S4-decies-nonies (2026-11-22) **NUCLEO + FALDA.** Un bloom de lente no es una
+            // gaussiana sola: es un nucleo pequeno y brillante (la fuente) sobre una falda ancha y
+            // tenue (la dispersion). Con una sola gaussiana el halo se lee como una BOLA de color
+            // (medido en la foto de bloom-v2: el alma sumaba +0,31 de luma en el centro, 2,5x el
+            // suelo, y el borde caia en 3 bloques). Dos lobulos cuestan dos `exp` (una pasada de
+            // compute de un cuarto de resolucion, barato) y dan la cola larga sin subir el pico.
+            w = 0.55 * exp(-7.0 * d2 / (r * r)) + 0.45 * exp(-1.4 * d2 / (r * r));
+        } else {
+            w = exp(-3.0 * d2 / (r * r));
+        }
         // La ENERGIA por nivel: un nivel 15 (lava) pesa 1 y uno de 7 (redstone) 0,47. Es la misma
         // idea que el alcance `level*2` del far tier: lo debil no puede tener un halo de lava. (o_-)
         acc += c * w * (level / 15.0);
