@@ -32,11 +32,23 @@ public final class KawaseUniforms {
         PARAMS.putFloat(12, 0.0f);
     }
 
-    /** Escribe las ganancias y los ON/OFF del composite (una vez por present, antes del draw). */
+    /**
+     * Escritura de la ganancia y de los ON/OFF del composite (una vez por present, antes del draw).
+     *
+     * <p>[DELTA] S4-decies-quinquies (2026-11-21): el canal `w` lleva el MODO, no solo el ON/OFF:
+     * 1 = bloom normal, 2 = instrumento "escena" (Sampler0 x4), 3 = instrumento "atlas" (Sampler2 x64).
+     * El instrumento manda sobre el bloom normal (es para mirar, no para jugar). (o_-)</p>
+     */
     public static void updateComposite() {
         COMPOSITE.putFloat(0, KawaseOptions.glowGain());
         COMPOSITE.putFloat(4, KawaseOptions.bloomGain());
         COMPOSITE.putFloat(8, KawaseOptions.glow() ? 1.0f : 0.0f);
-        COMPOSITE.putFloat(12, KawaseOptions.bloom() ? 1.0f : 0.0f);
+        float modo = KawaseOptions.bloom() ? 1.0f : 0.0f;
+        if (KawaseOptions.DEBUG_MODE == 1) {
+            modo = 2.0f;
+        } else if (KawaseOptions.DEBUG_MODE == 2) {
+            modo = 3.0f;
+        }
+        COMPOSITE.putFloat(12, modo);
     }
 }

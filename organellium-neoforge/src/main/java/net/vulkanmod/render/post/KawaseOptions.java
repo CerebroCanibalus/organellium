@@ -74,6 +74,42 @@ public final class KawaseOptions {
     public static final float BLOOM_THRESHOLD_EF = clampThreshold(
             OrganelliumFlags.getFloat(BLOOM_THRESHOLD_FLAG, DEFAULT_BLOOM_THRESHOLD));
 
+    /**
+     * [DELTA] S4-decies-quinquies (2026-11-21) **EL INSTRUMENTO DEL POST (y por que hizo falta).**
+     *
+     * <p>MEDIDO: con `umbral=0` la cadena lava la imagen y con CUALQUIER umbral > 0 el resultado es
+     * negro al bit (0,70 / 0,45 / 0,18; tambien con ganancia 4). El atlas ampliado x64 (ganancia
+     * negativa) solo tenia SEIS puntos, y todos en la region del CIELO (estrellas): alrededor de las
+     * antorchas el atlas vale 0,0000 aunque en la foto la llama mide 0,745. Con una foto no se puede
+     * separar "el pase lee otra imagen" de "la escala es otra", asi que hay un instrumento que pinta
+     * lo que el compuesto VE:</p>
+     *
+     * <pre>
+     *   organellium.render.bloom.debug=escena   ->  Sampler0 x4 (la escena tal como la lee el compuesto)
+     *   organellium.render.bloom.debug=atlas    ->  Sampler2 x64 (el atlas del bloom)
+     * </pre>
+     *
+     * <p>Se pinta CRUDO y sin escena: lo que se ve ES el dato. (x_x)</p>
+     */
+    public static final String DEBUG_FLAG = "organellium.render.bloom.debug";
+
+    /** 0 = sin instrumento; 1 = pinta la escena x4; 2 = pinta el atlas del bloom x64. (o_-) */
+    public static final int DEBUG_MODE = modoDebug(OrganelliumFlags.get(DEBUG_FLAG));
+
+    private static int modoDebug(String v) {
+        if (v == null) {
+            return 0;
+        }
+        String t = v.trim().toLowerCase(Locale.ROOT);
+        if (t.equals("escena") || t.equals("scene")) {
+            return 1;
+        }
+        if (t.equals("atlas")) {
+            return 2;
+        }
+        return 0;
+    }
+
     private KawaseOptions() {
     }
 
@@ -123,16 +159,13 @@ public final class KawaseOptions {
     }
 
     /**
-     * Ganancia acotada a [-64, 4].
+     * Ganancia acotada a [0, 4] (fuera de rango = error de tipeo, no una intencion).
      *
-     * <p>[DELTA] S4-decies-quinquies (2026-11-21): el limite INFERIOR es negativo a proposito. Una
-     * ganancia NEGATIVA es el INSTRUMENTO del atlas: el composite pinta el atlas del bloom ampliado
-     * |ganancia|x y sin escena (ver `kawase_composite.fsh`), que es lo que separa "el bright pass no
-     * deja pasar nada" de "deja pasar un valor pequeno". Es el mismo alfabeto que el `gain&lt;0` del
-     * gather de la luz (`field_far.csh`). Con ganancia 0 el efecto es inerte, como siempre. (o_-)</p>
+     * <p>[DELTA] S4-decies-quinquies (2026-11-21): el instrumento del post NO va por aqui (iba por una
+     * ganancia negativa y se ha mudado a `organellium.render.bloom.debug`, que es explicito). (o_-)</p>
      */
     private static float clampGain(float v) {
-        if (!(v >= -64.0f)) {
+        if (!(v >= 0.0f)) {
             return 0.0f;
         }
         return Math.min(v, 4.0f);
