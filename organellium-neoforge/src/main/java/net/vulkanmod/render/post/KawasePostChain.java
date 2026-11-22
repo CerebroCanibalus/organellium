@@ -43,9 +43,17 @@ public final class KawasePostChain {
         return INSTANCE;
     }
 
-    // Formato de los targets intermedios: RGBA16F para que la suma del upsample no recorte
-    // (mismo formato que el colorAttachment2 del framebuffer escalado).
-    private static final int TARGET_FORMAT = VK_FORMAT_R16G16B16A16_SFLOAT;
+    // Formato de los targets intermedios.
+    //
+    // [DELTA] S4-decies-quinquies (2026-11-21) **RGBA8, NO RGBA16F.** Estaba en
+    // `VK_FORMAT_R16G16B16A16_SFLOAT` "para que la suma del upsample no recorte", y la cadena NO
+    // ESCRIBIA NADA: el atlas que se componia era el color de limpieza de una imagen que nunca se
+    // relleno (medido: un color CONSTANTE 50,55,100 en toda la pantalla, con seis manchas sueltas, y
+    // cero en las antorchas; con umbral 0 la imagen se lavaba porque aun asi sumaba basura). La cadena
+    // coincide linea a linea con `HqaaChain.drawPass`, que SI funciona, y la unica diferencia es el
+    // formato: esta en RGBA8. La escena es LDR (maximo 0,8 medido), asi que 8 bits por canal es lo que
+    // hay; el "headroom" del float no se estaba usando para nada.
+    private static final int TARGET_FORMAT = VK_FORMAT_R8G8B8A8_UNORM;
 
     private static final Logger LOGGER = LogManager.getLogger("Volcanic");
 
