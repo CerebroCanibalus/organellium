@@ -107,6 +107,9 @@ public final class KawaseOptions {
         if (t.equals("atlas")) {
             return 2;
         }
+        if (t.equals("down")) {
+            return 3;                       // el downsample pinta su muestra CRUDA y el compuesto el atlas
+        }
         return 0;
     }
 
