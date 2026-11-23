@@ -107,8 +107,12 @@ class SinEscaleraTest {
         String java = leer(JAVA.resolve("OrganelliumFarField.java"));
         assertTrue(java.contains("PUSH.putInt(BUSQUEDA)"),
                 "el gather no manda BUSQUEDA al kernel: el log diria un valor y el bucle usaria otro");
-        assertTrue(java.contains("PUSH_SIZE = 9 * Integer.BYTES"),
-                "el push del gather es de 9 palabras (8 + busqueda); el rebote sigue mandando 8");
+        assertTrue(java.contains("PUSH_SIZE = 10 * Integer.BYTES"),
+                "el push del gather es de 10 palabras (8 + busqueda + alfaFP); el rebote sigue mandando 8");
+        assertTrue(kernel.contains("uint alfaFP;"),
+                "el bloque del push constant tiene que declarar `alfaFP` (el exponente de la cola)");
+        assertTrue(java.contains("PUSH.putInt(Math.round(ALFA * 100.0f))"),
+                "el gather no manda ALFA al kernel: el log diria un valor y la ley usaria otro");
     }
 
     /**

@@ -123,7 +123,7 @@ int orgSectionOf(int blockCoord) {
  * esta version es la de coma flotante, para el far tier (que trabaja en float). La diferencia es el
  * redondeo a 1/255, invisible.
  */
-float orgEmitterWeight(int level, int dist) {
+float orgEmitterWeightAlfa(int level, int dist, float alfa) {
     if (level <= 0) {
         return 0.0;
     }
@@ -134,11 +134,26 @@ float orgEmitterWeight(int level, int dist) {
         float w = float(n);
         return w / (60.0 - 3.0 * w);
     }
-    // La cola: inversa del cuadrado, colgada de `curva(1/15) = 1/57` (el ultimo bloque del pozo).
+    // La cola: colgada de `curva(1/15) = 1/57` (el ultimo bloque del pozo).
+    //
+    // [DELTA] S5-P1c (2026-11-22): **EL EXPONENTE ES UNA DECISION, Y SE DECLARA.**
+    //
+    // Irradiancia sobre el suelo es `1/d^2` (la verdad fisica: a 40 bloques queda en 1/255). Lo que
+    // hace que una fuente "se vea de lejos" en el mundo real no es la irradiancia del suelo: es la luz
+    // dispersa, que decae mas despacio. Por eso el exponente es un KNOB y no una constante escondida:
+    // `alfa = 2,0` es la ley fisica (el default, y lo que el campo ya hacia); `alfa = 1,0` da a 2*nivel
+    // el 50 % y a 4*nivel el 25 %. El DEFAULT ES LA LEY DE HOY: si nadie pide otra cosa, esto no
+    // cambia un pixel (el camino rapido `base*base` se conserva para no mover la ultima ulp). (x_x)
     float d = float(max(dist, 1));
     float n1 = float(max(level - 1, 1));
     const float COLA_ANCLA = 1.0 / 57.0;         // curva(1/15): el valor del ultimo bloque del pozo
-    return COLA_ANCLA * ((n1 / d) * (n1 / d));
+    float base = n1 / d;
+    return COLA_ANCLA * ((alfa == 2.0) ? (base * base) : pow(base, alfa));
+}
+
+/** La ley con el exponente de hoy (`alfa = 2,0`). (o_-) */
+float orgEmitterWeight(int level, int dist) {
+    return orgEmitterWeightAlfa(level, dist, 2.0);
 }
 
 /**

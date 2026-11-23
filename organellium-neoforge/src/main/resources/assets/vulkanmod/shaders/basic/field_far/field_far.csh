@@ -64,6 +64,11 @@ layout (push_constant) uniform FarPush {
     // y el Java mandaba 6 sin que llegara: el log decia `busqueda=6` y el bucle miraba +-64 bloques.
     // ESPEJO: `OrganelliumFarField.BUSQUEDA`. (x_x)
     uint busqueda;
+    // [DELTA] S5-P1c (2026-11-22): EL EXPONENTE DE LA COLA en centesimas (200 = alfa 2,0 = la ley
+    // fisica de siempre). Viaja en el push porque es la perilla que decide CUANTO dura el resplandor y
+    // se mide con la foto delante (`docs/plans/luz-campo-medio.md` 10.3). ESPEJO:
+    // `OrganelliumFarField.ALFA`. (o_-)
+    uint alfaFP;
 } pc;
 
 // La celda gruesa, el anillo y el atlas (compartidos con el composito).
@@ -275,7 +280,7 @@ void main() {
                         nearAuthority = true;      // aqui el near tier manda: no le pises
                     }
                     // [DELTA] P7: LA LEY UNICA (la del include compartido).
-                    float w = orgEmitterWeight(level, dist);
+                    float w = orgEmitterWeightAlfa(level, dist, float(pc.alfaFP) / 100.0);
                     if (w <= 0.0) {
                         continue;
                     }

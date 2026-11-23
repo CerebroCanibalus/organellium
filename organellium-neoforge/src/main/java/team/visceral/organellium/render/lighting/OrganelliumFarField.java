@@ -90,6 +90,20 @@ public final class OrganelliumFarField {
                     .getFloat("organellium.light.far.gain", 4.0f);
 
     /**
+     * [DELTA] S5-P1c (2026-11-22) **EL EXPONENTE DE LA COLA (`alfa`).**
+     *
+     * <p>La cola del far tier decae como `(nivel-1)/d` elevado a `alfa`, colgada del ultimo bloque del
+     * pozo. `alfa = 2,0` es la ley fisica del suelo (`1/d^2`) y es el DEFAULT: si nadie toca el flag,
+     * el campo no cambia un pixel. `alfa = 1,0` es la dispersion (a 2*nivel conserva el 50 %, a 4*nivel
+     * el 25 %): es la perilla que alarga el degradado de verdad, y se elige con foto, no con opinion.
+     * Viaja al kernel en el push (`alfaFP`, centesimas) y sale en el log: un knob sin el valor efectivo
+     * no es un knob (landmine 131). (x_x)</p>
+     */
+    public static final float ALFA = Math.max(1.0f, Math.min(2.0f,
+            team.visceral.organellium.glue.config.OrganelliumFlags
+                    .getFloat("organellium.light.far.alfa", 2.0f)));
+
+    /**
      * El alcance maximo del gather (en bloques): a mas de esto, la luz no llega.
      *
      * <p>[DELTA] S4-sexies (2026-11-21): el DEFAULT pasa de 32 a **48**. Es un FILTRO: lo que decide si
@@ -258,7 +272,9 @@ public final class OrganelliumFarField {
 
     // [DELTA] S4-ter-bis (2026-11-21): de 8 a 9 palabras. El kernel del GATHER necesita `busqueda`;
     // el del REBOTE sigue mandando 8 (su struct no la usa) porque `flip()` deja el limite en 32 B.
-    private static final int PUSH_SIZE = 9 * Integer.BYTES;
+    // [DELTA] S5-P1c: 10 palabras (9 + el exponente de la cola). El rebote del far tier NO cambia
+    // (su push sigue siendo el suyo): solo el gather necesita `alfaFP`.
+    private static final int PUSH_SIZE = 10 * Integer.BYTES;
     private static final ByteBuffer PUSH = ByteBuffer.allocateDirect(PUSH_SIZE).order(ByteOrder.nativeOrder());
 
     private static VulkanImage gather;
@@ -530,6 +546,8 @@ public final class OrganelliumFarField {
             // El kernel lo tenia cableado a 4 y este valor solo salia en el log (landmine 175): el
             // numero creible estaba en la telemetria y el bucle miraba otra cosa. 2..8 secciones.
             PUSH.putInt(BUSQUEDA);
+            // [DELTA] S5-P1c: el exponente de la cola, en centesimas (200 = 2,0). (o_-)
+            PUSH.putInt(Math.round(ALFA * 100.0f));
             PUSH.flip();
 
             // La barrera de la GRILLA y de los EMISORES (los sube el tick de la grilla por
@@ -592,7 +610,8 @@ public final class OrganelliumFarField {
         // llego" son la misma foto). (o_-)
         return "farTier: gather celdas=" + (ATLAS_W * ATLAS_H) + " gain=" + GAIN
                 + " rampa=" + NEAR_REACH + "->" + Math.round(NEAR_REACH * 2.5f) + " reach=" + REACH
-                + " busqueda=" + BUSQUEDA + " cadencia=" + CADENCIA_MS + "ms"
+                + " busqueda=" + BUSQUEDA + " alfa=" + String.format(java.util.Locale.ROOT, "%.2f", ALFA)
+                + " cadencia=" + CADENCIA_MS + "ms"
                 + " alcance=" + ALCANCE_FACTOR + "x"
                 + " near=" + NEAR_REACH + " k_far=" + K_FAR + " exclusive=" + EXCLUSIVE
                 + " gathers=" + sourceRuns + " listo=" + ready();
