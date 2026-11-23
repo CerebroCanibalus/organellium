@@ -388,6 +388,33 @@ elseif ($Escena -eq 'dimension') {
         'execute in minecraft:overworld run tp @s 0 203 -4 0 28;wait 140;organellium shot dim3-vuelta')
     Write-Host '[captura] escena=dimension (misma sala en Overworld y Nether: G16/G19)'
 }
+elseif ($Escena -eq 'l128') {
+    # ================== LA CALIDAD A 128 BLOQUES (2026-11-23) ==================
+    #
+    # QUE MIDE, todo en UNA foto (el encuadre esta pensado para eso):
+    #   - CHARCO CALIDO Y CIRCULAR de la antorcha de delante (12 bloques del ojo): color, forma y
+    #     BLOOM. Es el nucleo, que tiene que ser el de siempre.
+    #   - LUZ LEJANA: torre de lava a ~140 bloques del ojo (128 + los 12 de la camara). Ahi el near
+    #     tier no llega (su alcance es el nivel del emisor, 15) y lo que se ve es el far tier: si el
+    #     suelo junto a la torre sale calido, la luz lejana tiene color; si sale gris, manda vanilla.
+    #   - SOMBRA: un pilar de piedra ENTRE la lava y la camara. Su sombra cae hacia el jugador, o sea
+    #     que se ve en el suelo de delante. Si la luz lejana atraviesa el pilar, no hay oclusion.
+    #
+    # `/fill` topa en 32.768 bloques y se RECHAZA EN SILENCIO (landmine 178): el barrido de aire va
+    # por LOSETAS de 65 x 23 x 16 = 23.920.
+    $Cmds = ('gamerule sendCommandFeedback false;gamerule doDaylightCycle false;' +
+        'gamemode spectator;wait 20;')
+    for ($z = -24; $z -le 176; $z += 16) {
+        $z1 = [Math]::Min($z + 15, 176)
+        $Cmds += "fill -32 192 $z 32 214 $z1 minecraft:air;wait 2;"
+    }
+    $Cmds += ('fill -32 200 -16 32 200 176 minecraft:smooth_stone;wait 6;' +
+        'setblock 0 201 0 minecraft:torch;wait 2;' +
+        'fill -2 201 126 2 206 130 minecraft:lava;wait 4;' +
+        'fill 4 201 116 6 206 118 minecraft:smooth_stone;wait 4;' +
+        'tp @s 0 204 -12 0 6;wait 240')
+    Write-Host '[captura] escena=l128 (antorcha a 12, lava a 140 y pilar: color, sombra y bloom a 128)'
+}
 elseif ($Escena -eq 'borde') {
     # ================== LA DEGRADACION A DISTANCIA (2026-11-19) ==================
     # QUE MIDE: el escalon de los 64 bloques (fin de la caja del campo) y la DIRECCION de la
