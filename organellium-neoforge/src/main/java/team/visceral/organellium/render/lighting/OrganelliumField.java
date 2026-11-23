@@ -1232,6 +1232,100 @@ public static final int ATLAS_H_TOTAL = ATLAS_H;
      */
     private static final int[] QUEUE = new int[QUEUE_MAX * 3];
     private static int queueCount;
+
+    // ================== [DELTA] S5-D2 (2026-11-23): LO QUE QUEDA DETRAS NO SE HORNEA (⌒‿⌒) ==================
+    //
+    // QUE ARREGLA: el General pidio "si no ve las luces para nada (como la de las cuevas), que no se
+    // calculen". El caso seguro y medible es el HEMISFERIO TRASERO: un cambio de luz detras de la
+    // camara no aporta a ningun pixel (el bloom tiene su propia oclusion desde el ojo, y la luz
+    // directa no cruza la pared). Diferirlo ahorra ese horneado mientras no se gira.
+    //
+    // POR QUE EL CONO Y NO EL FRUSTUM DEL RENDER: el frustum vive en `net/vulkanmod/**` (track ajeno)
+    // y su convencion de matrices hay que medirla. Un cono trasero de ~120 grados es un SUPERCONJUNTO
+    // conservador: nunca difiere algo que se pueda ver, solo lo que esta claramente a la espalda.
+    // La cueva DETRAS DE UNA PARED DELANTE sigue sin cubrirse: eso exige el frustum + oclusion del
+    // render y queda declarado como pendiente.
+    //
+    // LO QUE NO SE DIFIERE NUNCA: la capa que ENTRA al mover la caja (`markDirtyOnBoxMove` escribe la
+    // cola directa), porque ahi esta el parche negro de P7-fix. Solo se difieren los cambios de mundo
+    // (`pushDirty`).
+    private static final int[] DEFERRED = new int[QUEUE_MAX * 3];
+    private static int deferredCount;
+    private static final boolean[] DEFERRED_MARCA = new boolean[SLOTS];
+    /** 1 = diferir lo que esta detras (default; OFF es el brazo del A/B). */
+    private static final boolean DIFERIR_ATRAS =
+            !"false".equalsIgnoreCase(System.getProperty("organellium.light.field.diferirAtras", "true"));
+    /** Coseno del borde del cono trasero: -0,5 = 120 grados de apertura total. */
+    private static final float COS_TRASERO = -0.5f;
+    /** Al girar mas de ~25 grados se vuelcan las diferidas (cos 25 = 0,906). */
+    private static final float COS_VOLCADO = 0.906f;
+    /** La mirada de la camara, del frame; la pone `tick`. */
+    private static float lookX;
+    private static float lookY;
+    private static float lookZ;
+    private static boolean lookValida;
+    private static float ultimoLookX;
+    private static float ultimoLookY;
+    private static float ultimoLookZ;
+    private static boolean ultimoLookValida;
+    /** La camara del frame (para la geometria del cono). */
+    private static double camFieldX;
+    private static double camFieldY;
+    private static double camFieldZ;
+
+    /**
+     * [DELTA] S5-D2: ¿el punto (sx,sy,sz) esta DETRAS del cono trasero? Funcion PURA (se prueba sin
+     * GPU). Un punto pegado a la camara NO se difiere (la direccion no esta definida). (o_-)
+     */
+    static boolean detras(double cx, double cy, double cz, double lx, double ly, double lz,
+                          double sx, double sy, double sz, float cosTrasero) {
+        double dx = sx - cx;
+        double dy = sy - cy;
+        double dz = sz - cz;
+        double d2 = dx * dx + dy * dy + dz * dz;
+        if (d2 < 1.0) {
+            return false;                 // pegado a la camara: no se difiere
+        }
+        return (dx * lx + dy * ly + dz * lz) / Math.sqrt(d2) < cosTrasero;
+    }
+
+    private static void diferir(int wx, int wy, int wz) {
+        int slot = VoxelOccupancyBuffer.ringSlot(wx, wy, wz);
+        if (DEFERRED_MARCA[slot]) {
+            return;                       // ya esta diferida
+        }
+        if (deferredCount >= QUEUE_MAX) {
+            // Sin hueco: se encola normal. Un diferido NUNCA se pierde (misma ley que la cola).
+            encolarDirecto(wx, wy, wz);
+            return;
+        }
+        DEFERRED_MARCA[slot] = true;
+        DEFERRED[deferredCount * 3] = wx;
+        DEFERRED[deferredCount * 3 + 1] = wy;
+        DEFERRED[deferredCount * 3 + 2] = wz;
+        deferredCount++;
+    }
+
+    /** [DELTA] S5-D2: al girar (o al mover la caja) las diferidas vuelven a la cola. (o_-) */
+    private static void volcarDiferidas() {
+        for (int i = 0; i < deferredCount; i++) {
+            int wx = DEFERRED[i * 3];
+            int wy = DEFERRED[i * 3 + 1];
+            int wz = DEFERRED[i * 3 + 2];
+            DEFERRED_MARCA[VoxelOccupancyBuffer.ringSlot(wx, wy, wz)] = false;
+            encolarDirecto(wx, wy, wz);
+        }
+        deferredCount = 0;
+    }
+
+    private static void limpiarDiferidas() {
+        for (int i = 0; i < deferredCount; i++) {
+            DEFERRED_MARCA[VoxelOccupancyBuffer.ringSlot(
+                    DEFERRED[i * 3], DEFERRED[i * 3 + 1], DEFERRED[i * 3 + 2])] = false;
+        }
+        deferredCount = 0;
+    }
+
     private static long bakesTotal;
     private static long bakesSkippedFrames;
     /** [DELTA] 2026-10-19: cuantas veces se movio la caja (telemetria del ancla; ver `tick`). */
@@ -1384,9 +1478,38 @@ public static final int ATLAS_H_TOTAL = ATLAS_H;
      * @param dynSources cuantas fuentes dinamicas hay este frame (0 = ninguna).
      * @param camX la posicion de la camara en el mundo.
      */
-    public static void tick(VkCommandBuffer cb, int dynSources, double camX, double camY, double camZ) {
+    public static void tick(VkCommandBuffer cb, int dynSources, double camX, double camY, double camZ,
+                            float lx, float ly, float lz) {
         if (!ENABLED || cb == null) {
             return;
+        }
+        // [DELTA] S5-D2 (2026-11-23): la camara y la mirada del frame. Se guardan aqui porque
+        // `pushDirty` (que puede llegar desde el mixin de cambio de bloque) no las tiene. Al girar
+        // mas de ~25 grados, las secciones DIFERIDAS vuelven a la cola: lo de atras se hornea cuando
+        // pasa a estar delante, no antes. (⌒‿⌒)
+        camFieldX = camX;
+        camFieldY = camY;
+        camFieldZ = camZ;
+        double l2 = (double) lx * lx + (double) ly * ly + (double) lz * lz;
+        if (l2 > 1.0e-6) {
+            double ln = Math.sqrt(l2);
+            lookX = (float) (lx / ln);
+            lookY = (float) (ly / ln);
+            lookZ = (float) (lz / ln);
+            if (ultimoLookValida
+                    && (lookX * ultimoLookX + lookY * ultimoLookY + lookZ * ultimoLookZ)
+                            < COS_VOLCADO) {
+                synchronized (DIRTY_LOCK) {
+                    volcarDiferidas();
+                }
+            }
+            ultimoLookX = lookX;
+            ultimoLookY = lookY;
+            ultimoLookZ = lookZ;
+            ultimoLookValida = true;
+            lookValida = true;
+        } else {
+            lookValida = false;
         }
         // [DELTA] (2026-11-14) EL MEDIDOR: todo lo que cuesta el campo en este frame (ver `Perfil`).
         // Se cierra en el `finally`, asi que tambien cuenta si algo lanza.
@@ -1429,6 +1552,12 @@ public static final int ATLAS_H_TOTAL = ATLAS_H;
                 // marcadas, no por frame: la rafaga dura exactamente lo que dura la capa. Una colada de
                 // lava NO pasa por aqui y se drena al techo estable. (⌒‿⌒)
                 rafagaRestante = Math.max(rafagaRestante, marked);
+                // [DELTA] S5-D2 (2026-11-23): al mover la caja, las DIFERIDAS vuelven a la cola. Las
+                // que salieron de la caja se descartan en el bake (comprueba el AABB); no se queda
+                // nada colgado con coordenadas de la caja vieja. (o_-)
+                synchronized (DIRTY_LOCK) {
+                    volcarDiferidas();
+                }
                 // [DELTA] 2026-10-19: TELEMETRIA del movimiento de caja. Es el instrumento del bug
                 // "formas de bloques que fluctuan": el ancla (VoxelOccupancyProbe) puede OSCILAR en un
                 // borde de seccion y esto se dispara por frame (256 secciones sucias cada vez). Sin esta
@@ -1731,7 +1860,7 @@ public static final int ATLAS_H_TOTAL = ATLAS_H;
                                 + " reboteRestante={} "
                                 + "atlasEntero={} albedo={} cache={} bricks={} gi={} "
                                 + "horneadoMax={}@{}ms horneadoVentana={} presupuesto={}ms "
-                                + "prioridad={} jugadorEnLaCaja=({},{},{}) validez={}",
+                                + "prioridad={} jugadorEnLaCaja=({},{},{}) validez={} diferidas={}",
                         SectionEmitters.totalInBox(), SectionEmitters.sectionsWithEmittersInBox(),
                         staleSections(), tilesValidos(), bakes, queueCount,
                         invalidosEnCaja(), huerfanos(),
@@ -1771,7 +1900,9 @@ public static final int ATLAS_H_TOTAL = ATLAS_H;
                         // [DELTA] S5-V (2026-11-23): la autoridad de los slots en CADA ventana (no
                         // solo en el primer tick): `ocupacion=8000 emisores=8000` es el estado sano;
                         // un numero bajo con `tilesValidos` alto delata un slot reciclado. (o_-)
-                        ValidezSlots.stats());
+                        ValidezSlots.stats(),
+                        // [DELTA] S5-D2: los cambios de luz esperando a que la camara gire. (o_-)
+                        deferredCount);
             }
         } catch (Throwable t) {
             pipelineFailed = true;
@@ -2129,7 +2260,12 @@ public static final int ATLAS_H_TOTAL = ATLAS_H;
             java.util.Arrays.fill(BAKED, false);
             queueCount = 0;
             pendingBlocks = 0;
+            // [DELTA] S5-D2 (2026-11-23): otro mundo, otra vista. Las diferidas no valen y la mirada
+            // se olvida (hasta el primer tick del mundo nuevo no se difiere nada). (x_x)
+            limpiarDiferidas();
         }
+        lookValida = false;
+        ultimoLookValida = false;
         java.util.Arrays.fill(BAKED_MASK, 0);
         java.util.Arrays.fill(SPLAT_MASK, 0);
         splatBits = 0;
@@ -3484,6 +3620,30 @@ public static final int ATLAS_H_TOTAL = ATLAS_H;
     }
 
     private static void pushDirty(int wx, int wy, int wz) {
+        // [DELTA] S5-D2 (2026-11-23): un cambio de luz DETRAS de la camara no aporta a ningun pixel
+        // (el bloom tiene su oclusion desde el ojo y la luz directa no cruza la pared): se difiere
+        // hasta que se gire. La capa de la caja NO pasa por aqui (`markDirtyOnBoxMove`), asi que el
+        // parche negro de P7-fix no se toca. (⌒‿⌒)
+        if (DIFERIR_ATRAS && mirandoAtras(wx, wy, wz)) {
+            synchronized (DIRTY_LOCK) {
+                diferir(wx, wy, wz);
+            }
+            return;
+        }
+        encolarDirecto(wx, wy, wz);
+    }
+
+    /** [DELTA] S5-D2: la geometria del cono trasero con la camara del frame. (o_-) */
+    private static boolean mirandoAtras(int wx, int wy, int wz) {
+        if (!lookValida) {
+            return false;                 // sin camara (arranque) no se difiere nada
+        }
+        return detras(camFieldX, camFieldY, camFieldZ, lookX, lookY, lookZ,
+                wx * 16.0 + 8.0, wy * 16.0 + 8.0, wz * 16.0 + 8.0, COS_TRASERO);
+    }
+
+    /** El cuerpo de siempre: mete la seccion en la cola (o en el overflow) sin preguntar por la vista. */
+    private static void encolarDirecto(int wx, int wy, int wz) {
         synchronized (DIRTY_LOCK) {
             int slot = VoxelOccupancyBuffer.ringSlot(wx, wy, wz);
             // [DELTA] P7-fix (2026-10-20): LA MASCARA NO SE TOCA AQUI.
@@ -5550,6 +5710,9 @@ public static final int ATLAS_H_TOTAL = ATLAS_H;
                 // [DELTA] S5-C1: la rafaga que queda de la capa que entro (0 = la cola va al techo
                 // estable). (o_-)
                 + " rafaga=" + rafagaRestante
+                // [DELTA] S5-D2: los cambios de luz que esperan a que la camara gire (0 = no hay
+                // nada detras, o el diferido esta apagado). (o_-)
+                + " diferidas=" + deferredCount
                 // [DELTA] P2 (2026-10-20): LA LUZ DINAMICA (el splat). `splats` = quantos splats
                 // corrieron; `fuentesDinamicas` = cuantas havia en el ultimo (0 = la luz
                 // dinamica esta apagada y el composito ES el campo horneado).

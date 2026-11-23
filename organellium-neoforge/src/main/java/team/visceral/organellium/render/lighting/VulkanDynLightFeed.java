@@ -99,7 +99,15 @@ public final class VulkanDynLightFeed {
         // del UBO del fragment. `DynLightState.sourceCount()` sigue siendo 8 y es lo que ven las
         // entidades; el TERRENO (que es todos los pixeles) ve las 64.
         OrganelliumField.tick(net.vulkanmod.vulkan.Renderer.getCommandBuffer(),
-                DynLightSource.splatCount(), camX, camY, camZ);
+                DynLightSource.splatCount(), camX, camY, camZ,
+                // [DELTA] S5-D2 (2026-11-23): la mirada del frame, para diferir lo que queda detras.
+                // Sin camara (menu) va a cero y `tick` desactiva el diferido. (o_-)
+                mc != null && mc.gameRenderer != null
+                        ? (float) mc.gameRenderer.getMainCamera().getLookVector().x : 0.0f,
+                mc != null && mc.gameRenderer != null
+                        ? (float) mc.gameRenderer.getMainCamera().getLookVector().y : 0.0f,
+                mc != null && mc.gameRenderer != null
+                        ? (float) mc.gameRenderer.getMainCamera().getLookVector().z : 0.0f);
         OrganelliumFieldProbe.tick(net.vulkanmod.vulkan.Renderer.getCommandBuffer());
         // [DELTA] C2-fix (2026-10-19): y AHORA si se deja la imagen lista para el FRAGMENT. El horneado
         // la deja en GENERAL (lo necesita tambien la sonda, que es otro compute) y el fragment la lee
