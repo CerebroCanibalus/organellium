@@ -127,7 +127,7 @@ public final class OrganelliumBloom {
     // deja el nucleo en ~36 px y la cola llega a ~157 px apagandose sin borde.
     private static final float RADIO = OrganelliumFlags.getFloat(FLAG_RADIO, 1.5f);
     private static final float RADIO_NIVEL = OrganelliumFlags.getFloat(FLAG_RADIO_NIVEL, 0.07f);
-    private static final float ALCANCE = OrganelliumFlags.getFloat(FLAG_ALCANCE, 96.0f);
+    private static final float ALCANCE = OrganelliumFlags.getFloat(FLAG_ALCANCE, 64.0f);
     private static final int MODO = OrganelliumFlags.getInt(FLAG_MODO, 0);
     private static final int FORMA = OrganelliumFlags.getInt(FLAG_FORMA, 3);
     private static final int VOLTEAR = OrganelliumFlags.getInt(FLAG_VOLTEAR, 0);
@@ -144,7 +144,7 @@ public final class OrganelliumBloom {
     private static final String NOMBRE_ADD = "organellium_bloom_add";
 
     /** Emisores que caben en la lista compacta (8 uints cada uno: rel xyz, color, nivel). */
-    private static final int TOPE = 256;
+    private static final int TOPE = 128;
     private static final int ENTRADA_UINTS = 8;
     private static final int LISTA_UINTS = 1 + TOPE * ENTRADA_UINTS;
     private static final int LISTA_BYTES = LISTA_UINTS * Integer.BYTES;
