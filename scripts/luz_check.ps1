@@ -48,8 +48,8 @@ function Invoke-Captura([string]$tag, [string]$extraCfg) {
     # pasada de este script). (x_x)
     $salida = & powershell @argv 2>&1 | ForEach-Object { "$_" }
     if ($LASTEXITCODE -ne 0) {
-        throw ('la captura ' + $tag + ' fallo (exit ' + $LASTEXITCODE + '): '
-            + (($salida | Select-Object -Last 6) -join ' | '))
+        $ultimas = ($salida | Select-Object -Last 6) -join ' | '
+        throw ('la captura ' + $tag + ' fallo (exit ' + $LASTEXITCODE + '): ' + $ultimas)
     }
     $png = Join-Path $Wt ('build/shots/' + $tag + '/screenshots/shot.png')
     if (-not (Test-Path $png)) { throw ('la corrida ' + $tag + ' no dejo foto en ' + $png) }
