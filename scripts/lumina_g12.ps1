@@ -62,6 +62,27 @@ Write-Host ('[g12] 1/2 corrida FRIA (' + $fria + '): escribe el cache') -Foregro
 # minutos se tiraba por el codigo de salida del proceso, no por su resultado. El veredicto se lee del
 # LOG, que es donde esta la verdad de la corrida. (x_x)
 
+# [DELTA] S4-terdecies (2026-11-22) **DEJAR MORIR AL PRIMER CLIENTE ANTES DE LANZAR EL SEGUNDO.**
+#
+# MEDIDO hoy, tres veces: el brazo CALIENTE muere a los ~11 s de arrancar con
+# `finished with non-zero exit value -805306369` (0xCFFFFFFF) y su log se corta en LWJGL, o sea en el
+# init NATIVO. Dos clientes Vulkan lanzados pegados dejan el device del primero sin soltar. Cuando
+# pasa, el log del caliente no tiene NI UNA linea de telemetria y el veredicto sale `peor=-1.0%`
+# (que no es "0 % de acierto": es "no hubo medida"), y eso se confunde con un fallo del cache.
+#
+# Se espera a que no quede NINGUN java de ESE worktree (censo por PID, nunca `killall`) y se dejan 15 s
+# de respiro al driver. Es un peaje del banco, no del juego.
+Write-Host ''
+Write-Host '[g12] esperando a que el cliente frio suelte el device...' -ForegroundColor DarkGray
+$esperaHasta = (Get-Date).AddSeconds(90)
+while ((Get-Date) -lt $esperaHasta) {
+    $vivos = @(Get-CimInstance Win32_Process -Filter "Name='java.exe'" |
+        Where-Object { $_.CommandLine -match [regex]::Escape($Wt) })
+    if ($vivos.Count -eq 0) { break }
+    Start-Sleep -Seconds 3
+}
+Start-Sleep -Seconds 15
+
 # (2) LA CALIENTE: MISMO mundo (no se toca saves) => lo que se sirve viene del disco.
 Write-Host ''
 Write-Host ('[g12] 2/2 corrida CALIENTE (' + $caliente + '): lo lee') -ForegroundColor Yellow
