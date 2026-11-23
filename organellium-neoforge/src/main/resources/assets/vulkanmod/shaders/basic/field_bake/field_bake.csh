@@ -146,8 +146,8 @@ layout (push_constant) uniform BakePush {
 // ya tenia 8 emisores no admitia mas => una antorcha nueva en esa seccion NUNCA entraba en la lista
 // => su luz no existia. El Java (SectionEmitters.MAX_PER_SECTION) y estas dos constantes tienen que
 // decir lo MISMO: 1 (count) + 2 x 32 = 65 uints por seccion.
-const uint EMITTER_UINTS = 65u;
-const uint MAX_EMITTERS = 32u;
+const uint EMITTER_UINTS = 129u;   // [DELTA] S5-P1: 1 + 2*64 (SectionEmitters: 32 puntuales + 32 extendidos)
+const uint MAX_EMITTERS = 64u;      // [DELTA] S5-P1: PUNTUAL_MAX + EXTENDIDO_MAX
 
 void main() {
     // [DELTA] F0: la seccion de MUNDO que se hornea y la origen de la CAJA (secciones de mundo).
@@ -257,6 +257,10 @@ void main() {
                                                     int((u0 >> 4) & 15u),
                                                     int((u0 >> 8) & 15u));
                         int level = int((u0 >> 12) & 15u);
+                        // [DELTA] S5-P1 (2026-11-23): la marca de fuente extendida se lee AQUI (antes que
+                        // la distancia) porque ahora decide COMO se mide: al VOLUMEN (AABB) si es medio,
+                        // al PUNTO si es puntual. Antes se leia mas abajo, solo para el cono. (o_-)
+                        bool extendido = ((u1 >> 24) & 1u) != 0u;
                         // [DELTA] P1 (2026-10-20): EL ALCANCE ES EL NIVEL DEL EMISOR (el de vanilla).
                         //
                         // Antes: `dist >= range` (el radio del jugador) y un falloff cuadratico. Ahora:
@@ -300,9 +304,34 @@ void main() {
                         // La raiz es ENTERA (floor) para que el kernel y el espejo de CPU sigan
                         // comparandose byte a byte en `[FieldProbe]`; `sqrt` de un entero <= 588 es
                         // exacto en float. ESPEJO: `OrganelliumField.referenceChecksum`.
-                        ivec3 d3 = blk - ep;
-                        int d2 = d3.x * d3.x + d3.y * d3.y + d3.z * d3.z;   // `dot` entero no existe en GLSL 4.5
-                        int dist = int(sqrt(float(d2)));
+                        // [DELTA] S5-P1 (2026-11-23): LA DISTANCIA DE UN MEDIO ES AL VOLUMEN, NO AL PUNTO.
+                        //
+                        // La lava es un VOLUMEN: vanilla da 15 a todo su interior y baja 1 por bloque
+                        // desde el BORDE del charco. Con la distancia al PUNTO (el representante de la
+                        // celda) el centro de una celda de 4^3 quedaba a ~3 bloques => nivel ~11, y el
+                        // lago se veia como rejilla de manchas (medido 22-11: alfa 147/255 = nivel 8,6
+                        // con lava de 15). El AABB del volumen viaja en la parte alta de `u0`
+                        // (SectionEmitters: 6 bits min + 6 bits max, coords 0..3 dentro de la celda).
+                        // La distancia es la del punto a la CAJA (0 dentro), con la MISMA raiz entera que
+                        // el resto para que la sonda [FieldProbe] siga comparando byte a byte. (⌒‿⌒)
+                        int dist;
+                        if (extendido) {
+                            uint aabb = (u0 >> 16u) & 0xFFFu;
+                            ivec3 base4 = ep & ivec3(~3);
+                            ivec3 boxMin = base4 + ivec3(int(aabb & 3u),
+                                                         int((aabb >> 2u) & 3u),
+                                                         int((aabb >> 4u) & 3u));
+                            ivec3 boxMax = base4 + ivec3(int((aabb >> 6u) & 3u),
+                                                         int((aabb >> 8u) & 3u),
+                                                         int((aabb >> 10u) & 3u));
+                            ivec3 dd = max(max(boxMin - blk, blk - boxMax), ivec3(0));
+                            int d2 = dd.x * dd.x + dd.y * dd.y + dd.z * dd.z;
+                            dist = int(sqrt(float(d2)));
+                        } else {
+                            ivec3 d3 = blk - ep;
+                            int d2 = d3.x * d3.x + d3.y * d3.y + d3.z * d3.z;   // `dot` entero no existe en GLSL 4.5
+                            dist = int(sqrt(float(d2)));
+                        }
                         if (dist >= reach) {
                             continue;
                         }
@@ -366,7 +395,7 @@ void main() {
                         // verdad. La llama de una antorcha mide ~0,15 bloques => su penumbra es
                         // SUB-BLOQUE y este campo tiene 1 muestra por bloque: dibujarla seria un
                         // engaño que se ve borroso. (o_-)
-                        bool extendido = ((u1 >> 24) & 1u) != 0u;
+                        // `extendido` ya se leyo arriba (decide la distancia); aqui solo decide el cono.
                         bool usaCono = (pc.pad2 >= 2u) || (pc.pad2 == 1u && extendido);
                         uint tr = usaCono
                                 ? orgTransmitenciaCono255(ep, blk, org, pc.pad != 0u)

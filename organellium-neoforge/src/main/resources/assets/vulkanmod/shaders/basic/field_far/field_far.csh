@@ -78,8 +78,8 @@ layout (push_constant) uniform FarPush {
 
 // [DELTA] P5: EL TOPE DE EMISORES POR SECCION. Tiene que ser IGUAL que en Java
 // (SectionEmitters.MAX_PER_SECTION = 32) y que en el horneado (field_bake.csh): 1 (count) + 2x32.
-const uint EMITTER_UINTS = 65u;
-const uint MAX_EMITTERS = 32u;
+const uint EMITTER_UINTS = 129u;   // [DELTA] S5-P1: 1 + 2*64 (SectionEmitters: 32 puntuales + 32 extendidos)
+const uint MAX_EMITTERS = 64u;      // [DELTA] S5-P1: PUNTUAL_MAX + EXTENDIDO_MAX
 // [DELTA] S4-nonies: el alcance del far tier es el DOBLE del nivel del emisor (ver el filtro del bucle).
 // ESPEJO: `OrganelliumFarField.ALCANCE_FACTOR` (la puerta de texto lo compara).
 const float FAR_ALCANCE_FACTOR = 2.0;

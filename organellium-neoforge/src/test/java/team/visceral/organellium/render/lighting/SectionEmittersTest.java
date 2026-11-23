@@ -8,8 +8,11 @@
 // con la seleccion "los 32 de mas emision" las antorchas (14) quedaban SIEMPRE fuera. Cual sobrevivia
 // dependia del orden del barrido => "a veces si, a veces no".
 //
-// La cura: los emisores EXTENDIDOS (lava/fuego) se colapsan a 8 octantes y NO compiten con los
-// puntuales por los 32 huecos. Este gate fija EXACTAMENTE eso, y de paso el resto de la seleccion.
+// [DELTA] S5-P1 (2026-11-23): LA CURA CAMBIO. Antes el medio se colapsaba a 8 octantes y NO competia
+// con los puntuales. Eso arreglaba el reparto pero dejaba el lago como un TABLERO (8 puntos de 8^3).
+// Ahora cada tipo tiene su PROPIO presupuesto (32 puntuales + 32 extendidos) y el medio NO se colapsa:
+// ocupa hasta 32 celdas de 4^3, cada una con su AABB, y el horneado mide la distancia al VOLUMEN. La
+// antorcha sigue entrando SIEMPRE (su cupo es independiente). Este gate fija las dos cosas.
 //
 // ASCII puro. (o_-)
 package team.visceral.organellium.render.lighting;
@@ -82,8 +85,9 @@ class SectionEmittersTest {
                 lava++;
             }
         }
-        assertEquals(8, lava, "la lava ocupa sus 8 octantes (no mas, no menos)");
-        assertEquals(9, n, "8 octantes de lava + 1 antorcha puntual");
+        assertEquals(SectionEmitters.EXTENDIDO_MAX, lava,
+                "la lava ocupa SU PROPIO presupuesto (32 celdas de 4^3), no se colapsa a octantes");
+        assertEquals(SectionEmitters.EXTENDIDO_MAX + 1, n, "32 celdas de lava + 1 antorcha puntual");
     }
 
     @Test
@@ -100,7 +104,8 @@ class SectionEmittersTest {
         int n = SectionEmitters.elegirEmisores(punto0, punto1, 40,
                 vacio, vacio, 0, out0, out1);
 
-        assertEquals(SectionEmitters.MAX_PER_SECTION, n, "sin medios, los 32 mejores puntuales");
+        assertEquals(SectionEmitters.PUNTUAL_MAX, n,
+                "sin medios, los 32 mejores puntuales (SU propio presupuesto, no el total)");
     }
 
     /**
@@ -127,8 +132,8 @@ class SectionEmittersTest {
         int n = SectionEmitters.elegirEmisores(punto0, punto1, CUBOS,
                 vacio, vacio, 0, out0, out1);
 
-        assertEquals(SectionEmitters.MAX_PER_SECTION, n,
-                "el enjambre llena los 32 huecos (uno por celda de 4^3): " + n);
+        assertEquals(SectionEmitters.PUNTUAL_MAX, n,
+                "el enjambre llena los 32 huecos PUNTUALES (uno por celda de 4^3): " + n);
         java.util.Set<Integer> celdas = new java.util.HashSet<>();
         for (int k = 0; k < n; k++) {
             celdas.add(SectionEmitters.celdaDe(out0[k]));
@@ -162,7 +167,7 @@ class SectionEmittersTest {
     }
 
     @Test
-    void seccionSoloDeLavaDaOchoOctantes() {
+    void seccionSoloDeLavaOcupaSuPresupuestoEnCeldasDistintas() {
         int[] medio0 = new int[CUBOS];
         int[] medio1 = new int[CUBOS];
         for (int b = 0; b < CUBOS; b++) {
@@ -175,10 +180,14 @@ class SectionEmittersTest {
         int n = SectionEmitters.elegirEmisores(vacio, vacio, 0,
                 medio0, medio1, CUBOS, out0, out1);
 
-        assertEquals(8, n, "un lago de lava es 8 octantes, como ya hacia el modelo de volumen");
+        assertEquals(SectionEmitters.EXTENDIDO_MAX, n,
+                "un lago de lava ocupa su PROPIO presupuesto (32 celdas), no 8 octantes");
+        java.util.Set<Integer> celdas = new java.util.HashSet<>();
         for (int i = 0; i < n; i++) {
-            assertFalse(nivelDe(out0[i]) == 0, "ningun octante vacio en la salida");
+            assertFalse(nivelDe(out0[i]) == 0, "ningun emisor vacio en la salida");
+            celdas.add(SectionEmitters.celdaDe(out0[i]));
         }
+        assertEquals(n, celdas.size(), "cada emisor viene de una celda de 4^3 DISTINTA");
     }
 
     /**
@@ -195,7 +204,7 @@ class SectionEmittersTest {
      * nivel salen de la curva del shader y estan en `docs/plans/lumina-2.0.md` 37-sexies. (o_-)</p>
      */
     @Test
-    void elMedioEsUnVolumenYLaPerillaAbreHasta16Celdas() {
+    void elMedioEsUnVolumenYLaPerillaAbreElPresupuesto() {
         int[] medio0 = new int[CUBOS];
         int[] medio1 = new int[CUBOS];
         for (int b = 0; b < CUBOS; b++) {
@@ -208,24 +217,20 @@ class SectionEmittersTest {
 
         int n8 = SectionEmitters.elegirEmisores(vacio, vacio, 0, medio0, medio1, CUBOS,
                 out0, out1, 8);
-        assertEquals(8, n8, "presupuesto 8 = la forma de siempre (un octante por representante)");
+        assertEquals(8, n8, "presupuesto 8 = la forma vieja (un representante por octante, para el A/B)");
 
-        int n16 = SectionEmitters.elegirEmisores(vacio, vacio, 0, medio0, medio1, CUBOS,
-                out0, out1, 16);
-        assertEquals(16, n16, "con 16 el medio ocupa 16 celdas de 4^3 (rejilla de 4 bloques)");
+        int n32 = SectionEmitters.elegirEmisores(vacio, vacio, 0, medio0, medio1, CUBOS,
+                out0, out1, SectionEmitters.EXTENDIDO_MAX);
+        assertEquals(SectionEmitters.EXTENDIDO_MAX, n32,
+                "con el presupuesto lleno el medio ocupa 32 celdas de 4^3 (cada una con su AABB)");
         java.util.Set<Integer> celdas = new java.util.HashSet<>();
-        java.util.Set<Integer> octantesPrimeros = new java.util.HashSet<>();
-        for (int k = 0; k < n16; k++) {
+        for (int k = 0; k < n32; k++) {
             celdas.add(SectionEmitters.celdaDe(out0[k]));
-            if (k < 8) {
-                octantesPrimeros.add(SectionEmitters.octanteDe(SectionEmitters.celdaDe(out0[k])));
-            }
         }
-        assertEquals(n16, celdas.size(), "las 16 son de celdas DISTINTAS (no 16 veces la misma)");
-        assertEquals(8, octantesPrimeros.size(),
-                "los 8 primeros siguen siendo los octantes: el reparto no se pierde al abrir la perilla");
+        assertEquals(n32, celdas.size(), "las 32 son de celdas DISTINTAS (no 32 veces la misma)");
 
-        // Y con antorchas: los extendidos NO se comen los 32 huecos (siempre quedan 16 para puntos).
+        // Y con antorchas: los extendidos NO se comen los huecos de los puntuales (presupuestos
+        // separados). Esto es lo que reemplaza al viejo "quedan 16 para puntos": ahora quedan 32.
         int[] punto0 = new int[SectionEmitters.MAX_RAW];
         int[] punto1 = new int[SectionEmitters.MAX_RAW];
         int puntos = 20;
@@ -235,7 +240,7 @@ class SectionEmittersTest {
             punto1[k] = p1(255, 200, 120);
         }
         int n = SectionEmitters.elegirEmisores(punto0, punto1, puntos, medio0, medio1, CUBOS,
-                out0, out1, 16);
+                out0, out1, SectionEmitters.EXTENDIDO_MAX);
         int lava = 0;
         int antorchas = 0;
         for (int k = 0; k < n; k++) {
@@ -245,8 +250,8 @@ class SectionEmittersTest {
                 antorchas++;
             }
         }
-        assertEquals(16, lava, "la lava se queda en su presupuesto, no se come la seccion");
-        assertEquals(16, antorchas, "y las antorchas conservan los huecos que sobran");
+        assertEquals(SectionEmitters.EXTENDIDO_MAX, lava, "la lava llena SU presupuesto");
+        assertEquals(puntos, antorchas, "y las 20 antorchas entran ENTERAS (cupo independiente)");
     }
 
     @Test
@@ -272,5 +277,37 @@ class SectionEmittersTest {
 
         assertTrue(java.util.Arrays.equals(copiaP, punto0), "los cubos puntuales no se tocan");
         assertTrue(java.util.Arrays.equals(copiaM, medio0), "los cubos extendidos no se tocan");
+    }
+
+    /**
+     * **EL AABB DEL VOLUMEN VIAJA EN LA PARTE ALTA DE p0 Y NO PISA EL NIVEL.** (S5-P1)
+     *
+     * <p>El horneado lee el AABB de `u0 >> 16` (12 bits) y el nivel de `(u0 >> 12) & 15`. Si los dos
+     * campos se solaparan, el nivel saldria corrupto y el campo entero se apagaria (o se saturaria) sin
+     * un solo error: es la familia de la landmine 175 (un numero/campo mal compartido). Este gate fija
+     * que no se pisan y que el AABB llega intacto a la salida. (⌒‿⌒)</p>
+     */
+    @Test
+    void elAabbViajaEnLaParteAltaDeP0SinPisarElNivel() {
+        int minX = 0, minY = 1, minZ = 2, maxX = 3, maxY = 2, maxZ = 3;
+        int aabb = minX | (minY << 2) | (minZ << 4) | (maxX << 6) | (maxY << 8) | (maxZ << 10);
+        int p0Ext = p0(1, 1, 1, 15) | (aabb << SectionEmitters.AABB_SHIFT);
+
+        int[] medio0 = new int[CUBOS];
+        int[] medio1 = new int[CUBOS];
+        medio0[0] = p0Ext;
+        medio1[0] = p1(255, 120, 40) | (1 << SectionEmitters.MARCA_EXTENDIDO);
+        int[] vacio = new int[CUBOS];
+
+        int[] out0 = new int[SectionEmitters.MAX_PER_SECTION];
+        int[] out1 = new int[SectionEmitters.MAX_PER_SECTION];
+        int n = SectionEmitters.elegirEmisores(vacio, vacio, 0, medio0, medio1, CUBOS, out0, out1);
+
+        assertEquals(1, n);
+        assertEquals(15, nivelDe(out0[0]), "el nivel (bits 12..15) no lo pisa el AABB");
+        assertEquals(aabb, (out0[0] >>> SectionEmitters.AABB_SHIFT) & 0xFFF,
+                "el AABB (12 bits min+max) llega intacto a la salida");
+        assertTrue((out1[0] & (1 << SectionEmitters.MARCA_EXTENDIDO)) != 0,
+                "y la marca de extendido sigue en p1");
     }
 }

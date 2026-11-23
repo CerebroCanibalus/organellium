@@ -53,10 +53,19 @@ public final class SectionEmitters {
      *
      * <p>El costo: el bucle del horneado recorre los emisores de las 27 secciones vecinas (la prueba de
      * distancia es barata; el march solo corre para los que estan en alcance) => 32 en vez de 8 sube
-     * el trabajo del horneado en las zonas con muchas luces, y 256 secciones x 65 uints = 66 KB de
-     * buffer (antes 17 KB). El tope sigue existiendo (el shader tiene que ser finito).
+     * el trabajo del horneado en las zonas con muchas luces.</p>
+     *
+     * <p>[DELTA] S5-P1 (2026-11-23): <b>DOS PRESUPUESTOS SEPARADOS: 32 PUNTUALES + 32 EXTENDIDOS = 64.</b>
+     * Antes los dos tipos compartian UN solo tope y una seccion con lava gastaba el cupo de las
+     * antorchas (o, al reves, abrir `luz.extendidos` dejaba a las antorchas sin sitio). Con
+     * presupuestos separados abrir el medio NUNCA quita un hueco puntual: cada clase tiene los suyos.
+     * El coste es el doble de uints por seccion (129) y el mismo trabajo por emisor en el horneado (solo
+     * crece donde hay lava Y antorchas a la vez). El shader tiene que decir lo mismo
+     * (`EMITTER_UINTS = 129u`, `MAX_EMITTERS = 64u`): los dos lados o ninguno.</p>
      */
-    public static final int MAX_PER_SECTION = 32;
+    public static final int PUNTUAL_MAX = 32;
+    public static final int EXTENDIDO_MAX = 32;
+    public static final int MAX_PER_SECTION = PUNTUAL_MAX + EXTENDIDO_MAX;
 
     /**
      * [DELTA] (2026-11-15) LAS CELDAS DE 4^3 DE UNA SECCION (64): el barrido guarda UN emisor por celda
@@ -91,35 +100,56 @@ public final class SectionEmitters {
      * desaparecia), y peor: el colapso por CELDA DE 4^3 se hacia en la RECOGIDA, asi que una columna de
      * glowstone entraba como DOS emisores y su luz salia de dos puntos (los "parches" del reporte del
      * General). Ahora los puntuales entran TODOS si caben en 32 y, si no, se reparten por celda de 4^3
-     * (un bosque de glow berries). Los EXTENDIDOS siguen colapsandose a octantes SIEMPRE: un lago de
-     * lava es un medio continuo.</p>
+     * (un bosque de glow berries).</p>
+     *
+     * <p>[DELTA] S5-P1 (2026-11-23): <b>EL COLAPSO A 8 OCTANTES DEL MEDIO SE VA.</b> Se colapsaba a
+     * ocho puntos de 8^3 porque "un lago es un medio continuo", pero ocho PUNTOS no son un volumen: el
+     * horneado medía la distancia al punto y el lago salía un TABLERO (nivel 15 en el representante y
+     * 8,6 en el medio de la celda; medido el 22-11 en `charco-alto`, con `emisores` 0->90 al entrar la
+     * lava en la caja). Ahora cada celda de 4^3 lleva su PROPIO AABB (ver {@link #AABB_MINX} y
+     * `field_bake.csh`) y el horneado mide la distancia al VOLUMEN: la superficie entera da 15 y la
+     * caída desde el BORDE es la de vanilla (1 por bloque). El medio tiene presupuesto propio
+     * ({@link #EXTENDIDO_MAX}), así que abrirlo no toca a los puntuales. (⌒‿⌒)</p>
      */
-    private static final int MACRO_CELDAS = 8;
-    private static final int[] MACRO_P0 = new int[MACRO_CELDAS];
-    private static final int[] MACRO_P1 = new int[MACRO_CELDAS];
 
     /**
-     * [DELTA] LUMINA 2.0 (2026-11-19): **EL PRESUPUESTO DE EXTENDIDOS POR SECCION** (lava/fuego).
+     * [DELTA] LUMINA 2.0 (2026-11-19) + S5-P1 (2026-11-23): **EL PRESUPUESTO DE EXTENDIDOS**.
      *
-     * <p>8 = la forma de siempre (un representante por octante de 8^3 == un tablero de 8 bloques);
-     * 16 = el medio se lee como medio (rejilla de 4 bloques); 32 = todas las celdas de 4^3, a costa de
-     * dejar sin huecos a los puntuales. El porque y los numeros, en {@link #elegirEmisores}. Se lee de
-     * `organellium.luz.extendidos` y el valor EFECTIVO sale en el log (landmine 131). (o_-)</p>
+     * <p>Es su PROPIO presupuesto (0..{@link #EXTENDIDO_MAX}): abrirlo NO quita huecos a los puntuales,
+     * que tienen los suyos ({@link #PUNTUAL_MAX}). Antes 8/16/32 cambiaba lo que cabía en los MISMOS 32
+     * huecos (de ahí que subirlo dejara antorchas fuera). Ahora 8 = un representante por octante de 8^3
+     * (el "tablero" viejo), 32 = todas las celdas de 4^3 de hasta dos capas de lava, cada una con su
+     * AABB exacto. El default es 32: con el volumen la fidelidad es la de vanilla y el coste solo crece
+     * donde hay lava. Se lee de `organellium.luz.extendidos` y el valor EFECTIVO sale en el log
+     * (landmine 131). (o_-)</p>
      */
-    public static final int EXTENDIDOS = Math.max(MACRO_CELDAS, Math.min(MAX_PER_SECTION,
+    public static final int EXTENDIDOS = Math.max(1, Math.min(EXTENDIDO_MAX,
             team.visceral.organellium.glue.config.OrganelliumFlags
-                    .getInt("organellium.luz.extendidos", 8)));
-
-    /** Celdas de 4^3 ya representadas por su octante (la segunda pasada de {@link #elegirEmisores}). */
-    private static final boolean[] TOMADAS = new boolean[BUCKETS];
+                    .getInt("organellium.luz.extendidos", EXTENDIDO_MAX)));
 
     /**
      * [DELTA] (2026-11-16) LOS CUBOS DE LOS EMISORES EXTENDIDOS (lava, fuego): un emisor por celda de
-     * 4^3, igual que los puntuales, pero en su PROPIO arreglo para que no se pisen. Se colapsan a los
-     * {@link #MACRO_CELDAS} octantes al final.
+     * 4^3, en su PROPIO arreglo. [DELTA] S5-P1: ya NO se colapsan a octantes; cada celda conserva su
+     * AABB ({@link #AABB_MINX}..{@link #AABB_MAXZ}) y el horneado mide la distancia al VOLUMEN.
      */
     private static final int[] MEDIO_P0 = new int[BUCKETS];
     private static final int[] MEDIO_P1 = new int[BUCKETS];
+
+    /**
+     * [DELTA] S5-P1 (2026-11-23): **EL AABB DEL VOLUMEN EN CADA CELDA DE 4^3**, en coordenadas 0..3
+     * DENTRO de la celda. Seis arreglos en vez de un int empaquetado a proposito: el barrido los
+     * actualiza bloque a bloque con `min`/`max` y asi no hay una mascara donde equivocarse (landmine
+     * 175). Se COPIAN a la parte alta de `p0` al final del barrido ({@link #AABB_SHIFT}), que es lo que
+     * lee `field_bake.csh` para medir la distancia al BORDE: 6 bits min + 6 bits max = 12 bits.
+     */
+    private static final int[] AABB_MINX = new int[BUCKETS];
+    private static final int[] AABB_MINY = new int[BUCKETS];
+    private static final int[] AABB_MINZ = new int[BUCKETS];
+    private static final int[] AABB_MAXX = new int[BUCKETS];
+    private static final int[] AABB_MAXY = new int[BUCKETS];
+    private static final int[] AABB_MAXZ = new int[BUCKETS];
+    /** Bits de `p0` donde viaja el AABB de una fuente extendida (12 bits: 6 min + 6 max, coords 0..3). */
+    public static final int AABB_SHIFT = 16;
 
     /** La salida ya ordenada que se empaqueta al staging (pares p0,p1). {@link #MAX_PER_SECTION} tope. */
     private static final int[] OUT_P0 = new int[MAX_PER_SECTION];
@@ -129,7 +159,8 @@ public final class SectionEmitters {
     private static final int[] TMP_P0 = new int[BUCKETS];
     private static final int[] TMP_P1 = new int[BUCKETS];
 
-    /** 1 (count) + 2 (u0,u1) x MAX. El shader hardcodea este 17: los dos lados o ninguno. */
+    /** 1 (count) + 2 (u0,u1) x MAX. [DELTA] S5-P1: con MAX=64 son 129 uints: el shader dice lo mismo
+     *  (`EMITTER_UINTS = 129u`). Los dos lados o ninguno. */
     /** [DELTA] P3 (2026-11-18): el bit de `p1` que marca una fuente EXTENDIDA (lava, fuego). */
     public static final int MARCA_EXTENDIDO = 24;
 
@@ -475,6 +506,14 @@ public final class SectionEmitters {
             // de amontonado en un rincon, y un bloque de luz nuevo gana su celda.
             java.util.Arrays.fill(BUCKET_P0, 0);
             java.util.Arrays.fill(MEDIO_P0, 0);
+            // [DELTA] S5-P1: el AABB de cada celda arranca "al reves" (min al maximo, max al minimo): el
+            // primer bloque emisor de la celda lo pone en su sitio. (o_-)
+            java.util.Arrays.fill(AABB_MINX, 3);
+            java.util.Arrays.fill(AABB_MINY, 3);
+            java.util.Arrays.fill(AABB_MINZ, 3);
+            java.util.Arrays.fill(AABB_MAXX, 0);
+            java.util.Arrays.fill(AABB_MAXY, 0);
+            java.util.Arrays.fill(AABB_MAXZ, 0);
             // [DELTA] (2026-11-16) cuantos bloques emisores HAY, SEPARADOS por tipo: los extendidos
             // (lava/fuego) se colapsan siempre; los puntuales no se colapsan aqui (ver `MAX_RAW`).
             int emitPointTotal = 0;
@@ -594,7 +633,18 @@ public final class SectionEmitters {
                         if (esMedio(state)) {
                             emitMedioTotal++;
                             int bucket = (x >> 2) | ((y >> 2) << 2) | ((z >> 2) << 4);
-                            if (MEDIO_P0[bucket] == 0 || (MEDIO_P0[bucket] >>> 12) < emission) {
+                            // [DELTA] S5-P1: el AABB del VOLUMEN de la celda (coords 0..3 dentro de ella).
+                            // Se actualiza con CADA bloque extendido, no solo con el representante: el
+                            // AABB es la caja de toda la lava de la celda, el representante solo aporta
+                            // la posicion para el march y el nivel (el maximo). (o_-)
+                            int cx = x & 3, cy = y & 3, cz = z & 3;
+                            if (cx < AABB_MINX[bucket]) { AABB_MINX[bucket] = cx; }
+                            if (cy < AABB_MINY[bucket]) { AABB_MINY[bucket] = cy; }
+                            if (cz < AABB_MINZ[bucket]) { AABB_MINZ[bucket] = cz; }
+                            if (cx > AABB_MAXX[bucket]) { AABB_MAXX[bucket] = cx; }
+                            if (cy > AABB_MAXY[bucket]) { AABB_MAXY[bucket] = cy; }
+                            if (cz > AABB_MAXZ[bucket]) { AABB_MAXZ[bucket] = cz; }
+                            if (MEDIO_P0[bucket] == 0 || ((MEDIO_P0[bucket] >>> 12) & 15) < emission) {
                                 MEDIO_P0[bucket] = p0;
                                 // [DELTA] LUMINA 2.0 P3 (2026-11-18): LA MARCA DE FUENTE EXTENDIDA,
                                 // en el bit 24 de `p1` (los tres canales de color usan 0..23 y NADIE
@@ -622,18 +672,24 @@ public final class SectionEmitters {
                     }
                 }
             }
-            // [DELTA] (2026-11-16) LA SELECCION: PRIMERO LOS EXTENDIDOS (colapsados a octantes), DESPUES
-            // LOS PUNTUALES con los huecos que sobran.
+            // [DELTA] S5-P1 (2026-11-23): EL AABB va a la parte ALTA de p0 (bits 16..27), UNA vez por
+            // celda al final. Durante el barrido p0 NO lleva el AABB, asi que las comparaciones de
+            // emision lo leen limpio; despues de esto solo `mejores` y la seleccion lo tocan, y las dos
+            // enmascaran el nivel (`& 15`). (o_-)
+            for (int b = 0; b < BUCKETS; b++) {
+                if (MEDIO_P0[b] != 0) {
+                    MEDIO_P0[b] |= (AABB_MINX[b] | (AABB_MINY[b] << 2) | (AABB_MINZ[b] << 4)
+                            | (AABB_MAXX[b] << 6) | (AABB_MAXY[b] << 8) | (AABB_MAXZ[b] << 10))
+                            << AABB_SHIFT;
+                }
+            }
+            // [DELTA] (2026-11-16) LA SELECCION: PRIMERO LOS EXTENDIDOS, DESPUES LOS PUNTUALES.
             //
-            // POR QUE EN ESE ORDEN: los extendidos (lava/fuego) se colapsan SIEMPRE a los 8 octantes (un
-            // medio es uniforme por definicion), asi que nunca gastan mas de 8 huecos; y como se escriben
-            // PRIMERO, los puntuales conservan al menos MAX-8 = 24 huecos. Si una seccion es solo lava
-            // (sin puntuales), quedan los 8 octantes que ya daba el modelo de volumen. Si una seccion es
-            // solo antorchas, venian y siguen viniendo los 32 mejores por emision (y si no caben, se
-            // reparten por celda de 4^3).
-            //
-            // LO QUE NO ES: no es una integral del volumen. Es "la fuente mas fuerte del octante
-            // representa al octante", que para un medio continuo es exactamente lo que se ve.
+            // [DELTA] S5-P1: cada tipo tiene su PROPIO presupuesto (EXTENDIDO_MAX / PUNTUAL_MAX): una
+            // seccion con lava puede llenar sus 32 celdas SIN quitarle una sola antorcha a las 32 de los
+            // puntuales. Antes compartian 32 y abrir el medio dejaba antorchas fuera ("junto a la lava
+            // las antorchas a veces no iluminan", 16-11). Los extendidos ya NO se colapsan a octantes:
+            // cada celda lleva su AABB y el volumen es exacto. (⌒‿⌒)
             count = elegirEmisores(RAW_P0, RAW_P1, rawCount,
                     MEDIO_P0, MEDIO_P1, emitMedioTotal, OUT_P0, OUT_P1);
             for (int k = 0; k < count; k++) {
@@ -697,22 +753,15 @@ public final class SectionEmitters {
         return state.getBlock() instanceof BaseFireBlock;   // fuego y fuego de almas
     }
 
-    /** La celda de 8^3 (octante) de una celda de 4^3 ({@code x>>2 | y>>2<<2 | z>>2<<4}). */
-    static int octanteDe(int celda4) {
-        return ((celda4 & 3) >> 1)
-                | ((((celda4 >> 2) & 3) >> 1) << 1)
-                | ((((celda4 >> 4) & 3) >> 1) << 2);
-    }
-
     /**
      * [DELTA] (2026-11-16) ELEGIR LOS EMISORES DE UNA SECCION: puro y testeable (no toca el staging ni
      * lee el mundo), para poder fijar en un gate que "una antorcha junto a la lava SI entra".
      *
-     * <p>Orden: PRIMERO los extendidos ({@code medioP*}, colapsados siempre a {@link #MACRO_CELDAS}
-     * octantes, nunca mas de 8 huecos), DESPUES los puntuales ({@code pointP*}): <b>entran TODOS si
-     * caben</b> en los huecos que sobran (una columna o una pared de glowstone es una SUPERFICIE) y,
-     * si no caben, el mas fuerte de cada celda de 4^3 (un bosque de glow berries). Llena
-     * {@code outP0/outP1} con pares (p0,p1) y devuelve cuantos escribio.</p>
+     * <p>[DELTA] S5-P1: cada tipo tiene su PROPIO presupuesto. PRIMERO los extendidos ({@code medioP*},
+     * hasta {@link #EXTENDIDO_MAX} celdas de 4^3, cada una con su AABB), DESPUES los puntuales
+     * ({@code pointP*}, hasta {@link #PUNTUAL_MAX}): <b>entran TODOS si caben</b> y, si no, el mas
+     * fuerte de cada celda de 4^3 (un bosque de glow berries). Llena {@code outP0/outP1} con pares
+     * (p0,p1) y devuelve cuantos escribio.</p>
      *
      * <p>NO MUTA LOS ARREGLOS DE ENTRADA (los copia a {@link #TMP_P0}/{@link #TMP_P1} antes de
      * consumirlos): el barrido limpia los cubos una vez por seccion, no por emisor.</p>
@@ -725,84 +774,50 @@ public final class SectionEmitters {
     }
 
     /**
-     * [DELTA] LUMINA 2.0 (2026-11-19) **EL MEDIO ES UN VOLUMEN, NO OCHO PUNTOS.**
+     * [DELTA] LUMINA 2.0 (2026-11-19) + S5-P1 (2026-11-23): **EL MEDIO ES UN VOLUMEN, NO OCHO PUNTOS.**
      *
      * <p><b>EL DEFECTO QUE ABRE</b> (reportado por el General el 19-11, jugando): *"la lava a veces no
      * ilumina en su totalidad, como que hay partes donde no ilumina para nada y partes que si; en un
-     * lago de lava o una cascada se ve bastante mal"*.</p>
+     * lago de lava o una cascada se ve bastante mal"*. Y luego, medido el 22-11 en `charco-alto`: con
+     * 8 puntos por seccion (uno por octante de 8^3) el centro del lago daba alfa **147/255 = nivel 8,6**
+     * donde la lava emite **15**, y el instrumento `w=5` pintaba una **rejilla 3x3** de manchas.</p>
      *
-     * <p>La luz de una fuente se toma como el MAXIMO por muestra, asi que un lago de lava iluminado por
-     * 8 puntos por seccion (uno por octante de 8^3) es un tablero: en el punto el nivel es 15 (255) y en
-     * el medio de la celda -a 5,66 bloques del mas cercano- el de la curva de vanilla es
-     * `w*255/(60-3w)` = **74/255 (29 %)**. Un cociente de 3,4x entre el punto y el hueco, a escala de 8
-     * bloques, es exactamente un parche. Con una rejilla de 4 bloques el medio vale 132 (52 %, cociente
-     * 1,9x) y con 2 bloques, 180 (71 %).</p>
-     *
-     * <p><b>LA FORMA</b>: el medio conserva su reparto por octante (los 8 primeros, que garantizan
-     * reparto y no amontonamiento) y, si sobran huecos, se anaden los mejores de las celdas de 4^3 que
-     * no esten ya representadas. {@code maxExtendidos} es el presupuesto: 8 = el comportamiento de
-     * siempre, 16 = el medio se lee como medio, 32 = todas las celdas (y deja los puntuales fuera, que
-     * es la razon por la que no es el default). Es una perilla de JUEGO
-     * ({@code organellium.luz.extendidos}) porque el compromiso es color/parche contra slots de
-     * antorcha. (o_-)</p>
+     * <p><b>LA FORMA</b>: el medio ya NO se colapsa a octantes. Se toman hasta {@code maxExtendidos}
+     * celdas de 4^3 (su propio presupuesto) y CADA UNA lleva su AABB en la parte alta de `p0`; el
+     * horneado mide la distancia al BORDE de ese AABB (ver `field_bake.csh`), asi que la superficie
+     * entera da 15 y la caida desde el borde es la de vanilla. {@code maxExtendidos} es la perilla de
+     * juego ({@code organellium.luz.extendidos}): 8 = un representante por octante (el tablero viejo),
+     * 32 = todas las celdas de hasta dos capas. (o_-)</p>
      */
     static int elegirEmisores(int[] pointP0, int[] pointP1, int puntos,
                               int[] medioP0, int[] medioP1, int medios,
                               int[] outP0, int[] outP1, int maxExtendidos) {
         int n = 0;
-        // 1) EXTENDIDOS: primero los octantes (reparto), despues mas celdas si el medio lo pide.
+        // 1) EXTENDIDOS: su PROPIO presupuesto, UN emisor por celda de 4^3 (cada uno con su AABB).
         if (medios > 0) {
-            int topeExt = Math.max(MACRO_CELDAS, Math.min(MAX_PER_SECTION, maxExtendidos));
-            java.util.Arrays.fill(MACRO_P0, 0);
-            java.util.Arrays.fill(MACRO_P1, 0);
+            int topeExt = Math.max(1, Math.min(EXTENDIDO_MAX, maxExtendidos));
+            java.util.Arrays.fill(TMP_P0, 0);
+            java.util.Arrays.fill(TMP_P1, 0);
             for (int b = 0; b < BUCKETS; b++) {
-                if (medioP0[b] == 0) {
-                    continue;
-                }
-                int m = octanteDe(b);
-                if (MACRO_P0[m] == 0 || (MACRO_P0[m] >>> 12) < (medioP0[b] >>> 12)) {
-                    MACRO_P0[m] = medioP0[b];
-                    MACRO_P1[m] = medioP1[b];
-                }
+                TMP_P0[b] = medioP0[b];
+                TMP_P1[b] = medioP1[b];
             }
-            n = mejores(MACRO_P0, MACRO_P1, MACRO_CELDAS, MACRO_CELDAS, outP0, outP1, n);
-            // La segunda pasada: las celdas de 4^3 que NO son ya la representante de su octante.
-            if (n < topeExt) {
-                java.util.Arrays.fill(TOMADAS, false);
-                for (int k = 0; k < n; k++) {
-                    TOMADAS[celdaDe(outP0[k])] = true;
-                }
-                java.util.Arrays.fill(TMP_P0, 0);
-                java.util.Arrays.fill(TMP_P1, 0);
-                for (int b = 0; b < BUCKETS; b++) {
-                    if (medioP0[b] == 0 || TOMADAS[b]) {
-                        continue;
-                    }
-                    TMP_P0[b] = medioP0[b];
-                    TMP_P1[b] = medioP1[b];
-                }
-                n = mejores(TMP_P0, TMP_P1, BUCKETS, topeExt - n, outP0, outP1, n);
-            }
+            n = mejores(TMP_P0, TMP_P1, BUCKETS, topeExt, outP0, outP1, n);
         }
         // 2) PUNTUALES: [DELTA] (2026-11-17, noche 10) **ENTRAN TODOS SI CABEN; EL REPARTO POR
-        // CELDA ES SOLO PARA CUANDO NO CABEN.**
+        // CELDA ES SOLO PARA CUANDO NO CABEN.** Y desde S5-P1 tienen su PROPIO presupuesto: el medio
+        // nunca les quita un hueco.
         //
         // EL DEFECTO (reporte del General, "varias luces en un lugar se bugea: salen parches"): el
         // colapso a UN emisor por celda de 4^3 se hacia en la RECOGIDA, asi que una columna de 8
         // glowstone se modelaba con DOS puntos y su luz salia de dos bolas en vez de una superficie.
-        // Con la lista cruda, una seccion con 8, 16 o 32 emisores los conserva TODOS (la mayoria de
-        // las secciones de un mundo real tienen menos de 32) y el reparto por celda solo aparece en
-        // un enjambre de verdad (un bosque de glow berries), donde lo que importa es que HAY luz
-        // repartida, no cual de las 200 la puso.
-        //
-        // EL COLAPSO A OCTANTES DE 8^3 DESAPARECE PARA LOS PUNTUALES: ocho puntos en 8 bloques es
-        // demasiado grueso (dos antorchas a 2 bloques comparten octante y una desaparecia). Los
-        // EXTENDIDOS lo siguen usando porque un lago de lava SI es un medio continuo.
-        int huecos = MAX_PER_SECTION - n;
+        // Con la lista cruda, una seccion con 8, 16 o 32 emisores los conserva TODOS y el reparto por
+        // celda solo aparece en un enjambre de verdad (un bosque de glow berries).
+        int huecos = Math.min(PUNTUAL_MAX, MAX_PER_SECTION - n);
         if (huecos > 0 && puntos > 0) {
             if (puntos <= huecos) {
                 for (int k = 0; k < puntos && n < MAX_PER_SECTION; k++) {
-                    if ((pointP0[k] >>> 12) == 0) {
+                    if (((pointP0[k] >>> 12) & 15) == 0) {
                         continue;           // entrada vacia (nivel 0): no es un emisor
                     }
                     outP0[n] = pointP0[k];
@@ -814,7 +829,7 @@ public final class SectionEmitters {
                 java.util.Arrays.fill(TMP_P1, 0);
                 for (int k = 0; k < puntos; k++) {
                     int b = celdaDe(pointP0[k]);
-                    if (TMP_P0[b] == 0 || (TMP_P0[b] >>> 12) < (pointP0[k] >>> 12)) {
+                    if (TMP_P0[b] == 0 || ((TMP_P0[b] >>> 12) & 15) < ((pointP0[k] >>> 12) & 15)) {
                         TMP_P0[b] = pointP0[k];
                         TMP_P1[b] = pointP1[k];
                     }
@@ -841,7 +856,7 @@ public final class SectionEmitters {
             int mejor = -1;
             int mejorE = -1;
             for (int b = 0; b < celdas; b++) {
-                int e = s0[b] >>> 12;
+                int e = (s0[b] >>> 12) & 15;   // [DELTA] S5-P1: el nivel va enmascarado (p0 alto = AABB)
                 if (s0[b] != 0 && e > mejorE) {
                     mejorE = e;
                     mejor = b;
@@ -1291,9 +1306,9 @@ public final class SectionEmitters {
                 VoxelOccupancy.CRISTAL ? "on" : "off", VoxelOccupancy.TINTE ? "on" : "off",
                 SectionAlbedo.ALFA_TINTE_BASE);
         Initializer.LOGGER.info("[SectionEmitters] seleccion: tope={} crudos={} "
-                + "(extendidos=lava/fuego -> {} huecos: primero octantes y luego celdas de 4^3;"
-                + " puntuales -> todos si caben en {} y, si no, los mejores por celda de 4^3)",
-                MAX_PER_SECTION, MAX_RAW, EXTENDIDOS, MAX_PER_SECTION);
+                + "(extendidos=lava/fuego -> hasta {} celdas de 4^3, cada una con su AABB y caida al"
+                + " BORDE; puntuales -> hasta {} huecos, todos si caben y, si no, los mejores por celda)",
+                MAX_PER_SECTION, MAX_RAW, EXTENDIDOS, PUNTUAL_MAX);
         // [DELTA] (2026-11-19) EL VALOR EFECTIVO DEL CROMA: es la perilla de saturacion de la luz y,
         // sin esta linea, "se ve mas saturado" y "el flag no llego" son la misma foto (landmine 131).
         Initializer.LOGGER.info("[LUMINA] croma={} (organellium.luz.croma: 1,0 = color de la fuente "

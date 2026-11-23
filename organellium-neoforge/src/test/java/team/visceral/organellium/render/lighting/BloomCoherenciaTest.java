@@ -125,10 +125,24 @@ class BloomCoherenciaTest {
         assertTrue(lista.contains("const uint ENTRADA = " + entrada + "u;"));
         assertTrue(splat.contains("const uint ENTRADA = " + entrada + "u;"));
         // el tope del shader es el de Java (el push lo lleva, pero el literal tambien tiene que estar)
-        assertEquals(32, SectionEmitters.MAX_PER_SECTION);
-        assertTrue(lista.contains("const uint MAX_EMITTERS = 32u;"));
-        assertTrue(lista.contains("const uint EMITTER_UINTS = 65u;"));
-        assertEquals(1 + 2 * SectionEmitters.MAX_PER_SECTION, 65);
+        // [DELTA] S5-P1 (2026-11-23): DERIVADO de SectionEmitters y comprobado en LOS CUATRO shaders
+        // que recorren la lista. MAX = 64 (32 puntuales + 32 extendidos), uints/section = 129. Un shader
+        // que se quede en 65/32 lee con el paso equivocado y la luz sale corrida SIN error (landmine
+        // 175: un numero que vive en N sitios). (x_x)
+        assertEquals(64, SectionEmitters.MAX_PER_SECTION);
+        String maxEsperado = "const uint MAX_EMITTERS = " + SectionEmitters.MAX_PER_SECTION + "u;";
+        String uintsEsperado = "const uint EMITTER_UINTS = "
+                + (1 + 2 * SectionEmitters.MAX_PER_SECTION) + "u;";
+        for (String ruta : new String[]{"basic/bloom_list/bloom_list.csh",
+                "basic/field_bake/field_bake.csh", "basic/field_far/field_far.csh",
+                "basic/field_shadow/field_shadow.csh"}) {
+            String s = shader(ruta);
+            assertTrue(s.contains(maxEsperado), ruta + ": MAX_EMITTERS tiene que ser "
+                    + SectionEmitters.MAX_PER_SECTION + " (los dos lados o ninguno)");
+            assertTrue(s.contains(uintsEsperado), ruta + ": EMITTER_UINTS tiene que ser "
+                    + (1 + 2 * SectionEmitters.MAX_PER_SECTION) + " (1 + 2*MAX)");
+        }
+        assertEquals(1 + 2 * SectionEmitters.MAX_PER_SECTION, 129);
     }
 
     /**

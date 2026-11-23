@@ -58,8 +58,8 @@ layout (push_constant) uniform ListPush {
     uint estricta;          // 1 = la oclusion ESTRICTA del campo (`light.field.strictOcclusion`)
 } pc;
 
-const uint EMITTER_UINTS = 65u;
-const uint MAX_EMITTERS = 32u;
+const uint EMITTER_UINTS = 129u;   // [DELTA] S5-P1: 1 + 2*64 (SectionEmitters: 32 puntuales + 32 extendidos)
+const uint MAX_EMITTERS = 64u;      // [DELTA] S5-P1: PUNTUAL_MAX + EXTENDIDO_MAX
 const uint ENTRADA = 8u;
 
 void main() {

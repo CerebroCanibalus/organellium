@@ -125,8 +125,8 @@ int shadowTile() {
 const int SILUETTE_RAYS = 16;
 
 // El tope de emisores por seccion (TIENE QUE SER IGUAL que en Java y en el horneado).
-const uint EMITTER_UINTS = 65u;
-const uint MAX_EMITTERS = 32u;
+const uint EMITTER_UINTS = 129u;   // [DELTA] S5-P1: 1 + 2*64 (SectionEmitters: 32 puntuales + 32 extendidos)
+const uint MAX_EMITTERS = 64u;      // [DELTA] S5-P1: PUNTUAL_MAX + EXTENDIDO_MAX
 
 // La oclusion, el anillo y el layout del atlas (compartidos con el horneado y el far tier).
 #include "organellium_occlusion.glsl"

@@ -5176,11 +5176,37 @@ public static final int ATLAS_H_TOTAL = ATLAS_H;
                                         // ES UN CIRCULO** (ver `field_bake.csh`). La raiz entera (floor)
                                         // mantiene la paridad byte a byte con el kernel: `sqrt` de un
                                         // entero <= 588 es exacto en double y en el float del shader.
-                                        int ddx = blkX - ex;
-                                        int ddy = blkY - ey;
-                                        int ddz = blkZ - ez;
-                                        int d2 = ddx * ddx + ddy * ddy + ddz * ddz;
-                                        int dist = (int) Math.sqrt(d2);
+                                        // [DELTA] S5-P1 (2026-11-23): LA DISTANCIA DEL MEDIO ES AL VOLUMEN.
+                                        // ESPEJO EXACTO de la rama `extendido` de `field_bake.csh`: el AABB
+                                        // viaja en la parte alta de `u0` (6 bits min + 6 bits max, coords
+                                        // 0..3 dentro de la celda) y se mide la distancia del punto a la
+                                        // CAJA (0 dentro). Si el espejo se quedara con el punto, `[FieldProbe]`
+                                        // daria DESAJUSTE en todo lago de lava. (⌒‿⌒)
+                                        boolean extendido = (u1 & (1 << SectionEmitters.MARCA_EXTENDIDO)) != 0;
+                                        int dist;
+                                        if (extendido) {
+                                            int aabb = (u0 >>> SectionEmitters.AABB_SHIFT) & 0xFFF;
+                                            int b4x = ex & ~3;
+                                            int b4y = ey & ~3;
+                                            int b4z = ez & ~3;
+                                            int minX = b4x + (aabb & 3);
+                                            int minY = b4y + ((aabb >> 2) & 3);
+                                            int minZ = b4z + ((aabb >> 4) & 3);
+                                            int maxX = b4x + ((aabb >> 6) & 3);
+                                            int maxY = b4y + ((aabb >> 8) & 3);
+                                            int maxZ = b4z + ((aabb >> 10) & 3);
+                                            int ddx = Math.max(Math.max(minX - blkX, blkX - maxX), 0);
+                                            int ddy = Math.max(Math.max(minY - blkY, blkY - maxY), 0);
+                                            int ddz = Math.max(Math.max(minZ - blkZ, blkZ - maxZ), 0);
+                                            int d2 = ddx * ddx + ddy * ddy + ddz * ddz;
+                                            dist = (int) Math.sqrt(d2);
+                                        } else {
+                                            int ddx = blkX - ex;
+                                            int ddy = blkY - ey;
+                                            int ddz = blkZ - ez;
+                                            int d2 = ddx * ddx + ddy * ddy + ddz * ddz;
+                                            dist = (int) Math.sqrt(d2);
+                                        }
                                         if (dist >= reach) {
                                             continue;
                                         }
