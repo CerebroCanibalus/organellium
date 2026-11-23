@@ -193,4 +193,32 @@ class SinEscaleraTest {
         assertFalse(campo.contains("slot < 256"),
                 "`slot < 256` deja las secciones 256..1023 sin marcar para recomponer");
     }
+
+    /**
+     * **LOS CUATRO ESPEJOS DE LA CAJA, COMPARADOS DE VERDAD.** (2026-11-22)
+     *
+     * <p>La landmine 186 dice que el tamano de la caja vivia escrito a mano en cuatro sitios y que
+     * ninguno daba error: el campo se apagaba EN SILENCIO. Esta puerta no comprueba que exista una
+     * constante, comprueba que los numeros de TODO el sistema son el MISMO: el atlas de sombra de Java,
+     * el del shader, el del bloom y el de la sonda de ocupacion. Sin esto, subir `BOX_Y` (el arreglo del
+     * "pierde detalle a poca altura") es una ruleta. (⌒‿⌒)</p>
+     */
+    @Test
+    void losCuatroEspejosDeLaCajaDicenElMismoNumero() throws Exception {
+        int slots = VoxelOccupancyBuffer.SLOTS;
+        int filas = (int) Math.ceil(Math.sqrt(slots));
+
+        assertEquals(filas, OrganelliumField.SHADOW_TILES_ROW,
+                "SHADOW_TILES_ROW tiene que ser ceil(sqrt(SLOTS))");
+
+        String atlas = leer(SHADERS.resolve("include/organellium_atlas.glsl"));
+        assertTrue(atlas.contains("const int SHADOW_TILES_ROW = " + filas + ";"),
+                "el shader dice otra cosa que Java: `slot / SHADOW_TILES_ROW` leeria fuera del atlas");
+
+        String bloom = leer(JAVA.resolve("OrganelliumBloom.java"));
+        assertTrue(bloom.contains("SLOTS = VoxelOccupancyBuffer.SLOTS"),
+                "el bloom tiene que derivar SLOTS de la caja (no un 1024 literal)");
+        assertFalse(bloom.contains("SLOTS = 1024"),
+                "el bloom volvio al literal 1024: con la caja grande, las secciones de mas no tienen halo");
+    }
 }

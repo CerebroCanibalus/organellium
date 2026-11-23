@@ -713,7 +713,12 @@ public static final int ATLAS_H_TOTAL = ATLAS_H;
      * compute ESCRIBE fuera. Espejo de `SHADOW_TILES_ROW` en `organellium_atlas.glsl` y de los dos
      * `slot % SHADOW_TILES_ROW` (`field_shadow.csh` y `organellium_shadow.glsl`). (x_x)</p>
      */
-    public static final int SHADOW_TILES_ROW = 32;
+    // [DELTA] S5-P0 (2026-11-22): DERIVADO, no el literal 32. El javadoc de arriba ya decia
+    // "= ceil(sqrt(SLOTS))" pero el codigo tenia 32 escrito a mano: coincidia solo porque la caja era
+    // 16x4x16 (1.024). Al cambiar la caja, el atlas de sombra seguia en 32 filas y las secciones
+    // 1024..N escribian fuera (landmine 186). Ahora el numero sale de SLOTS y la puerta
+    // `CajaEspejoTest` comprueba que el shader dice lo mismo. (x_x)
+    public static final int SHADOW_TILES_ROW = (int) Math.ceil(Math.sqrt(SLOTS));
     public static int SHADOW_ATLAS_W = SHADOW_TILES_ROW * 64;
     public static int SHADOW_ATLAS_H = SHADOW_TILES_ROW * 64;
     public static int SHADOW_TEXELS = SHADOW_ATLAS_W * SHADOW_ATLAS_H;

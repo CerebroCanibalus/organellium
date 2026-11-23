@@ -148,7 +148,10 @@ public final class OrganelliumBloom {
     private static final int ENTRADA_UINTS = 8;
     private static final int LISTA_UINTS = 1 + TOPE * ENTRADA_UINTS;
     private static final int LISTA_BYTES = LISTA_UINTS * Integer.BYTES;
-    private static final int SLOTS = 1024;              // 16 x 4 x 16 secciones (BOX del anillo)
+    // [DELTA] S5-P0 (2026-11-22): DERIVADO. Era el literal 1024 ("16 x 4 x 16"): si la caja crece, el
+    // bloom recorre solo las 1.024 primeras secciones y las demas no tienen halo, sin avisar. Es la
+    // landmine 163 (el mismo 1024 cableado) por otra puerta. (x_x)
+    private static final int SLOTS = VoxelOccupancyBuffer.SLOTS;
 
     private static final int PUSH_LISTA_BYTES = 36;     // 3 ints + 3 floats + float + 2 uints
     // mat4 (64) + vec2 (8) + 2 floats (8) + 3 uints (12) + float projY (4) = 96.
@@ -318,7 +321,8 @@ public final class OrganelliumBloom {
                     new ComputePipeline.BufferResource(lista.getId(), 0, VK_WHOLE_SIZE),
                     new ComputePipeline.BufferResource(VoxelOccupancyBuffer.buffer().getId(), 0,
                             VK_WHOLE_SIZE));
-            pLista.dispatch(cb, SLOTS / 64, 1, 1);
+            // [DELTA] S5-P0: el dispatch cubre SLOTS enteros aunque no sea multiplo de 64 (o_-)
+            pLista.dispatch(cb, (SLOTS + 63) / 64, 1, 1);
 
             // 3) EL SPLAT: la lista escribe con SHADER_WRITE y esto la lee => barrera compute->compute
             //    (landmine 192: sin ella el gather leia el valor de antes).
