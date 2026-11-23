@@ -29,6 +29,9 @@ param(
     [string]$Tag = 'l128-check',
     [string]$Sha = 'HEAD',
     [switch]$BloomAb,
+    # [DELTA] S5-V3h: reusar una corrida ya hecha (si la foto y el log existen). Cada corrida son
+    # ~2 min de ARRANQUE de cliente; para re-analizar no hay que volver a pagarlas.
+    [switch]$Reuse,
     [string]$Pri = '<neoforge-workspace>/organellium',
     [string]$Wt = '<neoforge-workspace>/organellium-luz'
 )
@@ -39,6 +42,12 @@ $ErrorActionPreference = 'Stop'
 $Sonda = '0 201 4;0 201 118'
 
 function Invoke-Captura([string]$tag, [string]$extraCfg) {
+    $pngPrevio = Join-Path $Wt ('build/shots/' + $tag + '/screenshots/shot.png')
+    $logPrevio = Join-Path $Wt ('build/' + $tag + '.log')
+    if ($Reuse -and (Test-Path $pngPrevio) -and (Test-Path $logPrevio)) {
+        Write-Host ('[check] reuso la corrida ' + $tag) -ForegroundColor DarkGray
+        return $pngPrevio
+    }
     $argv = @('-ExecutionPolicy', 'Bypass', '-File', (Join-Path $Pri 'scripts/luz_captura.ps1'),
         '-Tag', $tag, '-Sha', $Sha, '-Escena', 'l128zoom', '-KeepSaves', '-Fov', '0.0',
         '-Sonda', $Sonda)
@@ -71,9 +80,11 @@ function Leer-Sondas([string]$tag) {
         $niv = [regex]::Match($l, 'nivel=(\d+)')
         $luma = [regex]::Match($l, 'luma=([0-9.]+)')
         $out[$clave] = @{
-            v    = [int64]$v.Groups[1].Value
+            # [DELTA] S5-V3h: `[int64]"aa0a3455"` NO parsea hex (medido: "no tiene el formato
+            # correcto"); hay que convertirlo con base 16. (x_x)
+            v     = if ($v.Success) { [Convert]::ToInt64($v.Groups[1].Value, 16) } else { 0 }
             nivel = [int]$niv.Groups[1].Value
-            luma = [double]$luma.Groups[1].Value
+            luma  = [double]$luma.Groups[1].Value
         }
     }
     return $out
