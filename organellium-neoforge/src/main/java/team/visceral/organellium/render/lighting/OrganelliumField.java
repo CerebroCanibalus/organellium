@@ -614,13 +614,31 @@ public final class OrganelliumField {
     }
 
     /**
+     * [DELTA] S5-C4 (2026-11-23): **EL TECHO DE LA COLA LARGA.**
+     *
+     * <p>MEDIDO en la partida del General (23-11, 15:06): con 2.887 emisores el horneado se quedaba
+     * en {@code pendientes=2138 apagados=2002 tilesValidos=5998} y la luz y el color DESAPARECIAN en
+     * 2.002 secciones. La causa no era el reloj (C3 ya lo subia a 8 ms) sino el TOPE DE DISPATCHES:
+     * con la cola larga se seguian haciendo 16 por frame ({@code BAKE_MAX_ESTABLE}), y a 9 us por
+     * dispatch eso son 0,14 ms de los 8 disponibles. El reloj nunca llegaba a cortar.</p>
+     *
+     * <p>Ahora, cuando la cola pasa de {@link #COLA_ALTA}, el tope es ESTE y quien corta es el
+     * RELOJ (el bucle ya para al pasar de {@code bakeMsActual}). 1024 dispatches son ~9 ms de
+     * encolado en el peor caso: el techo existe para que un frame no se vaya de madre, no para
+     * racionar el trabajo. (⌒‿⌒)</p>
+     */
+    private static final int BAKE_MAX_COLA =
+            Integer.getInteger("organellium.light.field.bakeMaxCola", 1024);
+
+    /**
      * [DELTA] S5-C1: LA POLITICA DEL PRESUPUESTO, en una funcion PURA (se prueba sin GPU).
      *
      * <p>Se hornea hasta {@code maxRafaga} mientras quede capa que entro; si no, hasta
-     * {@code maxEstable} cuando la cola es mas grande que el minimo por frame.</p>
+     * {@code maxEstable} cuando la cola es mas grande que el minimo por frame, y hasta
+     * {@code maxCola} cuando la cola esta DESBORDADA (ahi manda el reloj).</p>
      */
     static int presupuestoDeFrame(int pendientes, int rafaga, int bakesPorFrame, int maxRafaga,
-                                  int maxEstable) {
+                                  int maxEstable, int maxCola) {
         if (pendientes <= 0) {
             return 0;
         }
@@ -628,6 +646,11 @@ public final class OrganelliumField {
             // La rafaga NO hornea mas que la capa que quedo (mas el minimo estable): si solo queda
             // 1 seccion de capa y la cola tiene 500 de lava, se hornean 1 + el ritmo estable, no 128.
             return Math.min(pendientes, Math.max(maxEstable, Math.min(rafaga, maxRafaga)));
+        }
+        if (pendientes > COLA_ALTA) {
+            // [DELTA] S5-C4: la cola esta DESBORDADA (se apagan secciones => se pierde la luz). Aqui
+            // el que corta es el RELOJ del frame, no un tope de 16. (x_x)
+            return Math.min(pendientes, maxCola);
         }
         if (pendientes > bakesPorFrame) {
             return Math.min(pendientes, maxEstable);
@@ -4520,7 +4543,7 @@ public static final int ATLAS_H_TOTAL = ATLAS_H;
             // para una colada de lava con incendio (el tiron). Ahora `rafagaRestante` solo lo llena
             // `markDirtyOnBoxMove`; una cola de mundo se drena a `BAKE_MAX_ESTABLE`. (⌒‿⌒)
             budget = presupuestoDeFrame(pending(), rafagaRestante, BAKES_PER_FRAME, BAKE_MAX,
-                    BAKE_MAX_ESTABLE);
+                    BAKE_MAX_ESTABLE, BAKE_MAX_COLA);
             // [DELTA] S5-C3 (2026-11-23): con MUCHAS luces la cola no se vacia con 2 ms; la
             // histeresis sube el techo mientras la cola siga alta y lo devuelve cuando se calma.
             bakeMsActual = ajustarPresupuesto(bakeMsActual, pending(), BAKE_BUDGET_MS,

@@ -198,6 +198,8 @@ public final class OrganelliumBloom {
     private static boolean avisadoProfundidad;
     /** Se dice UNA vez que la oclusion esta viva (landmine 131: sin el valor en el log es humo). */
     private static boolean avisadoOclusion;
+    /** Se dice UNA vez la matriz con la que se pasa el depth a bloques. */
+    private static boolean avisadoMatriz;
     /** 1x1: el descriptor del sampler tiene que ser valido aunque este frame no haya profundidad. */
     private static VulkanImage PROFUNDIDAD_NULA;
     /** 1 = el halo se ocluye con la profundidad (flag `organellium.bloom.oclusion`). */
@@ -363,8 +365,7 @@ public final class OrganelliumBloom {
             src.transitionImageLayout(stack, cb, VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL);
             if (!avisadoOclusion) {
                 avisadoOclusion = true;
-                LOGGER.info("[bloom] OCLUSION ACTIVA: profundidad {}x{} copiada del mundo"
-                                + " (P22={} P32={})", w, h, PROJ_22, PROJ_32);
+                LOGGER.info("[bloom] OCLUSION ACTIVA: profundidad {}x{} copiada del mundo", w, h);
             }
             return true;
         } catch (Throwable t) {
@@ -410,6 +411,13 @@ public final class OrganelliumBloom {
             // GL y la de Vulkan: no se adivina ninguna. (o_-)
             PROJ_22 = proj.m22();
             PROJ_32 = proj.m32();
+            // [DELTA] S5-V3b: los valores REALES, una vez, DESPUES de leerlos (el primer log salia
+            // con los defaults y no probaba nada: landmine 131). (o_-)
+            if (!avisadoMatriz) {
+                avisadoMatriz = true;
+                LOGGER.info("[bloom] matriz de la oclusion: P22={} P32={} projY={} (dist = P32/(d+P22))",
+                        PROJ_22, PROJ_32, PROJ_Y);
+            }
 
         try (MemoryStack stack = MemoryStack.stackPush()) {
             // 1) EL CONTADOR A CERO. `vkCmdFillBuffer` en device: 4 bytes, y hace falta barrera
