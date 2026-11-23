@@ -118,6 +118,26 @@ public final class VoxelOccupancyBuffer {
      * (y de secciones que ya no existian) =&gt; la luz atravesaba las paredes.
      */
     private static final long[] slotStamp = new long[SLOTS];
+
+    /**
+     * [DELTA] S4-terdecies (2026-11-22) <b>¿ESTE SLOT TIENE DATO DE VERDAD, O ES LA SECCION VACIA
+     * QUE SE MANDA CUANDO EL CHUNK NO ESTA CARGADO?</b>
+     *
+     * <p>MEDIDO (traza `[cache-miss]`): la clave que el cache PIDE era la MISMA constante
+     * (`0x6861eb96faa75032`) para cinco secciones distintas, mientras la guardada era distinta en cada
+     * una. Con eso el acierto es 0 % por construccion.</p>
+     *
+     * <p>La causa estaba aqui: si `copySection32` falla (chunk sin cargar) se manda la seccion VACIA y
+     * se sella el slot igual, asi que el estaging no distingue "esta seccion es aire" de "no se su
+     * nada de esta seccion". La clave del cache (que es el hash del HALO) se calculaba con esas
+     * secciones ciegas y devolvia un valor uniforme; el horneado posterior, ya con el chunk cargado,
+     * guardaba la clave buena. Las dos nunca coinciden.</p>
+     *
+     * <p>Ahora la clave de una seccion sin dato es {@code HASH_INDECIDIBLE}: no se sirve ni se guarda
+     * (landmine 169: "no lo se HORNEA, no descarta"), y en cuanto el chunk llega y la rejilla lo lee,
+     * la seccion se marca sucia y se vuelve a preguntar con la clave real. (x_x)</p>
+     */
+    private static final boolean[] slotDato = new boolean[SLOTS];
     /** Cursor de la busqueda de secciones viejas (recorre las 256 posiciones de la caja). */
     private static int staleCursor;
 
@@ -343,7 +363,8 @@ public final class VoxelOccupancyBuffer {
         if (invalidateCache) {
             VoxelOccupancy.invalidateSection(wx, wy, wz);
         }
-        if (!VoxelOccupancy.copySection32(level, wx, wy, wz, SCRATCH)) {
+        final boolean hayDato = VoxelOccupancy.copySection32(level, wx, wy, wz, SCRATCH);
+        if (!hayDato) {
             // Chunk ⊘cargado: se manda la seccion VACIA, ⊘se deja el contenido anterior. Motivo:
             // dejar lo anterior pone bloques fantasma de otro lado del mundo; el vacio solo pierde
             // sombra, que es el error que se ve y se puede diagnosticar.
@@ -367,7 +388,11 @@ public final class VoxelOccupancyBuffer {
         // [DELTA] P6 (2026-10-20): EL SELLO. Este slot del anillo tiene ahora la grilla de ESTA
         // seccion de mundo => el barrido no la tiene que volver a leer (hasta que la caja se mueva y
         // otra seccion le robe el slot).
-        slotStamp[ringSlot(wx, wy, wz)] = SectionEmitters.sectionStamp(wx, wy, wz);
+        int rslotRefresh = ringSlot(wx, wy, wz);
+        slotStamp[rslotRefresh] = SectionEmitters.sectionStamp(wx, wy, wz);
+        // [DELTA] S4-terdecies: y si el contenido es REAL (el chunk estaba cargado). Sin esto la
+        // clave del cache no distingue "aire" de "no se" y sale uniforme para medio mundo. (x_x)
+        slotDato[rslotRefresh] = hayDato;
         if (changed) {
             solidityChanges++;
             // [DELTA] (2026-11-14) lo que cambio hay que subirlo (ver `tick`). (o_-)
@@ -435,6 +460,12 @@ public final class VoxelOccupancyBuffer {
         }
         if (slotStamp[slot] != SectionEmitters.sectionStamp(sx, sy, sz)) {
             return OrganelliumFieldCache.HASH_INDECIDIBLE;   // ese slot es de otra seccion
+        }
+        if (!slotDato[slot]) {
+            // [DELTA] S4-terdecies: el slot es SUYO pero esta relleno con la seccion VACIA de
+            // cortesia (chunk sin cargar) => su contenido NO es el del mundo. Hashearlo daba una
+            // clave uniforme que jamas podia coincidir con la guardada. (x_x)
+            return OrganelliumFieldCache.HASH_INDECIDIBLE;
         }
         long h = 0x9E3779B97F4A7C15L;
         int base = slot * INTS_PER_SLOT;
@@ -538,6 +569,7 @@ public final class VoxelOccupancyBuffer {
             STAGING.put(i, 0);
         }
         java.util.Arrays.fill(slotStamp, SectionEmitters.SELLO_INVALIDO);
+        java.util.Arrays.fill(slotDato, false);       // [DELTA] S4-terdecies: sin dato hasta que se lea (o_-)
         originSx = Integer.MIN_VALUE;
         originSy = 0;
         originSz = 0;
