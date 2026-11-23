@@ -409,19 +409,20 @@ elseif ($Escena -eq 'l128') {
         $z1 = [Math]::Min($z + 15, 176)
         $Cmds += "fill -32 192 $z 32 214 $z1 minecraft:air;wait 2;"
     }
-    # [DELTA] (2026-11-23) MAGMA Y NO LAVA: la lava FLUYE y sus bloques cambian entre frames, asi
-    # que la escena no seria reproducible (landmine 109) y el flujo se come el presupuesto de
-    # horneado. El magma es estatico y del mismo color calido (EmitterColor: 1.0, 0.226, 0.026).
+    # [DELTA] (2026-11-23) SHROOMLIGHT Y NO LAVA NI MAGMA: la lava FLUYE (sus bloques cambian entre
+    # frames: escena no reproducible, landmine 109) y el magma solo emite NIVEL 3, asi que su charco
+    # mide 3 bloques y no se ve a 140. El shroomlight es ESTATICO, de NIVEL 15 y calido: es el unico
+    # que prueba "luz con color a 128 bloques" sin meter un fluido en la escena.
     $Cmds += ('fill -32 200 -16 32 200 176 minecraft:smooth_stone;wait 6;' +
         'setblock 0 201 0 minecraft:torch;wait 2;' +
-        'fill -2 201 126 2 206 130 minecraft:magma_block;wait 4;' +
+        'fill -2 201 126 2 206 130 minecraft:shroomlight;wait 4;' +
         # [DELTA] (2026-11-23) EL PILAR DE LA SOMBRA, pegado a la fuente: a 2 bloques de la cara del
-        # magma (z=126) el pilar (z=122..124) tapa el rayo a un punto que esta a la MISMA distancia de
-        # la fuente que su referencia (8 bloques => nivel 7). Asi la pareja sombra/luz es comparable:
-        # (5,201,118) tapado contra (-5,201,118) al aire.
+        # shroomlight (z=126) el pilar (z=122..124) tapa el rayo a un punto que esta a la MISMA
+        # distancia de la fuente que su referencia (8 bloques => nivel 7). Asi la pareja sombra/luz es
+        # comparable: (5,201,118) tapado contra (-5,201,118) al aire.
         'fill 4 201 122 6 206 124 minecraft:smooth_stone;wait 4;' +
         'tp @s 0 204 -12 0 6;wait 240')
-    Write-Host '[captura] escena=l128 (antorcha a 12, magma a 140 y pilar: color, sombra y bloom a 128)'
+    Write-Host '[captura] escena=l128 (antorcha a 12, shroomlight a 140 y pilar: color, sombra y bloom a 128)'
 }
 elseif ($Escena -eq 'borde') {
     # ================== LA DEGRADACION A DISTANCIA (2026-11-19) ==================

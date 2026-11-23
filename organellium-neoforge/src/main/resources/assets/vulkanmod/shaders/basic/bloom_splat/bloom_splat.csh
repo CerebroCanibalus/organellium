@@ -70,11 +70,13 @@ void main() {
     // POR QUE EXISTE: con el bloom ENCENDIDO la foto salia IDENTICA a la del bloom apagado, pixel a
     // pixel, y no habia un solo error. Eso deja tres candidatos que desde fuera se ven iguales: (a) el
     // pase aditivo no llega a la pantalla, (b) la lista de emisores sale VACIA, (c) el splat escribe
-    // cero. Este modo pinta el TAMANO DE LA LISTA en el atlas: R = 1 si hay algun emisor (x ganancia),
-    // G = n/128. Si sale ROJO, el pase y la lista estan bien y el fallo es del color/kernel; si sale
-    // NEGRO, la lista esta vacia o el pase no llega. Es la leccion de la landmine 202. (o_-)
+    // cero. Este modo pinta un color PLANO sobre toda la pantalla (el pase aditivo lo suma):
+    //   AMARILLO = el pase dibuja y la lista esta VACIA (n == 0)
+    //   MAGENTA  = el pase dibuja y la lista TIENE emisores (n > 0)
+    //   NADA     = el pase no llega a la pantalla (blend, viewport, target o layout)
+    // Tres estados, una corrida. Es la leccion de la landmine 202. (o_-)
     if (pc.forma == 4u) {
-        imageStore(bloomDest, px, vec4(n > 0u ? 1.0 : 0.0, float(n) / 128.0, 0.0, 1.0));
+        imageStore(bloomDest, px, (n > 0u) ? vec4(1.0, 0.0, 1.0, 1.0) : vec4(1.0, 1.0, 0.0, 1.0));
         return;
     }
 
