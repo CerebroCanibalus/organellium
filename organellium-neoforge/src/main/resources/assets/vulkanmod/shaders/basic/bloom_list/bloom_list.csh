@@ -137,10 +137,10 @@ void main() {
         // [DELTA] S5-V3f: el decodificador del instrumento (ver la cabecera de `main`). Los tres con
         // atomicMax: el de la distancia va INVERTIDO (255 - g) para que el cero del fill no lo gane.
         // (o_-)
-        atomicMax(lista[1020], uint(clamp(float(level) / 15.0, 0.0, 1.0) * 255.0));
+        atomicMax(lista[1020], uint(clamp(p.y * 0.5, 0.0, 255.0)));
         float g = clamp(dot(rel, rel) / (pc.alcance * pc.alcance + 1.0e-6), 0.0, 1.0);
         atomicMax(lista[1021], uint((1.0 - g) * 255.0));
-        atomicMax(lista[1022], uint(clamp(pc.alcance / 128.0, 0.0, 1.0) * 255.0));
+        atomicMax(lista[1022], uint(clamp(cam.y * 0.5, 0.0, 255.0)));
         if (dot(rel, rel) > pc.alcance * pc.alcance) {
             continue;
         }

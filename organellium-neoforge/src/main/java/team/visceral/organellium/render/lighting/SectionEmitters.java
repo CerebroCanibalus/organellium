@@ -1379,14 +1379,17 @@ public final class SectionEmitters {
                 continue;
             }
             // El INVERSO del anillo: los residuos de la seccion de mundo dentro de la caja.
-            int rx = slot & (VoxelOccupancyBuffer.BOX_X - 1);
+            // [DELTA] S5-L128-fix (2026-11-23): ERA `& (BOX-1)`, el truco de potencia de dos. Con
+            // BOX=20 ese AND COLISIONA y esta traza imprimia secciones que no eran: un instrumento
+            // que miente es peor que no tenerlo. Se usa el modulo positivo, igual que el anillo. (x_x)
+            int rx = Math.floorMod(slot, VoxelOccupancyBuffer.BOX_X);
             int rest = slot / VoxelOccupancyBuffer.BOX_X;
-            int rz = rest & (VoxelOccupancyBuffer.BOX_Z - 1);
-            int ry = (rest / VoxelOccupancyBuffer.BOX_Z) & (VoxelOccupancyBuffer.BOX_Y - 1);
+            int rz = Math.floorMod(rest, VoxelOccupancyBuffer.BOX_Z);
+            int ry = Math.floorMod(rest / VoxelOccupancyBuffer.BOX_Z, VoxelOccupancyBuffer.BOX_Y);
             // La seccion de MUNDO: el residuo + el multiplo de BOX que deja la caja.
-            int wx = ox + ((rx - ox) & (VoxelOccupancyBuffer.BOX_X - 1));
-            int wy = oy + ((ry - oy) & (VoxelOccupancyBuffer.BOX_Y - 1));
-            int wz = oz + ((rz - oz) & (VoxelOccupancyBuffer.BOX_Z - 1));
+            int wx = ox + Math.floorMod(rx - ox, VoxelOccupancyBuffer.BOX_X);
+            int wy = oy + Math.floorMod(ry - oy, VoxelOccupancyBuffer.BOX_Y);
+            int wz = oz + Math.floorMod(rz - oz, VoxelOccupancyBuffer.BOX_Z);
             int u0 = packed(slot, 1);
             int ex = wx * 16 + (u0 & 15);
             int ey = wy * 16 + ((u0 >> 4) & 15);

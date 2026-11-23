@@ -203,7 +203,8 @@ public final class OrganelliumBloom {
     private static boolean avisadoOclusion;
     /** Se dice UNA vez la matriz con la que se pasa el depth a bloques. */
     private static boolean avisadoMatriz;
-
+    /** [DELTA] S5-V3g (2026-11-23): la camara de la lista, una vez y con los numeros crudos. */
+    private static boolean avisadoCam;
     private static boolean fallo;
     private static boolean avisadoBind;
     private static boolean avisadoDraw;
@@ -356,6 +357,19 @@ public final class OrganelliumBloom {
         int oz = VoxelOccupancyBuffer.originSz();
 
         var cam = mc.gameRenderer.getMainCamera().getPosition();
+        // [DELTA] S5-V3g (2026-11-23) **LA CAMARA, CON LOS NUMEROS CRUDOS Y UNA VEZ.**
+        //
+        // POR QUE: la lista del bloom salia VACIA y el unico termino que puede vaciarla sin que la
+        // luz se entere es este: `rel = emisor - cam` se compara con `alcance` en BLOQUES DE MUNDO,
+        // mientras que el CAMPO no sufre porque su `cam` se CANCELA (`worldPos - cam` contra
+        // `originBlock - cam`). O sea: una camara equivocada es invisible en la luz y letal aqui.
+        // `Camera.position` nace en `Vec3.ZERO` y solo la llena `setup()`, asi que un cero es un
+        // valor POSIBLE y silencioso. (x_x)
+        if (!avisadoCam) {
+            avisadoCam = true;
+            LOGGER.info("[bloom] camara de la lista: ({}, {}, {}) alcance={}b tope={}",
+                    cam.x, cam.y, cam.z, ALCANCE, TOPE);
+        }
         VkCommandBuffer cb = Renderer.getCommandBuffer();
 
         // [DELTA] S5-V3c: LA PROFUNDIDAD, ANTES DE LOS DISPATCHES (cierra el pase; `dibujar` lo reabre
