@@ -3945,7 +3945,9 @@ public static final int ATLAS_H_TOTAL = ATLAS_H;
         bakePipeline = new ComputePipeline("basic/field_bake/field_bake",
                 new int[]{VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE,
                         VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,
-                        VK_DESCRIPTOR_TYPE_STORAGE_IMAGE}, PUSH_SIZE);
+                        VK_DESCRIPTOR_TYPE_STORAGE_IMAGE,
+                        // [DELTA] S5-V (2026-11-23): la validez de los slots (binding 5). (⌒‿⌒)
+                        VK_DESCRIPTOR_TYPE_STORAGE_BUFFER}, PUSH_SIZE);
         // [DELTA] P2 (2026-10-20): EL SPLAT (la luz dinamica al mismo volumen). Los mismos 4 tipos:
         // A (se lee), B (se escribe), las fuentes (SSBO) y la ocupacion (SSBO).
         splatPipeline = new ComputePipeline("basic/field_splat/field_splat",
@@ -3959,7 +3961,9 @@ public static final int ATLAS_H_TOTAL = ATLAS_H;
                         // [DELTA] F15 (2026-11-17, noche 9): EL ALBEDO (binding 7 del shader).
                         VK_DESCRIPTOR_TYPE_STORAGE_IMAGE,
                         // [DELTA] P6-bis (2026-11-18): LA GI (binding 8 del shader).
-                        VK_DESCRIPTOR_TYPE_STORAGE_IMAGE},
+                        VK_DESCRIPTOR_TYPE_STORAGE_IMAGE,
+                        // [DELTA] S5-V (2026-11-23): la validez (binding 9 del shader). (o_-)
+                        VK_DESCRIPTOR_TYPE_STORAGE_BUFFER},
                 SPLAT_PUSH_SIZE);
         // [DELTA] LUMINA 2.0 P6-bis (2026-11-18): EL KERNEL DE LA GI. 4 imagenes (compuesto, horneado,
         // albedo, gi) + la mascara de tiles validos.
@@ -4209,10 +4213,14 @@ public static final int ATLAS_H_TOTAL = ATLAS_H;
             // dato a un memcpy de distancia).
             StorageBuffer emitterBuffer = SectionEmitters.buffer();
             StorageBuffer occupancyBuffer = VoxelOccupancyBuffer.buffer();
-            VkBufferMemoryBarrier.Buffer inBarrier = VkBufferMemoryBarrier.calloc(2, stack);
+            VkBufferMemoryBarrier.Buffer inBarrier = VkBufferMemoryBarrier.calloc(3, stack);
             fillBarrier(inBarrier.get(0), emitterBuffer.getId(), 0L, VK_WHOLE_SIZE,
                     VK_ACCESS_TRANSFER_WRITE_BIT, VK_ACCESS_SHADER_READ_BIT);
             fillBarrier(inBarrier.get(1), occupancyBuffer.getId(), 0L, VK_WHOLE_SIZE,
+                    VK_ACCESS_TRANSFER_WRITE_BIT, VK_ACCESS_SHADER_READ_BIT);
+            // [DELTA] S5-V (2026-11-23): la mascara de validez (binding 5 del shader) decide que slots
+            // de emisores son de SU seccion. Sin la barrera se leeria la duda del frame anterior. (o_-)
+            fillBarrier(inBarrier.get(2), ValidezSlots.buffer().getId(), 0L, VK_WHOLE_SIZE,
                     VK_ACCESS_TRANSFER_WRITE_BIT, VK_ACCESS_SHADER_READ_BIT);
             vkCmdPipelineBarrier(cb, VK_PIPELINE_STAGE_TRANSFER_BIT,
                     VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, 0, null, inBarrier, null);
@@ -4381,7 +4389,11 @@ public static final int ATLAS_H_TOTAL = ATLAS_H;
                         new ComputePipeline.BufferResource(occupancyBuffer.getId(), 0, VK_WHOLE_SIZE),
                         // [DELTA] P10b-1: el albedo (el tinte del cristal). Sin este binding el
                         // descriptor queda sin escribir y el dispatch es invalido en Vulkan.
-                        new ComputePipeline.StorageImageResource(albedoImage.getImageView()));
+                        new ComputePipeline.StorageImageResource(albedoImage.getImageView()),
+                        // [DELTA] S5-V (2026-11-23): la validez (binding 5). Un slot reciclado no
+                        // aporta emisores: se acabo la luz de la seccion que salio. (⌒‿⌒)
+                        new ComputePipeline.BufferResource(ValidezSlots.buffer().getId(), 0,
+                                VK_WHOLE_SIZE));
                 bakePipeline.dispatch(cb, 1, 1, 1);
                 bakesTotal++;
                 bakesEsteFrame++;
@@ -4890,8 +4902,12 @@ public static final int ATLAS_H_TOTAL = ATLAS_H;
 
             // Las fuentes dinamicas se suben por TRANSFERENCIA (vkCmdCopyBuffer) y este compute las LEE.
             StorageBuffer dynBuffer = DynLightSplatSources.buffer();
-            VkBufferMemoryBarrier.Buffer inBarrier = VkBufferMemoryBarrier.calloc(1, stack);
+            VkBufferMemoryBarrier.Buffer inBarrier = VkBufferMemoryBarrier.calloc(2, stack);
             fillBarrier(inBarrier.get(0), dynBuffer.getId(), 0L, VK_WHOLE_SIZE,
+                    VK_ACCESS_TRANSFER_WRITE_BIT, VK_ACCESS_SHADER_READ_BIT);
+            // [DELTA] S5-V (2026-11-23): la validez tambien la sube TRANSFER y la lee este compute. Sin
+            // esta barrera, un frame sin bakes leeria la mascara del frame anterior. (o_-)
+            fillBarrier(inBarrier.get(1), ValidezSlots.buffer().getId(), 0L, VK_WHOLE_SIZE,
                     VK_ACCESS_TRANSFER_WRITE_BIT, VK_ACCESS_SHADER_READ_BIT);
             vkCmdPipelineBarrier(cb, VK_PIPELINE_STAGE_TRANSFER_BIT,
                     VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, 0, null, inBarrier, null);
@@ -4948,7 +4964,10 @@ public static final int ATLAS_H_TOTAL = ATLAS_H;
                     new ComputePipeline.StorageImageResource(albedoImage.getImageView()),
                     // [DELTA] P6-bis (2026-11-18): LA GI (binding 8 del shader), la difusion del
                     // frame anterior. Se suma como el rebote: es la MISMA luz, la que reboto.
-                    new ComputePipeline.StorageImageResource(giImage.getImageView()));
+                    new ComputePipeline.StorageImageResource(giImage.getImageView()),
+                    // [DELTA] S5-V (2026-11-23): LA VALIDEZ (binding 9). Si la rejilla de una seccion
+                    // no se ha barrido, su oclusion es OPACA en vez de "aire". (⌒‿⌒)
+                    new ComputePipeline.BufferResource(ValidezSlots.buffer().getId(), 0, VK_WHOLE_SIZE));
             // [DELTA] P8-bis (2026-10-21): el atlas de sombra (binding 7) YA NO se bindea aqui: la
             // sombra la aplica el VERTEX del terreno (a resolucion de bloque), no el splat.
             // Un workgroup por seccion de la caja: el compute deduce la seccion de MUNDO del
@@ -5460,6 +5479,9 @@ public static final int ATLAS_H_TOTAL = ATLAS_H;
                 + " imagen=" + (image != null) + " layout=" + layoutReady
                 // [DELTA] P3-fix: los tiles del anillo con dato valido (la mascara del far tier).
                 + " tilesValidos=" + tilesValidos()
+                // [DELTA] S5-V (2026-11-23): la autoridad de los slots (ocupacion y emisores). Un
+                // `ocupacion` bajo con `tilesValidos` alto es el sintoma del slot reciclado. (o_-)
+                + " " + ValidezSlots.stats()
                 // [DELTA] P2 (2026-10-20): LA LUZ DINAMICA (el splat). `splats` = quantos splats
                 // corrieron; `fuentesDinamicas` = cuantas havia en el ultimo (0 = la luz
                 // dinamica esta apagada y el composito ES el campo horneado).

@@ -81,6 +81,13 @@ layout (push_constant) uniform SplatPush {
 // [DELTA] P2: la oclusion, el anillo y el layout del atlas, en un include COMPARTIDO con el
 // horneado (las dos copias tienen que decir EXACTAMENTE lo mismo, o la luz de la mano se ve distinta
 // de la del mundo).
+//
+// [DELTA] S5-V (2026-11-23): el splat dinamico es el otro consumidor que se pinta CADA FRAME, asi que
+// tambien exige la autoridad de la rejilla: una antorcha en la mano no debe atravesar el muro de una
+// seccion que aun no se ha barrido. El binding 9 es el unico hueco (0..8 ya estan todos). (⌒‿⌒)
+#define ORG_VALIDEZ_BINDING 9
+#define ORG_VALIDEZ
+#define ORG_OPACO_SIN_DATO
 #include "organellium_occlusion.glsl"
 
 // [DELTA] P3: la celda gruesa y su anillo (compartido con el compute del far tier).

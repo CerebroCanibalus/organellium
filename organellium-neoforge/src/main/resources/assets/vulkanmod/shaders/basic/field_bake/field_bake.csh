@@ -135,6 +135,13 @@ layout (push_constant) uniform BakePush {
 // ocluir EXACTAMENTE igual que el horneado; si divergen, la luz de la antorcha en la mano se ve
 // distinta de la de la antorcha colocada. Y la sonda [FieldProbe] compara contra una referencia de
 // CPU (`VoxelOcclusion.occluded`): son tres copias que tienen que decir lo mismo.
+//
+// [DELTA] S5-V (2026-11-23): aqui SOLO se usa el bit 1 (emisores). La opacidad estricta NO se activa
+// en el horneado: si una seccion se horneara mientras su rejilla no esta barrida, saldria NEGRA y no
+// se rehornearia sola. El horneado sigue con la politica de siempre; el que necesita la duda
+// resuelta es el que pinta cada frame (bloom y splat). (o_-)
+#define ORG_VALIDEZ_BINDING 5
+#define ORG_VALIDEZ
 #include "organellium_occlusion.glsl"
 // [DELTA] LUMINA 2.0 P10b-1 (2026-11-18): EL TINTE DEL CRISTAL. El albedo por bloque llega como 5o
 // descriptor (binding 4) y su alfa 254 marca las celdas de color: sin esto el cristal solo atenuaria,
@@ -249,6 +256,11 @@ void main() {
                         continue;       // la seccion vecina esta FUERA de la caja: no hay dato
                     }
                     uint nslot = uint(orgRingSlot(nsec));
+                    // [DELTA] S5-V (2026-11-23): un slot reciclado no es la seccion que le toca; sus
+                    // emisores son de la que SALIO de la caja => luz en el sitio equivocado. (x_x)
+                    if (!orgSlotValido(int(nslot), 2u)) {
+                        continue;
+                    }
                     uint count = min(emitters[nslot * EMITTER_UINTS], MAX_EMITTERS);
                     for (uint e = 0u; e < count; e++) {
                         uint u0 = emitters[nslot * EMITTER_UINTS + 1u + e * 2u];

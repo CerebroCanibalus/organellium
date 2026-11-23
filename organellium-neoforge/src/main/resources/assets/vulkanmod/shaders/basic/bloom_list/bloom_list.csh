@@ -44,6 +44,14 @@ layout (std430, binding = 2) readonly buffer OccupancyData {
 
 // De aqui salen BOX_X/Y/Z, `SLOTS` y `orgRingSlot`, y la oclusion (`orgTransmitencia255`). El
 // include se escribe DESPUES del buffer porque sus funciones leen `words[]`. (o_-)
+//
+// [DELTA] S5-V (2026-11-23): la AUTORIDAD de los datos. El bloom es el consumidor que MAS se ve
+// afectado por un slot reciclado: el emisor de la seccion que salio de la caja se proyecta como un
+// halo fantasma, y una seccion sin barrer deja pasar el rayo. Con `ORG_OPACO_SIN_DATO` el rayo se
+// corta en la primera seccion que no se sabe, y el bit 1 impide leer emisores ajenos. (⌒‿⌒)
+#define ORG_VALIDEZ_BINDING 3
+#define ORG_VALIDEZ
+#define ORG_OPACO_SIN_DATO
 #include "organellium_occlusion.glsl"
 
 layout (push_constant) uniform ListPush {
@@ -65,6 +73,11 @@ const uint ENTRADA = 8u;
 void main() {
     uint s = gl_GlobalInvocationID.x;
     if (s >= SLOTS) {
+        return;
+    }
+    // [DELTA] S5-V (2026-11-23): si el registro de este slot no es de la seccion que le toca, no se
+    // lee: sus emisores son de la seccion que SALIO de la caja (el halo fantasma). (x_x)
+    if (!orgSlotValido(int(s), 2u)) {
         return;
     }
     uint count = min(emitter[s * EMITTER_UINTS], MAX_EMITTERS);

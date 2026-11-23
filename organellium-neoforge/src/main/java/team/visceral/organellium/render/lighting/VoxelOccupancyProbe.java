@@ -378,6 +378,10 @@ public final class VoxelOccupancyProbe {
             // importa -- antes del tick, la caja podria ser la vieja y los emisores quedarian corridos.
             SectionEmitters.tick(mc.level, VoxelOccupancyBuffer.originSx(), VoxelOccupancyBuffer.originSy(),
                     VoxelOccupancyBuffer.originSz(), cb, SLOTS_PER_FRAME);
+            // [DELTA] S5-V (2026-11-23): la AUTORIDAD de los dos datos, a la GPU. Va DESPUES de los dos
+            // ticks (cada uno marca sus bits al escribir) y ANTES del horneado/bloom del frame, que la
+            // leen. Es una copia de 32 KB solo cuando algun bit cambio. (⌒‿⌒)
+            ValidezSlots.tick(cb);
             // [DELTA] L2 (2026-10-19): la MISMA grilla, ahora tambien como TEXTURA para el DDA del
             // fragment. No hay conversion: el staging (4 bytes por palabra) ES el contenido de la
             // textura R8G8B8A8_UINT (4 bytes por texel). El SSBO sirve al compute; el fragment del

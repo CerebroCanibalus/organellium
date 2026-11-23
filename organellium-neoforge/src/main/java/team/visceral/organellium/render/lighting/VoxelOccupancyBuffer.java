@@ -232,6 +232,16 @@ public final class VoxelOccupancyBuffer {
     }
 
     /**
+     * [DELTA] S5-V (2026-11-23): ¿el slot tiene la rejilla de ESTA seccion? Es la pregunta que
+     * contesta {@link ValidezSlots} para la GPU: sin ella, un slot recien reciclado se lee como
+     * "aire" y la luz (y el bloom) atraviesan el muro que todavia no se ha barrido. (o_-)
+     */
+    public static boolean slotAlDia(int rslot, int sx, int sy, int sz) {
+        return rslot >= 0 && rslot < SLOTS
+                && slotStamp[rslot] == SectionEmitters.sectionStamp(sx, sy, sz);
+    }
+
+    /**
      * El trabajo por frame: refresca {@code slotsPerFrame} slots (round-robin) y sube el buffer.
      *
      * <p><b>Por que incremental y ⊘"por evento"</b>: la version anterior subia la caja solo cuando el
@@ -246,7 +256,12 @@ public final class VoxelOccupancyBuffer {
      */
     public static void tick(LevelReader level, int anchorSx, int anchorSy, int anchorSz,
                             VkCommandBuffer cb, int slotsPerFrame) {
-        ensureAnchor(anchorSx, anchorSy, anchorSz);
+        // [DELTA] S5-V (2026-11-23): si la caja se movio, los slots que ahora representan otra
+        // seccion dejan de ser validos (y los que siguen dentro conservan su bit). Una pasada de
+        // 8.000 comparaciones, UNA vez por movimiento, no por frame. (⌒‿⌒)
+        if (ensureAnchor(anchorSx, anchorSy, anchorSz)) {
+            ValidezSlots.recalcular(originSx, originSy, originSz);
+        }
         int n = Math.max(1, Math.min(slotsPerFrame, SLOTS));
         int done = 0;
         if (rebuildCompleto) {
@@ -502,6 +517,9 @@ public final class VoxelOccupancyBuffer {
         // otra seccion le robe el slot).
         int rslotRefresh = ringSlot(wx, wy, wz);
         slotStamp[rslotRefresh] = SectionEmitters.sectionStamp(wx, wy, wz);
+        // [DELTA] S5-V (2026-11-23): este slot YA tiene la rejilla de SU seccion => la oclusion puede
+        // fiarse de el. Hasta este instante el shader lo trataba como opaco ("no lo se"). (o_-)
+        ValidezSlots.marcar(rslotRefresh, ValidezSlots.BIT_OCUPACION);
         // [DELTA] S4-terdecies: y si el contenido es REAL (el chunk estaba cargado). Sin esto la
         // clave del cache no distingue "aire" de "no se" y sale uniforme para medio mundo. (x_x)
         slotDato[rslotRefresh] = hayDato;
@@ -678,6 +696,7 @@ public final class VoxelOccupancyBuffer {
         }
         java.util.Arrays.fill(slotStamp, SectionEmitters.SELLO_INVALIDO);
         java.util.Arrays.fill(slotDato, false);       // [DELTA] S4-terdecies: sin dato hasta que se lea (o_-)
+        ValidezSlots.reiniciar();                     // [DELTA] S5-V: ningun slot vale hasta releerse (x_x)
         HASH_SECCION.clear();                         // [DELTA] S5-A3: otro mundo, otra memoria (o_-)
         originSx = Integer.MIN_VALUE;
         originSy = 0;

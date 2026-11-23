@@ -18,6 +18,31 @@
 
 #include "organellium_atlas.glsl"
 
+#ifdef ORG_VALIDEZ
+// [DELTA] S5-V (2026-11-23): **LA AUTORIDAD DE LOS DATOS, EN GPU.**
+//
+// QUE ARREGLA: "el bloom traspasa bloques, sobre todo cuando estan cargando las luces". El slot del
+// anillo se REUTILIZA: mientras no se refresca, su contenido es de OTRA seccion, y el rayo lo lee
+// como "aire". Aqui el slot se declara NO VALIDO y la lectura se vuelve CONSERVADORA:
+//   - bit 0 (ocupacion) + ORG_OPACO_SIN_DATO => la celda es OPACA (la luz no atraviesa una duda);
+//   - bit 1 (emisores) => el registro del slot no se lee (no hay emisor fantasma).
+// El bit lo pone el dueno del dato al escribir (Java) y lo quita el movimiento de caja. (⌒‿⌒)
+//
+// OJO: el binding es DISTINTO en cada shader (`ORG_VALIDEZ_BINDING`), para no renumerar los que ya
+// existian. Los shaders que no definen `ORG_VALIDEZ` no ven este bloque y su pipeline no cambia.
+layout (std430, binding = ORG_VALIDEZ_BINDING) readonly buffer ValidezData {
+    uint orgValidezSlots[];
+};
+
+/** ¿el slot declara valido el dato del bit dado? Fuera del anillo = no. (o_-) */
+bool orgSlotValido(int slot, uint bit) {
+    if (slot < 0 || slot >= SLOTS) {
+        return false;
+    }
+    return (orgValidezSlots[slot] & bit) != 0u;
+}
+#endif
+
 /**
  * [DELTA] (2026-11-14): LA OPACIDAD DE UN BLOQUE, EN 0..3 (2 bits por voxel).
  *
@@ -42,6 +67,14 @@ int opacidadRel(ivec3 blk, ivec3 org) {
         return 0;                     // fuera de la caja: sin dato => NO ocluye
     }
     int slot = orgRingSlot(wsec);
+#ifdef ORG_OPACO_SIN_DATO
+    // [DELTA] S5-V (2026-11-23): "un no lo se NO deja pasar luz". Antes de leer la celda se pregunta
+    // si el slot tiene la rejilla de SU seccion; si no, se trata como cubo lleno. El defecto que
+    // cierra es el bloom (y la luz) atravesando el muro de una seccion recien entrada. (x_x)
+    if (!orgSlotValido(slot, 1u)) {
+        return 3;
+    }
+#endif
     int idx = (((blk.y - wsec.y * 16) << 8) | ((blk.z - wsec.z * 16) << 4) | (blk.x - wsec.x * 16));
     uint w = words[slot * ORG_SLOT_WORDS + (idx >> 4)];
     return int((w >> uint((idx & 15) * 2)) & 3u);

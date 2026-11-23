@@ -56,6 +56,10 @@ class FieldShadersCompileTest {
     private static final String SHADOW = "/assets/vulkanmod/shaders/basic/field_shadow/field_shadow";
     /** [DELTA] (2026-11-15) el reparto del tile horneado en los 8 bricks de la seccion (LUMINA dispersa). */
     private static final String BRICK_PACK = "/assets/vulkanmod/shaders/basic/brick_pack/brick_pack";
+    // [DELTA] S5-V (2026-11-23): la LISTA del bloom. Es el consumidor que mas se ve afectado por la
+    // validez de los slots, y hasta hoy no tenia gate offline: un error de GLSL ahi solo se veia al
+    // abrir el cliente (y el bloom se apagaba en silencio). (⌒‿⌒)
+    private static final String BLOOM_LIST = "/assets/vulkanmod/shaders/basic/bloom_list/bloom_list";
     private static final String TERRAIN = "/assets/vulkanmod/shaders/basic/terrain/terrain";
     private static final String TERRAIN_FADE = "/assets/vulkanmod/shaders/basic/terrain/terrain_fade";
 
@@ -69,6 +73,13 @@ class FieldShadersCompileTest {
     void fieldSplatComputesToSpirv() {
         assumeWindows();
         compile(SPLAT + ".csh", SPIRVUtils.ShaderKind.COMPUTE_SHADER);
+    }
+
+    /** [DELTA] S5-V (2026-11-23): la lista del bloom (binding 3 = la validez). (o_-) */
+    @Test
+    void bloomListComputesToSpirv() {
+        assumeWindows();
+        compile(BLOOM_LIST + ".csh", SPIRVUtils.ShaderKind.COMPUTE_SHADER);
     }
 
     /** [DELTA] (2026-11-14) el blur del composito compila (es la via de la sombra suave). (o_-) */

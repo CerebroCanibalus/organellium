@@ -330,6 +330,16 @@ public final class SectionEmitters {
         return ((long) (sx & 0x1FFFFF) << 42) | ((long) (sy & 0x1FFFFF) << 21) | (sz & 0x1FFFFF);
     }
 
+    /**
+     * [DELTA] S5-V (2026-11-23): ¿el slot tiene el registro de emisores de ESTA seccion? Es el espejo
+     * de {@link VoxelOccupancyBuffer#slotAlDia} para la mascara de {@link ValidezSlots}: sin el, el
+     * bloom proyecta los emisores de la seccion que salio de la caja (el "halo fantasma"). (o_-)
+     */
+    public static boolean slotAlDia(int rslot, int sx, int sy, int sz) {
+        return rslot >= 0 && rslot < SECTIONS
+                && slotStamp[rslot] == sectionStamp(sx, sy, sz);
+    }
+
     /** [DELTA] (2026-11-19, T3-s): 21 bits por eje, con signo. El sello empaqueta con mascara. (o_-) */
     private static int ejeDeSello(long sello, int desplazamiento) {
         int v = (int) ((sello >>> desplazamiento) & 0x1FFFFF);
@@ -716,6 +726,10 @@ public final class SectionEmitters {
         // seccion de mundo => el barrido ya no lo tiene que refrescar (hasta que la caja se mueva y
         // otra seccion le robe el slot).
         slotStamp[rslot] = sectionStamp(sx, sy, sz);
+        // [DELTA] S5-V (2026-11-23): con chunk cargado, este registro ES la verdad de la seccion
+        // (aunque no tenga emisores: count=0 es un dato, no una duda). El bloom y el horneado ya
+        // pueden leerlo. En el camino SIN chunk NO se marca: "no hay chunk" no es "no hay emisores".
+        ValidezSlots.marcar(rslot, ValidezSlots.BIT_EMISORES);
         // [DELTA] S5-A3: el hash de ESTA seccion, por coordenada (el anillo puede mover el slot) (o_-)
         long kHash = net.minecraft.core.SectionPos.asLong(sx, sy, sz);
         if (HASH_SECCION.size() >= HASH_SECCION_MAX && !HASH_SECCION.containsKey(kHash)) {
@@ -977,6 +991,7 @@ public final class SectionEmitters {
         }
         java.util.Arrays.fill(slotStamp, SELLO_INVALIDO);
         HASH_SECCION.clear();      // [DELTA] S5-A3: otro mundo, otra memoria de contenido (o_-)
+        ValidezSlots.reiniciar();  // [DELTA] S5-V: ningun slot de emisores vale hasta releerse (x_x)
         lastOriginSx = Integer.MIN_VALUE;
         lastOriginSy = 0;
         lastOriginSz = 0;

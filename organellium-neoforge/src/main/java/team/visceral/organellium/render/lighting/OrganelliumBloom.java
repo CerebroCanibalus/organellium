@@ -232,6 +232,8 @@ public final class OrganelliumBloom {
             if (pLista == null) {
                 pLista = new ComputePipeline("basic/bloom_list/bloom_list",
                         new int[]{VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,
+                                VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,
+                                // [DELTA] S5-V (2026-11-23): la validez (binding 3). (⌒‿⌒)
                                 VK_DESCRIPTOR_TYPE_STORAGE_BUFFER},
                         PUSH_LISTA_BYTES);
             }
@@ -288,7 +290,7 @@ public final class OrganelliumBloom {
             // 1) EL CONTADOR A CERO. `vkCmdFillBuffer` en device: 4 bytes, y hace falta barrera
             //    porque la escribe TRANSFER y la leen los atomicAdd del compute.
             vkCmdFillBuffer(cb, lista.getId(), 0L, Integer.BYTES, 0);
-            VkBufferMemoryBarrier.Buffer b1 = VkBufferMemoryBarrier.calloc(3, stack);
+            VkBufferMemoryBarrier.Buffer b1 = VkBufferMemoryBarrier.calloc(4, stack);
             fillBarrier(b1.get(0), lista.getId(), 0L, VK_WHOLE_SIZE,
                     VK_ACCESS_TRANSFER_WRITE_BIT, VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT);
             //    El registro de emisores lo sube `SectionEmitters` por TRANSFER: sin esta barrera el
@@ -298,6 +300,10 @@ public final class OrganelliumBloom {
             //    Y la REJILLA DE OCUPACION, que la sube `VoxelOccupancyProbe` por TRANSFER: la
             //    oclusion del bloom la lee, y sin barrera podria leer la version de antes. (o_-)
             fillBarrier(b1.get(2), VoxelOccupancyBuffer.buffer().getId(), 0L, VK_WHOLE_SIZE,
+                    VK_ACCESS_TRANSFER_WRITE_BIT, VK_ACCESS_SHADER_READ_BIT);
+            //    [DELTA] S5-V (2026-11-23): y la MASCARA DE VALIDEZ (32 KB), que decide si los dos
+            //    anteriores son de esta seccion o de la que salio. Misma regla: sin barrera, duda vieja. (x_x)
+            fillBarrier(b1.get(3), ValidezSlots.buffer().getId(), 0L, VK_WHOLE_SIZE,
                     VK_ACCESS_TRANSFER_WRITE_BIT, VK_ACCESS_SHADER_READ_BIT);
             vkCmdPipelineBarrier(cb, VK_PIPELINE_STAGE_TRANSFER_BIT,
                     VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, 0, null, b1, null);
@@ -320,7 +326,10 @@ public final class OrganelliumBloom {
                     new ComputePipeline.BufferResource(SectionEmitters.buffer().getId(), 0, VK_WHOLE_SIZE),
                     new ComputePipeline.BufferResource(lista.getId(), 0, VK_WHOLE_SIZE),
                     new ComputePipeline.BufferResource(VoxelOccupancyBuffer.buffer().getId(), 0,
-                            VK_WHOLE_SIZE));
+                            VK_WHOLE_SIZE),
+                    // [DELTA] S5-V (2026-11-23): la validez (binding 3). Un slot reciclado no aporta
+                    // emisores y su rejilla es OPACA en vez de "aire". (⌒‿⌒)
+                    new ComputePipeline.BufferResource(ValidezSlots.buffer().getId(), 0, VK_WHOLE_SIZE));
             // [DELTA] S5-P0: el dispatch cubre SLOTS enteros aunque no sea multiplo de 64 (o_-)
             pLista.dispatch(cb, (SLOTS + 63) / 64, 1, 1);
 
