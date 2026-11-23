@@ -45,8 +45,16 @@
 // ESPEJO de `VoxelOccupancyBuffer.BOX_X/Y/Z`. [DELTA] S4 (2026-11-20): 16x4x16 secciones = +-128
 // bloques en XZ (antes 8x4x8 = +-64). Tiene que decir lo mismo en los tres sitios o el muestreo lee
 // OTRA seccion y el sintoma es "la luz esta desplazada". (x_x)
+//
+// [DELTA] S5-L128 (2026-11-23): SON DOS JUEGOS DE CONSTANTES Y ESTO SE PAGO. `BOX_*` vive en
+// `organellium_atlas.glsl` (los computes) y `ORG_BOX_*` aqui (el terreno y las entidades). Al subir
+// `BOX_Y` 4->16 se cambio el del atlas y NO este: el `ext` del shader seguia en 4 secciones (+-32
+// bloques) y el indice del anillo era `sy & 3`, que COLISIONA con una caja de 16 (dos secciones a 4 de
+// distancia caian en el mismo tile => luz de otra seccion). Sintoma medido: R=0 en el instrumento para
+// todo lo que estuviera a mas de 64 bloques del origen en Y, con el atlas correcto. La puerta
+// `SinEscaleraTest.losCuatroEspejosDeLaCajaDicenElMismoNumero` ahora compara ESTE fichero tambien. (x_x)
 const int ORG_BOX_X = 16;
-const int ORG_BOX_Y = 4;
+const int ORG_BOX_Y = 16;
 const int ORG_BOX_Z = 16;
 
 // [DELTA] (2026-11-14) LA RESOLUCION DEL CAMPO: 16 muestras por eje de seccion = **1 muestra por

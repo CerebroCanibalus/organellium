@@ -220,5 +220,20 @@ class SinEscaleraTest {
                 "el bloom tiene que derivar SLOTS de la caja (no un 1024 literal)");
         assertFalse(bloom.contains("SLOTS = 1024"),
                 "el bloom volvio al literal 1024: con la caja grande, las secciones de mas no tienen halo");
+
+        // [DELTA] S5-L128 (2026-11-23): **EL SEXTO ESPEJO, EL QUE SE OLVIDO.** `BOX_*` (atlas) y
+        // `ORG_BOX_*` (terreno/entidades) son DOS copias del mismo numero. Al subir `BOX_Y` 4->16 se
+        // cambio solo el del atlas: el `ext` del terreno siguio en 4 secciones y el anillo paso a
+        // `sy & 3`, que COLISIONA con 16 (luz de otra seccion, R=0 en el instrumento por encima de
+        // y=64). Medido hoy. Esta comparacion es lo que lo habria cazado en el build. (x_x)
+        String campo = leer(SHADERS.resolve("include/organellium_field.glsl"));
+        for (String eje : new String[]{"X", "Y", "Z"}) {
+            String esperado = "const int ORG_BOX_" + eje + " = "
+                    + (eje.equals("X") ? VoxelOccupancyBuffer.BOX_X
+                       : eje.equals("Y") ? VoxelOccupancyBuffer.BOX_Y : VoxelOccupancyBuffer.BOX_Z) + ";";
+            assertTrue(campo.contains(esperado),
+                    "organellium_field.glsl dice otra caja que Java en " + eje
+                            + " (buscaba `" + esperado + "`): el terreno leeria otra seccion");
+        }
     }
 }
