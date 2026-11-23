@@ -59,9 +59,9 @@ class BloomCoherenciaTest {
         int bx = VoxelOccupancyBuffer.BOX_X;
         int by = VoxelOccupancyBuffer.BOX_Y;
         int bz = VoxelOccupancyBuffer.BOX_Z;
-        // [DELTA] S5-P0-bis (2026-11-22): NO se cablea el tamano de la caja aqui. Lo que este test
-        // prueba es el ROUND-TRIP (ringSlot -> despeje del shader devuelve la misma seccion) para
-        // CUALQUIER caja; el numero concreto lo fijan `VoxelOccupancyBuffer` y `SinEscaleraTest`. (o_-)
+        assertEquals(16, bx);
+        assertEquals(4, by);
+        assertEquals(16, bz);
 
         int ox = -37;
         int oy = 5;
@@ -73,26 +73,18 @@ class BloomCoherenciaTest {
                     int sy = oy + dy;
                     int sz = oz + dz;
                     int s = (((sy & (by - 1)) * bz) + (sz & (bz - 1))) * bx + (sx & (bx - 1));
-                    // EL DESPEJE DEL SHADER (bloom_list.csh). [DELTA] S5-P0-bis (2026-11-22): los
-                    // desplazamientos y las mascaras salen de la CAJA, no de los literales de 16x4x16
-                    // (`& 3` con BOX_Y=8 daba `expected 4 but was 0`: el test estaba cableado a la
-                    // caja vieja, no el codigo). (o_-)
-                    int mX = bx - 1;
-                    int mZ = bz - 1;
-                    int mY = by - 1;
-                    int shZ = Integer.numberOfTrailingZeros(bx);
-                    int shY = shZ + Integer.numberOfTrailingZeros(bz);
-                    int crudoX = s & mX;
-                    int crudoZ = (s >> shZ) & mZ;
-                    int crudoY = (s >> shY) & mY;
+                    // EL DESPEJE DEL SHADER (bloom_list.csh)
+                    int crudoX = s & 15;
+                    int crudoZ = (s >> 4) & 15;
+                    int crudoY = (s >> 8) & 3;
                     // EL DESPEJE COMPENSADO (espejo de bloom_list.csh): el slot es una mascara de
                     // la coordenada de MUNDO y el origen NO esta alineado (`ensureAnchor` lo pone
                     // en `anchor - BOX/2`), asi que hay que restar `(org & mascara)` antes de
                     // enmascarar. Sin esto el halo sale a 96 bloques del emisor: landmine 163,
                     // que ya se pago una vez con el albedo. (x_x)
-                    assertEquals(dx, (crudoX - (ox & mX)) & mX, "X local del slot");
-                    assertEquals(dy, (crudoY - (oy & mY)) & mY, "Y local del slot");
-                    assertEquals(dz, (crudoZ - (oz & mZ)) & mZ, "Z local del slot");
+                    assertEquals(dx, (crudoX - (ox & 15)) & 15, "X local del slot");
+                    assertEquals(dy, (crudoY - (oy & 3)) & 3, "Y local del slot");
+                    assertEquals(dz, (crudoZ - (oz & 15)) & 15, "Z local del slot");
                 }
             }
         }
@@ -119,10 +111,11 @@ class BloomCoherenciaTest {
         String fuente = leer(JAVA.resolve("OrganelliumBloom.java"));
         int tope = constante(fuente, "TOPE");
         int entrada = constante(fuente, "ENTRADA_UINTS");
-        // [DELTA] S5-P0-bis: SLOTS ya no es un literal (se deriva de la caja). Compararlo contra un
-        // numero era cablear la caja por la puerta de atras.
-        assertTrue(fuente.contains("SLOTS = VoxelOccupancyBuffer.SLOTS"),
-                "el bloom tiene que derivar SLOTS de la caja");
+        int slots = constante(fuente, "SLOTS");
+
+        assertEquals(1024, slots, "SLOTS = BOX_X * BOX_Y * BOX_Z");
+        assertEquals(VoxelOccupancyBuffer.BOX_X * VoxelOccupancyBuffer.BOX_Y
+                * VoxelOccupancyBuffer.BOX_Z, slots);
         // `LISTA_UINTS` no es un literal: tiene que DERIVARSE del tope y de la entrada.
         assertTrue(fuente.contains("LISTA_UINTS = 1 + TOPE * ENTRADA_UINTS"),
                 "el tamano de la lista tiene que derivarse, no escribirse a mano");

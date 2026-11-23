@@ -1086,7 +1086,7 @@ public static final int ATLAS_H_TOTAL = ATLAS_H;
      * memcpy) => un tiron cada 5 s. Con 192 por pasada (3 MB) el coste cabe en el frame y la caja
      * entera se guarda en 6 pasadas (30 s), que es de sobra para una sesion. (x_x)
      */
-    private static final int BARRIDO_TOPE = 512;   // [DELTA] S5-P0-bis: 4 pasadas cubren 2.048 (o_-)
+    private static final int BARRIDO_TOPE = 256;   // [DELTA] S5-A4: un readback cubre 1024 (o_-)
 
     private static long ultimoBarrido;
 
