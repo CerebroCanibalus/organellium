@@ -411,11 +411,19 @@ public final class OrganelliumBloom {
             pf.position(0);
             Matrix4f proj = new Matrix4f();
             proj.set(pf);
-            proj.mul(event.getModelViewMatrix()).get(MVP);
+            // [DELTA] S5-V3h (2026-11-23) **LOS ESCALARES SE LEEN ANTES DE MULTIPLICAR.**
+            //
+            // `proj.mul(modelView)` MUTA `proj`. La version anterior leia `m11/m22/m32` DESPUES, o
+            // sea de la MVP: `projY` salia **NaN** y `P22` salia cos(80) = la rotacion del
+            // model-view. Con `projY = NaN` el radio del halo es NaN, la energia es NaN y
+            // `NaN > mejor` es SIEMPRE falso => `acc = 0` y el atlas VACIO, sin un solo error. Es la
+            // landmine 206. (x_x)
             PROJ_Y = proj.m11();
             PROJ_22 = proj.m22();
             PROJ_32 = proj.m32();
             PROJ_ZCERO = (float) ProfundidadVista.zCeroAUno(PROJ_22, PROJ_32);
+            // El MVP va sobre una COPIA: la proyeccion tiene que quedar intacta.
+            new Matrix4f(proj).mul(event.getModelViewMatrix()).get(MVP);
             if (!avisadoMatriz) {
                 avisadoMatriz = true;
                 LOGGER.info("[bloom] matriz de la oclusion (motor): P22={} P32={} projY={}"
