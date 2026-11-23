@@ -568,6 +568,51 @@ public final class OrganelliumField {
      */
     private static int rafagaRestante;
 
+    // ================== [DELTA] S5-C3 (2026-11-23): EL PRESUPUESTO CRECE CON LA COLA (⌒‿⌒) ==================
+    //
+    // MEDIDO en la partida del General (23-11): con 3.153 emisores (lava/incendio) el bake NO vacia
+    // la cola: `pendientes=866 apagados=562 tilesValidos=7438` y la luz desaparece en las secciones
+    // que no llegan a hornearse. El presupuesto de 2 ms es correcto en regimen, pero con MUCHAS luces
+    // es el que impide vaciar. Ahora sube SOLO cuando la cola lleva N frames por encima del umbral y
+    // vuelve SOLO cuando lleva M por debajo: sin oscilacion y sin pagar el techo en regimen normal.
+    private static final double BAKE_BUDGET_MAX_MS =
+            Double.parseDouble(System.getProperty("organellium.light.field.bakeMsMax", "8.0"));
+    /** Por encima de esta cola el presupuesto empieza a subir. */
+    private static final int COLA_ALTA = 256;
+    /** Por debajo de esta cola vuelve al presupuesto base. */
+    private static final int COLA_BAJA = 48;
+    private static double bakeMsActual = BAKE_BUDGET_MS;
+    private static int framesColaAlta;
+    private static int framesColaBaja;
+
+    /** [DELTA] S5-C3: la histeresis es estado estatico; los tests la reinician. (o_-) */
+    static void reiniciarHisteresis() {
+        framesColaAlta = 0;
+        framesColaBaja = 0;
+    }
+
+    /**
+     * [DELTA] S5-C3: la histeresis del presupuesto. Una funcion aparte para poder probarla sin GPU.
+     *
+     * @return el presupuesto (ms) que debe usar este frame.
+     */
+    static double ajustarPresupuesto(double actual, int pendientes, double base, double max) {        if (pendientes > COLA_ALTA) {
+            framesColaBaja = 0;
+            if (++framesColaAlta >= 8) {
+                return Math.min(max, actual * 1.5);
+            }
+        } else if (pendientes < COLA_BAJA) {
+            framesColaAlta = 0;
+            if (++framesColaBaja >= 30) {
+                return Math.max(base, actual / 1.5);
+            }
+        } else {
+            framesColaAlta = 0;
+            framesColaBaja = 0;
+        }
+        return actual;
+    }
+
     /**
      * [DELTA] S5-C1: LA POLITICA DEL PRESUPUESTO, en una funcion PURA (se prueba sin GPU).
      *
@@ -1256,6 +1301,15 @@ public static final int ATLAS_H_TOTAL = ATLAS_H;
     private static final boolean DIFERIR_ATRAS =
             !"false".equalsIgnoreCase(System.getProperty("organellium.light.field.diferirAtras", "true"));
     /**
+     * [DELTA] S5-D2b (2026-11-23): EL FRUSTUM EXACTO, OFF HASTA VALIDAR LA CONVENCION.
+     *
+     * <p>El cono trasero no cubre "detras de una pared delante". `FrustumCampo` si, con la MVP del
+     * frame. Pero la convencion de la matriz en `AFTER_SKY` hay que MEDIRLA con la corrida de giro
+     * antes de encenderlo: si el orden es otro, culla al reves y aparecen parches. (x_x)</p>
+     */
+    private static final boolean FRUSTUM_EXACTO =
+            "true".equalsIgnoreCase(System.getProperty("organellium.light.field.frustum", "false"));
+    /**
      * [DELTA] S5-B1 (2026-11-23): EL A/B DEL PRE-PASE DE VECINAS, EN CALIENTE.
      *
      * <p>El pre-pase solo es una optimizacion si el bucle de 27 vecinas por muestra es caro. Para
@@ -1901,7 +1955,7 @@ public static final int ATLAS_H_TOTAL = ATLAS_H;
                         // [DELTA] L2-P9 (2026-11-18): EL PRESUPUESTO MEDIDO (G9). Va al final a
                         // proposito: el orden de los argumentos de un log de 30 numeros se rompe solo.
                         bakesMaxImp, String.format(java.util.Locale.ROOT, "%.2f", msMaxImp),
-                        bakesImp, String.format(java.util.Locale.ROOT, "%.1f", BAKE_BUDGET_MS),
+                        bakesImp, String.format(java.util.Locale.ROOT, "%.1f", bakeMsActual),
                         PRIORIDAD_CERCANIA ? "cerca" : "lifo",
                         pxs - VoxelOccupancyBuffer.originSx(),
                         pys - VoxelOccupancyBuffer.originSy(),
@@ -2275,6 +2329,11 @@ public static final int ATLAS_H_TOTAL = ATLAS_H;
         }
         lookValida = false;
         ultimoLookValida = false;
+        // [DELTA] S5-C3: otro mundo, otra cola: el presupuesto vuelve al base (o la primera sesion
+        // con muchas luces arrancaria con el techo del mundo anterior). (o_-)
+        bakeMsActual = BAKE_BUDGET_MS;
+        framesColaAlta = 0;
+        framesColaBaja = 0;
         java.util.Arrays.fill(BAKED_MASK, 0);
         java.util.Arrays.fill(SPLAT_MASK, 0);
         splatBits = 0;
@@ -3633,7 +3692,10 @@ public static final int ATLAS_H_TOTAL = ATLAS_H;
         // (el bloom tiene su oclusion desde el ojo y la luz directa no cruza la pared): se difiere
         // hasta que se gire. La capa de la caja NO pasa por aqui (`markDirtyOnBoxMove`), asi que el
         // parche negro de P7-fix no se toca. (⌒‿⌒)
-        if (DIFERIR_ATRAS && mirandoAtras(wx, wy, wz)) {
+        // [DELTA] S5-D2b: con `frustum=true` el criterio es el EXACTO (fuera del volumen de vision),
+        // no solo el cono trasero. OFF por defecto hasta validar la convencion de la matriz. (o_-)
+        if (DIFERIR_ATRAS && (mirandoAtras(wx, wy, wz)
+                || (FRUSTUM_EXACTO && !FrustumCampo.visible(wx, wy, wz)))) {
             synchronized (DIRTY_LOCK) {
                 diferir(wx, wy, wz);
             }
@@ -4459,6 +4521,10 @@ public static final int ATLAS_H_TOTAL = ATLAS_H;
             // `markDirtyOnBoxMove`; una cola de mundo se drena a `BAKE_MAX_ESTABLE`. (⌒‿⌒)
             budget = presupuestoDeFrame(pending(), rafagaRestante, BAKES_PER_FRAME, BAKE_MAX,
                     BAKE_MAX_ESTABLE);
+            // [DELTA] S5-C3 (2026-11-23): con MUCHAS luces la cola no se vacia con 2 ms; la
+            // histeresis sube el techo mientras la cola siga alta y lo devuelve cuando se calma.
+            bakeMsActual = ajustarPresupuesto(bakeMsActual, pending(), BAKE_BUDGET_MS,
+                    BAKE_BUDGET_MAX_MS);
             // [DELTA] P4-fix (2026-10-20): CON LA CAJA EN MOVIMIENTO (volando) el presupuesto sube
             // mas: la cola se LLENA de secciones que entran (96-192 por movimiento) y mientras no se
             // horneen, su tile es oscuro => se ve un parche que aparece y desaparece (el reporte del
@@ -4489,7 +4555,7 @@ public static final int ATLAS_H_TOTAL = ATLAS_H;
             // NO se apagan (su tile sigue siendo su luz) => no se ven.
             // El RELOJ manda: se para al pasar del presupuesto, con BAKES_PER_FRAME como minimo.
             long bakeInicioNs = System.nanoTime();
-            long bakePresupuestoNs = (long) (BAKE_BUDGET_MS * 1_000_000.0);
+            long bakePresupuestoNs = (long) (bakeMsActual * 1_000_000.0);
             int bakesEsteFrame = 0;
             double bakeMsEsteFrame = 0.0;
             // [DELTA] F0 (2026-10-19): la origen de la caja en secciones de MUNDO (para el push constant).
