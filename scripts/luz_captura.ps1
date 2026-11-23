@@ -988,19 +988,53 @@ $gargs += ':organellium-neoforge:runClient'
 # Ahora: tope de 12 min (una corrida normal tarda ~2), y si expira se mata el ARBOL POR PID
 # (`taskkill /T /F /PID`; nunca `killall`) y se reintenta UNA vez. Si la segunda tambien se cuelga, se
 # dice y se sale: no se finge que hubo medida.
+# [DELTA] S4-duodecies (2026-11-22) **EL VIGILANTE DE LA CARGA.** El cuelgue de `Preparing spawn
+# area` (landmine 188) se comio 2 x 12 min hoy: el cliente queda en `doWorldLoad` durmiendo y el
+# servidor parkeado en `prepareLevels.waitForNextTick` con TODOS los workers ociosos (jstack con
+# `cpu=1,9 s` acumulada). El tope de 12 min lo cazaba, pero tarde. Un cliente colgado no escribe log
+# NI gasta CPU: esas dos senales juntas en 90 s son el sintoma, y matar+reintentar en 90 s convierte
+# una corrida perdida en una corrida.
 $limiteMin = 12
+$paradaSeg = 90
 $intento = 0
 while ($true) {
     $intento++
     $proc = Start-Process -FilePath 'cmd.exe' -PassThru -WindowStyle Hidden `
         -ArgumentList ('/c gradlew.bat ' + $gargs + ' > "' + $log + '" 2>&1')
-    Wait-Process -Id $proc.Id -Timeout ($limiteMin * 60) -ErrorAction SilentlyContinue
+    $t0 = Get-Date
+    $cliLog = Join-Path $Wt 'organellium-neoforge/run/logs/latest.log'
+    $ultimoTam = -1
+    $ultimoAvance = $t0
+    $cpuPrevia = 0.0
+    while (-not $proc.HasExited) {
+        if (((Get-Date) - $t0).TotalMinutes -ge $limiteMin) {
+            break
+        }
+        $tam = if (Test-Path $cliLog) { (Get-Item $cliLog).Length } else { 0 }
+        $cpu = 0.0
+        $j = Get-CimInstance Win32_Process -Filter "Name='java.exe'" |
+            Where-Object { $_.CommandLine -match [regex]::Escape($Wt) } | Select-Object -First 1
+        if ($j) {
+            try { $cpu = (Get-Process -Id $j.ProcessId).TotalProcessorTime.TotalSeconds } catch { $cpu = $cpuPrevia }
+        }
+        if ($tam -ne $ultimoTam -or [math]::Abs($cpu - $cpuPrevia) -gt 0.05) {
+            $ultimoAvance = Get-Date
+        }
+        $ultimoTam = $tam
+        $cpuPrevia = $cpu
+        if ($j -and $tam -gt 0 -and ((Get-Date) - $ultimoAvance).TotalSeconds -ge $paradaSeg) {
+            Write-Host ("[captura] COLGADO: " + $paradaSeg + ' s sin escribir el log NI gastar CPU ' +
+                '(carga inicial; landmine 188)') -ForegroundColor Yellow
+            break
+        }
+        Start-Sleep -Seconds 5
+    }
     if ($proc.HasExited) {
         break
     }
     & taskkill /T /F /PID $proc.Id 2>$null | Out-Null
-    Write-Host ("[captura] ATASCADO: sin terminar en " + $limiteMin + ' min. Arbol del PID ' +
-        $proc.Id + ' matado (intento ' + $intento + '/2)') -ForegroundColor Yellow
+    Write-Host ("[captura] ATASCADO: arbol del PID " + $proc.Id + ' matado (intento ' +
+        $intento + '/2)') -ForegroundColor Yellow
     if ($intento -ge 2) {
         Write-Host '[captura] DOS corridas colgadas: se aborta sin medida.' -ForegroundColor Red
         break
