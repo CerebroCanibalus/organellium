@@ -53,9 +53,9 @@
 // distancia caian en el mismo tile => luz de otra seccion). Sintoma medido: R=0 en el instrumento para
 // todo lo que estuviera a mas de 64 bloques del origen en Y, con el atlas correcto. La puerta
 // `SinEscaleraTest.losCuatroEspejosDeLaCajaDicenElMismoNumero` ahora compara ESTE fichero tambien. (x_x)
-const int ORG_BOX_X = 16;
-const int ORG_BOX_Y = 16;
-const int ORG_BOX_Z = 16;
+const int ORG_BOX_X = 20;
+const int ORG_BOX_Y = 20;
+const int ORG_BOX_Z = 20;
 
 // [DELTA] (2026-11-14) LA RESOLUCION DEL CAMPO: 16 muestras por eje de seccion = **1 muestra por
 // bloque**. Antes eran 8 (1 cada 2 bloques). El paso entre muestras es `SAMPLE_STEP` bloques y el
@@ -170,10 +170,17 @@ vec3 orgTonoLuz(vec4 fld) {
  * divergen, la luz cae en la seccion equivocada y el sintoma es "la luz esta corrida", que se
  * diagnostica mal. Las mascaras (`& BOX-1`) exigen que las cajas sean POTENCIAS DE 2.
  */
+int orgModCaja(int v, int m) {
+    // [DELTA] S5-L128: ver el comentario de `organellium_atlas.glsl`. Con BOX=20 el `& (BOX-1)`
+    // COLISIONA; este es el modulo que comparten Java (`Math.floorMod`) y los dos includes. (x_x)
+    int r = v % m;
+    return r < 0 ? r + m : r;
+}
+
 int orgRingSlot(ivec3 worldSec) {
-    int sx = worldSec.x & (ORG_BOX_X - 1);
-    int sy = worldSec.y & (ORG_BOX_Y - 1);
-    int sz = worldSec.z & (ORG_BOX_Z - 1);
+    int sx = orgModCaja(worldSec.x, ORG_BOX_X);
+    int sy = orgModCaja(worldSec.y, ORG_BOX_Y);
+    int sz = orgModCaja(worldSec.z, ORG_BOX_Z);
     return ((sy * ORG_BOX_Z) + sz) * ORG_BOX_X + sx;
 }
 

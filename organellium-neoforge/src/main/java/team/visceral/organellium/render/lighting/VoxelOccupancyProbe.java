@@ -235,7 +235,7 @@ public final class VoxelOccupancyProbe {
      * tramo (o sea, la mitad de veces).
      */
     private static final int BOX_STEP =
-            Math.max(1, Math.min(4, Integer.getInteger("organellium.light.box.step", 2)));
+            Math.max(1, Math.min(4, Integer.getInteger("organellium.light.box.step", 1)));
 
     /**
      * [DELTA] P6 (2026-10-20): EL ORIGEN ANCLADO DE LA CAJA.
@@ -416,12 +416,12 @@ public final class VoxelOccupancyProbe {
             return false;
         }
         try {
-            if (VoxelOccupancyBuffer.SLOTS != 4096) {
+            if (VoxelOccupancyBuffer.SLOTS != 8000) {
                 // [DELTA] S5-L128: el shader hardcodea SLOTS=4096 (BOX 16x16x16). Si la caja cambia,
                 // hay que cambiarlo en los DOS lados; fallar fuerte y temprano es mejor que leer fuera
                 // de rango en silencio. (o_-)
                 throw new IllegalStateException("SLOTS=" + VoxelOccupancyBuffer.SLOTS
-                        + " pero occupancy_probe.csh hardcodea 4096");
+                        + " pero occupancy_probe.csh hardcodea 8000");
             }
             pipeline = new ComputePipeline("basic/occupancy_probe/occupancy_probe",
                     new int[]{VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER},

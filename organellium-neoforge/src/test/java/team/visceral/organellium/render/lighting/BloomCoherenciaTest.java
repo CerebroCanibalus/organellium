@@ -59,38 +59,32 @@ class BloomCoherenciaTest {
         int bx = VoxelOccupancyBuffer.BOX_X;
         int by = VoxelOccupancyBuffer.BOX_Y;
         int bz = VoxelOccupancyBuffer.BOX_Z;
-        // [DELTA] S5-L128: NO se cablea el tamano (ni 16/4/16 ni el 4): el round-trip vale para
-        // CUALQUIER caja; el numero lo fijan `VoxelOccupancyBuffer` y `SinEscaleraTest`. Solo se exige
-        // POTENCIA DE DOS (el anillo despeja con `& (BOX-1)`; 6 colisionaba). (o_-)
-        assertTrue(Integer.bitCount(bx) == 1 && Integer.bitCount(by) == 1 && Integer.bitCount(bz) == 1,
-                "BOX_* tiene que ser potencia de dos (el anillo usa `& (BOX-1)`)");
+        // [DELTA] S5-L128: el round-trip vale para CUALQUIER caja. YA NO se exige potencia de dos:
+        // con BOX=20 (el tamano que da calidad completa a 128 bloques) el anillo usa floorMod. Lo que
+        // SI se exige es que quepa en un slot (sin colision) y que el despeje del shader lo repita. (o_-)
+        assertTrue(bx > 0 && by > 0 && bz > 0, "la caja tiene que ser positiva");
 
         int ox = -37;
         int oy = 5;
         int oz = 91;
-        int mX = bx - 1;
-        int mZ = bz - 1;
-        int mY = by - 1;
-        int shZ = Integer.numberOfTrailingZeros(bx);
-        int shY = shZ + Integer.numberOfTrailingZeros(bz);
         for (int dx = 0; dx < bx; dx++) {
             for (int dy = 0; dy < by; dy++) {
                 for (int dz = 0; dz < bz; dz++) {
                     int sx = ox + dx;
                     int sy = oy + dy;
                     int sz = oz + dz;
-                    int s = (((sy & mY) * bz) + (sz & mZ)) * bx + (sx & mX);
-                    // EL DESPEJE DEL SHADER (bloom_list.csh), derivado de la caja.
-                    int crudoX = s & mX;
-                    int crudoZ = (s >> shZ) & mZ;
-                    int crudoY = (s >> shY) & mY;
-                    // EL DESPEJE COMPENSADO (espejo de bloom_list.csh): el slot es una mascara de
-                    // la coordenada de MUNDO y el origen NO esta alineado (`ensureAnchor` lo pone
-                    // en `anchor - BOX/2`), asi que hay que restar `(org & mascara)` antes de
-                    // enmascarar. Sin esto el halo sale a 96 bloques del emisor: landmine 163. (x_x)
-                    assertEquals(dx, (crudoX - (ox & mX)) & mX, "X local del slot");
-                    assertEquals(dy, (crudoY - (oy & mY)) & mY, "Y local del slot");
-                    assertEquals(dz, (crudoZ - (oz & mZ)) & mZ, "Z local del slot");
+                    int s = ((Math.floorMod(sy, by) * bz) + Math.floorMod(sz, bz)) * bx
+                            + Math.floorMod(sx, bx);
+                    // EL DESPEJE DEL SHADER (bloom_list.csh): el slot guarda `seccion mod BOX` por
+                    // eje (el anillo ya no es potencia de dos, BOX=20) y se reconstruye con modulo
+                    // POSITIVO. Sin la compensacion el halo sale a 96 bloques del emisor: landmine
+                    // 163. (x_x)
+                    int crudoX = s % bx;
+                    int crudoZ = (s / bx) % bz;
+                    int crudoY = (s / (bx * bz)) % by;
+                    assertEquals(dx, Math.floorMod(crudoX - Math.floorMod(ox, bx), bx), "X local");
+                    assertEquals(dy, Math.floorMod(crudoY - Math.floorMod(oy, by), by), "Y local");
+                    assertEquals(dz, Math.floorMod(crudoZ - Math.floorMod(oz, bz), bz), "Z local");
                 }
             }
         }
@@ -101,7 +95,8 @@ class BloomCoherenciaTest {
         assertTrue(lista.contains("si % BOX_X"), "X del slot derivada de BOX_X");
         assertTrue(lista.contains("(si / BOX_X) % BOX_Z"), "Z del slot derivada de BOX_X/BOX_Z");
         assertTrue(lista.contains("(si / (BOX_X * BOX_Z)) % BOX_Y"), "Y del slot");
-        assertTrue(lista.contains("(crudo - (org & mascara)) & mascara"), "despeje COMPENSADO");
+        assertTrue(lista.contains("((lx - orgModCaja(org.x, BOX_X)) + BOX_X) % BOX_X"),
+                "despeje COMPENSADO por modulo (la caja ya no es potencia de dos)");
         assertFalse(lista.contains("const uint SLOTS = 1024u;"),
                 "SLOTS tiene que venir del include (declararlo otra vez NI COMPILA: mismo nombre)");
     }

@@ -54,14 +54,14 @@ public final class VoxelOccupancyBuffer {
     // EL PRECIO (declarado): el atlas del campo pasa de 4.096x256 a 4.096x1.024 texeles (~16 MB por
     // imagen) y el horneado cubre 1.024 secciones en vez de 256. El anillo sigue siendo potencia de 2
     // (16), asi que las mascaras `& (BOX_X - 1)` siguen siendo validas. (⌒‿⌒)
-    public static final int BOX_X = 16;
+    public static final int BOX_X = 20;
     // [DELTA] S5-L128 (2026-11-23): EL VOLUMEN DE CALIDAD ES +-128 EN X, Y y Z. X y Z ya eran 16
     // (256 bloques = +-128); Y era 4 (+-32) y por eso una luz alta/baja caia al far tier coarso y
     // perdia sombra/color/bloom. Sube a 16 (4096 secciones). TIENE que ser POTENCIA DE DOS: el anillo
     // despeja con `sy & (BOX_Y-1)` y 6 colisiono (medido `expected 1 but was 3`). El coste (atlas 67 MB,
     // 1a horneada 4x) lo paga el cache; el readback es POR SECCION desde S5-L128. (o_-)
-    public static final int BOX_Y = 16;
-    public static final int BOX_Z = 16;
+    public static final int BOX_Y = 20;
+    public static final int BOX_Z = 20;
     /** 256 secciones: 128x64x128 bloques. */
     public static final int SLOTS = BOX_X * BOX_Y * BOX_Z;
     public static final int INTS_PER_SLOT = VoxelOccupancy.WORDS32_PER_SECTION;
@@ -392,7 +392,14 @@ public final class VoxelOccupancyBuffer {
      * atlas es {@code ((sy * BOX_Z) + sz) * BOX_X + sx}, o sea el MISMO numero que antes, solo que
      * ahora con la seccion de MUNDO en vez de la posicion dentro de la caja.
      */
-    public static int ringSlot(int sx, int sy, int sz) {        return (((sy & (BOX_Y - 1)) * BOX_Z) + (sz & (BOX_Z - 1))) * BOX_X + (sx & (BOX_X - 1));
+    public static int ringSlot(int sx, int sy, int sz) {
+        // [DELTA] S5-L128: LA CAJA YA NO ES POTENCIA DE DOS (20), asi que el anillo NO se puede
+        // despejar con `& (BOX-1)`: con 20 ese AND COLISIONA (dos secciones a 20 de distancia caen en
+        // el mismo tile y la luz sale de otro sitio). Se usa floorMod, que da 0..BOX-1 tambien para
+        // secciones NEGATIVAS (el `%` de Java truncaria hacia cero). ESPEJO exacto de `orgRingSlot`
+        // (`organellium_atlas.glsl` / `organellium_field.glsl`). (x_x)
+        return ((Math.floorMod(sy, BOX_Y) * BOX_Z) + Math.floorMod(sz, BOX_Z)) * BOX_X
+                + Math.floorMod(sx, BOX_X);
     }
 
     /**

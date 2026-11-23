@@ -78,9 +78,12 @@ void main() {
     int lz = (si / BOX_X) % BOX_Z;
     int ly = (si / (BOX_X * BOX_Z)) % BOX_Y;
     ivec3 org = ivec3(pc.orgSecX, pc.orgSecY, pc.orgSecZ);
-    ivec3 mascara = ivec3(BOX_X - 1, BOX_Y - 1, BOX_Z - 1);
-    ivec3 crudo = ivec3(lx, ly, lz);
-    ivec3 sec = org + ((crudo - (org & mascara)) & mascara);
+    // [DELTA] S5-L128: la caja ya NO es potencia de dos (20) => el `& mascara` COLISIONA. El slot
+    // guarda `seccion mod BOX` por eje y se reconstruye con el modulo (positivo) del include. (x_x)
+    ivec3 sec = org + ivec3(
+        ((lx - orgModCaja(org.x, BOX_X)) + BOX_X) % BOX_X,
+        ((ly - orgModCaja(org.y, BOX_Y)) + BOX_Y) % BOX_Y,
+        ((lz - orgModCaja(org.z, BOX_Z)) + BOX_Z) % BOX_Z);
 
     vec3 cam = vec3(pc.camX, pc.camY, pc.camZ);
     ivec3 camBlk = ivec3(floor(cam));

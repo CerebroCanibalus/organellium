@@ -34,7 +34,7 @@
  * mas caro (lattice 4 daria 16.384 px de lado = 1 GB) => el lattice por defecto es 1 (2.048 px, 4 MB).
  * Espejo en `organellium_shadow.glsl` y en `OrganelliumField.SHADOW_TILES_ROW`. (o_-)</p>
  */
-const int SHADOW_TILES_ROW = 64;   // [DELTA] S5-L128: ceil(sqrt(4096)) con BOX_Y=16 (x_x)
+const int SHADOW_TILES_ROW = 90;   // [DELTA] S5-L128: ceil(sqrt(8000)) con BOX=20 (x_x)
 /**
  * [DELTA] (2026-11-14) LA RESOLUCION DEL CAMPO, EN UN SOLO SITIO: <b>1 muestra por bloque</b>.
  *
@@ -62,9 +62,9 @@ const int TILE_H = LATTICE;
 const int TILES_PER_ROW = 16;
 // ESPEJO de `VoxelOccupancyBuffer.BOX_X/Y/Z` (ver el comentario de `organellium_field.glsl`).
 // [DELTA] S4 (2026-11-20): 16x4x16 = +-128 bloques en XZ. (o_-)
-const int BOX_X = 16;
-const int BOX_Y = 16;
-const int BOX_Z = 16;
+const int BOX_X = 20;
+const int BOX_Y = 20;
+const int BOX_Z = 20;
 // [DELTA] S4 (2026-11-20): ver el comentario de arriba (`SLOTS` se declara aqui, despues de BOX_*).
 const uint SLOTS = uint(BOX_X * BOX_Y * BOX_Z);
 /** [DELTA] (2026-11-14) 2 bits por voxel: 4096 voxeles x 2 / 32 = 256 palabras por seccion. (o_-) */
@@ -76,10 +76,24 @@ const int ORG_SLOT_WORDS = 256;
  * la seccion equivocada y el sintoma es "la luz esta corrida", que se diagnostica mal.
  * Las mascaras (`& BOX-1`) exigen que las cajas sean POTENCIAS DE 2.
  */
+/**
+ * [DELTA] S5-L128 (2026-11-23): EL MODULO DE LA CAJA, POSITIVO Y PARA CUALQUIER TAMANO.
+ *
+ * <p>El anillo se despejaba con `& (BOX-1)`, que SOLO vale si la caja es potencia de dos. Con BOX=20
+ * (el tamano que hace falta para que 128 bloques tengan calidad completa) ese AND COLISIONA: dos
+ * secciones a 20 de distancia caen en el mismo tile y la luz se lee de otra seccion. `%` en GLSL
+ * trunca hacia cero, asi que una seccion negativa daria un indice negativo: se corrige con `+ m`.
+ * ESPEJO en Java (`VoxelOccupancyBuffer.ringSlot`, `Math.floorMod`) y en `organellium_field.glsl`. (x_x)</p>
+ */
+int orgModCaja(int v, int m) {
+    int r = v % m;
+    return r < 0 ? r + m : r;
+}
+
 int orgRingSlot(ivec3 worldSec) {
-    int sx = worldSec.x & (BOX_X - 1);
-    int sy = worldSec.y & (BOX_Y - 1);
-    int sz = worldSec.z & (BOX_Z - 1);
+    int sx = orgModCaja(worldSec.x, BOX_X);
+    int sy = orgModCaja(worldSec.y, BOX_Y);
+    int sz = orgModCaja(worldSec.z, BOX_Z);
     return ((sy * BOX_Z) + sz) * BOX_X + sx;
 }
 
