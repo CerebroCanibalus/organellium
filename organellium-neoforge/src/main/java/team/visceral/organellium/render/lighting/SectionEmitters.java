@@ -438,6 +438,10 @@ public final class SectionEmitters {
                 }
                 STAGING_I.put(base, 0);
                 slotStamp[rslot] = sectionStamp(sx, sy, sz);
+                // [DELTA] S5-A3: "no hay chunk" NO es "no hay emisores": no se apunta hash, para que
+                // la clave del cache diga "no lo se" y la seccion se hornee en vez de servirse con
+                // una clave de lista vacia que podria coincidir con la de una seccion de aire. (x_x)
+                HASH_SECCION.remove(net.minecraft.core.SectionPos.asLong(sx, sy, sz));
                 pushRetry(sx, sy, sz);
                 writtenSinceReset++;
                 collected++;
@@ -656,6 +660,12 @@ public final class SectionEmitters {
         // seccion de mundo => el barrido ya no lo tiene que refrescar (hasta que la caja se mueva y
         // otra seccion le robe el slot).
         slotStamp[rslot] = sectionStamp(sx, sy, sz);
+        // [DELTA] S5-A3: el hash de ESTA seccion, por coordenada (el anillo puede mover el slot) (o_-)
+        long kHash = net.minecraft.core.SectionPos.asLong(sx, sy, sz);
+        if (HASH_SECCION.size() >= HASH_SECCION_MAX && !HASH_SECCION.containsKey(kHash)) {
+            HASH_SECCION.clear();          // se pierde memoria => indecidible => hornea (o_-)
+        }
+        HASH_SECCION.put(kHash, hashDelSlot(rslot));
         if (changed) {
             OrganelliumField.markDirtyAroundWorld(sx, sy, sz);
         }
@@ -951,6 +961,7 @@ public final class SectionEmitters {
             STAGING_I.put(i, 0);
         }
         java.util.Arrays.fill(slotStamp, SELLO_INVALIDO);
+        HASH_SECCION.clear();      // [DELTA] S5-A3: otro mundo, otra memoria de contenido (o_-)
         lastOriginSx = Integer.MIN_VALUE;
         lastOriginSy = 0;
         lastOriginSz = 0;
@@ -1230,17 +1241,24 @@ public final class SectionEmitters {
      * ESTA seccion, su contenido es el de otra. Se devuelve
      * {@link OrganelliumFieldCache#HASH_INDECIDIBLE} y el llamante hornea. (x_x)</p>
      */
+    /**
+     * [DELTA] S5-A3 (2026-11-22) <b>EL MISMO ARREGLO QUE EN LA GRILLA: EL HASH ES DE LA SECCION.</b>
+     *
+     * <p>El sello del slot no puede ser la puerta de la clave del cache: el anillo se reasigna y el
+     * vecino de una seccion pasa a tener, en su slot, el contenido de otra (medido: `indecSello`
+     * dominaba el diagnostico del cache). El hash se apunta por coordenada de seccion al LEERLA.
+     * (⌒‿⌒)</p>
+     */
     public static long sectionHash(int sx, int sy, int sz) {
         if (!VoxelOccupancyBuffer.enCaja(sx, sy, sz)) {
             return OrganelliumFieldCache.HASH_INDECIDIBLE;
         }
-        int slot = VoxelOccupancyBuffer.ringSlot(sx, sy, sz);
-        if (slot < 0 || slot >= SECTIONS) {
-            return OrganelliumFieldCache.HASH_INDECIDIBLE;
-        }
-        if (slotStamp[slot] != sectionStamp(sx, sy, sz)) {
-            return OrganelliumFieldCache.HASH_INDECIDIBLE;   // ese slot es de otra seccion
-        }
+        Long v = HASH_SECCION.get(net.minecraft.core.SectionPos.asLong(sx, sy, sz));
+        return v == null ? OrganelliumFieldCache.HASH_INDECIDIBLE : v;
+    }
+
+    /** [DELTA] S5-A3: el hash de lo que este slot ACABA de recibir (se apunta por seccion). (o_-) */
+    private static long hashDelSlot(int slot) {
         long h = 0x9E3779B97F4A7C15L;
         int n = Math.min(count(slot), MAX_PER_SECTION);
         for (int i = 0; i <= n * 2; i++) {
@@ -1248,6 +1266,11 @@ public final class SectionEmitters {
         }
         return h;
     }
+
+    /** [DELTA] S5-A3: el registro por SECCION (ver `VoxelOccupancyBuffer.HASH_SECCION`). (o_-) */
+    private static final java.util.HashMap<Long, Long> HASH_SECCION = new java.util.HashMap<>();
+
+    private static final int HASH_SECCION_MAX = 8192;
 
     /** El ByteBuffer listo para `recordCopyCmd` (posicion 0, limite = BYTES). */
     public static ByteBuffer staging() {

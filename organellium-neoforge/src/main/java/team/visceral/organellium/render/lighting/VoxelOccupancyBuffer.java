@@ -138,6 +138,51 @@ public final class VoxelOccupancyBuffer {
      * la seccion se marca sucia y se vuelve a preguntar con la clave real. (x_x)</p>
      */
     private static final boolean[] slotDato = new boolean[SLOTS];
+
+    /**
+     * [DELTA] S5-A3 (2026-11-22) <b>EL HASH DE CONTENIDO ES DE LA SECCION, NO DEL SLOT.</b>
+     *
+     * <p>MEDIDO (escena `visita`, telemetria con desglose): al volver a una zona el cache tenia la
+     * caja ENTERA en disco y `servidas=12`. El motivo dominante no era la clave ni la cobertura: era
+     * `indecSello=3910`, o sea el halo de la seccion sin sello fresco. El sello vive en el SLOT del
+     * anillo, y el anillo se REASIGNA: mientras la caja se recoloca, el vecino de una seccion tiene
+     * en su slot el contenido de otra, y la clave del cache (el hash del halo) no se puede calcular.
+     * Un horneado que llega en ese hueco se paga y no se sirve.</p>
+     *
+     * <p>LA FORMA: la seccion se lee UNA vez (en `writeSlot`) y su hash de contenido se guarda
+     * <b>por coordenada de seccion</b>. El anillo puede reasignar slots sin llevarse el hash: lo que
+     * importa es lo que la seccion TIENE, no donde vive ahora. Se invalida al cambiar un bloque
+     * (`refreshSection`) y en el reset del mundo. La caja (8192 entradas) es holgada: el halo util
+     * son las secciones de la caja mas su borde. (⌒‿⌒)</p>
+     */
+    private static final java.util.HashMap<Long, Long> HASH_SECCION = new java.util.HashMap<>();
+
+    private static final int HASH_SECCION_MAX = 8192;
+
+    /** [DELTA] S5-A3: apunta el hash de contenido de una seccion (o lo olvida si no hubo dato). (o_-) */
+    private static void recordarHash(int sx, int sy, int sz, long h) {
+        long k = net.minecraft.core.SectionPos.asLong(sx, sy, sz);
+        if (h == OrganelliumFieldCache.HASH_INDECIDIBLE) {
+            HASH_SECCION.remove(k);        // sin dato: esta seccion no se puede hashear (aun)
+            return;
+        }
+        if (HASH_SECCION.size() >= HASH_SECCION_MAX && !HASH_SECCION.containsKey(k)) {
+            // Se pierde la memoria (=> indecidible => se hornea). Es el comportamiento viejo, no peor.
+            HASH_SECCION.clear();
+        }
+        HASH_SECCION.put(k, h);
+    }
+
+    /** [DELTA] S5-A3: el hash apuntado para una seccion (INDECIDIBLE si no se leyo). (o_-) */
+    private static long hashApuntado(int sx, int sy, int sz) {
+        Long v = HASH_SECCION.get(net.minecraft.core.SectionPos.asLong(sx, sy, sz));
+        return v == null ? OrganelliumFieldCache.HASH_INDECIDIBLE : v;
+    }
+
+    /** [DELTA] S5-A3: un bloque de esta seccion cambio => su hash apuntado ya no vale. (o_-) */
+    private static void olvidarHash(int sx, int sy, int sz) {
+        HASH_SECCION.remove(net.minecraft.core.SectionPos.asLong(sx, sy, sz));
+    }
     /** Cursor de la busqueda de secciones viejas (recorre las 256 posiciones de la caja). */
     private static int staleCursor;
 
@@ -275,11 +320,9 @@ public final class VoxelOccupancyBuffer {
      * permite CONTAR por que un halo es indecidible. (o_-)
      */
     public static boolean selloYdato(int sx, int sy, int sz) {
-        if (originSx == Integer.MIN_VALUE) {
-            return false;
-        }
-        int rslot = ringSlot(sx, sy, sz);
-        return slotDato[rslot] && slotStamp[rslot] == SectionEmitters.sectionStamp(sx, sy, sz);
+        // [DELTA] S5-A3: "tiene dato" es "su hash de contenido esta apuntado". El sello del slot ya
+        // no decide: un anillo reasignado no borra lo que la seccion TIENE. (⌒‿⌒)
+        return hashApuntado(sx, sy, sz) != OrganelliumFieldCache.HASH_INDECIDIBLE;
     }
 
     public static int sinDatoFresco() {
@@ -295,9 +338,9 @@ public final class VoxelOccupancyBuffer {
             int sx = originSx + x;
             int sy = originSy + y;
             int sz = originSz + z;
-            int rslot = ringSlot(sx, sy, sz);
-            if (!slotDato[rslot]
-                    || slotStamp[rslot] != SectionEmitters.sectionStamp(sx, sy, sz)) {
+            // [DELTA] S5-A3: cuenta las que NO tienen hash de contenido apuntado (no las que tienen
+            // el slot ocupado por otra: eso ya no impide hashear). (o_-)
+            if (hashApuntado(sx, sy, sz) == OrganelliumFieldCache.HASH_INDECIDIBLE) {
                 n++;
             }
         }
@@ -418,6 +461,7 @@ public final class VoxelOccupancyBuffer {
         // grilla => LA LUZ LO ATRAVESABA (y la dinamica tambien: comparten el march).
         if (invalidateCache) {
             VoxelOccupancy.invalidateSection(wx, wy, wz);
+            olvidarHash(wx, wy, wz);       // [DELTA] S5-A3: su hash apuntado ya no vale (o_-)
         }
         final boolean hayDato = VoxelOccupancy.copySection32(level, wx, wy, wz, SCRATCH);
         if (!hayDato) {
@@ -449,6 +493,16 @@ public final class VoxelOccupancyBuffer {
         // [DELTA] S4-terdecies: y si el contenido es REAL (el chunk estaba cargado). Sin esto la
         // clave del cache no distingue "aire" de "no se" y sale uniforme para medio mundo. (x_x)
         slotDato[rslotRefresh] = hayDato;
+        // [DELTA] S5-A3: el hash de CONTENIDO de la seccion, por coordenada (sobrevive al anillo).
+        // Sin dato no se apunta: "no se" no es "aire". (x_x)
+        long hashContenido = OrganelliumFieldCache.HASH_INDECIDIBLE;
+        if (hayDato) {
+            hashContenido = 0x9E3779B97F4A7C15L;
+            for (int i = 0; i < INTS_PER_SLOT; i++) {
+                hashContenido = (hashContenido ^ (SCRATCH[i] & 0xFFFFFFFFL)) * 0x100000001B3L;
+            }
+        }
+        recordarHash(wx, wy, wz, hashContenido);
         if (changed) {
             solidityChanges++;
             // [DELTA] (2026-11-14) lo que cambio hay que subirlo (ver `tick`). (o_-)
@@ -510,25 +564,11 @@ public final class VoxelOccupancyBuffer {
         if (originSx == Integer.MIN_VALUE) {
             return OrganelliumFieldCache.HASH_INDECIDIBLE;
         }
-        int slot = ringSlot(sx, sy, sz);
-        if (slot < 0 || slot >= SLOTS) {
-            return OrganelliumFieldCache.HASH_INDECIDIBLE;
-        }
-        if (slotStamp[slot] != SectionEmitters.sectionStamp(sx, sy, sz)) {
-            return OrganelliumFieldCache.HASH_INDECIDIBLE;   // ese slot es de otra seccion
-        }
-        if (!slotDato[slot]) {
-            // [DELTA] S4-terdecies: el slot es SUYO pero esta relleno con la seccion VACIA de
-            // cortesia (chunk sin cargar) => su contenido NO es el del mundo. Hashearlo daba una
-            // clave uniforme que jamas podia coincidir con la guardada. (x_x)
-            return OrganelliumFieldCache.HASH_INDECIDIBLE;
-        }
-        long h = 0x9E3779B97F4A7C15L;
-        int base = slot * INTS_PER_SLOT;
-        for (int i = 0; i < INTS_PER_SLOT; i++) {
-            h = (h ^ (STAGING.get(base + i) & 0xFFFFFFFFL)) * 0x100000001B3L;
-        }
-        return h;
+        // [DELTA] S5-A3: EL DATO ES EL DEL REGISTRO POR SECCION. El anillo puede haber movido el
+        // slot (y entones `slotStamp` diria "es de otra"), pero lo que la seccion TIENE no cambia
+        // por eso. Con la version anterior (hash del slot) un horneado que llegaba mientras la caja
+        // se recolocaba se pagaba y no se servia (`indecSello` dominaba el diagnostico). (⌒‿⌒)
+        return hashApuntado(sx, sy, sz);
     }
 
     /**
@@ -626,6 +666,7 @@ public final class VoxelOccupancyBuffer {
         }
         java.util.Arrays.fill(slotStamp, SectionEmitters.SELLO_INVALIDO);
         java.util.Arrays.fill(slotDato, false);       // [DELTA] S4-terdecies: sin dato hasta que se lea (o_-)
+        HASH_SECCION.clear();                         // [DELTA] S5-A3: otro mundo, otra memoria (o_-)
         originSx = Integer.MIN_VALUE;
         originSy = 0;
         originSz = 0;
