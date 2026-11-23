@@ -2943,7 +2943,7 @@ public static final int ATLAS_H_TOTAL = ATLAS_H;
      * bloque cae en el fade o fuera de la caja. `autoridad = nivel/15 * fade` es lo que el vertice
      * pinta, y es el numero de la META de lanzamiento (`docs/plans/lanzamiento-lumina.md`). (⌒‿⌒)</p>
      */
-    private static float fadeDeCaja(int x, int y, int z) {
+    static float fadeDeCaja(int x, int y, int z) {
         int ox = VoxelOccupancyBuffer.originSx();
         if (ox == Integer.MIN_VALUE) {
             return 0f;

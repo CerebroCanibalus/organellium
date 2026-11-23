@@ -1007,7 +1007,12 @@ elseif ($Escena -eq 'gate128') {
     # otro pixel y se lee la luna, el cielo o el charco de al lado. Medido: tres corridas leyendo el
     # pixel equivocado.
     $Cmds = ('gamerule sendCommandFeedback false;gamerule doDaylightCycle false;' +
-        'time set 23000;weather clear;gamemode spectator;wait 20;')
+        'time set 23000;weather clear;gamemode spectator;wait 20;' +
+        # [DELTA] S5-L128 (medido): los `fill` de una escena corren en los primeros ticks y si el chunk
+        # no esta cargado NO HACEN NADA, EN SILENCIO. Con el aire hasta x=164 el primer intento con
+        # BOX=20 dejo el mundo INTACTO (`emisores=1`, la foto salio la montana). Se va al fondo y se
+        # vuelve: los chunks de la punta quedan cargados antes de construir. (x_x)
+        'tp @s 160 265 0 -90 40;wait 120;tp @s 0 265 0 -90 40;wait 120;')
     # Aire hasta el techo del mundo (197..319) en el corredor: nada puede tapar la vista.
     for ($z = -12; $z -le 12; $z += 1) {
         $Cmds += "fill -8 197 $z 164 319 $z minecraft:air;wait 2;"
@@ -1016,7 +1021,7 @@ elseif ($Escena -eq 'gate128') {
     foreach ($x in @(96, 112, 120, 124, 128, 136, 144, 152)) {
         $Cmds += "setblock $x 199 0 minecraft:sea_lantern;wait 1;"
     }
-    $Cmds += ('tp @s 0 265 0 -90 40;wait 1900;organellium shot h;wait 200')
+    $Cmds += ('tp @s 0 265 0 -90 40;wait 250;organellium shot h;wait 120')
     Write-Host '[captura] escena=gate128 (faroles 96..152 en un SUELO: el radio del near tier en X)'
 }
 elseif ($Escena -eq 'gate128v') {
@@ -1034,8 +1039,8 @@ elseif ($Escena -eq 'gate128v') {
         'setblock 0 56 -60 minecraft:sea_lantern;wait 1;' +
         'fill -16 313 -76 16 313 -44 minecraft:smooth_stone;wait 3;' +
         'setblock 0 312 -60 minecraft:sea_lantern;wait 2;')
-    $Cmds += ('tp @s 0 184 -60 0 90;wait 1900;organellium shot dn;wait 100;' +
-        'tp @s 0 184 -60 0 -90;wait 300;organellium shot up;wait 200')
+    $Cmds += ('tp @s 0 184 -60 0 90;wait 250;organellium shot dn;wait 100;' +
+        'tp @s 0 184 -60 0 -90;wait 150;organellium shot up;wait 120')
     Write-Host '[captura] escena=gate128v (faroles a -128 y +128 de la camara: el borde vertical medido)'
 }
 elseif ($Escena -ne 'ninguna') {

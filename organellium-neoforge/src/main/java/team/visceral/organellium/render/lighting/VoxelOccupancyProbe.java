@@ -197,7 +197,7 @@ public final class VoxelOccupancyProbe {
      * @param currentOrg el origen actual de la caja
      * @param playerBlock la coordenada de bloque del jugador (para saber cuanto esta adentro)
      */
-    private static int stickyAnchored(int naturalOrg, int currentOrg, int playerBlock, int boxSize) {
+    static int stickyAnchored(int naturalOrg, int currentOrg, int playerBlock, int boxSize) {
         if (currentOrg == Integer.MIN_VALUE || naturalOrg == currentOrg) {
             return naturalOrg;
         }
@@ -272,7 +272,7 @@ public final class VoxelOccupancyProbe {
      * de la caja (indice 4) y ademas cada movimiento vertical invalidaba DOS capas (128 secciones).
      * Con tramo 1 la caja vertical se mueve de a una seccion (64) y el jugador nunca sale.
      */
-    private static int anchoredOrigin(int natural, int boxSize, int step) {
+    static int anchoredOrigin(int natural, int boxSize, int step) {
         int half = boxSize / 2;
         int base = Math.floorDiv(natural + step / 2, step) * step;   // el multiplo mas cercano
         int off = natural - base;                                    // -step/2 .. +step/2
