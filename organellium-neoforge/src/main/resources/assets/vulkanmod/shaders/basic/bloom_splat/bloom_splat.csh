@@ -85,7 +85,15 @@ void main() {
         }
         float den = d + pc.prof.x;
         if (den < -1.0e-6) {
-            dEscena = clamp(pc.prof.y / den, 0.0, 1.0e5);
+            // [DELTA] S5-V3e (2026-11-23) **LA RED DE SEGURIDAD.** Si la muestra cae en el plano de
+            // recorte cercano (<= 6 cm, que en Minecraft no existe: no puedes estar DENTRO de un
+            // bloque) es que el dato NO es de fiar. Se trata como "sin dato" y NO se culea: un fallo
+            // de la profundidad tiene que degradar a "sin oclusion", NUNCA a "sin bloom". Ese fue el
+            // sintoma del 23-11: los halos desaparecieron de las antorchas. (x_x)
+            float dist = pc.prof.y / den;
+            if (dist > 0.06) {
+                dEscena = clamp(dist, 0.0, 1.0e5);
+            }
         }
     }
 

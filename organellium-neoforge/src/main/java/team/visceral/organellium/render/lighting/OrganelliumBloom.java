@@ -322,7 +322,18 @@ public final class OrganelliumBloom {
         VkCommandBuffer cb = Renderer.getCommandBuffer();
         Renderer.getInstance().endRenderPass(cb);          // idempotente: sin pase no hace nada. (o_-)
         try (MemoryStack stack = MemoryStack.stackPush()) {
-            src.transitionImageLayout(stack, cb, VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL);
+            // [DELTA] S5-V3e (2026-11-23) **LAS ETAPAS DE LA BARRERA, QUE ERAN LAS EQUIVOCADAS.**
+            // El helper `transitionImageLayout` deduce la etapa DESTINO de la conveniencia y para
+            // `DEPTH_STENCIL_READ_ONLY_OPTIMAL` pone FRAGMENT_SHADER. Pero aqui se lee en un
+            // **COMPUTE** (`bloom_splat.csh`): sin COMPUTE_SHADER en el dstStage la lectura NO esta
+            // sincronizada y el driver puede devolver 0 => `dEscena = 0.05` => se culea TODO menos lo
+            // que tengas pegado a la cara. Se usan las etapas EXPLICITAS. (x_x)
+            VulkanImage.transitionLayout(stack, cb, src, src.getCurrentLayout(),
+                    VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL,
+                    VK_PIPELINE_STAGE_LATE_FRAGMENT_TESTS_BIT,
+                    VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_READ_BIT
+                            | VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT,
+                    VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_ACCESS_SHADER_READ_BIT);
         }
         if (!avisadoOclusion) {
             avisadoOclusion = true;
@@ -491,7 +502,15 @@ public final class OrganelliumBloom {
                     VK_ACCESS_SHADER_READ_BIT);
             // [DELTA] S5-V3c: LA PROFUNDIDAD VUELVE A SU LAYOUT DE ATTACHMENT. Si no, el proximo
             // `beginRenderPass` la pide con otro layout y la validacion (o el driver) revienta. (x_x)
-            prof.transitionImageLayout(stack, cb, VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL);
+            // [DELTA] S5-V3e: con las etapas EXPLICITAS (el ultimo lector es el COMPUTE). (o_-)
+            VulkanImage.transitionLayout(stack, cb, prof,
+                    VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL,
+                    VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL,
+                    VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_ACCESS_SHADER_READ_BIT,
+                    VK_PIPELINE_STAGE_EARLY_FRAGMENT_TESTS_BIT
+                            | VK_PIPELINE_STAGE_LATE_FRAGMENT_TESTS_BIT,
+                    VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_READ_BIT
+                            | VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT);
         }
 
         // [DELTA] S5-V3c: REABRIR EL PASE DEL MUNDO. Lo cerro `prepararProfundidad`, y los
