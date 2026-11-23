@@ -28,7 +28,6 @@ import org.lwjgl.opengl.GL11;
 import org.lwjgl.system.MemoryStack;
 import org.lwjgl.vulkan.VkBufferMemoryBarrier;
 import org.lwjgl.vulkan.VkCommandBuffer;
-import org.lwjgl.vulkan.VkImageCopy;
 import org.lwjgl.vulkan.VK11;
 import team.visceral.organellium.Organellium;
 import team.visceral.organellium.glue.config.OrganelliumFlags;
@@ -189,22 +188,19 @@ public final class OrganelliumBloom {
     // perdia. Ahora cada texel compara la distancia de la ESCENA (la profundidad del mundo) con la
     // del emisor: si hay geometria DELANTE, ese texel no recibe nada.
     //
-    // DE DONDE SALE LA PROFUNDIDAD SIN TOCAR EL VENDOR: de la MISMA receta que usa la niebla
-    // (`DefaultMainPass.snapshotDepth`), que es codigo probado cada frame: cerrar el pase, copiar el
-    // depth a una imagen propia, dejarla en SHADER_READ_ONLY y devolver el original a
-    // DEPTH_STENCIL_ATTACHMENT. Y se reabre con `MainPass.rebindMainTarget()` (en la INTERFAZ, con
-    // loadOp=LOAD: no borra el frame). Los dos son API publica; no se edita `net/vulkanmod/**`.
-    private static VulkanImage profundidad;
+    // [DELTA] S5-V3c (2026-11-23) **LA COPIA ERA INVALIDA Y NO SE NOTABA.** La primera version
+    // copiaba la profundidad a una imagen propia con `vkCmdCopyImage`. Pero `SistemaProfundidad.
+    // crearPublicada` la crea con `DEPTH_STENCIL_ATTACHMENT | SAMPLED`, **sin `TRANSFER_SRC`**: la
+    // copia era una operacion INVALIDA y lo que leia el shader era BASURA (el test de oclusion no
+    // culeaba nada, o culeaba al azar, y el halo seguia apareciendo). La profundidad SI tiene
+    // `SAMPLED`, asi que ahora se MUESTREA DIRECTAMENTE: sin copia, sin 28 MB por frame y sin usage
+    // inventado. El pase se cierra para poder leerla (es un ATTACHMENT) y se reabre con
+    // `rebindMainTarget` (loadOp=LOAD: no borra el frame).
     private static boolean avisadoProfundidad;
     /** Se dice UNA vez que la oclusion esta viva (landmine 131: sin el valor en el log es humo). */
     private static boolean avisadoOclusion;
     /** Se dice UNA vez la matriz con la que se pasa el depth a bloques. */
     private static boolean avisadoMatriz;
-    /** 1x1: el descriptor del sampler tiene que ser valido aunque este frame no haya profundidad. */
-    private static VulkanImage PROFUNDIDAD_NULA;
-    /** 1 = el halo se ocluye con la profundidad (flag `organellium.bloom.oclusion`). */
-    private static final boolean OCLUIR =
-            OrganelliumFlags.getBoolean("organellium.bloom.oclusion", true);
 
     private static boolean fallo;
     private static boolean avisadoBind;
@@ -262,11 +258,6 @@ public final class OrganelliumBloom {
                 // GPU_MEM: el fill del contador y los atomicAdd de la lista se hacen en device.
                 lista = new StorageBuffer(LISTA_BYTES, MemoryTypes.GPU_MEM);
             }
-            if (PROFUNDIDAD_NULA == null) {
-                // [DELTA] S5-V3: el relleno del binding 2 cuando no hay profundidad este frame. (o_-)
-                PROFUNDIDAD_NULA = VulkanImage.createDepthImage(VK_FORMAT_D32_SFLOAT, 1, 1,
-                        VK_IMAGE_USAGE_SAMPLED_BIT, false, true);
-            }
             if (pLista == null) {
                 pLista = new ComputePipeline("basic/bloom_list/bloom_list",
                         new int[]{VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,
@@ -291,9 +282,9 @@ public final class OrganelliumBloom {
                 manager.registerPipeline(NOMBRE_ADD, pAdd);
                 LOGGER.info("[bloom] cadena lista: ganancia={} radio={}b radioNivel={}b/nivel alcance={}"
                                 + " modo={} forma={} voltear={} tope={} oclusionEstricta={} projY={}"
-                                + " oclusionDepth={}",
+                                + " oclusionDepth=muestreo-directo",
                         GANANCIA, RADIO, RADIO_NIVEL, ALCANCE, MODO, FORMA, VOLTEAR, TOPE, ESTRICTA,
-                        PROJ_Y, OCLUIR);
+                        PROJ_Y);
             }
             return pAdd != null && pLista != null && pSplat != null && bloom != null && lista != null;
         } catch (Throwable t) {
@@ -304,78 +295,38 @@ public final class OrganelliumBloom {
     }
 
     /**
-     * [DELTA] S5-V3 (2026-11-23) <b>LA PROFUNDIDAD DEL MUNDO, EN UNA IMAGEN PROPIA.</b>
+     * [DELTA] S5-V3c (2026-11-23) <b>LA PROFUNDIDAD DEL MUNDO, MUESTREADA DIRECTA.</b>
      *
-     * <p>Misma receta que {@code DefaultMainPass.snapshotDepth} (la que usa la niebla cada frame,
-     * probada): cerrar el pase, copiar el depth a una imagen del sistema, dejarla en
-     * SHADER_READ_ONLY y devolver el original a DEPTH_STENCIL_ATTACHMENT. NO se toca el vendor: se
-     * usan dos metodos publicos ({@code Renderer.endRenderPass} y {@code MainPass.rebindMainTarget},
-     * este ultimo en la INTERFAZ y con loadOp=LOAD).</p>
+     * <p>La imagen publicada tiene `DEPTH_STENCIL_ATTACHMENT | SAMPLED` pero NO `TRANSFER_SRC`,
+     * asi que COPIARLA es una operacion invalida (era el fallo de la v1: el shader leia basura y
+     * el test de oclusion no culeaba nada). Se muestrea directamente: se cierra el pase (es un
+     * ATTACHMENT, no se puede leer con el pase abierto), se pasa a DEPTH_STENCIL_READ_ONLY y se
+     * devuelve a su layout en `dibujar`, antes de reabrir con `rebindMainTarget` (loadOp=LOAD).</p>
      *
-     * <p>EL PASE SE QUEDA CERRADO a proposito: lo reabre {@code dibujar} justo antes del draw, y
-     * asi los dispatches del bloom corren FUERA del render pass (que es donde la spec los quiere).</p>
-     *
-     * @return true si `profundidad` se puede muestrear este frame.
+     * @return la imagen a muestrear, o null si este frame no hay profundidad utilizable.
      */
-    private static boolean copiarProfundidad(int w, int h) {
-        if (!OCLUIR) {
-            return false;
-        }
+    private static VulkanImage prepararProfundidad(int w, int h) {
         SwapChain cadena = Vulkan.getSwapChain();
-        if (cadena == null) {
-            return false;
-        }
-        VulkanImage src = cadena.getDepthAttachment();
+        VulkanImage src = cadena == null ? null : cadena.getDepthAttachment();
         if (src == null || src.width != w || src.height != h) {
             if (!avisadoProfundidad) {
                 avisadoProfundidad = true;
                 LOGGER.warn("[bloom] sin profundidad para ocluir (depth {}x{} contra ventana {}x{}):"
-                                + " el halo se pinta SIN oclusion (render scale o framebuffer ajeno)",
+                                + " el bloom NO se pinta (un halo que miente es peor que ninguno)",
                         src == null ? 0 : src.width, src == null ? 0 : src.height, w, h);
             }
-            return false;
+            return null;
         }
-
         VkCommandBuffer cb = Renderer.getCommandBuffer();
         Renderer.getInstance().endRenderPass(cb);          // idempotente: sin pase no hace nada. (o_-)
         try (MemoryStack stack = MemoryStack.stackPush()) {
-            if (profundidad == null || profundidad.width != w || profundidad.height != h
-                    || profundidad.format != src.format) {
-                if (profundidad != null) {
-                    profundidad.free();
-                }
-                profundidad = VulkanImage.createDepthImage(src.format, w, h,
-                        VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_SAMPLED_BIT, false, true);
-            }
-            src.transitionImageLayout(stack, cb, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL);
-            profundidad.transitionImageLayout(stack, cb, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
-
-            VkImageCopy.Buffer region = VkImageCopy.calloc(1, stack);
-            region.srcSubresource().set(VK_IMAGE_ASPECT_DEPTH_BIT, 0, 0, 1);
-            region.srcOffset().set(0, 0, 0);
-            region.dstSubresource().set(VK_IMAGE_ASPECT_DEPTH_BIT, 0, 0, 1);
-            region.dstOffset().set(0, 0, 0);
-            region.extent().set(w, h, 1);
-            vkCmdCopyImage(cb, src.getId(), VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
-                    profundidad.getId(), VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, region);
-
-            profundidad.transitionImageLayout(stack, cb, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
-            // EL ORIGINAL VUELVE A SU LAYOUT DE ATTACHMENT: si no, el proximo `beginRenderPass` lo
-            // pide con otro layout y la validacion (o el driver) revienta. (x_x)
-            src.transitionImageLayout(stack, cb, VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL);
-            if (!avisadoOclusion) {
-                avisadoOclusion = true;
-                LOGGER.info("[bloom] OCLUSION ACTIVA: profundidad {}x{} copiada del mundo", w, h);
-            }
-            return true;
-        } catch (Throwable t) {
-            if (!avisadoProfundidad) {
-                avisadoProfundidad = true;
-                LOGGER.error("[bloom] no pude copiar la profundidad ({}): el halo va SIN oclusion",
-                        t.toString());
-            }
-            return false;
+            src.transitionImageLayout(stack, cb, VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL);
         }
+        if (!avisadoOclusion) {
+            avisadoOclusion = true;
+            LOGGER.info("[bloom] OCLUSION ACTIVA: profundidad {}x{} muestreada directa del mundo", w, h);
+        }
+        return src;
     }
 
     private static void dibujar(RenderLevelStageEvent event, Minecraft mc) {
@@ -394,9 +345,12 @@ public final class OrganelliumBloom {
         var cam = mc.gameRenderer.getMainCamera().getPosition();
         VkCommandBuffer cb = Renderer.getCommandBuffer();
 
-        // [DELTA] S5-V3: LA PROFUNDIDAD, ANTES DE LOS DISPATCHES (cierra el pase y lo deja cerrado;
-        // `dibujar` lo reabre con loadOp=LOAD antes del draw). (⌒‿⌒)
-        boolean conProfundidad = copiarProfundidad(w, h);
+        // [DELTA] S5-V3c: LA PROFUNDIDAD, ANTES DE LOS DISPATCHES (cierra el pase; `dibujar` lo reabre
+        // con loadOp=LOAD antes del draw). Sin dato NO se pinta: un halo que miente es peor que nada. (⌒‿⌒)
+        VulkanImage prof = prepararProfundidad(w, h);
+        if (prof == null) {
+            return;
+        }
 
         // LA MISMA matriz que ve el terreno (el evento la trae): proyeccion x model-view. Las
         // posiciones de la lista ya son RELATIVAS A LA CAMARA, que es el espacio de este motor.
@@ -504,7 +458,7 @@ public final class OrganelliumBloom {
             // z = 1 si hay profundidad muestreable este frame, w reservado (alineacion de vec4). (o_-)
             PUSH_SPLAT.putFloat(PROJ_22);
             PUSH_SPLAT.putFloat(PROJ_32);
-            PUSH_SPLAT.putFloat(conProfundidad ? 1.0f : 0.0f);
+            PUSH_SPLAT.putFloat(1.0f);
             PUSH_SPLAT.putFloat(0.0f);
             PUSH_SPLAT.flip();
             pSplat.bind(cb);
@@ -512,12 +466,10 @@ public final class OrganelliumBloom {
             pSplat.bindResources(cb,
                     new ComputePipeline.BufferResource(lista.getId(), 0, VK_WHOLE_SIZE),
                     new ComputePipeline.StorageImageResource(bloom.getImageView()),
-                    // [DELTA] S5-V3: la profundidad de la escena (o una 1x1 si este frame no la hay:
-                    // el descriptor tiene que ser VALIDO aunque el shader no la lea). (x_x)
-                    new ComputePipeline.SamplerResource(
-                            (conProfundidad ? profundidad : PROFUNDIDAD_NULA).getImageView(),
-                            (conProfundidad ? profundidad : PROFUNDIDAD_NULA).getSampler(),
-                            VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL));
+                    // [DELTA] S5-V3c: la profundidad del mundo, MUESTREADA DIRECTA (tiene SAMPLED y su
+                    // layout es el de lectura: copiarla era invalido, no tiene TRANSFER_SRC). (x_x)
+                    new ComputePipeline.SamplerResource(prof.getImageView(), prof.getSampler(),
+                            VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL));
             pSplat.dispatch(cb, (ancho + 7) / 8, (alto + 7) / 8, 1);
 
             // 4) LISTO PARA EL FRAGMENT: de GENERAL a SHADER_READ_ONLY, con el MISMO helper y las
@@ -528,11 +480,14 @@ public final class OrganelliumBloom {
                     VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_ACCESS_SHADER_WRITE_BIT,
                     VK_PIPELINE_STAGE_VERTEX_SHADER_BIT | VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT,
                     VK_ACCESS_SHADER_READ_BIT);
+            // [DELTA] S5-V3c: LA PROFUNDIDAD VUELVE A SU LAYOUT DE ATTACHMENT. Si no, el proximo
+            // `beginRenderPass` la pide con otro layout y la validacion (o el driver) revienta. (x_x)
+            prof.transitionImageLayout(stack, cb, VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL);
         }
 
-        // [DELTA] S5-V3 (2026-11-23): REABRIR EL PASE DEL MUNDO. La copia de la profundidad lo
-        // cerro, y los dispatches corrieron fuera (donde la spec los quiere). `rebindMainTarget` es
-        // de la INTERFAZ `MainPass` y reabre con loadOp=LOAD: NO borra el frame. (⌒‿⌒)
+        // [DELTA] S5-V3c: REABRIR EL PASE DEL MUNDO. Lo cerro `prepararProfundidad`, y los
+        // dispatches corrieron fuera (donde la spec los quiere). `rebindMainTarget` es de la
+        // INTERFAZ `MainPass` y reabre con loadOp=LOAD: NO borra el frame. (⌒‿⌒)
         MainPass principal = Renderer.getInstance().getMainPass();
         if (principal != null) {
             principal.rebindMainTarget();

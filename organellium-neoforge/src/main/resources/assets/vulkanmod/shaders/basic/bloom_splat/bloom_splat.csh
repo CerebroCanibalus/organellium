@@ -62,6 +62,7 @@ void main() {
 
     vec2 centro = (vec2(px) + 0.5) / pc.tam;
     vec3 acc = vec3(0.0);
+    float mejor = 0.0;
     uint n = min(lista[0], pc.tope);
 
     // [DELTA] S5-V3 (2026-11-23) **LA DISTANCIA DE LA ESCENA EN ESTE TEXEL, UNA VEZ.**
@@ -164,7 +165,18 @@ void main() {
         // festones (los halos que sobresalen uno a uno). Con el maximo, la masa da UNA meseta del
         // color del emisor mas fuerte y el borde lo redondea el propio kernel: es la misma politica
         // que la ley de la luz (landmine 144: manda la fuente que MAS aporta). (o_-)
-        acc = max(acc, c * w * (level / 15.0) * vis);
+        //
+        // [DELTA] S5-V3c (2026-11-23) **PERO POR ENERGIA, NO POR CANAL.** El maximo por canal NO es
+        // "el color de la fuente que mas aporta": es el maximo de CADA canal por separado, asi que una
+        // antorcha naranja y un alma cian que se solapan dan (1,1,0,5) = AMARILLO-BLANCO, y con tres
+        // colores distintos sale GRIS. Es exactamente la landmine 144 ("ambar+azul+rojo = GRIS") otra
+        // vez, esta vez en el bloom: en la foto del General los halos salian grises sin fuente gris
+        // ninguna. Ahora se elige por ENERGIA escalar y el color viaja ENTERO. (x_x)
+        float energia = w * (level / 15.0) * vis;
+        if (energia > mejor) {
+            mejor = energia;
+            acc = c * energia;
+        }
     }
 
     imageStore(bloomDest, px, vec4(clamp(acc, 0.0, 8.0), 1.0));

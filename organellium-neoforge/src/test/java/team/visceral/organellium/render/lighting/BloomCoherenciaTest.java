@@ -180,7 +180,11 @@ class BloomCoherenciaTest {
         assertTrue(splat.contains("float projY;"), "el push tiene que llevar la escala de la proyeccion");
         assertTrue(splat.contains("txPorBloque = pc.projY"), "el radio se proyecta con la profundidad");
         assertTrue(splat.contains("* txPorBloque"), "el radio sale en BLOQUES por la escala proyectada");
-        assertTrue(splat.contains("acc = max(acc,"), "una masa de emisores se combina por MAXIMO");
+        assertTrue(splat.contains("if (energia > mejor)"), "una masa de emisores se combina por MAXIMO");
+        assertTrue(splat.contains("acc = c * energia"),
+                "el color viaja ENTERO de la fuente que mas aporta (landmine 144: no se promedia)");
+        assertFalse(splat.contains("acc = max(acc,"),
+                "el maximo POR CANAL mezcla colores: ambar + cian = gris");
         assertFalse(splat.contains("acc += c * w"), "la suma deja festones en el borde de la masa");
         String java = leer(JAVA.resolve("OrganelliumBloom.java"));
         assertTrue(java.contains("PUSH_SPLAT.putFloat(PROJ_Y)"), "el Java tiene que escribir projY");
