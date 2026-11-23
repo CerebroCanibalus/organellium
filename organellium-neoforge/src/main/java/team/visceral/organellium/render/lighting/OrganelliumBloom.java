@@ -149,6 +149,15 @@ public final class OrganelliumBloom {
 
     private static final String NOMBRE_ADD = "organellium_bloom_add";
 
+    /**
+     * [DELTA] S5-V3g (2026-11-23) LA OCLUSION POR PROFUNDIDAD DEL BLOOM, con kill-switch.
+     *
+     * <p>Sin el no se puede separar "la oclusion culea de mas" de "no hay bloom": las dos se ven
+     * IGUAL (nada). Medido el 23-11: con el bloom encendido y apagado la foto salia identica pixel a
+     * pixel, y el pase aditivo si dibujaba (instrumento `forma=4`). (x_x)</p>
+     */
+    private static final boolean OCLUSION_PROFUNDIDAD =
+            OrganelliumFlags.getBoolean("organellium.bloom.oclusionProfundidad", true);
     /** Emisores que caben en la lista compacta (8 uints cada uno: rel xyz, color, nivel). */
     private static final int TOPE = 128;
     private static final int ENTRADA_UINTS = 8;
@@ -500,9 +509,12 @@ public final class OrganelliumBloom {
             // [DELTA] S5-V3 (2026-11-23): LA OCLUSION. x/y = P22/P32 (depth -> bloques de vista),
             // z = 1 (siempre: sin profundidad no se pinta), w = zCeroAUno (la convencion del clip,
             // DEDUCIDA del matrix: con esto mal la distancia sale al doble y no culea nada). (x_x)
+            // [DELTA] S5-V3g (2026-11-23): el `z` pasa a ser el KILL-SWITCH
+            // (`organellium.bloom.oclusionProfundidad`, default ON). Sin el no se puede A/B la
+            // oclusion contra "sin bloom": las dos cosas se ven igual (nada).
             PUSH_SPLAT.putFloat(PROJ_22);
             PUSH_SPLAT.putFloat(PROJ_32);
-            PUSH_SPLAT.putFloat(1.0f);
+            PUSH_SPLAT.putFloat(OCLUSION_PROFUNDIDAD ? 1.0f : 0.0f);
             PUSH_SPLAT.putFloat(PROJ_ZCERO);
             PUSH_SPLAT.flip();
             pSplat.bind(cb);
