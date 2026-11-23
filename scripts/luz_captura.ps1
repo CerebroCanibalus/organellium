@@ -682,8 +682,14 @@ elseif ($Escena -eq 'charco-cenital') {
     # sobre el suelo, dentro de la caja): FOV 70 cubre +-21 bloques en vertical y +-38 en horizontal,
     # que es todo lo que hace falta para un charco de lava.
 
+    # [DELTA] S5-P1b: LA HORA Y EL TIEMPO SE FIJAN EN LA ESCENA.
+    #
+    # MEDIDO el 22-11 (A/B del canal aditivo por SHA): sin `time set` los dos brazos caian en DIAS
+    # distintos (el mundo se juega unos minutos entre corridas) => fase de LUNA distinta => el termino
+    # de cielo del lightmap cambiaba en TODA la plataforma y el A/B medía eso, no la luz. El cielo es
+    # un confounder de primer orden cuando se compara por SHA (landmine 138). (x_x)
     $Cmds = ('gamerule sendCommandFeedback false;gamerule doDaylightCycle false;' +
-        'gamemode spectator;wait 20;')
+        'time set 18000;weather clear;gamemode spectator;wait 20;')
     for ($z = -34; $z -le 34; $z += 20) {
         $z1 = [Math]::Min($z + 19, 34)
         $Cmds += "fill -34 194 $z 34 214 $z1 minecraft:air;wait 3;"
