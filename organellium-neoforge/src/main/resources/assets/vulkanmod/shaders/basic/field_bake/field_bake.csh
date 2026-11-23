@@ -126,6 +126,9 @@ layout (push_constant) uniform BakePush {
     // Va en el push constant y NO en una constante de compilacion para que el A/B sea una corrida y
     // no un recompilado (y para que el espejo de CPU sepa cual de los dos caminos comparar).
     uint pad2;
+    // [DELTA] S5-B1 (2026-11-23): 1 = pre-pase de vecinas (default); 0 = recorrer las 27 siempre
+    // (el camino viejo, para el A/B en caliente sin recompilar). (o_-)
+    uint filtrar;
 } pc;
 
 
@@ -229,10 +232,12 @@ void main() {
     // CON nb > 1 (729 vecinas) no cabe en 32 bits: se dejan todas encendidas y no se filtra. El
     // regimen normal es nb = 1 (range 15 => 27 vecinas). (o_-)
     if (gl_LocalInvocationID.x == 0u) {
-        vecinasOk = (nb > 1) ? 0xFFFFFFFFu : 0u;
+        // [DELTA] S5-B1: con `filtrar == 0` (el brazo viejo del A/B) todas las vecinas quedan
+        // encendidas y el bucle recorre las 27, como antes del pre-pase. (o_-)
+        vecinasOk = (pc.filtrar == 0u || nb > 1) ? 0xFFFFFFFFu : 0u;
     }
     barrier();
-    if (nb == 1) {
+    if (nb == 1 && pc.filtrar != 0u) {
         uint d = gl_LocalInvocationID.x;
         if (d < 27u) {
             int dx = int(d % 3u) - 1;

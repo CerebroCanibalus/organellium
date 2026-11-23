@@ -167,18 +167,25 @@ class PenumbraConoTest {
                 "la marca va en el bit 24 de `p1`: los canales de color usan 0..23 y nadie lee mas");
     }
 
-    /** El push constant gano el noveno uint: si no, el interruptor no llega al shader. */
+    /** El push constant gano el noveno uint (penumbra) y el decimo (pre-pase de vecinas). */
     @Test
     void elInterruptorViajaEnElPushConstant() {
         String campo = leer(Path.of(
                 "src/main/java/team/visceral/organellium/render/lighting/OrganelliumField.java"));
-        assertTrue(campo.contains("private static final int PUSH_SIZE = 9 * Integer.BYTES;"),
-                "el push del horneado tiene que ser de 9 uints (el 9 es la penumbra)");
+        assertTrue(campo.contains("private static final int PUSH_SIZE = 10 * Integer.BYTES;"),
+                "el push del horneado tiene que ser de 10 uints (9 = penumbra, 10 = vecinas)");
         assertTrue(campo.contains("PUSH.putInt(PENUMBRA_MODO);"),
                 "y el valor tiene que escribirse en el push");
+        // [DELTA] S5-B1: el pre-pase de vecinas es apagable en caliente para el A/B.
+        assertTrue(campo.contains("PUSH.putInt(FILTRAR_VECINAS ? 1 : 0);"),
+                "el interruptor del pre-pase tiene que viajar en el push (A/B sin recompilar)");
         String bake = leer(BAKE);
         assertTrue(bake.contains("uint pad2;"),
                 "el campo tiene que existir en el bloque del push constant del shader");
+        assertTrue(bake.contains("uint filtrar;"),
+                "y el 10º campo (el pre-pase) tambien");
+        assertTrue(bake.contains("if (nb == 1 && pc.filtrar != 0u)"),
+                "con filtrar = 0 el shader tiene que recorrer las 27 (el camino viejo)");
     }
 
     /**

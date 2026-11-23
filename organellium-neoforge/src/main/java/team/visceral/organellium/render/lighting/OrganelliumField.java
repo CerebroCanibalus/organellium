@@ -843,7 +843,7 @@ public static final int ATLAS_H_TOTAL = ATLAS_H;
     // (el cono de 5 rayos). Va en el push constant -y no en una constante de compilacion- para que el
     // A/B sea una corrida; y el espejo de CPU tiene que leer EL MISMO flag, o `[FieldProbe]` compara
     // un camino contra el otro y da DESAJUSTES en todas las muestras con silueta.
-    private static final int PUSH_SIZE = 9 * Integer.BYTES;
+    private static final int PUSH_SIZE = 10 * Integer.BYTES;
     private static final ByteBuffer PUSH = ByteBuffer.allocateDirect(PUSH_SIZE).order(ByteOrder.nativeOrder());
 
     private static VulkanImage image;
@@ -1255,6 +1255,15 @@ public static final int ATLAS_H_TOTAL = ATLAS_H;
     /** 1 = diferir lo que esta detras (default; OFF es el brazo del A/B). */
     private static final boolean DIFERIR_ATRAS =
             !"false".equalsIgnoreCase(System.getProperty("organellium.light.field.diferirAtras", "true"));
+    /**
+     * [DELTA] S5-B1 (2026-11-23): EL A/B DEL PRE-PASE DE VECINAS, EN CALIENTE.
+     *
+     * <p>El pre-pase solo es una optimizacion si el bucle de 27 vecinas por muestra es caro. Para
+     * medirlo hace falta apagarlo SIN recompilar: viaja en el push constant (10º uint), no en un
+     * `#define`. `false` = el camino viejo (recorre las 27 siempre). (o_-)</p>
+     */
+    private static final boolean FILTRAR_VECINAS =
+            !"false".equalsIgnoreCase(System.getProperty("organellium.light.field.vecinas", "true"));
     /** Coseno del borde del cono trasero: -0,5 = 120 grados de apertura total. */
     private static final float COS_TRASERO = -0.5f;
     /** Al girar mas de ~25 grados se vuelcan las diferidas (cos 25 = 0,906). */
@@ -4599,6 +4608,9 @@ public static final int ATLAS_H_TOTAL = ATLAS_H;
                 PUSH.putInt(STRICT_OCCLUSION ? 1 : 0);
                 // [DELTA] LUMINA 2.0 P3: la PENUMBRA (el cono de 5 rayos) del horneado.
                 PUSH.putInt(PENUMBRA_MODO);
+                // [DELTA] S5-B1: 1 = pre-pase de vecinas (default); 0 = el camino viejo (27 siempre).
+                // Va en el push para que el A/B sea UNA corrida y no un recompilado. (o_-)
+                PUSH.putInt(FILTRAR_VECINAS ? 1 : 0);
                 PUSH.flip();
                 bakePipeline.pushConstants(cb, PUSH);
 
