@@ -65,6 +65,19 @@ void main() {
     float mejor = 0.0;
     uint n = min(lista[0], pc.tope);
 
+    // [DELTA] S5-V3f (2026-11-23) **EL INSTRUMENTO DE LA LISTA (`forma = 4`).**
+    //
+    // POR QUE EXISTE: con el bloom ENCENDIDO la foto salia IDENTICA a la del bloom apagado, pixel a
+    // pixel, y no habia un solo error. Eso deja tres candidatos que desde fuera se ven iguales: (a) el
+    // pase aditivo no llega a la pantalla, (b) la lista de emisores sale VACIA, (c) el splat escribe
+    // cero. Este modo pinta el TAMANO DE LA LISTA en el atlas: R = 1 si hay algun emisor (x ganancia),
+    // G = n/128. Si sale ROJO, el pase y la lista estan bien y el fallo es del color/kernel; si sale
+    // NEGRO, la lista esta vacia o el pase no llega. Es la leccion de la landmine 202. (o_-)
+    if (pc.forma == 4u) {
+        imageStore(bloomDest, px, vec4(n > 0u ? 1.0 : 0.0, float(n) / 128.0, 0.0, 1.0));
+        return;
+    }
+
     // [DELTA] S5-V3 (2026-11-23) **LA DISTANCIA DE LA ESCENA EN ESTE TEXEL, UNA VEZ.**
     //
     // [DELTA] S5-V3d (2026-11-23) **Y CON LA CONVENCION DEL CLIP, QUE ERA EL FALLO.** El valor
