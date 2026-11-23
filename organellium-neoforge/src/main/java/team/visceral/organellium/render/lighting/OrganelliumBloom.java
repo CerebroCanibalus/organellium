@@ -395,32 +395,34 @@ public final class OrganelliumBloom {
             return;
         }
 
-        // LA MISMA matriz que ve el terreno (el evento la trae): proyeccion x model-view. Las
-        // posiciones de la lista ya son RELATIVAS A LA CAMARA, que es el espacio de este motor.
-            Matrix4f proj = new Matrix4f(event.getProjectionMatrix());
-            new Matrix4f(proj).mul(event.getModelViewMatrix()).get(MVP);
-            // [DELTA] S4-undecies (2026-11-22): la escala vertical de la proyeccion (1/tan(fovY/2)).
-            // La necesita el splat para pasar BLOQUES a texeles: sin ella el radio seria de pantalla
-            // y una masa de lava volveria a salir en orbes. (o_-)
+        // LA MISMA matriz que ve el terreno: proyeccion x model-view. Las posiciones de la lista ya son
+        // RELATIVAS A LA CAMARA, que es el espacio de este motor.
+        // [DELTA] S5-V3g (2026-11-23) **LA PROYECCION ES LA DEL MOTOR, NO LA DEL EVENTO.**
+        //
+        // MEDIDO: con `event.getProjectionMatrix()` el bloom sacaba `projY = 22.19` (= un FOV vertical
+        // de 5 grados, imposible) y su `zCeroAUno` decia "GL" cuando el buffer de profundidad lo
+        // escribe el motor con SU proyeccion (la que convierte z a Vulkan, lineas 403-406 de
+        // `VRenderSystem`). Con eso, el halo de la antorcha se proyectaba fuera de la pantalla y el
+        // bucle del splat lo descartaba por distancia: el atlas salia VACIO con `lista[0] = 1`.
+        // La fuente buena es `VRenderSystem.projectionMatrix`, que es EXACTAMENTE la que usa el
+        // terreno y la que genero el depth. (x_x)
+        {
+            java.nio.FloatBuffer pf = VRenderSystem.projectionMatrix.buffer.asFloatBuffer();
+            pf.position(0);
+            Matrix4f proj = new Matrix4f();
+            proj.set(pf);
+            proj.mul(event.getModelViewMatrix()).get(MVP);
             PROJ_Y = proj.m11();
-            // [DELTA] S5-V3 (2026-11-23): los dos elementos que pasan el depth a BLOQUES de vista.
-            // `dist = P32 / (d + P22)` sale de despejar z en el clip y vale igual para la convencion
-            // GL y la de Vulkan: no se adivina ninguna. (o_-)
             PROJ_22 = proj.m22();
             PROJ_32 = proj.m32();
-            // [DELTA] S5-V3d: la convencion del clip se DEDUCE del matrix (no se cablea). El near de
-            // MC es 0.05: si `m23/(m22-1)` sale ~0.05 es GL (hay que hacer 2d-1), y si sale ~0.025
-            // es nativa de Vulkan. Con esto mal, la distancia sale al doble y la oclusion NO culea
-            // nada sin dar error (fue el fallo del 23-11). (x_x)
             PROJ_ZCERO = (float) ProfundidadVista.zCeroAUno(PROJ_22, PROJ_32);
-            // [DELTA] S5-V3b: los valores REALES, una vez, DESPUES de leerlos (el primer log salia
-            // con los defaults y no probaba nada: landmine 131). (o_-)
             if (!avisadoMatriz) {
                 avisadoMatriz = true;
-                LOGGER.info("[bloom] matriz de la oclusion: P22={} P32={} projY={} zCeroAUno={}"
-                                + " (dist = P32/(d+P22), d ya en el clip)",
+                LOGGER.info("[bloom] matriz de la oclusion (motor): P22={} P32={} projY={}"
+                                + " zCeroAUno={} (dist = P32/(d+P22), d ya en el clip)",
                         PROJ_22, PROJ_32, PROJ_Y, PROJ_ZCERO);
             }
+        }
 
         try (MemoryStack stack = MemoryStack.stackPush()) {
             // 1) EL CONTADOR A CERO. `vkCmdFillBuffer` en device: 4 bytes, y hace falta barrera
