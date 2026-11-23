@@ -354,8 +354,70 @@ public final class OrganelliumBloom {
         return src;
     }
 
-    private static void dibujar(RenderLevelStageEvent event, Minecraft mc) {
-        int w = mc.getWindow().getWidth();
+    /**
+     * [DELTA] S5-V3h (2026-11-23) **EL FILTRO DE LA LISTA, REPLICADO EN LA CPU.**
+     *
+     * <p>La lista del bloom sale VACIA y desde fuera hay dos mundos posibles que se ven igual: (a) el
+     * REGISTRO no tiene emisores que pasen (nivel > 0 y dentro de `alcance`), o (b) el shader los
+     * rechaza (validez del slot u oclusion). Esta cuenta dice cual: si aqui sale {@code enAlcance > 0}
+     * y la GPU sigue dando {@code lista[0] = 0}, el fallo esta en las puertas del shader. (x_x)</p>
+     */
+    private static String filtroLista(Vec3 cam) {
+        try {
+            int ox = VoxelOccupancyBuffer.originSx();
+            if (ox == Integer.MIN_VALUE) {
+                return "filtro: sin caja";
+            }
+            int oy = VoxelOccupancyBuffer.originSy();
+            int oz = VoxelOccupancyBuffer.originSz();
+            int bx = VoxelOccupancyBuffer.BOX_X;
+            int by = VoxelOccupancyBuffer.BOX_Y;
+            int bz = VoxelOccupancyBuffer.BOX_Z;
+            double a2 = (double) ALCANCE * ALCANCE;
+            int slots = 0;
+            int conNivel = 0;
+            int enAlcance = 0;
+            for (int slot = 0; slot < VoxelOccupancyBuffer.SLOTS; slot++) {
+                int c = SectionEmitters.count(slot);
+                if (c <= 0) {
+                    continue;
+                }
+                slots++;
+                if (c > 64) {
+                    c = 64;
+                }
+                // La seccion de mundo del slot (el inverso del anillo, modulo positivo).
+                int rx = Math.floorMod(slot, bx);
+                int rest = slot / bx;
+                int rz = Math.floorMod(rest, bz);
+                int ry = Math.floorMod(rest / bz, by);
+                int wx = ox + Math.floorMod(rx - ox, bx);
+                int wy = oy + Math.floorMod(ry - oy, by);
+                int wz = oz + Math.floorMod(rz - oz, bz);
+                for (int e = 0; e < c; e++) {
+                    int u0 = SectionEmitters.packed(slot, 1 + e * 2);
+                    if (((u0 >>> 12) & 15) == 0) {
+                        continue;
+                    }
+                    conNivel++;
+                    double px = wx * 16 + (u0 & 15) + 0.5;
+                    double py = wy * 16 + ((u0 >>> 4) & 15) + 0.5;
+                    double pz = wz * 16 + ((u0 >>> 8) & 15) + 0.5;
+                    double dx = px - cam.x;
+                    double dy = py - cam.y;
+                    double dz = pz - cam.z;
+                    if (dx * dx + dy * dy + dz * dz <= a2) {
+                        enAlcance++;
+                    }
+                }
+            }
+            return "filtro: slots=" + slots + " conNivel=" + conNivel + " enAlcance=" + enAlcance;
+        } catch (Throwable t) {
+            return "filtro: fallo " + t;
+        }
+    }
+
+    private static void dibujar(RenderLevelStageEvent event, Minecraft mc) {        int w = mc.getWindow().getWidth();
         int h = mc.getWindow().getHeight();
         if (!asegurar(w, h)) {
             return;
@@ -381,10 +443,10 @@ public final class OrganelliumBloom {
         camaraN++;
         if (camaraN % 60 == 1) {
             var ojo = mc.player == null ? null : mc.player.getEyePosition();
-            LOGGER.info("[bloom] camara: main=({}, {}, {}) ojo=({}, {}, {}) alcance={}b enCaja={}",
+            LOGGER.info("[bloom] camara: main=({}, {}, {}) ojo=({}, {}, {}) alcance={}b enCaja={} | {}",
                     cam.x, cam.y, cam.z,
                     ojo == null ? 0.0 : ojo.x, ojo == null ? 0.0 : ojo.y, ojo == null ? 0.0 : ojo.z,
-                    ALCANCE, SectionEmitters.totalInBox());
+                    ALCANCE, SectionEmitters.totalInBox(), filtroLista(cam));
         }
         VkCommandBuffer cb = Renderer.getCommandBuffer();
 
