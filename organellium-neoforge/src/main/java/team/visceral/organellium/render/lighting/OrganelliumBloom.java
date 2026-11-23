@@ -171,6 +171,8 @@ public final class OrganelliumBloom {
     /** [DELTA] S5-V3: P[2][2] y P[3][2]: `dist = P32/(d + P22)` pasa el depth a BLOQUES de vista. */
     private static float PROJ_22 = -1.0f;
     private static float PROJ_32 = -1.0f;
+    /** [DELTA] S5-V3d: 1 si el depth muestreado ya esta en la convencion del clip (Vulkan). */
+    private static float PROJ_ZCERO = 0.0f;
 
     private static StorageBuffer lista;
     private static VulkanImage bloom;
@@ -365,12 +367,18 @@ public final class OrganelliumBloom {
             // GL y la de Vulkan: no se adivina ninguna. (o_-)
             PROJ_22 = proj.m22();
             PROJ_32 = proj.m32();
+            // [DELTA] S5-V3d: la convencion del clip se DEDUCE del matrix (no se cablea). El near de
+            // MC es 0.05: si `m23/(m22-1)` sale ~0.05 es GL (hay que hacer 2d-1), y si sale ~0.025
+            // es nativa de Vulkan. Con esto mal, la distancia sale al doble y la oclusion NO culea
+            // nada sin dar error (fue el fallo del 23-11). (x_x)
+            PROJ_ZCERO = (float) ProfundidadVista.zCeroAUno(PROJ_22, PROJ_32);
             // [DELTA] S5-V3b: los valores REALES, una vez, DESPUES de leerlos (el primer log salia
             // con los defaults y no probaba nada: landmine 131). (o_-)
             if (!avisadoMatriz) {
                 avisadoMatriz = true;
-                LOGGER.info("[bloom] matriz de la oclusion: P22={} P32={} projY={} (dist = P32/(d+P22))",
-                        PROJ_22, PROJ_32, PROJ_Y);
+                LOGGER.info("[bloom] matriz de la oclusion: P22={} P32={} projY={} zCeroAUno={}"
+                                + " (dist = P32/(d+P22), d ya en el clip)",
+                        PROJ_22, PROJ_32, PROJ_Y, PROJ_ZCERO);
             }
 
         try (MemoryStack stack = MemoryStack.stackPush()) {
@@ -455,11 +463,12 @@ public final class OrganelliumBloom {
             // numero el shader no puede convertir el radio del mundo a texeles. (o_-)
             PUSH_SPLAT.putFloat(PROJ_Y);
             // [DELTA] S5-V3 (2026-11-23): LA OCLUSION. x/y = P22/P32 (depth -> bloques de vista),
-            // z = 1 si hay profundidad muestreable este frame, w reservado (alineacion de vec4). (o_-)
+            // z = 1 (siempre: sin profundidad no se pinta), w = zCeroAUno (la convencion del clip,
+            // DEDUCIDA del matrix: con esto mal la distancia sale al doble y no culea nada). (x_x)
             PUSH_SPLAT.putFloat(PROJ_22);
             PUSH_SPLAT.putFloat(PROJ_32);
             PUSH_SPLAT.putFloat(1.0f);
-            PUSH_SPLAT.putFloat(0.0f);
+            PUSH_SPLAT.putFloat(PROJ_ZCERO);
             PUSH_SPLAT.flip();
             pSplat.bind(cb);
             pSplat.pushConstants(cb, PUSH_SPLAT);

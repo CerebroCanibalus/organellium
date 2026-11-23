@@ -67,15 +67,24 @@ void main() {
 
     // [DELTA] S5-V3 (2026-11-23) **LA DISTANCIA DE LA ESCENA EN ESTE TEXEL, UNA VEZ.**
     //
-    // `dist = P32 / (d + P22)` sale de despejar la z de vista en el clip y vale para las dos
-    // convenciones de profundidad (GL y Vulkan): no se adivina ninguna. Es la MISMA cantidad que
-    // `clip.w` de un emisor (distancia sobre el eje de la vista, en bloques), asi que se comparan
+    // [DELTA] S5-V3d (2026-11-23) **Y CON LA CONVENCION DEL CLIP, QUE ERA EL FALLO.** El valor
+    // muestreado esta en [0,1] y el clip z de una proyeccion de convencion GL esta en [-1,1]: hay que
+    // hacer `2*d - 1`. Sin eso la distancia sale **al doble**, `prof > dEscena + margen` casi nunca se
+    // cumple y la oclusion NO culea nada — mientras el log dice que esta activa. `prof.w` lo dice el
+    // Java, deducido del propio matrix (`ProfundidadVista.zCeroAUno`), asi que tambien vale si algun
+    // dia la proyeccion pasa a ser nativa de Vulkan.
+    //
+    // `dist = P32 / (d_clip + P22)` sale de despejar la z de vista en el clip. Es la MISMA cantidad
+    // que `clip.w` de un emisor (distancia sobre el eje de la vista, en bloques), asi que se comparan
     // directamente. Si el denominador se va a cero (pixel sin geometria) no se ocluye nada. (x_x)
     float dEscena = 1.0e30;
     if (pc.prof.z > 0.5) {
         float d = texture(escenaDepth, centro).r;
+        if (pc.prof.w < 0.5) {
+            d = d * 2.0 - 1.0;              // [0,1] del buffer -> [-1,1] del clip (convencion GL)
+        }
         float den = d + pc.prof.x;
-        if (den > 1.0e-6) {
+        if (den < -1.0e-6) {
             dEscena = clamp(pc.prof.y / den, 0.0, 1.0e5);
         }
     }
