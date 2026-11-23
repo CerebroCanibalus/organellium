@@ -99,6 +99,31 @@ foreach ($lg in @($logFrio, $logCal)) {
     if (-not $foto) { throw ('la corrida no hizo foto (el arnes no llego al final): ' + $lg) }
 }
 
+# [DELTA] S4-quaterdecies (2026-11-22) **LAS DOS CAJAS TIENEN QUE SER LA MISMA, O EL HIT NO MIDE
+# EL CACHE.**
+#
+# MEDIDO hoy: el frio anclo la caja en `(-8, 12, -8)` (secciones sy 12..15) y el caliente en
+# `(-8, 10, -8)` (sy 10..13). El caliente pedia secciones que el frio NUNCA horneo => 0 % de acierto
+# por construccion, y el numero parecia un fallo del cache. La caja sigue al jugador, asi que dos
+# corridas solo son comparables si el jugador esta en la misma seccion cuando el campo se ancla.
+function CajaDe([string]$ruta) {
+    $m = Select-String -Path $ruta -Pattern 'caja en secciones \((-?\d+), (-?\d+), (-?\d+)\)' |
+        Select-Object -Last 1
+    if (-not $m) { return '' }
+    return ($m.Matches[0].Groups[1].Value + ',' + $m.Matches[0].Groups[2].Value + ',' +
+        $m.Matches[0].Groups[3].Value)
+}
+$cajaFria = CajaDe $logFrio
+$cajaCal = CajaDe $logCal
+Write-Host ''
+Write-Host ('[g12] caja del frio: ' + $cajaFria + '   caja del caliente: ' + $cajaCal) -ForegroundColor DarkGray
+if ($cajaFria -ne '' -and $cajaCal -ne '' -and $cajaFria -ne $cajaCal) {
+    Write-Host ('[g12] ESCENARIO DISTINTO: las cajas no coinciden (' + $cajaFria + ' vs ' + $cajaCal + ')' +
+        ' => las dos corridas piden secciones distintas y el acierto NO mide el cache. NO VALE.' ) `
+        -ForegroundColor Red
+    exit 3
+}
+
 Write-Host ''
 Write-Host '== G12: HIT DEL CACHE (las dos corridas) ==' -ForegroundColor Cyan
 python (Join-Path $Pri 'scripts/cache_hit.py') $logFrio $logCal
