@@ -137,8 +137,8 @@ Veredicto 'LUZ CON COLOR A 128 (charco del shroomlight)' `
 Write-Host ''
 Write-Host 'FOTO (charco lejano y sombra del pilar)' -ForegroundColor Cyan
 $med = & python (Join-Path $Pri 'scripts/foto_veredicto.py') $pngOn `
-    --zona 960 560 1020 620 --etiqueta luz `
-    --zona 830 560 890 620 --etiqueta sombra 2>&1
+    --zona 1060 640 1100 680 --etiqueta luz `
+    --zona 800 620 850 670 --etiqueta sombra 2>&1
 $med | ForEach-Object { Write-Host ('  ' + $_) }
 $lLuz = ($med | Where-Object { $_ -match 'luz ' })
 $lSom = ($med | Where-Object { $_ -match 'sombra' })
@@ -160,10 +160,10 @@ Veredicto 'SOMBRA (el pilar tapa la luz)' ($ratio -ge 1.8) ('luz=' + $lumLuz + '
 if ($BloomAb) {
     Write-Host ''
     Write-Host '[check] control con el bloom APAGADO...' -ForegroundColor Cyan
-    $tagOff = $Tag + '-bloomoff'
+    $tagOff = if ([string]::IsNullOrWhiteSpace($TagOff)) { $Tag + '-bloomoff' } else { $TagOff }
     $pngOff = Invoke-Captura $tagOff 'organellium.bloom=false'
-    $on = & python (Join-Path $Pri 'scripts/foto_veredicto.py') $pngOn --zona 1000 600 1150 700 --etiqueta halo 2>&1
-    $off = & python (Join-Path $Pri 'scripts/foto_veredicto.py') $pngOff --zona 1000 600 1150 700 --etiqueta halo 2>&1
+    $on = & python (Join-Path $Pri 'scripts/foto_veredicto.py') $pngOn --zona 950 520 1030 590 --etiqueta halo 2>&1
+    $off = & python (Join-Path $Pri 'scripts/foto_veredicto.py') $pngOff --zona 950 520 1030 590 --etiqueta halo 2>&1
     $lon = ($on | Where-Object { $_ -match 'halo' })
     $loff = ($off | Where-Object { $_ -match 'halo' })
     Write-Host ('  ON  ' + $lon)
