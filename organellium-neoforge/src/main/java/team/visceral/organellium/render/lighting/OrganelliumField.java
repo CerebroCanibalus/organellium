@@ -1023,6 +1023,54 @@ public static final int ATLAS_H_TOTAL = ATLAS_H;
     /** Los datos de cada seccion subida (el int[] de 512 muestras). */
     private static final int[][] CACHED_DATA = new int[SLOTS][];
 
+    /**
+     * [DELTA] S4-duodecies (2026-11-22) <b>LA SECCION DUEÑA DE CADA SLOT DEL ANILLO.</b>
+     *
+     * <p><b>EL BUG QUE CIERRA</b> (medido): el cache perdia casi todo lo que horneaba. En la sesion
+     * real del General `sinGuardar=2682` contra `guardadas=?`, y en G12 el brazo frio guardaba 1167
+     * de 3431 horneados. La causa era `cancelarAnilloEntero()`: al MOVERSE la caja (que pasa cada
+     * pocos bloques de camara) se cancelaban <b>TODOS</b> los pendientes, aunque su seccion siguiera
+     * siendo la dueña de su slot y su tile siguiera siendo el suyo. El slot es una mascara, pero
+     * "mascara" no significa "ha cambiado de dueño": eso solo pasa cuando OTRA seccion hornea en
+     * ese slot.</p>
+     *
+     * <p>Con este registro la cancelacion es selectiva: solo se tira lo que de verdad fue
+     * sobrescrito. Es la diferencia entre "el cache casi no se llena" (G12 al 0-14 %) y un cache que
+     * guarda la caja que el jugador acaba de ver.</p>
+     *
+     * <p>Se anota cuando un tile se escribe en el atlas: en el horneado y en la subida del cache.
+     * `Integer.MIN_VALUE` = slot sin dueño conocido (nunca coincide con una seccion real). (x_x)</p>
+     */
+    private static final int[] SLOT_SEC_X = new int[SLOTS];
+    private static final int[] SLOT_SEC_Y = new int[SLOTS];
+    private static final int[] SLOT_SEC_Z = new int[SLOTS];
+
+    static {
+        java.util.Arrays.fill(SLOT_SEC_X, Integer.MIN_VALUE);
+        java.util.Arrays.fill(SLOT_SEC_Y, Integer.MIN_VALUE);
+        java.util.Arrays.fill(SLOT_SEC_Z, Integer.MIN_VALUE);
+    }
+
+    /** Anota que el tile de esa seccion es el que hay AHORA en su slot del anillo. (o_-) */
+    private static void anotarDuenoDelSlot(int wx, int wy, int wz) {
+        int slot = VoxelOccupancyBuffer.ringSlot(wx, wy, wz);
+        if (slot < 0 || slot >= SLOTS) {
+            return;
+        }
+        SLOT_SEC_X[slot] = wx;
+        SLOT_SEC_Y[slot] = wy;
+        SLOT_SEC_Z[slot] = wz;
+    }
+
+    /** true si el tile que hay en el slot sigue siendo el de ESA seccion. (o_-) */
+    private static boolean sigueSiendoSuTile(int wx, int wy, int wz) {
+        int slot = VoxelOccupancyBuffer.ringSlot(wx, wy, wz);
+        if (slot < 0 || slot >= SLOTS) {
+            return false;
+        }
+        return SLOT_SEC_X[slot] == wx && SLOT_SEC_Y[slot] == wy && SLOT_SEC_Z[slot] == wz;
+    }
+
     /** El hilo que escribe el cache en disco (nunca el del render). */
     private static final java.util.concurrent.ExecutorService CACHE_WRITER =
             java.util.concurrent.Executors.newSingleThreadExecutor(r -> {
@@ -1252,10 +1300,10 @@ public static final int ATLAS_H_TOTAL = ATLAS_H;
             boolean originMoved = (sx != lastOriginSx || sy != lastOriginSy || sz != lastOriginSz);
             boolean rangeMoved = (range != lastRange);
             if (originMoved || rangeMoved) {
-                // [DELTA] P2b-2: LA CAJA SE MOVIO => los slots del ANILLO de guardado pueden pasar a
-                // otra seccion (el slot es una mascara) y los tiles de los que salen se sobrescriben.
-                // Se cancela lo que este en vuelo: se pierde un guardado, no se guarda una mentira. (x_x)
-                cancelarAnilloEntero();
+                // [DELTA] P2b-2 / S4-duodecies: LA CAJA SE MOVIO. Solo se cancelan los pendientes
+                // cuyo slot lo ocupa YA otra seccion (`cancelarPendientesReasignados`); los que
+                // siguen teniendo su tile se guardan, que por la mascara se tiraban TODOS. (x_x)
+                cancelarPendientesReasignados();
                 int oldX = lastOriginSx;
                 int oldY = lastOriginSy;
                 int oldZ = lastOriginSz;
@@ -1982,6 +2030,11 @@ public static final int ATLAS_H_TOTAL = ATLAS_H;
         java.util.Arrays.fill(RB_COUNT, 0);
         rbUltimoFrame = -1;
         java.util.Arrays.fill(CACHED_DATA, null);
+        // [DELTA] S4-duodecies: los dueños de los slots son de ESTE mundo; el siguiente empieza sin
+        // dueño conocido (si no, un pendiente del mundo A se daria por bueno en el B). (x_x)
+        java.util.Arrays.fill(SLOT_SEC_X, Integer.MIN_VALUE);
+        java.util.Arrays.fill(SLOT_SEC_Y, Integer.MIN_VALUE);
+        java.util.Arrays.fill(SLOT_SEC_Z, Integer.MIN_VALUE);
         // ---- el atlas: la proxima pasada lo marca todo y `campoListo` espera ----
         lastOriginSx = Integer.MIN_VALUE;
         lastOriginSy = 0;
@@ -2336,6 +2389,8 @@ public static final int ATLAS_H_TOTAL = ATLAS_H;
                 if (samples == null) {
                     continue;
                 }
+                // [DELTA] S4-duodecies: el atlas acaba de recibir el tile de ESTA seccion. (o_-)
+                anotarDuenoDelSlot(wx, wy, wz);
                 UPLOAD_STAGING.clear();
                 // [DELTA] P4-fix (2026-10-20): PUT RELATIVO (el absoluto no avanza la posicion => el
                 // flip dejaba remaining=0 => se subian 0 bytes => el cache no subia nada).
@@ -3131,13 +3186,25 @@ public static final int ATLAS_H_TOTAL = ATLAS_H;
         }
     }
 
-    /** [DELTA] P2b-2: la caja se movio => los slots del anillo pueden pasar a otras secciones. (o_-) */
-    private static void cancelarAnilloEntero() {
+    /**
+     * [DELTA] P2b-2 / S4-duodecies: los pendientes cuyo slot YA NO ES SUYO se cancelan.
+     *
+     * <p>Antes esto cancelaba TODO al moverse la caja, y como la caja sigue a la camara, el cache
+     * perdia casi todo lo horneado (`sinGuardar=2682` en la sesion real; 1167 de 3431 en G12). Ahora
+     * se pregunta al registro de dueños: mientras el slot siga teniendo el tile de esa seccion, el
+     * guardado vale (el valor es suyo y la clave es la de su contenido). (o_-)</p>
+     */
+    private static void cancelarPendientesReasignados() {
         int ring = ringReadback <= 0 ? 0 : ringReadback;
         for (int s = 0; s < ring; s++) {
             int n = RB_COUNT[s];
             for (int i = 0; i < n; i++) {
-                if (RB_HASH[s][i] != OrganelliumFieldCache.HASH_INDECIDIBLE) {
+                long h = RB_HASH[s][i];
+                if (h == OrganelliumFieldCache.HASH_INDECIDIBLE) {
+                    continue;
+                }
+                int[] q = RB_QUEUE[s];
+                if (!sigueSiendoSuTile(q[i * 3], q[i * 3 + 1], q[i * 3 + 2])) {
                     RB_HASH[s][i] = OrganelliumFieldCache.HASH_INDECIDIBLE;
                     cacheDescartadas++;
                 }
@@ -4180,6 +4247,9 @@ public static final int ATLAS_H_TOTAL = ATLAS_H;
                     synchronized (DIRTY_LOCK) {
                         BAKED[VoxelOccupancyBuffer.ringSlot(wx, wy, wz)] = true;
                     }
+                    // [DELTA] S4-duodecies: y el TILE de ese slot pasa a ser de ESTA seccion (lo
+                    // necesita la cancelacion selectiva del cache). (o_-)
+                    anotarDuenoDelSlot(wx, wy, wz);
                 }
                 // [DELTA] P4 (2026-10-20): EL HASH DE CONTENIDO de la seccion horneada. Se calcula
                 // AQUI (despues del horneado) => corresponde al contenido que se horneo => el cache
