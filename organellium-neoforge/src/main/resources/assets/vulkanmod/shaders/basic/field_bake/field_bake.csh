@@ -156,6 +156,11 @@ layout (push_constant) uniform BakePush {
 const uint EMITTER_UINTS = 129u;   // [DELTA] S5-P1: 1 + 2*64 (SectionEmitters: 32 puntuales + 32 extendidos)
 const uint MAX_EMITTERS = 64u;      // [DELTA] S5-P1: PUNTUAL_MAX + EXTENDIDO_MAX
 
+// [DELTA] S5-B1 (2026-11-23): el bitmask de vecinas que pueden alcanzar la seccion. Va a nivel
+// GLOBAL porque GLSL no admite `shared` en un ambito anidado (medido: `'shared' : not allowed in
+// nested scope`); el contenido se reinicia al principio de cada dispatch. (o_-)
+shared uint vecinasOk;
+
 void main() {
     // [DELTA] F0: la seccion de MUNDO que se hornea y la origen de la CAJA (secciones de mundo).
     ivec3 sec = ivec3(int(pc.secX), int(pc.secY), int(pc.secZ));
@@ -208,6 +213,69 @@ void main() {
         return;
     }
 
+    // [DELTA] S5-B1 (2026-11-23): EL PRE-PASE DE VECINAS. (⌒‿⌒)
+    //
+    // QUE ARREGLA: el bucle de muestras recorria las (2nb+1)^3 = 27 secciones vecinas POR CADA UNA
+    // de las 4.096 muestras, aunque 26 de ellas no tuvieran ningun emisor que alcanzara la seccion.
+    // Eso es trabajo que NO depende de cuantas luces hay: depende del tamano de la caja. MEDIDO en
+    // `y20.log`: 8.000 secciones y solo 335 con emisores (el 96 % sin emisor propio).
+    //
+    // COMO: UNA vez por dispatch (no por muestra), cada hilo prueba una vecina y anota en un bit si
+    // ALGUN emisor suyo puede alcanzar el AABB de ESTA seccion. El bucle de muestras recorre solo
+    // las vecinas marcadas. NO HAY TOPE y NO SE PIERDE NINGUN EMISOR: el criterio es exactamente el
+    // mismo `dist < reach` que usa el bucle, pero medido a la distancia MINIMA del emisor al AABB
+    // de la seccion (si esa distancia ya es >= reach, no puede alcanzar NINGUN bloque de aqui).
+    //
+    // CON nb > 1 (729 vecinas) no cabe en 32 bits: se dejan todas encendidas y no se filtra. El
+    // regimen normal es nb = 1 (range 15 => 27 vecinas). (o_-)
+    if (gl_LocalInvocationID.x == 0u) {
+        vecinasOk = (nb > 1) ? 0xFFFFFFFFu : 0u;
+    }
+    barrier();
+    if (nb == 1) {
+        uint d = gl_LocalInvocationID.x;
+        if (d < 27u) {
+            int dx = int(d % 3u) - 1;
+            int dz = int((d / 3u) % 3u) - 1;
+            int dy = int(d / 9u) - 1;
+            ivec3 nsec = sec + ivec3(dx, dy, dz);
+            ivec3 nrel = nsec - org;
+            if (nrel.x >= 0 && nrel.x < BOX_X && nrel.y >= 0 && nrel.y < BOX_Y
+                    && nrel.z >= 0 && nrel.z < BOX_Z) {
+                uint nslot = uint(orgRingSlot(nsec));
+                if (orgSlotValido(int(nslot), 2u)) {
+                    uint count = min(emitters[nslot * EMITTER_UINTS], MAX_EMITTERS);
+                    ivec3 secMin = sec * 16;
+                    ivec3 secMax = secMin + 15;
+                    for (uint e = 0u; e < count; e++) {
+                        uint u0 = emitters[nslot * EMITTER_UINTS + 1u + e * 2u];
+                        uint u1 = emitters[nslot * EMITTER_UINTS + 2u + e * 2u];
+                        int level = int((u0 >> 12) & 15u);
+                        int reach = min(level, range);
+                        if (reach <= 0) {
+                            continue;
+                        }
+                        bool extendido = ((u1 >> 24) & 1u) != 0u;
+                        int dmin = 0;
+                        if (!extendido) {
+                            ivec3 ep = nsec * 16 + ivec3(int(u0 & 15u),
+                                    int((u0 >> 4) & 15u), int((u0 >> 8) & 15u));
+                            ivec3 dd = max(max(secMin - ep, ep - secMax), ivec3(0));
+                            dmin = int(sqrt(float(dd.x * dd.x + dd.y * dd.y + dd.z * dd.z)));
+                        }
+                        // Un extendido (lava/fuego) es conservador: su AABB puede estar mas cerca que
+                        // su punto y decodificarlo aqui seria duplicar la ley. Se deja pasar.
+                        if (dmin < reach) {
+                            atomicOr(vecinasOk, 1u << d);
+                            break;      // con UNA que alcance, la vecina entra
+                        }
+                    }
+                }
+            }
+        }
+    }
+    barrier();
+
     // Las muestras de ESTA seccion, repartidas entre los 64 hilos del grupo.
     for (uint s = gl_LocalInvocationID.x; s < SAMPLES_PER_SECTION; s += 64u) {
         int lx = int(s & uint(LATTICE_MASK));
@@ -249,6 +317,14 @@ void main() {
         for (int dy = -nb; dy <= nb; dy++) {
             for (int dz = -nb; dz <= nb; dz++) {
                 for (int dx = -nb; dx <= nb; dx++) {
+                    // [DELTA] S5-B1 (2026-11-23): si el pre-pase vio que esta vecina no alcanza la
+                    // seccion, no se recorre: sus emisores no aportan a NINGUNA muestra de aqui. (⌒‿⌒)
+                    if (nb == 1) {
+                        int d = (dy + 1) * 9 + (dz + 1) * 3 + (dx + 1);
+                        if ((vecinasOk & (1u << uint(d))) == 0u) {
+                            continue;
+                        }
+                    }
                     ivec3 nsec = sec + ivec3(dx, dy, dz);
                     ivec3 nrel = nsec - org;
                     if (nrel.x < 0 || nrel.x >= BOX_X || nrel.y < 0 || nrel.y >= BOX_Y
