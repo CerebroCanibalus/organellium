@@ -24,6 +24,10 @@ param(
     [string]$Daytime = '18000',
     [string]$ExtraD = '',
     [string]$ExtraCfg = '',
+    # [DELTA] S5-V3h (2026-11-23, pedido del General): FOV del cliente para ZOOM. Se escribe en
+    # `options.txt` (`fov:0.0` = 30 grados, el minimo del juego; `0.5` = 70). Con un FOV pequeno el
+    # charco de una fuente a 128 bloques llena el encuadre y se ven sus detalles.
+    [string]$Fov = '',
     # [DELTA] LUMINA 2.0 P2b (2026-11-18): CONSERVAR EL MUNDO entre dos capturas.
     #
     # Hace falta para medir el CACHE DE DISCO, que por definicion necesita DOS corridas sobre el MISMO
@@ -161,6 +165,12 @@ if (-not [string]::IsNullOrWhiteSpace($ExtraCfg)) {
 # banco no puedan divergir. (o_-)
 . (Join-Path $Pri 'scripts/lib/opciones_juego.ps1')
 Set-OpcionesPrueba -RunDir $run
+# [DELTA] S5-V3h (2026-11-23): EL FOV DEL ZOOM (si se pide). `Set-Opciones` es el mismo escritor sin
+# BOM que usa el resto: escribirlo a mano con `Set-Content -Encoding UTF8` tira el archivo entero. (o_-)
+if (-not [string]::IsNullOrWhiteSpace($Fov)) {
+    Set-Opciones -RunDir $run -Valores @{ fov = $Fov } -Etiqueta 'ZOOM'
+    Write-Host ('[opciones] fov=' + $Fov + ' (0.0 = 30 grados, 0.5 = 70)')
+}
 
 # 4-ter) LAS CUATRO ESCENAS CANONICAS.
 #
@@ -423,6 +433,31 @@ elseif ($Escena -eq 'l128') {
         'fill 4 201 122 6 206 124 minecraft:smooth_stone;wait 4;' +
         'tp @s 0 204 -12 0 6;wait 240')
     Write-Host '[captura] escena=l128 (antorcha a 12, shroomlight a 140 y pilar: color, sombra y bloom a 128)'
+}
+elseif ($Escena -eq 'l128zoom') {
+    # ================== EL ZOOM A 128 BLOQUES (2026-11-23, pedido del General) ==================
+    #
+    # "hacer la escena desde arriba un poco angulado como 80 grados hacia el punto de 128 bloques y
+    # usar un FOV muy pequeno para hacer zoom y ver los detalles".
+    #
+    # Misma escena que `l128` (antorcha cerca, shroomlight a 128, pilar de sombra), pero la camara se
+    # pone a 50 bloques SOBRE el pozo lejano mirando casi en vertical (pitch 80: el centro del encuadre
+    # cae en z = 119 + 50/tan(80) = 127,8) y con `-Fov 0.0` (30 grados, el zoom maximo del juego).
+    # A 50 bloques con 30 grados el encuadre cubre 2*50*tan(15) = 26,8 bloques: el pozo (15) y el
+    # pilar entran casi enteros. Es la foto para JUZGAR el detalle lejano, no para medir la tasa.
+    $Cmds = ('gamerule sendCommandFeedback false;gamerule doDaylightCycle false;' +
+        'gamerule randomTickSpeed 0;gamerule doFireTick false;' +
+        'gamemode spectator;wait 20;')
+    for ($z = -24; $z -le 176; $z += 16) {
+        $z1 = [Math]::Min($z + 15, 176)
+        $Cmds += "fill -32 192 $z 32 214 $z1 minecraft:air;wait 2;"
+    }
+    $Cmds += ('fill -32 200 -16 32 200 176 minecraft:smooth_stone;wait 6;' +
+        'setblock 0 201 0 minecraft:torch;wait 2;' +
+        'fill -2 201 126 2 206 130 minecraft:shroomlight;wait 4;' +
+        'fill 4 201 122 6 206 124 minecraft:smooth_stone;wait 4;' +
+        'tp @s 0 251 119 0 80;wait 240')
+    Write-Host '[captura] escena=l128zoom (zoom a 128: camara a 50 bloques encima del pozo, pitch 80)'
 }
 elseif ($Escena -eq 'borde') {
     # ================== LA DEGRADACION A DISTANCIA (2026-11-19) ==================
