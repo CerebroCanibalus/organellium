@@ -77,15 +77,14 @@ void main() {
     //   MAGENTA = al menos uno entra en la lista
     // Es la leccion de la landmine 202. (o_-)
     if (pc.forma == 4u) {
-        if (lista[1024] != 0xBEEFu) {
-            imageStore(bloomDest, px, vec4(0.0, 0.0, 1.0, 1.0));
-        } else {
-            // Los tres numeros del decodificador (con la ganancia a 1.0 se leen directos del PNG):
-            // R = nivel/15 del primer emisor, G = (distancia/alcance)^2, B = alcance/128.
-            // G viaja INVERTIDO en el buffer (255 - g) para que el atomicMax lo pueda acumular.
-            imageStore(bloomDest, px, vec4(float(lista[1020]) / 255.0,
-                    1.0 - float(lista[1021]) / 255.0, float(lista[1022]) / 255.0, 1.0));
-        }
+        // [DELTA] S5-V3g (2026-11-23) **LOS DOS NUMEROS QUE DECIDEN, EN UNA CORRIDA.**
+        //   R = `lista[0]` (cuantos emisores entraron; 0 = la lista se vacio)
+        //   G = `pc.tope`  (el tope del push; 0 = el push constant no llego al splat)
+        //   B = 255 si la CENTINELA de `bloom_list` llego (el dispatch corrio)
+        // Con la ganancia a 1.0 se leen directos del PNG sobre el cielo. (x_x)
+        imageStore(bloomDest, px, vec4(float(min(lista[0], 255u)) / 255.0,
+                float(min(pc.tope, 255u)) / 255.0,
+                lista[1024] == 0xBEEFu ? 1.0 : 0.0, 1.0));
         return;
     }
 
