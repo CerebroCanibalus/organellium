@@ -205,8 +205,8 @@ public final class OrganelliumBloom {
     private static boolean avisadoOclusion;
     /** Se dice UNA vez la matriz con la que se pasa el depth a bloques. */
     private static boolean avisadoMatriz;
-    /** [DELTA] S5-V3g (2026-11-23): la camara de la lista, una vez y con los numeros crudos. */
-    private static boolean avisadoCam;
+    /** [DELTA] S5-V3g (2026-11-23): contador de frames para publicar la camara en regimen. */
+    private static long camaraN;
     private static boolean fallo;
     private static boolean avisadoBind;
     private static boolean avisadoDraw;
@@ -359,24 +359,23 @@ public final class OrganelliumBloom {
         int oz = VoxelOccupancyBuffer.originSz();
 
         var cam = mc.gameRenderer.getMainCamera().getPosition();
-        // [DELTA] S5-V3g (2026-11-23) **LA CAMARA SE DEDUCE DE LA MATRIZ, NO SE PREGUNTA.**
+        // [DELTA] S5-V3g (2026-11-23) **LA CAMARA DEL BLOOM, MEDIDA EN EL FRAME DE LA FOTO.**
         //
-        // MEDIDO: `getMainCamera().getPosition()` devolvio **(9.5, 201.0, 6.5)** con la escena
-        // filmada desde (0, 204, -12). Con esa camara falsa TODOS los emisores caian fuera de los 64
-        // bloques y la LISTA salia vacia (el instrumento `forma=4` lo pinto: distancia/alcance = 1 en
-        // todos). La luz no lo nota porque su `cam` se CANCELA (`worldPos - cam` contra
-        // `originBlock - cam`), asi que un valor rancio o de otra entidad puede vivir en el motor sin
-        // sintoma hasta que algo compare DISTANCIAS.
+        // La lista del bloom salia VACIA y el unico termino que puede vaciarla sin que la LUZ se
+        // entere es la camara: `rel = emisor - cam` se compara con `alcance` en BLOQUES DE MUNDO,
+        // mientras que el campo no sufre porque su `cam` se CANCELA (`worldPos - cam` contra
+        // `originBlock - cam`). O sea: una camara rancia es invisible en la luz y letal aqui.
         //
-        // La camara que el render uso de verdad esta DENTRO del model-view (su inversa traslada al
-        // origen), y es la MISMA que se usa para el MVP del splat => el filtro y la proyeccion no
-        // pueden discrepar. (x_x)
-        Vector3f camReal = new Matrix4f(event.getModelViewMatrix()).invert().getTranslation(new Vector3f());
-        cam = new Vec3(camReal.x, camReal.y, camReal.z);
-        if (!avisadoCam) {
-            avisadoCam = true;
-            LOGGER.info("[bloom] camara de la lista: ({}, {}, {}) [de la matriz] alcance={}b tope={}",
-                    cam.x, cam.y, cam.z, ALCANCE, TOPE);
+        // OJO: el model-view NO sirve para deducirla (este motor renderiza relativo a la camara: su
+        // inversa traslada al ORIGEN, medido). Se publica `getPosition()` Y el ojo del jugador cada
+        // 60 frames para poder comparar con la foto. (x_x)
+        camaraN++;
+        if (camaraN % 60 == 1) {
+            var ojo = mc.player == null ? null : mc.player.getEyePosition();
+            LOGGER.info("[bloom] camara: main=({}, {}, {}) ojo=({}, {}, {}) alcance={}b enCaja={}",
+                    cam.x, cam.y, cam.z,
+                    ojo == null ? 0.0 : ojo.x, ojo == null ? 0.0 : ojo.y, ojo == null ? 0.0 : ojo.z,
+                    ALCANCE, SectionEmitters.totalInBox());
         }
         VkCommandBuffer cb = Renderer.getCommandBuffer();
 
