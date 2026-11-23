@@ -1682,7 +1682,7 @@ public static final int ATLAS_H_TOTAL = ATLAS_H;
                                 + " reboteRestante={} "
                                 + "atlasEntero={} albedo={} cache={} bricks={} gi={} "
                                 + "horneadoMax={}@{}ms horneadoVentana={} presupuesto={}ms "
-                                + "prioridad={} jugadorEnLaCaja=({},{},{})",
+                                + "prioridad={} jugadorEnLaCaja=({},{},{}) validez={}",
                         SectionEmitters.totalInBox(), SectionEmitters.sectionsWithEmittersInBox(),
                         staleSections(), tilesValidos(), bakes, queueCount,
                         invalidosEnCaja(), huerfanos(),
@@ -1718,7 +1718,11 @@ public static final int ATLAS_H_TOTAL = ATLAS_H;
                         PRIORIDAD_CERCANIA ? "cerca" : "lifo",
                         pxs - VoxelOccupancyBuffer.originSx(),
                         pys - VoxelOccupancyBuffer.originSy(),
-                        pzs - VoxelOccupancyBuffer.originSz());
+                        pzs - VoxelOccupancyBuffer.originSz(),
+                        // [DELTA] S5-V (2026-11-23): la autoridad de los slots en CADA ventana (no
+                        // solo en el primer tick): `ocupacion=8000 emisores=8000` es el estado sano;
+                        // un numero bajo con `tilesValidos` alto delata un slot reciclado. (o_-)
+                        ValidezSlots.stats());
             }
         } catch (Throwable t) {
             pipelineFailed = true;
