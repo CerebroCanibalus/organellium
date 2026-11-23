@@ -48,6 +48,9 @@ class FieldShadersCompileTest {
     // [DELTA] P4 (2026-10-20): los dos computes del CACHE (la subida de una seccion y el readback).
     private static final String UPLOAD = "/assets/vulkanmod/shaders/basic/field_upload/field_upload";
     private static final String READBACK = "/assets/vulkanmod/shaders/basic/field_readback/field_readback";
+    // [DELTA] S5-L128 (2026-11-23): el readback POR SECCION del cache (buffer compacto, lista de slots).
+    private static final String READBACK_SEC =
+            "/assets/vulkanmod/shaders/basic/field_readback_secciones/field_readback_secciones";
     // [DELTA] P8 (2026-10-21): LA SOMBRA DE LAS ENTIDADES (el compute que proyecta la silueta de
     // cada entidad a lo largo de la luz que la ilumina).
     private static final String SHADOW = "/assets/vulkanmod/shaders/basic/field_shadow/field_shadow";
@@ -97,6 +100,7 @@ class FieldShadersCompileTest {
     void cacheShadersCompileToSpirv() {        assumeWindows();
         compile(UPLOAD + ".csh", SPIRVUtils.ShaderKind.COMPUTE_SHADER);
         compile(READBACK + ".csh", SPIRVUtils.ShaderKind.COMPUTE_SHADER);
+        compile(READBACK_SEC + ".csh", SPIRVUtils.ShaderKind.COMPUTE_SHADER);
     }
 
     /**

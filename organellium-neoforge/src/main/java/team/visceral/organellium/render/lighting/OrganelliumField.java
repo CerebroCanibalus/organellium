@@ -908,6 +908,16 @@ public static final int ATLAS_H_TOTAL = ATLAS_H;
     // puede escribir en ella ni leerla directamente.
     private static ComputePipeline uploadPipeline;
     private static ComputePipeline readbackPipeline;
+    // [DELTA] S5-L128 (2026-11-23): EL READBACK POR SECCION (cache). Copia SOLO los tiles de las
+    // secciones a guardar (saveCount <= READBACK_MAX_TILES), en un buffer COMPACTO, en vez del atlas
+    // entero. Sin esto, BOX_Y=16 (atlas 67 MB) reserva 268 MB host por el anillo. Shader y pipeline
+    // PROPIOS porque `field_readback` lo COMPARTE la sonda de albedo (copia el atlas entero). (o_-)
+    private static ComputePipeline readbackSeccionesPipeline;
+    private static net.vulkanmod.vulkan.memory.StorageBuffer slotListBuffer;
+    private static final int TILE_TEXELS = TILE_W * TILE_H;      // 4096
+    private static final int READBACK_MAX_TILES = 512;           // tope por readback (drena en tandas)
+    private static final ByteBuffer READBACK_PUSH_SEC =
+            ByteBuffer.allocateDirect(8 * Integer.BYTES).order(ByteOrder.nativeOrder());
 
     /** El buffer de la subida: los valores de UNA seccion (16 KB con lattice 16). */
     private static StorageBuffer uploadBuffer;
@@ -3100,7 +3110,7 @@ public static final int ATLAS_H_TOTAL = ATLAS_H;
      * `vkWaitForFences` nuevos en el hilo de render. (o_-)</p>
      */
     private static void saveToCache(VkCommandBuffer cb) {
-        if (!OrganelliumFieldCache.ENABLED || readbackPipeline == null) {
+        if (!OrganelliumFieldCache.ENABLED || readbackSeccionesPipeline == null) {
             return;
         }
         // [DELTA] S4-quaterdecies: EL BARRIDO DE LA CAJA. Sin el, lo que no drenaba el anillo antes
@@ -3134,40 +3144,66 @@ public static final int ATLAS_H_TOTAL = ATLAS_H;
         rbNext = (rbNext + 1) % ring;
         // EL SNAPSHOT: lo que se guarda son las secciones de ESTE instante. `saveCount` vuelve a cero
         // para que el horneado siga apuntando las suyas mientras este readback esta en vuelo. (o_-)
-        int n = saveCount;
+        // [DELTA] S5-L128: DRENAR POR TANDAS. El buffer de readback esta acotado a READBACK_MAX_TILES
+        // tiles; si la cola trae mas, se copian los primeros y el RESTO SE QUEDA para el siguiente
+        // readback. Sin esto, o el buffer tendria que ser el atlas entero (lo que queremos evitar) o se
+        // perderian secciones (cache incompleto). (o_-)
+        int n = Math.min(saveCount, READBACK_MAX_TILES);
         System.arraycopy(SAVE_QUEUE, 0, RB_QUEUE[slot], 0, n * 3);
         System.arraycopy(SAVE_HASH, 0, RB_HASH[slot], 0, n);
         RB_COUNT[slot] = n;
-        saveCount = 0;
+        int resto = saveCount - n;
+        if (resto > 0) {
+            System.arraycopy(SAVE_QUEUE, n * 3, SAVE_QUEUE, 0, resto * 3);
+            System.arraycopy(SAVE_HASH, n, SAVE_HASH, 0, resto);
+        }
+        saveCount = resto;
         try (MemoryStack stack = stackPush()) {
             if (readbackBuffers == null) {
                 readbackBuffers = new StorageBuffer[RING_MAX];
                 readbackStages = new ByteBuffer[RING_MAX];
             }
             if (readbackBuffers[slot] == null) {
-                readbackBuffers[slot] = new StorageBuffer(TEXELS * Integer.BYTES,
+                // [DELTA] S5-L128: ACOTADO a READBACK_MAX_TILES tiles (no TEXELS): ~8 MB por anillo.
+                readbackBuffers[slot] = new StorageBuffer(
+                        READBACK_MAX_TILES * TILE_TEXELS * Integer.BYTES,
                         net.vulkanmod.vulkan.memory.MemoryTypes.HOST_MEM);
-                readbackStages[slot] = java.nio.ByteBuffer.allocateDirect(TEXELS * Integer.BYTES)
+                readbackStages[slot] = java.nio.ByteBuffer.allocateDirect(
+                        READBACK_MAX_TILES * TILE_TEXELS * Integer.BYTES)
                         .order(java.nio.ByteOrder.LITTLE_ENDIAN);
             }
-            READBACK_PUSH.clear();
-            READBACK_PUSH.putInt(ATLAS_W);
-            READBACK_PUSH.putInt(ATLAS_H);
-            READBACK_PUSH.putInt(0);
-            READBACK_PUSH.putInt(0);
-            READBACK_PUSH.putInt(0);
-            READBACK_PUSH.putInt(0);
-            READBACK_PUSH.putInt(0);
-            READBACK_PUSH.putInt(0);
-            READBACK_PUSH.flip();
-            readbackPipeline.bind(cb);
-            readbackPipeline.pushConstants(cb, READBACK_PUSH);
-            readbackPipeline.bindResources(cb,
+            if (slotListBuffer == null) {
+                slotListBuffer = new net.vulkanmod.vulkan.memory.StorageBuffer(
+                        READBACK_MAX_TILES * Integer.BYTES,
+                        net.vulkanmod.vulkan.memory.MemoryTypes.HOST_MEM);
+            }
+            // [DELTA] S5-L128: la lista de SLOTS (uno por seccion a copiar), en el orden de RB_QUEUE.
+            for (int k = 0; k < n; k++) {
+                int qwx = RB_QUEUE[slot][k * 3];
+                int qwy = RB_QUEUE[slot][k * 3 + 1];
+                int qwz = RB_QUEUE[slot][k * 3 + 2];
+                slotListBuffer.putInt(k * Integer.BYTES,
+                        VoxelOccupancyBuffer.ringSlot(qwx, qwy, qwz));
+            }
+            READBACK_PUSH_SEC.clear();
+            READBACK_PUSH_SEC.putInt(n);
+            READBACK_PUSH_SEC.putInt(TILE_W);
+            READBACK_PUSH_SEC.putInt(TILE_H);
+            READBACK_PUSH_SEC.putInt(TILES_PER_ROW);
+            READBACK_PUSH_SEC.putInt(TILE_TEXELS);
+            READBACK_PUSH_SEC.putInt(0);
+            READBACK_PUSH_SEC.putInt(0);
+            READBACK_PUSH_SEC.flip();
+            readbackSeccionesPipeline.bind(cb);
+            readbackSeccionesPipeline.pushConstants(cb, READBACK_PUSH_SEC);
+            readbackSeccionesPipeline.bindResources(cb,
                     new ComputePipeline.StorageImageResource(image.getImageView()),
                     new ComputePipeline.BufferResource(readbackBuffers[slot].getId(), 0,
-                            VK_WHOLE_SIZE));
-            // 131.072 texeles = 2048 grupos de 64 hilos.
-            readbackPipeline.dispatch(cb, TEXELS / 64, 1, 1);
+                            VK_WHOLE_SIZE),
+                    new ComputePipeline.BufferResource(slotListBuffer.getId(), 0, VK_WHOLE_SIZE));
+            // n tiles * TILE_TEXELS texeles, de 64 en 64.
+            int totalTiles = n * TILE_TEXELS;
+            readbackSeccionesPipeline.dispatch(cb, (totalTiles + 63) / 64, 1, 1);
 
             // LA BARRERA DE LA SALIDA (despues del dispatch, no antes): lo que escriba el compute
             // tiene que ser visible a la CPU (que la lee con un memcpy del buffer mapeado).
@@ -3310,7 +3346,7 @@ public static final int ATLAS_H_TOTAL = ATLAS_H;
     private static void leerReadback(int slot) {
         int n = RB_COUNT[slot];
         try {
-            readbackBuffers[slot].readInto(readbackStages[slot], TEXELS * Integer.BYTES);
+            readbackBuffers[slot].readInto(readbackStages[slot], n * TILE_TEXELS * Integer.BYTES);
             readbackStages[slot].rewind();
             java.nio.IntBuffer ints = readbackStages[slot].asIntBuffer();
             for (int i = 0; i < n; i++) {
@@ -3321,7 +3357,7 @@ public static final int ATLAS_H_TOTAL = ATLAS_H;
                 int wx = RB_QUEUE[slot][i * 3];
                 int wy = RB_QUEUE[slot][i * 3 + 1];
                 int wz = RB_QUEUE[slot][i * 3 + 2];
-                int[] samples = extractTile(ints, wx, wy, wz);
+                int[] samples = extractTile(ints, i);
                 if (samples == null) {
                     continue;
                 }
@@ -3346,22 +3382,17 @@ public static final int ATLAS_H_TOTAL = ATLAS_H;
      * [DELTA] P4: el tile de una seccion (sus 512 muestras) del atlas leido, en el orden
      * (lx, ly, lz) que espera el compute de subida.
      */
-    private static int[] extractTile(java.nio.IntBuffer ints, int wx, int wy, int wz) {
-        int slot = VoxelOccupancyBuffer.ringSlot(wx, wy, wz);
-        if (slot < 0 || slot >= SLOTS) {
-            return null;
-        }
-        int tileX = slot % TILES_PER_ROW;
-        int tileY = slot / TILES_PER_ROW;
+    private static int[] extractTile(java.nio.IntBuffer ints, int i) {
+        // [DELTA] S5-L128: el tile i del buffer COMPACTO (un tile tras otro), no del atlas entero.
+        // Dentro del tile, el orden es el de siempre: (lz*TILE_W + ly*LATTICE + lx). ESPEJO del
+        // shader `field_readback_secciones.csh` (id -> k, local -> y*TILE_W + x). (o_-)
+        int base = i * TILE_TEXELS;
         int[] out = new int[SAMPLES_PER_SECTION];
         for (int s = 0; s < SAMPLES_PER_SECTION; s++) {
-            // [DELTA] (2026-11-14) el decode y el texel siguen las constantes del lattice.
             int lx = s & LATTICE_MASK;
             int lz = (s >> LATTICE_LOG) & LATTICE_MASK;
             int ly = (s >> (2 * LATTICE_LOG)) & LATTICE_MASK;
-            int texelX = tileX * TILE_W + ly * LATTICE + lx;
-            int texelY = tileY * TILE_H + lz;
-            out[s] = ints.get(texelY * ATLAS_W + texelX);
+            out[s] = ints.get(base + lz * TILE_W + ly * LATTICE + lx);
         }
         return out;
     }
@@ -3930,6 +3961,12 @@ public static final int ATLAS_H_TOTAL = ATLAS_H;
         readbackPipeline = new ComputePipeline("basic/field_readback/field_readback",
                 new int[]{VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER},
                 8 * Integer.BYTES);
+        // [DELTA] S5-L128: el readback POR SECCION (cache): imagen + buffer de salida + lista de slots.
+        readbackSeccionesPipeline = new ComputePipeline(
+                "basic/field_readback_secciones/field_readback_secciones",
+                new int[]{VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,
+                        VK_DESCRIPTOR_TYPE_STORAGE_BUFFER},
+                7 * Integer.BYTES);
         // [DELTA] P8 (2026-10-21): LA SOMBRA DE LAS ENTIDADES. Cuatro recursos: el atlas (se escribe),
         // las entidades (SSBO), los emisores (SSBO) y la ocupacion (SSBO, para la oclusion del emisor
         // dominante).
