@@ -59,7 +59,9 @@ public final class LuminaSettings {
         s.resolution = resolveResolution(fileSource);
         s.entityShadows = resolve(fileSource, KEY_ENTITY_SHADOWS, false);
         s.blockShadows = resolve(fileSource, KEY_BLOCK_SHADOWS, true);
-        s.bloom3d = resolve(fileSource, KEY_BLOOM3D, true);
+        // [DELTA] S5-V2 (2026-11-23): OFF por defecto. Sin oclusion por profundidad el halo de un
+        // emisor tapado se pinta encima del terreno (medido con 3.153 emisores). (x_x)
+        s.bloom3d = resolve(fileSource, KEY_BLOOM3D, false);
         return s;
     }
 

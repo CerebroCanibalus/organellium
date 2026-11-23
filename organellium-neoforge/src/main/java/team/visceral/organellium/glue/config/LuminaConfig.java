@@ -148,8 +148,12 @@ public final class LuminaConfig {
     }
 
     /**
-     * EL BLOOM de las luces (default ON): el halo de los emisores del campo. Lo puede apagar el
-     * jugador en Opciones -> LUMINA ("Bloom 3D"). Es `getNewValue`-able: se aplica al reiniciar.
+     * EL BLOOM de las luces (default <b>OFF</b> desde 23-11): el halo de los emisores del campo. Lo
+     * puede encender el jugador en Opciones -&gt; LUMINA ("Bloom 3D"). Es `getNewValue`-able: se
+     * aplica al reiniciar.
+     *
+     * <p>APAGADO POR DEFECTO porque al pase aditivo le falta la OCLUSION por profundidad: el halo de
+     * una fuente tapada se suma sobre lo que hay delante (medido con 3.153 emisores). (x_x)</p>
      */
     public static boolean bloom3dEnabled() {
         resolve();
@@ -264,10 +268,11 @@ public final class LuminaConfig {
         // construye para MEDIR su coste; nadie la lee todavia. Con esto apagado, el frame es
         // exactamente el de antes de P1 (la fase no puede cambiar lo que se ve).
         piramide = bool(new String[] { KEY_PIRAMIDE }, false);
-        // [DELTA] S4-decies-nonies (2026-11-22): el bloom nace ON (lo pidio el General y esta
-        // medido en `halos`). NO se escribe en `writeFirstRun` a proposito, igual que la
-        // piramide: un default escrito UNA vez no se puede corregir despues (landmine 129).
-        bloom3d = bool(new String[] { KEY_BLOOM3D }, true);
+        // [DELTA] S5-V2 (2026-11-23): el bloom nace APAGADO. Medido en la partida del General: sin
+        // oclusion por profundidad, con 3.153 emisores los halos de fuentes SUBTERRANEAS se pintan
+        // sobre el terreno y la escena se pierde. Se enciende cuando el splat muestree el depth
+        // (`docs/plans/lumina-rendimiento.md` 5-bis). (x_x)
+        bloom3d = bool(new String[] { KEY_BLOOM3D }, false);
     }
 
     private static boolean resolved;

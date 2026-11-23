@@ -68,8 +68,9 @@ public class LuminaConfigTest {
         assertEquals(4, s.resolution, "la resolucion por defecto es 4 (1 muestra por bloque)");
         assertFalse(s.entityShadows, "las sombras de entidades son OFF por defecto");
         assertTrue(s.blockShadows, "las sombras de bloques son ON por defecto");
-        // [DELTA] S4-decies-nonies (2026-11-22): el bloom nace ON y lo apaga el jugador.
-        assertTrue(s.bloom3d, "el Bloom 3D es ON por defecto (pedido del General, 22-11)");
+        // [DELTA] S5-V2 (2026-11-23): el bloom nace APAGADO (le falta la oclusion por profundidad:
+        // con 3.153 emisores los halos de fuentes tapadas se pintan encima del terreno).
+        assertFalse(s.bloom3d, "el Bloom 3D es OFF por defecto (falta la oclusion por profundidad)");
     }
 
     /** El archivo del jugador manda sobre el default. */
@@ -155,19 +156,19 @@ public class LuminaConfigTest {
         Path file = tmp.resolve(LuminaConfig.FILE_NAME);
         LuminaConfig.writeFirstRun(file);
 
-        // ARRANCA ON por el default del CODIGO: la clave NO se escribe en `writeFirstRun` a
+        // ARRANCA OFF por el default del CODIGO: la clave NO se escribe en `writeFirstRun` a
         // proposito (landmine 129: un default escrito una vez no se puede corregir despues).
-        assertTrue(LuminaSettings.loadFrom(file).bloom3d, "arranca ON");
+        assertFalse(LuminaSettings.loadFrom(file).bloom3d, "arranca OFF");
 
-        // EL MENU lo apaga: el "Apply" escribe la clave.
-        LuminaConfig.writeUserValue(file, LuminaSettings.KEY_BLOOM3D, "false");
-        assertFalse(LuminaSettings.loadFrom(file).bloom3d, "el archivo lo apaga");
+        // EL MENU lo ENCIENDE: el "Apply" escribe la clave.
+        LuminaConfig.writeUserValue(file, LuminaSettings.KEY_BLOOM3D, "true");
+        assertTrue(LuminaSettings.loadFrom(file).bloom3d, "el archivo lo enciende");
         assertTrue(Files.readString(file).contains(LuminaSettings.KEY_BLOOM3D),
                 "la clave tiene que quedar escrita (el interruptor no puede mentir)");
 
-        // Y volver a encenderlo.
-        LuminaConfig.writeUserValue(file, LuminaSettings.KEY_BLOOM3D, "true");
-        assertTrue(LuminaSettings.loadFrom(file).bloom3d);
+        // Y volver a apagarlo.
+        LuminaConfig.writeUserValue(file, LuminaSettings.KEY_BLOOM3D, "false");
+        assertFalse(LuminaSettings.loadFrom(file).bloom3d);
     }
 
     /** `persist()` (la via de la UI) tiene que escribir TODAS las claves del POJO. (o_O) */

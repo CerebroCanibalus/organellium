@@ -98,16 +98,23 @@ public final class OrganelliumBloom {
     // LOS VALORES EFECTIVOS, LEIDOS UNA VEZ: EngineAutoConfig lee el fichero ENTERO por llamada y
     // esto se consulta por frame (un readAllLines por frame no se negocia). (o_-)
     /**
-     * [DELTA] S4-decies-nonies (2026-11-22) <b>ON POR DEFECTO, Y LO APAGA EL JUGADOR.</b>
+     * [DELTA] S5-V2 (2026-11-23) <b>APAGADO POR DEFECTO: LE FALTA LA OCLUSION.</b>
      *
-     * <p>El DEFAULT sale del archivo del jugador (`config/organellium-light.properties`), que es lo
-     * que escribe el interruptor <b>"Bloom 3D"</b> de Opciones -&gt; LUMINA
-     * (`LuminaConfig.bloom3dEnabled()`). El flag de desarrollo `organellium.bloom` (archivo del
-     * motor o `-D`) SIGUE MANDANDO: el arnes escribe ahi y un A/B no puede depender del archivo
-     * del jugador (landmines 143 y 160). (o_-)</p>
+     * <p>MEDIDO EN LA FOTO DEL GENERAL (23-11, partida real): con <b>3.153 emisores</b>
+     * (lava/incendio) el pase aditivo pintaba <b>halos de emisores SUBTERRANEOS sobre el pasto</b>:
+     * el splat proyecta el halo a la pantalla y el fragmento lo SUMA aunque entre la camara y la
+     * fuente haya 20 bloques de piedra. Con 4 antorchas de banco no se ve; con cuevas y lava debajo
+     * la pantalla se llena de manchas y el color del terreno se pierde. NO es un ajuste de tope ni
+     * de alcance: es que falta el DATO.</p>
      *
-     * <p>Si el archivo no se puede leer (la ruta aun no esta ligada), el default es ON: el efecto
-     * esta medido y es lo que el General quiere de fabrica. (^o^)</p>
+     * <p>La solucion de fondo esta disenada en `docs/plans/lumina-rendimiento.md` 5-bis: el
+     * `bloom_splat` muestrea la PROFUNDIDAD de la escena por texel y descarta el halo cuando la
+     * geometria esta DELANTE del emisor. Hasta que exista y se mida, el efecto se queda APAGADO: un
+     * bloom que miente es peor que ningun bloom. (x_x)</p>
+     *
+     * <p>El flag de desarrollo `organellium.bloom=true` (archivo del motor o `-D`) SIGUE pudiendo
+     * encenderlo para un A/B o para revisar la pieza, y el interruptor del jugador (<b>"Bloom
+     * 3D"</b>) tambien; lo que cambia es el DEFAULT. (o_-)</p>
      */
     public static final boolean ON = VULKAN && OrganelliumFlags.getBoolean(FLAG, onPorDefecto());
 
@@ -115,7 +122,7 @@ public final class OrganelliumBloom {
         try {
             return team.visceral.organellium.glue.config.LuminaConfig.bloom3dEnabled();
         } catch (Throwable t) {
-            return true;
+            return false;              // sin archivo legible se queda APAGADO: la duda no pinta. (o_-)
         }
     }
     // GANANCIA. MEDIDO en `halos` (22-11, bloom-v2): con 0,55 el alma sumaba +0,31 de luma en el
