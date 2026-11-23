@@ -1056,6 +1056,14 @@ public static final int ATLAS_H_TOTAL = ATLAS_H;
     /** Cada cuantos frames se barre la caja buscando tiles sin guardar (150 = 5 s a 30 fps). */
     private static final int BARRIDO_CADA = 150;
 
+    /**
+     * [DELTA] S4-quaterdecies: TOPE de tiles por barrido. Sin tope, al entrar a una zona nueva el
+     * barrido encolaba las 1024 secciones y el readback las extrae TODAS en el hilo de render (16 MB de
+     * memcpy) => un tiron cada 5 s. Con 192 por pasada (3 MB) el coste cabe en el frame y la caja
+     * entera se guarda en 6 pasadas (30 s), que es de sobra para una sesion. (x_x)
+     */
+    private static final int BARRIDO_TOPE = 192;
+
     private static long ultimoBarrido;
 
     private static final int[] SLOT_SEC_X = new int[SLOTS];
@@ -3250,7 +3258,8 @@ public static final int ATLAS_H_TOTAL = ATLAS_H;
             return;
         }
         synchronized (DIRTY_LOCK) {
-            for (int slot = 0; slot < SLOTS && saveCount < SLOTS; slot++) {
+            int puestos = 0;
+            for (int slot = 0; slot < SLOTS && saveCount < SLOTS && puestos < BARRIDO_TOPE; slot++) {
                 if (!BAKED[slot]) {
                     continue;
                 }
@@ -3269,6 +3278,7 @@ public static final int ATLAS_H_TOTAL = ATLAS_H;
                 SAVE_QUEUE[saveCount * 3 + 2] = wz;
                 SAVE_HASH[saveCount] = clave;
                 saveCount++;
+                puestos++;
             }
         }
     }
