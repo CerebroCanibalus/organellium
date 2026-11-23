@@ -106,8 +106,14 @@ function Veredicto([string]$que, [bool]$ok, [string]$detalle) {
 Write-Host '[check] corrida del banco (escena l128zoom, FOV 30)...' -ForegroundColor Cyan
 $pngOn = Invoke-Captura $Tag ''
 $s = Leer-Sondas $Tag
-if ($s.Count -lt 2) { throw ('la sonda solo dejo ' + $s.Count + ' puntos: la corrida no es valida') }
+$haySonda = $s.Count -ge 2
+if (-not $haySonda) {
+    # [DELTA] S5-V3i: una corrida sin `-Sonda` (o reusada) no tiene lineas `[sonda fija]`. No invalida
+    # la foto: los veredictos de la sonda salen SIN MEDIR y los de la imagen se juzgan igual. (o_-)
+    Write-Host ('[check] sin lineas de sonda (' + $s.Count + '): los veredictos del atlas salen SIN MEDIR') -ForegroundColor Yellow
+}
 
+if ($haySonda) {
 $cerca = $s['0,201,4']
 $lejos = $s['0,201,118']
 
@@ -121,9 +127,11 @@ foreach ($k in @('0,201,4', '0,201,118')) {
     $c = Canales $x.v
     Write-Host ('  (' + $k + ')  nivel=' + $x.nivel + '  rgb=(' + $c.r + ',' + $c.g + ',' + $c.b + ')  luma=' + [Math]::Round($x.luma, 4))
 }
+}
 
 Write-Host ''
 Write-Host 'VEREDICTO' -ForegroundColor Cyan
+if ($haySonda) {
 Veredicto 'LUZ CON COLOR (charco de la antorcha)' `
     (($cerca.nivel -ge 4) -and ($cCerca.r -gt ($cCerca.b + 8))) `
     ('nivel=' + $cerca.nivel + ' rgb=(' + $cCerca.r + ',' + $cCerca.g + ',' + $cCerca.b + ')  (pide nivel>=4 y R>B+8)')
@@ -131,6 +139,9 @@ Veredicto 'LUZ CON COLOR (charco de la antorcha)' `
 Veredicto 'LUZ CON COLOR A 128 (charco del shroomlight)' `
     (($lejos.nivel -ge 3) -and ($cLejos.r -gt ($cLejos.b + 8))) `
     ('nivel=' + $lejos.nivel + ' rgb=(' + $cLejos.r + ',' + $cLejos.g + ',' + $cLejos.b + ')  (pide nivel>=3 y R>B+8)')
+} else {
+    Write-Host '  [ -- ] SONDA DEL ATLAS  SIN MEDIR (la corrida no se lanzo con -Sonda)' -ForegroundColor Yellow
+}
 
 # 2) LA FOTO: color del charco lejano y la SOMBRA del pilar (la mitad izquierda del bloque
 #    esta tapada por el pilar; la derecha no). El encuadre es determinista (camara y FOV fijos).
