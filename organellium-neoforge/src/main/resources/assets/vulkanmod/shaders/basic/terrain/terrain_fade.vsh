@@ -105,6 +105,22 @@ void main() {
         propio *= orgEntityShadow(preWavePos);
         vec3 leyVanilla = blockTerm;
         vec3 brillo = mix(leyVanilla * tono, propio, autoridad);
+        // [DELTA] S5-P1a (2026-11-22) **EL CANAL ADITIVO DEL CAMPO LEJANO.**
+        //
+        // EL DEFECTO QUE CIERRA (medido en `halos` y en `lejos-*`): la cola del far tier tiene que
+        // GANAR el maximo Y RECLAMAR autoridad para verse, porque esta composicion SUSTITUYE la luz de
+        // vanilla. Con ese contrato una cola de 2/255 no se ve; subir la ganancia para que se vea
+        // vuelve a pintar el anillo alrededor del pozo (landmine 200); y bajar el umbral de autoridad
+        // (3/255) hace que la fuga del gather a traves de un muro reclame autoridad ENTERA y el REBOTE
+        // se pinte como luz directa: la sombra desaparece (landmine 195).
+        //
+        // LA REGLA: donde NUESTRO campo NO reclama autoridad (`fld.a == 0`: ni horneado, ni dinamica,
+        // ni far tier por encima del umbral), su luz se SUMA a la de vanilla en vez de sustituirla.
+        // Una cola de 2/255 es 2/255 de luz mas, sin umbral y sin tocar la sombra de vanilla. El borde
+        // del pozo NO cambia: ahi `fld.a > 0` y esta rama vale 0. El contenido de este RGB sin alfa es
+        // SOLO la luz directa del far tier (`field_splat.csh`), no el rebote ni la GI. (⌒‿⌒)
+        float sinCobertura = (fld.a > 0.0) ? 0.0 : 1.0;
+        brillo += propio * sinCobertura;
         vec3 tinte = mix(vec3(1.0), Color.rgb, mix(1.0, 0.5, autoridad));
         // [DELTA] LUMINA 2.0 P1-fix (2026-11-18): **EL RECORTE VA AQUI, NO EN EL FRAMEBUFFER.**
         //

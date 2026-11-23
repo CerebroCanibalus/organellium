@@ -509,6 +509,17 @@ void main() {
         vec3 tonoLocal = (maxC > 0.02) ? (chosen / maxC) : vec3(1.0);
         vec3 giTintado = tonoLocal * giLuma;
         vec3 total = chosen + bounce + reboteFino + giTintado * hueco;
+        // [DELTA] S5-P1a (2026-11-22) **SIN AUTORIDAD, EL RGB VIAJA SOLO CON LA LUZ DIRECTA DEL FAR
+        // TIER.**
+        //
+        // El vertex SUMA este RGB a la luz de vanilla cuando el alfa es 0 (el canal aditivo, ver
+        // `terrain.vsh`). Si aqui se dejase el `total`, el REBOTE y la GI entrarian por esa puerta y se
+        // sumarian donde hoy no se ven: dos efectos nuevos, sin medir. Con `chosen` (que SIN autoridad
+        // es exactamente la cola del far tier, porque sin cobertura el near tier vale 0) la puerta
+        // lleva UNA sola cosa. (⌒‿⌒)
+        if (outv.a == 0u) {
+            total = chosen;
+        }
         // [DELTA] P8-bis (2026-10-21): aqui YA NO se recorta la luz con la sombra de las entidades: la
         // aplica el VERTEX del terreno, con el atlas de 1 byte por BLOQUE (aqui era por muestra de
         // 2x2x2 => la silueta del mob salia gruesa). Mismo termino y misma semantica.
