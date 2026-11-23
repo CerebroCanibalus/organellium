@@ -111,11 +111,11 @@ class BloomCoherenciaTest {
         String fuente = leer(JAVA.resolve("OrganelliumBloom.java"));
         int tope = constante(fuente, "TOPE");
         int entrada = constante(fuente, "ENTRADA_UINTS");
-        int slots = constante(fuente, "SLOTS");
-
-        assertEquals(1024, slots, "SLOTS = BOX_X * BOX_Y * BOX_Z");
-        assertEquals(VoxelOccupancyBuffer.BOX_X * VoxelOccupancyBuffer.BOX_Y
-                * VoxelOccupancyBuffer.BOX_Z, slots);
+        // [DELTA] S5-P0-bis (2026-11-22): SLOTS ya no es un literal (se deriva de la caja).
+        // Compararlo contra un numero era cablear la caja por la puerta de atras: el commit de la caja
+        // grande (revertido) y este test se peleaban por el mismo 1024. (o_-)
+        assertTrue(fuente.contains("SLOTS = VoxelOccupancyBuffer.SLOTS"),
+                "el bloom tiene que derivar SLOTS de la caja");
         // `LISTA_UINTS` no es un literal: tiene que DERIVARSE del tope y de la entrada.
         assertTrue(fuente.contains("LISTA_UINTS = 1 + TOPE * ENTRADA_UINTS"),
                 "el tamano de la lista tiene que derivarse, no escribirse a mano");
