@@ -80,16 +80,11 @@ void main() {
         if (lista[1024] != 0xBEEFu) {
             imageStore(bloomDest, px, vec4(0.0, 0.0, 1.0, 1.0));
         } else {
-            uint g = lista[1023];
-            if (g >= 3u) {
-                imageStore(bloomDest, px, vec4(1.0, 0.0, 1.0, 1.0));
-            } else if (g == 2u) {
-                imageStore(bloomDest, px, vec4(1.0, 0.0, 0.0, 1.0));
-            } else if (g == 1u) {
-                imageStore(bloomDest, px, vec4(0.0, 1.0, 0.0, 1.0));
-            } else {
-                imageStore(bloomDest, px, vec4(0.0, 1.0, 1.0, 1.0));
-            }
+            // Los tres numeros del decodificador (con la ganancia a 1.0 se leen directos del PNG):
+            // R = nivel/15 del primer emisor, G = (distancia/alcance)^2, B = alcance/128.
+            // G viaja INVERTIDO en el buffer (255 - g) para que el atomicMax lo pueda acumular.
+            imageStore(bloomDest, px, vec4(float(lista[1020]) / 255.0,
+                    1.0 - float(lista[1021]) / 255.0, float(lista[1022]) / 255.0, 1.0));
         }
         return;
     }

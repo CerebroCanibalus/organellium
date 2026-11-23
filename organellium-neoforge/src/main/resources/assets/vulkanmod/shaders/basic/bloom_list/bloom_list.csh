@@ -83,6 +83,18 @@ void main() {
     if (s == 0u) {
         lista[1024] = 0xBEEFu;
     }
+    // [DELTA] S5-V3f (2026-11-23) **EL DECODIFICADOR: los numeros, no el color.**
+    // El instrumento `forma = 4` pinta TRES numeros en el atlas (con la ganancia a 1.0 se leen
+    // directos del PNG, 0..255):
+    //   R = nivel del primer emisor / 15   (0 = el registro trae nivel 0: empaquetado)
+    //   G = (distancia a la camara)^2 / alcance^2   (255 = FUERA de alcance)
+    //   B = alcance / 128                  (0 = el push constant no llego)
+    // Asi "no hay bloom" se convierte en un numero por canal en UNA corrida. Los tres se acumulan con
+    // atomicMax (idempotente: no hay carrera contra el cero del fill, que es lo que pasaria con un
+    // atomicMin). El canal G se guarda INVERTIDO (255 - g) por eso. (o_-)
+    if (s == 0u) {
+        lista[1022] = 0u;
+    }
     // [DELTA] S5-V (2026-11-23): si el registro de este slot no es de la seccion que le toca, no se
     // lee: sus emisores son de la seccion que SALIO de la caja (el halo fantasma). (x_x)
     if (!orgSlotValido(int(s), 2u)) {
@@ -92,15 +104,6 @@ void main() {
     if (count == 0u) {
         return;
     }
-    // [DELTA] S5-V3f (2026-11-23) **LA ESCALERA DEL INSTRUMENTO: hasta donde llega cada emisor.**
-    // `lista[1023]` guarda el ULTIMO ESCALON alcanzado por cualquier emisor (atomicMax):
-    //   0 = ningun slot con emisores (falla la validez o el registro esta vacio)
-    //   1 = hay emisores y NINGUNO pasa el ALCANCE (`pc.alcance`)
-    //   2 = pasan el alcance y NINGUNO pasa la OCLUSION (`orgTransmitencia255`)
-    //   3 = al menos uno entra en la lista
-    // (El indice 1023 cae en la entrada 127 del buffer: solo se pisa si la lista se llena, y en un
-    // instrumento eso no importa. (o_-))
-    atomicMax(lista[1023], 1u);
 
     // EL DESPEJE, con las constantes del include (nada de 16/4/15 cableados: landmine 175).
     int si = int(s);
@@ -131,9 +134,17 @@ void main() {
         // bloque y en un halo de 10 px eso es un cuarto del radio. (o_-)
         vec3 p = vec3(bloque) + 0.5;
         vec3 rel = p - cam;
+        // [DELTA] S5-V3f: el decodificador del instrumento (ver la cabecera de `main`). Los tres con
+        // atomicMax: el de la distancia va INVERTIDO (255 - g) para que el cero del fill no lo gane.
+        // (o_-)
+        atomicMax(lista[1020], uint(clamp(float(level) / 15.0, 0.0, 1.0) * 255.0));
+        float g = clamp(dot(rel, rel) / (pc.alcance * pc.alcance + 1.0e-6), 0.0, 1.0);
+        atomicMax(lista[1021], uint((1.0 - g) * 255.0));
+        atomicMax(lista[1022], uint(clamp(pc.alcance / 128.0, 0.0, 1.0) * 255.0));
         if (dot(rel, rel) > pc.alcance * pc.alcance) {
             continue;
         }
+        atomicMax(lista[1023], 1u);
         atomicMax(lista[1023], 2u);
 
         // LA LINEA DE VISTA: del OJO al emisor, por la misma rejilla que la luz.
