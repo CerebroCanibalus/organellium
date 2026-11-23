@@ -5428,6 +5428,12 @@ public static final int ATLAS_H_TOTAL = ATLAS_H;
                 // [DELTA] P2b-1: los intentos que no se pudieron decidir. Sin este numero, "el cache no
                 // acierta" y "la clave no se pudo calcular" son la misma foto (L131). (o_-)
                 + " indecidibles=" + OrganelliumFieldCache.indecidiblesTotal()
+                // [DELTA] S5-A2: el desglose de "por que no se sirvio" y "por que es indecidible",
+                // en la MISMA linea que se lee (si va en `stats()`, se imprime una vez y no se ve). (x_x)
+                + " sinEntrada=" + OrganelliumFieldCache.sinEntradaTotal()
+                + " fueraRango=" + OrganelliumFieldCache.fueraRangoTotal()
+                + " corrupto=" + OrganelliumFieldCache.corruptoTotal()
+                + " " + OrganelliumFieldCache.motivoIndecidible()
                 // [DELTA] S5-A2: los horneados que se aplazaron para no tirar el trabajo del disco.
                 + " aplazados=" + aplazosTotal
                 // [DELTA] P2b-2: las secciones que se cancelaron del anillo de guardado (su tile pudo

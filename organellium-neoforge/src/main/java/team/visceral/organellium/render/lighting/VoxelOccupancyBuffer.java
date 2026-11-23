@@ -269,6 +269,19 @@ public final class VoxelOccupancyBuffer {
      * `servidas=0`, porque los horneados del regreso llegan ANTES que el refresco del anillo (4-8
      * slots por frame son 128 frames para 1024). (x_x)</p>
      */
+    /**
+     * [DELTA] S5-A2: el predicado de UNA seccion que usa el hash del cache: su slot es suyo Y su
+     * contenido es del mundo (no la seccion vacia de cortesia). Separarlo de `sectionHash` es lo que
+     * permite CONTAR por que un halo es indecidible. (o_-)
+     */
+    public static boolean selloYdato(int sx, int sy, int sz) {
+        if (originSx == Integer.MIN_VALUE) {
+            return false;
+        }
+        int rslot = ringSlot(sx, sy, sz);
+        return slotDato[rslot] && slotStamp[rslot] == SectionEmitters.sectionStamp(sx, sy, sz);
+    }
+
     public static int sinDatoFresco() {
         if (originSx == Integer.MIN_VALUE) {
             return SLOTS;

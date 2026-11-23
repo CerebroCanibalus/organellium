@@ -734,11 +734,18 @@ elseif ($Escena -eq 'visita') {
     #
     # 300 BLOQUES HACIA ARRIBA Y NO HACIA EL LADO: subir no genera chunks nuevos, asi que la medida no
     # se contamina con worldgen (un `tp` de 300 bloques en horizontal carga decenas de chunks).
+    # [DELTA] S5-A2: UNA PLATAFORMA PARA QUE EL ANCLA NO DEPENDA DE SI EL JUGADOR CAE.
+    #
+    # MEDIDO el 22-11 en la segunda corrida: el `tp` de vuelta a y=202 dejo al jugador en el aire y
+    # cayo 64 bloques en 4 s (la caja bajo de sy 10 a 6 con 256 secciones sucias por salto) => la
+    # revision midio OTRA caja y el cliente se fue antes de la foto. Con suelo, el ancla es la misma
+    # en las tres visitas. La caja sigue siendo sy 10..13 (y 160..223): 5x5 no la cambia. (x_x)
     $Cmds = ('gamerule sendCommandFeedback false;gamerule doDaylightCycle false;time set noon;' +
-        'gamemode spectator;wait 40;' +
-        'tp @s 0 202 0 0 0;wait 900;' +
-        'tp @s 0 502 0 0 0;wait 600;' +
-        'tp @s 0 202 0 0 0;wait 900')
+        'gamemode spectator;wait 20;' +
+        'fill -2 199 -2 2 199 2 minecraft:smooth_stone;wait 10;' +
+        'tp @s 0 200 0 0 0;wait 700;' +
+        'tp @s 0 502 0 0 0;wait 400;' +
+        'tp @s 0 200 0 0 0;wait 700')
     Write-Host '[captura] escena=visita (ir, salir 300 bloques arriba y volver: el cache en UNA sesion)'
 }
 elseif ($Escena -eq 'pilar') {

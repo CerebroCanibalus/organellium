@@ -311,6 +311,15 @@ public final class OrganelliumFieldCache {
 
     /** [DELTA] S5-A2: la entrada estaba y sus bytes no valian (zlib roto o tile corto). (o_-) */
     private static long corrupto;
+
+    // [DELTA] S5-A2: POR QUE UN HALO ES INDECIDIBLE. Tres causas, tres contadores: si no, "el cache no
+    // acierta" otra vez es una sola palabra para tres averias distintas. (x_x)
+    /** [DELTA] S5-A2: la seccion pedida no esta en la caja. (o_-) */
+    private static long indecPropia;
+    /** [DELTA] S5-A2: un vecino del halo sin sello fresco o sin dato (la rejilla va con retraso). (o_-) */
+    private static long indecSello;
+    /** [DELTA] S5-A2: los emisores de un vecino no estan en su anillo. (o_-) */
+    private static long indecEmisor;
     /** [DELTA] P2b-1: los intentos que no se pudieron decidir (el staging no tenia el halo). (o_-) */
     private static long indecidibles;
     /** [DELTA] P2b-1: las secciones que se HORNEARON sin clave (no se guardan: el valor sale con basura). */
@@ -403,15 +412,24 @@ public final class OrganelliumFieldCache {
                     int nsz = sz + dz;
                     if (!VoxelOccupancyBuffer.enCaja(nsx, nsy, nsz)) {
                         if (dx == 0 && dy == 0 && dz == 0) {
+                            indecPropia++;             // [DELTA] S5-A2: contado (x_x)
                             return HASH_INDECIDIBLE;   // la propia seccion fuera de la caja
                         }
                         h = mix(h, HASH_FUERA);
                         continue;
                     }
+                    if (!VoxelOccupancyBuffer.selloYdato(nsx, nsy, nsz)) {
+                        indecSello++;                  // [DELTA] S5-A2: la rejilla va con retraso (x_x)
+                        return HASH_INDECIDIBLE;
+                    }
                     long g = VoxelOccupancyBuffer.sectionHash(nsx, nsy, nsz);
                     long e = SectionEmitters.sectionHash(nsx, nsy, nsz);
-                    if (g == HASH_INDECIDIBLE || e == HASH_INDECIDIBLE) {
-                        // El propio dato O un vecino que el horneado leeria con datos de otra seccion.
+                    if (g == HASH_INDECIDIBLE) {
+                        indecSello++;                  // [DELTA] S5-A2: no deberia (ya se miro) (x_x)
+                        return HASH_INDECIDIBLE;
+                    }
+                    if (e == HASH_INDECIDIBLE) {
+                        indecEmisor++;                 // [DELTA] S5-A2: los emisores del vecino, no (x_x)
                         return HASH_INDECIDIBLE;
                     }
                     h = mix(h, g);
@@ -916,6 +934,25 @@ public final class OrganelliumFieldCache {
     /** [DELTA] P2b-1: los intentos sin clave decidible (el halo no estaba en el staging). (o_-) */
     public static long indecidiblesTotal() {
         return indecidibles;
+    }
+
+    /** [DELTA] S5-A2: los accessors de la telemetria que se LEE. (o_-) */
+    public static long sinEntradaTotal() {
+        return sinEntrada;
+    }
+
+    public static long fueraRangoTotal() {
+        return fueraRango;
+    }
+
+    public static long corruptoTotal() {
+        return corrupto;
+    }
+
+    /** [DELTA] S5-A2: el desglose del motivo (para la telemetria que se LEE). (o_-) */
+    public static String motivoIndecidible() {
+        return "indecPropia=" + indecPropia + " indecSello=" + indecSello
+                + " indecEmisor=" + indecEmisor;
     }
 
     public static String hit(long horneadas) {
