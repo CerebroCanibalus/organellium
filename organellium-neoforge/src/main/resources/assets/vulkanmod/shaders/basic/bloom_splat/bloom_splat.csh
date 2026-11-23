@@ -230,13 +230,10 @@ void main() {
 
     imageStore(bloomDest, px, vec4(clamp(acc, 0.0, 8.0), 1.0));
     if (pc.forma == 5u) {
-        // [DELTA] S5-V3h: EL BISECTO, con los contadores de `bloom_list` (indices 1020..1022).
-        //   R = slots que pasan la VALIDEZ (x16)   -> 0 = los tira la validez
-        //   G = emisores de esos slots (x4)        -> 0 = el registro llego vacio a la GPU
-        //   B = los que pasan el ALCANCE (x4)      -> 0 = los tira la distancia
-        // Si B > 0 y `lista[0]` sigue 0, los tira la OCLUSION. (x_x)
+        // [DELTA] S5-V3h: EL BISECTO. R = slots validos (x16, se satura), G = emisores del registro
+        // (x4), B = `pc.camY` tal como llega al shader (252 => llego; 0 => el push no llego). (x_x)
         imageStore(bloomDest, px, vec4(clamp(float(lista[1020]) * 16.0 / 255.0, 0.0, 1.0),
                 clamp(float(lista[1021]) * 4.0 / 255.0, 0.0, 1.0),
-                clamp(float(lista[1022]) * 4.0 / 255.0, 0.0, 1.0), 1.0));
+                clamp(float(lista[1023]) / 255.0, 0.0, 1.0), 1.0));
     }
 }

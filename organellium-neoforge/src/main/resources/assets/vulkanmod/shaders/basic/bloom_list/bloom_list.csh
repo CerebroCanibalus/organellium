@@ -82,6 +82,9 @@ void main() {
     // cosas se pierden corridas enteras. (x_x)
     if (s == 0u) {
         lista[1024] = 0xBEEFu;
+        // [DELTA] S5-V3h: LA CAMARA tal como llega al shader. El biseccto dice que el ALCANCE rechaza
+        // los 30 emisores que la CPU ve: si esto sale 0, el push constant de la lista no llego. (x_x)
+        lista[1023] = uint(pc.camY);
     }
     // [DELTA] S5-V3f (2026-11-23) **EL DECODIFICADOR: los numeros, no el color.**
     // El instrumento `forma = 4` pinta TRES numeros en el atlas (con la ganancia a 1.0 se leen
@@ -152,7 +155,6 @@ void main() {
         if (tr == 0u) {
             continue;                   // tapado del todo: no hay halo que dar
         }
-        atomicAdd(lista[1023], 1u);
 
         uint slot = atomicAdd(lista[0], 1u);
         if (slot >= pc.tope) {
