@@ -690,9 +690,19 @@ elseif ($Escena -eq 'charco-cenital') {
     # un confounder de primer orden cuando se compara por SHA (landmine 138). (x_x)
     $Cmds = ('gamerule sendCommandFeedback false;gamerule doDaylightCycle false;' +
         'time set 18000;weather clear;gamemode spectator;wait 20;')
-    for ($z = -34; $z -le 34; $z += 20) {
-        $z1 = [Math]::Min($z + 19, 34)
-        $Cmds += "fill -34 194 $z 34 214 $z1 minecraft:air;wait 3;"
+    # [DELTA] S5-P1 (2026-11-23): LA COLUMNA SE VACIA DESDE y=150, NO DESDE 194.
+    #
+    # MEDIDO esta noche: al reusar un mundo caliente (-KeepSaves) la escena dejaba lava de una corrida
+    # anterior a y192-193 (por DEBAJO de 194), y esa lava de abajo iluminaba la plataforma a nivel ~9 y
+    # ANAGABA el charco cercano: el borde del lago medía 9 donde tocaba 14. Un instrumento que no limpia
+    # su columna mide el mundo anterior, no el suyo. Se barre 150..214 en bandas de 18 capas para NO
+    # pasar de 32768 bloques por /fill (landmine 178: los /fill grandes se rechazan EN SILENCIO). (x_x)
+    for ($y = 150; $y -le 214; $y += 18) {
+        $y1 = [Math]::Min($y + 17, 214)
+        for ($z = -34; $z -le 34; $z += 20) {
+            $z1 = [Math]::Min($z + 19, 34)
+            $Cmds += "fill -34 $y $z 34 $y1 $z1 minecraft:air;wait 2;"
+        }
     }
     $Cmds += ('fill -30 199 -30 30 199 30 minecraft:smooth_stone;wait 6;' +
         'fill -4 199 -4 4 199 4 minecraft:lava;wait 4;' +
