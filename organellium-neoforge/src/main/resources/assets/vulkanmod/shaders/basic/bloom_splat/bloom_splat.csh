@@ -82,7 +82,7 @@ void main() {
         //   R = `lista[0]` (cuantos emisores entraron; 0 = la lista se vacio)
         //   G = `pc.tope`  (el tope del push; 0 = el push constant no llego al splat)
         //   B = 255 si la CENTINELA de `bloom_list` llego (el dispatch corrio)
-        // Con la ganancia a 1.0 se leen directos del PNG sobre el cielo. (x_x)
+        // Con la escala del pase aditivo a 1.0 se leen directos del PNG sobre el cielo. (x_x)
         imageStore(bloomDest, px, vec4(float(min(lista[0], 255u)) / 255.0,
                 float(min(pc.tope, 255u)) / 255.0,
                 lista[1024] == 0xBEEFu ? 1.0 : 0.0, 1.0));

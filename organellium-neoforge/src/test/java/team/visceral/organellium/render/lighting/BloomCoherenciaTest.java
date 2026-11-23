@@ -203,17 +203,18 @@ class BloomCoherenciaTest {
      */
     @Test
     void elHaloSeApagaConLaMismaOclusionQueLaLuz() throws Exception {
-        String lista = shader("basic/bloom_list/bloom_list.csh");
+        // [DELTA] S5-V3i (2026-11-23): la LISTA se arma en la CPU (landmine 208), asi que la puerta
+        // mira el Java: la MISMA ley de oclusion (`VoxelOcclusion.transmitencia`), la MISMA rejilla
+        // (`opacidadRel`) y el MISMO flag de estricta. El splat sigue leyendo y multiplicando `vis`.
         String splat = shader("basic/bloom_splat/bloom_splat.csh");
-        assertTrue(lista.contains("#include \"organellium_occlusion.glsl\""),
-                "la lista tiene que usar el include de la rejilla del campo");
-        assertTrue(lista.contains("orgTransmitencia255("), "la MISMA funcion de oclusion que la luz");
-        assertTrue(lista.contains("pc.estricta"), "el MISMO flag de oclusion estricta");
         assertTrue(splat.contains("lista[b + 5u]"), "el splat tiene que leer la visibilidad");
         assertTrue(splat.contains("* vis"), "y multiplicar el halo por ella");
         String java = leer(JAVA.resolve("OrganelliumBloom.java"));
-        assertTrue(java.contains("VoxelOccupancyBuffer.buffer().getId()"),
-                "el Java tiene que BINDEAR la rejilla (si no, el descriptor 2 no existe)");
+        assertTrue(java.contains("VoxelOcclusion.transmitencia(GRID"),
+                "la lista tiene que usar la MISMA funcion de oclusion que la luz");
+        assertTrue(java.contains("VoxelOccupancyBuffer::opacidadRel"),
+                "y la MISMA rejilla de ocupacion");
+        assertTrue(java.contains("ESTRICTA"), "el MISMO flag de oclusion estricta");
     }
 
     /**
