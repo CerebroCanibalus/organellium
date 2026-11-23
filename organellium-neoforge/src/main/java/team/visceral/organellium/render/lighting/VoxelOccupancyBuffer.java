@@ -55,7 +55,12 @@ public final class VoxelOccupancyBuffer {
     // imagen) y el horneado cubre 1.024 secciones en vez de 256. El anillo sigue siendo potencia de 2
     // (16), asi que las mascaras `& (BOX_X - 1)` siguen siendo validas. (⌒‿⌒)
     public static final int BOX_X = 16;
-    public static final int BOX_Y = 4;
+    // [DELTA] S5-L128 (2026-11-23): EL VOLUMEN DE CALIDAD ES +-128 EN X, Y y Z. X y Z ya eran 16
+    // (256 bloques = +-128); Y era 4 (+-32) y por eso una luz alta/baja caia al far tier coarso y
+    // perdia sombra/color/bloom. Sube a 16 (4096 secciones). TIENE que ser POTENCIA DE DOS: el anillo
+    // despeja con `sy & (BOX_Y-1)` y 6 colisiono (medido `expected 1 but was 3`). El coste (atlas 67 MB,
+    // 1a horneada 4x) lo paga el cache; el readback es POR SECCION desde S5-L128. (o_-)
+    public static final int BOX_Y = 16;
     public static final int BOX_Z = 16;
     /** 256 secciones: 128x64x128 bloques. */
     public static final int SLOTS = BOX_X * BOX_Y * BOX_Z;

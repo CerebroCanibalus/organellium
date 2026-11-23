@@ -75,7 +75,7 @@ layout (push_constant) uniform SplatPush {
     // [DELTA] (2026-11-15) LA MASCARA DE SECCIONES SUCIAS: 256 bits, uno por TILE del atlas (el
     // `slot` del anillo coincide con el indice del bit). La pone la CPU cada frame; ver el early-out
     // de `main`. 8 uints = 32 B (el push pasa de 32 a 64 B, sobra: el limite es 128).
-    uint mask[32];
+    uint mask[128];   // [DELTA] S5-L128: ceil(4096/32); ReboteFinoTest fija el tamano del push (x_x)
 } pc;
 
 // [DELTA] P2: la oclusion, el anillo y el layout del atlas, en un include COMPARTIDO con el

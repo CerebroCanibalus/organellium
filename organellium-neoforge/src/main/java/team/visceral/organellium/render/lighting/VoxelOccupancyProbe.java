@@ -416,11 +416,12 @@ public final class VoxelOccupancyProbe {
             return false;
         }
         try {
-            if (VoxelOccupancyBuffer.SLOTS != 256) {
-                // El shader hardcodea SLOTS=256. Si la caja cambia, hay que cambiarlo en los DOS
-                // lados; fallar fuerte y temprano es mejor que leer fuera de rango en silencio.
+            if (VoxelOccupancyBuffer.SLOTS != 4096) {
+                // [DELTA] S5-L128: el shader hardcodea SLOTS=4096 (BOX 16x16x16). Si la caja cambia,
+                // hay que cambiarlo en los DOS lados; fallar fuerte y temprano es mejor que leer fuera
+                // de rango en silencio. (o_-)
                 throw new IllegalStateException("SLOTS=" + VoxelOccupancyBuffer.SLOTS
-                        + " pero occupancy_probe.csh hardcodea 256");
+                        + " pero occupancy_probe.csh hardcodea 4096");
             }
             pipeline = new ComputePipeline("basic/occupancy_probe/occupancy_probe",
                     new int[]{VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER},

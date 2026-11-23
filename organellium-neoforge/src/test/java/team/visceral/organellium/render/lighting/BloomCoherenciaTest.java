@@ -59,32 +59,38 @@ class BloomCoherenciaTest {
         int bx = VoxelOccupancyBuffer.BOX_X;
         int by = VoxelOccupancyBuffer.BOX_Y;
         int bz = VoxelOccupancyBuffer.BOX_Z;
-        assertEquals(16, bx);
-        assertEquals(4, by);
-        assertEquals(16, bz);
+        // [DELTA] S5-L128: NO se cablea el tamano (ni 16/4/16 ni el 4): el round-trip vale para
+        // CUALQUIER caja; el numero lo fijan `VoxelOccupancyBuffer` y `SinEscaleraTest`. Solo se exige
+        // POTENCIA DE DOS (el anillo despeja con `& (BOX-1)`; 6 colisionaba). (o_-)
+        assertTrue(Integer.bitCount(bx) == 1 && Integer.bitCount(by) == 1 && Integer.bitCount(bz) == 1,
+                "BOX_* tiene que ser potencia de dos (el anillo usa `& (BOX-1)`)");
 
         int ox = -37;
         int oy = 5;
         int oz = 91;
+        int mX = bx - 1;
+        int mZ = bz - 1;
+        int mY = by - 1;
+        int shZ = Integer.numberOfTrailingZeros(bx);
+        int shY = shZ + Integer.numberOfTrailingZeros(bz);
         for (int dx = 0; dx < bx; dx++) {
             for (int dy = 0; dy < by; dy++) {
                 for (int dz = 0; dz < bz; dz++) {
                     int sx = ox + dx;
                     int sy = oy + dy;
                     int sz = oz + dz;
-                    int s = (((sy & (by - 1)) * bz) + (sz & (bz - 1))) * bx + (sx & (bx - 1));
-                    // EL DESPEJE DEL SHADER (bloom_list.csh)
-                    int crudoX = s & 15;
-                    int crudoZ = (s >> 4) & 15;
-                    int crudoY = (s >> 8) & 3;
+                    int s = (((sy & mY) * bz) + (sz & mZ)) * bx + (sx & mX);
+                    // EL DESPEJE DEL SHADER (bloom_list.csh), derivado de la caja.
+                    int crudoX = s & mX;
+                    int crudoZ = (s >> shZ) & mZ;
+                    int crudoY = (s >> shY) & mY;
                     // EL DESPEJE COMPENSADO (espejo de bloom_list.csh): el slot es una mascara de
                     // la coordenada de MUNDO y el origen NO esta alineado (`ensureAnchor` lo pone
                     // en `anchor - BOX/2`), asi que hay que restar `(org & mascara)` antes de
-                    // enmascarar. Sin esto el halo sale a 96 bloques del emisor: landmine 163,
-                    // que ya se pago una vez con el albedo. (x_x)
-                    assertEquals(dx, (crudoX - (ox & 15)) & 15, "X local del slot");
-                    assertEquals(dy, (crudoY - (oy & 3)) & 3, "Y local del slot");
-                    assertEquals(dz, (crudoZ - (oz & 15)) & 15, "Z local del slot");
+                    // enmascarar. Sin esto el halo sale a 96 bloques del emisor: landmine 163. (x_x)
+                    assertEquals(dx, (crudoX - (ox & mX)) & mX, "X local del slot");
+                    assertEquals(dy, (crudoY - (oy & mY)) & mY, "Y local del slot");
+                    assertEquals(dz, (crudoZ - (oz & mZ)) & mZ, "Z local del slot");
                 }
             }
         }

@@ -34,7 +34,7 @@
  * mas caro (lattice 4 daria 16.384 px de lado = 1 GB) => el lattice por defecto es 1 (2.048 px, 4 MB).
  * Espejo en `organellium_shadow.glsl` y en `OrganelliumField.SHADOW_TILES_ROW`. (o_-)</p>
  */
-const int SHADOW_TILES_ROW = 32;
+const int SHADOW_TILES_ROW = 64;   // [DELTA] S5-L128: ceil(sqrt(4096)) con BOX_Y=16 (x_x)
 /**
  * [DELTA] (2026-11-14) LA RESOLUCION DEL CAMPO, EN UN SOLO SITIO: <b>1 muestra por bloque</b>.
  *
@@ -63,7 +63,7 @@ const int TILES_PER_ROW = 16;
 // ESPEJO de `VoxelOccupancyBuffer.BOX_X/Y/Z` (ver el comentario de `organellium_field.glsl`).
 // [DELTA] S4 (2026-11-20): 16x4x16 = +-128 bloques en XZ. (o_-)
 const int BOX_X = 16;
-const int BOX_Y = 4;
+const int BOX_Y = 16;
 const int BOX_Z = 16;
 // [DELTA] S4 (2026-11-20): ver el comentario de arriba (`SLOTS` se declara aqui, despues de BOX_*).
 const uint SLOTS = uint(BOX_X * BOX_Y * BOX_Z);
