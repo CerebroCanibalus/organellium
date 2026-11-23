@@ -43,7 +43,14 @@ function Invoke-Captura([string]$tag, [string]$extraCfg) {
         '-Tag', $tag, '-Sha', $Sha, '-Escena', 'l128zoom', '-KeepSaves', '-Fov', '0.0',
         '-Sonda', $Sonda)
     if (-not [string]::IsNullOrWhiteSpace($extraCfg)) { $argv += @('-ExtraCfg', $extraCfg) }
-    & powershell @argv 2>&1 | ForEach-Object { $_.Trim() } | Out-Null
+    # [DELTA] S5-V3h: `"$_"` y no `$_.Trim()`: el stderr del hijo llega como ErrorRecord, que no tiene
+    # `.Trim()`, y con `$ErrorActionPreference = Stop` eso ABORTA la corrida (medido en la primera
+    # pasada de este script). (x_x)
+    $salida = & powershell @argv 2>&1 | ForEach-Object { "$_" }
+    if ($LASTEXITCODE -ne 0) {
+        throw ('la captura ' + $tag + ' fallo (exit ' + $LASTEXITCODE + '): '
+            + (($salida | Select-Object -Last 6) -join ' | '))
+    }
     $png = Join-Path $Wt ('build/shots/' + $tag + '/screenshots/shot.png')
     if (-not (Test-Path $png)) { throw ('la corrida ' + $tag + ' no dejo foto en ' + $png) }
     return $png
