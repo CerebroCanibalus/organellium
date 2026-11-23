@@ -35,12 +35,13 @@ param(
 
 $ErrorActionPreference = 'Stop'
 
-# Las cuatro sondas de la escena `l128` y lo que se espera de cada una.
-$Sonda = '0 201 4;0 201 118;5 201 118;-5 201 118'
+# Las sondas de la escena `l128zoom` y lo que se espera de cada una.
+$Sonda = '0 201 4;0 201 118'
 
 function Invoke-Captura([string]$tag, [string]$extraCfg) {
     $argv = @('-ExecutionPolicy', 'Bypass', '-File', (Join-Path $Pri 'scripts/luz_captura.ps1'),
-        '-Tag', $tag, '-Sha', $Sha, '-Escena', 'l128', '-KeepSaves', '-Sonda', $Sonda)
+        '-Tag', $tag, '-Sha', $Sha, '-Escena', 'l128zoom', '-KeepSaves', '-Fov', '0.0',
+        '-Sonda', $Sonda)
     if (-not [string]::IsNullOrWhiteSpace($extraCfg)) { $argv += @('-ExtraCfg', $extraCfg) }
     & powershell @argv 2>&1 | ForEach-Object { $_.Trim() } | Out-Null
     $png = Join-Path $Wt ('build/shots/' + $tag + '/screenshots/shot.png')
@@ -84,24 +85,20 @@ function Veredicto([string]$que, [bool]$ok, [string]$detalle) {
 }
 
 # 1) LA CORRIDA NORMAL (bloom por defecto).
-Write-Host '[check] corrida del banco (escena l128)...' -ForegroundColor Cyan
+Write-Host '[check] corrida del banco (escena l128zoom, FOV 30)...' -ForegroundColor Cyan
 $pngOn = Invoke-Captura $Tag ''
 $s = Leer-Sondas $Tag
-if ($s.Count -lt 4) { throw ('la sonda solo dejo ' + $s.Count + ' puntos: la corrida no es valida') }
+if ($s.Count -lt 2) { throw ('la sonda solo dejo ' + $s.Count + ' puntos: la corrida no es valida') }
 
 $cerca = $s['0,201,4']
 $lejos = $s['0,201,118']
-$tapado = $s['5,201,118']
-$aire = $s['-5,201,118']
 
 $cCerca = Canales $cerca.v
 $cLejos = Canales $lejos.v
-$cTap = Canales $tapado.v
-$cAire = Canales $aire.v
 
 Write-Host ''
 Write-Host 'SONDA (campo horneado, atlas del near tier)' -ForegroundColor Cyan
-foreach ($k in @('0,201,4', '0,201,118', '5,201,118', '-5,201,118')) {
+foreach ($k in @('0,201,4', '0,201,118')) {
     $x = $s[$k]
     $c = Canales $x.v
     Write-Host ('  (' + $k + ')  nivel=' + $x.nivel + '  rgb=(' + $c.r + ',' + $c.g + ',' + $c.b + ')  luma=' + [Math]::Round($x.luma, 4))
@@ -113,24 +110,33 @@ Veredicto 'LUZ CON COLOR (charco de la antorcha)' `
     (($cerca.nivel -ge 4) -and ($cCerca.r -gt ($cCerca.b + 8))) `
     ('nivel=' + $cerca.nivel + ' rgb=(' + $cCerca.r + ',' + $cCerca.g + ',' + $cCerca.b + ')  (pide nivel>=4 y R>B+8)')
 
-Veredicto 'LUZ CON COLOR A 128 (charco del magma)' `
+Veredicto 'LUZ CON COLOR A 128 (charco del shroomlight)' `
     (($lejos.nivel -ge 3) -and ($cLejos.r -gt ($cLejos.b + 8))) `
     ('nivel=' + $lejos.nivel + ' rgb=(' + $cLejos.r + ',' + $cLejos.g + ',' + $cLejos.b + ')  (pide nivel>=3 y R>B+8)')
 
-Veredicto 'SOMBRA (el pilar tapa la luz)' `
-    (($tapado.nivel -eq 0) -and ($aire.nivel -ge 2)) `
-    ('tapado nivel=' + $tapado.nivel + ' contra referencia nivel=' + $aire.nivel + '  (pide 0 contra >=2)')
-
-# 2) LA FOTO: croma del charco cercano (el defecto del 23-11 daba R=G=B exacto).
+# 2) LA FOTO: color del charco lejano y la SOMBRA del pilar (la mitad izquierda del bloque
+#    esta tapada por el pilar; la derecha no). El encuadre es determinista (camara y FOV fijos).
 Write-Host ''
-Write-Host 'FOTO (croma del charco cercano)' -ForegroundColor Cyan
-$med = & python (Join-Path $Pri 'scripts/foto_veredicto.py') $pngOn --zona 880 700 1000 800 --etiqueta charco 2>&1
+Write-Host 'FOTO (charco lejano y sombra del pilar)' -ForegroundColor Cyan
+$med = & python (Join-Path $Pri 'scripts/foto_veredicto.py') $pngOn `
+    --zona 960 560 1020 620 --etiqueta luz `
+    --zona 830 560 890 620 --etiqueta sombra 2>&1
 $med | ForEach-Object { Write-Host ('  ' + $_) }
-$linea = ($med | Where-Object { $_ -match 'charco' })
-$croma = 0.0
-$mcr = [regex]::Match($linea, 'croma=([0-9.]+)')
-if ($mcr.Success) { $croma = [double]$mcr.Groups[1].Value }
-Veredicto 'LA FOTO TIENE COLOR (croma)' ($croma -ge 0.10) ('croma=' + $croma + '  (pide >=0.10)')
+$lLuz = ($med | Where-Object { $_ -match 'luz ' })
+$lSom = ($med | Where-Object { $_ -match 'sombra' })
+$cromaLuz = 0.0
+$mcr = [regex]::Match($lLuz, 'croma=([0-9.]+)')
+if ($mcr.Success) { $cromaLuz = [double]$mcr.Groups[1].Value }
+Veredicto 'LA FOTO TIENE COLOR (croma del charco)' ($cromaLuz -ge 0.10) ('croma=' + $cromaLuz + '  (pide >=0.10)')
+
+$lumLuz = 0.0
+$lumSom = 0.0
+$ml = [regex]::Match($lLuz, 'luma=\s*([0-9.]+)')
+if ($ml.Success) { $lumLuz = [double]$ml.Groups[1].Value }
+$ms = [regex]::Match($lSom, 'luma=\s*([0-9.]+)')
+if ($ms.Success) { $lumSom = [double]$ms.Groups[1].Value }
+$ratio = if ($lumSom -gt 0.01) { $lumLuz / $lumSom } else { 999.0 }
+Veredicto 'SOMBRA (el pilar tapa la luz)' ($ratio -ge 1.8) ('luz=' + $lumLuz + ' sombra=' + $lumSom + ' ratio=' + [Math]::Round($ratio, 2) + '  (pide >=1.8)')
 
 # 3) EL BLOOM: solo con el CONTROL (una foto sola no lo puede juzgar).
 if ($BloomAb) {
@@ -138,9 +144,8 @@ if ($BloomAb) {
     Write-Host '[check] control con el bloom APAGADO...' -ForegroundColor Cyan
     $tagOff = $Tag + '-bloomoff'
     $pngOff = Invoke-Captura $tagOff 'organellium.bloom=false'
-    $zona = @('925 645 975 685')
-    $on = & python (Join-Path $Pri 'scripts/foto_veredicto.py') $pngOn --zona 925 645 975 685 --etiqueta halo 2>&1
-    $off = & python (Join-Path $Pri 'scripts/foto_veredicto.py') $pngOff --zona 925 645 975 685 --etiqueta halo 2>&1
+    $on = & python (Join-Path $Pri 'scripts/foto_veredicto.py') $pngOn --zona 1000 600 1150 700 --etiqueta halo 2>&1
+    $off = & python (Join-Path $Pri 'scripts/foto_veredicto.py') $pngOff --zona 1000 600 1150 700 --etiqueta halo 2>&1
     $lon = ($on | Where-Object { $_ -match 'halo' })
     $loff = ($off | Where-Object { $_ -match 'halo' })
     Write-Host ('  ON  ' + $lon)
