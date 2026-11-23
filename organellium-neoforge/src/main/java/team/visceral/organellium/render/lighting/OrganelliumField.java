@@ -2902,6 +2902,8 @@ public static final int ATLAS_H_TOTAL = ATLAS_H;
         }
         sondaUltimaLuma = luma;
         sondaFijaN++;
+        // [DELTA] S5-L128: el fade de la caja en ESTE bloque (espejo de `orgFieldFade`). (o_-)
+        float fade = fadeDeCaja(sondaFijaX, sondaFijaY, sondaFijaZ);
         // [DELTA] (2026-11-19, T2-A2) **EL TECHO DE LA SECCION, EN LA MISMA LECTURA (G8).**
         // "El charco no supera a la fuente" se puede medir sin foto: el maximo de luma del TILE al
         // que pertenece la sonda no puede pasar del nivel de la fuente. Se publica el maximo y el
@@ -2921,13 +2923,44 @@ public static final int ATLAS_H_TOTAL = ATLAS_H;
             }
         }
         Initializer.LOGGER.info("[sonda fija] n={} ({},{},{}) slot={} texel=({},{}) v=0x{} nivel={} "
-                        + "luma={} salto={} maxSalto={} cambios={} maxTileLuma={} nivelDelMax={}",
+                        + "luma={} fade={} autoridad={} salto={} maxSalto={} cambios={} maxTileLuma={} nivelDelMax={}",
                 sondaFijaN, sondaFijaX, sondaFijaY, sondaFijaZ, slot, texelX, texelY,
                 Integer.toHexString(v), a * 15 / 255,
                 String.format(java.util.Locale.ROOT, "%.5f", luma),
+                String.format(java.util.Locale.ROOT, "%.3f", fade),
+                String.format(java.util.Locale.ROOT, "%.3f", (a / 255f) * fade),
                 String.format(java.util.Locale.ROOT, "%.5f", salto),
                 String.format(java.util.Locale.ROOT, "%.5f", sondaMaxSalto), sondaCambios,
                 String.format(java.util.Locale.ROOT, "%.5f", maxLuma255 / 255.0f), maxNivel);
+    }
+
+    /**
+     * [DELTA] S5-L128 (2026-11-23): EL FADE DE LA CAJA, EN LA SONDA.
+     *
+     * <p>ESPEJO de `orgFieldFade` (`organellium_field.glsl`): 1 dentro, 0 en el borde de 8 bloques.
+     * Sin este numero la sonda dice si el CAMPO tiene luz en un bloque, pero NO si el shader la va a
+     * usar: a 128 bloques del jugador la luz puede estar en el atlas y aun asi no aplicarse porque el
+     * bloque cae en el fade o fuera de la caja. `autoridad = nivel/15 * fade` es lo que el vertice
+     * pinta, y es el numero de la META de lanzamiento (`docs/plans/lanzamiento-lumina.md`). (⌒‿⌒)</p>
+     */
+    private static float fadeDeCaja(int x, int y, int z) {
+        int ox = VoxelOccupancyBuffer.originSx();
+        if (ox == Integer.MIN_VALUE) {
+            return 0f;
+        }
+        float[] rel = {x - (float) ox * 16,
+                y - (float) VoxelOccupancyBuffer.originSy() * 16,
+                z - (float) VoxelOccupancyBuffer.originSz() * 16};
+        float[] ext = {VoxelOccupancyBuffer.BOX_X * 16f, VoxelOccupancyBuffer.BOX_Y * 16f,
+                VoxelOccupancyBuffer.BOX_Z * 16f};
+        float edge = Float.MAX_VALUE;
+        for (int i = 0; i < 3; i++) {
+            if (rel[i] < 0f || rel[i] >= ext[i]) {
+                return 0f;                      // fuera de la caja: el shader no lee el campo
+            }
+            edge = Math.min(edge, Math.min(rel[i], ext[i] - rel[i]));
+        }
+        return Math.max(0f, Math.min(1f, edge / 8f));
     }
 
     /** [DELTA] T3-l: el conteo. Si `conTinte` es 0 y el host dice 44, el viaje esta roto. (x_x) */

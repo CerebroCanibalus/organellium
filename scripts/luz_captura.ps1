@@ -965,6 +965,79 @@ elseif ($Escena -eq 'material') {
         'tp @s 0 204 0 0 90;wait 160')
     Write-Host '[captura] escena=material (sala simetrica piedra|hierba, antorchas en espejo: G7b con niveldebug)'
 }
+elseif ($Escena -eq 'gate128') {
+    # ============ EL GATE DE LANZAMIENTO: LA CALIDAD A 128 BLOQUES (2026-11-23) ============
+    # QUE MIDE: si el volumen de ALTA calidad (el near tier) CUBRE +-128 bloques en X, Y y Z. Ese
+    # volumen es el unico que aporta oclusion de bloque, color de la fuente, sombra y bloom; fuera de
+    # el manda el far tier (celdas de 8) o el lightmap de vanilla. Es la META de lanzamiento
+    # (`docs/plans/lanzamiento-lumina.md`).
+    #
+    # POR QUE HAY QUE MEDIRLO: la caja se ancla a la SECCION del jugador (`anchoredOrigin` /
+    # `stickyAnchored`) y su borde tiene un FADE de 8 bloques, asi que el radio de calidad NO es un
+    # numero fijo: depende del alineamiento. Aqui se mide.
+    #
+    # EL INSTRUMENTO (w=4, `organellium.light.field.niveldebug=true`):
+    #   R = alfa del campo = cobertura * fade   -> 1 = manda el near tier (calidad completa)
+    #   G = luma del rgb del campo
+    #   B = nivel de bloque de VANILLA / 15
+    # R=1 => calidad completa; R=0 con B>0 => SOLO vanilla (sin sombra/color/bloom). OJO: el alfa YA
+    # lleva el fade de 8 bloques, asi que R=1 exige estar 8 bloques DENTRO del borde de la caja.
+    #
+    # DOS ESCENAS, DOS CORRIDAS (el tope del arnes son ~211 s de reloj y el horneado se come ~90):
+    #   gate128  => h   : camara (0,265,0) mirando +X, faroles en el suelo a 96..152 => el RADIO en X
+    #   gate128v => dn  : camara (0,184,-60) ABAJO, farol a -128 (la caja Y baja a -136 => DENTRO)
+    #              up  : misma camara ARRIBA, farol a +128 (la caja Y sube a +119 => FUERA)
+    #
+    # TRES TRAMPAS QUE SE PAGARON MIDIENDO ESTA ESCENA (23-11):
+    #  1) VACIAR HASTA ARRIBA. Con aire solo a 197..233 el `fill` cavo un TUNEL dentro de una montana
+    #     y desde la camara a y=265 no se veia el suelo. Ahora se barre 197..319 (hasta el techo del
+    #     mundo): nada puede tapar la linea de vista.
+    #  2) EL TECHO NO PUEDE PASAR DE y=319 (limite del mundo en 1.21). Con el farol de `up` a y=327
+    #     el `setblock` se RECHAZO EN SILENCIO y la foto salio con la LUNA en el cenit.
+    #  3) EL HORNEADO TERMINA TARDE: el log dio `tilesValidos=2240/4096` en la foto y `4096/4096`
+    #     nueve segundos DESPUES. Un `wait` corto mide un campo a medio hornear (los charcos salen
+    #     AZULES = solo vanilla) y se lee como si la caja no llegara. De ahi `wait 1900` (95 s).
+    $Cmds = ('gamerule sendCommandFeedback false;gamerule doDaylightCycle false;' +
+        'time set 23000;weather clear;gamemode spectator;wait 20;')
+    # SUELO, no pared: el campo se muestrea en el BLOQUE DE DETRAS de la cara, y en una pared de
+    # piedra ese bloque es SOLIDO (la cobertura sale 0, medido). En un suelo el bloque de la cara
+    # superior es el propio farol o el aire de encima: cobertura 1. (x_x)
+    #
+    # OJO CON LA FOV: la de estas capturas es **105** (vertical), no 70. Con 70 la proyeccion cae en
+    # otro pixel y se lee la luna, el cielo o el charco de al lado. Medido: tres corridas leyendo el
+    # pixel equivocado.
+    $Cmds = ('gamerule sendCommandFeedback false;gamerule doDaylightCycle false;' +
+        'time set 23000;weather clear;gamemode spectator;wait 20;')
+    # Aire hasta el techo del mundo (197..319) en el corredor: nada puede tapar la vista.
+    for ($z = -12; $z -le 12; $z += 1) {
+        $Cmds += "fill -8 197 $z 164 319 $z minecraft:air;wait 2;"
+    }
+    $Cmds += 'fill 80 199 -12 164 199 12 minecraft:smooth_stone;wait 4;'
+    foreach ($x in @(96, 112, 120, 124, 128, 136, 144, 152)) {
+        $Cmds += "setblock $x 199 0 minecraft:sea_lantern;wait 1;"
+    }
+    $Cmds += ('tp @s 0 265 0 -90 40;wait 1900;organellium shot h;wait 200')
+    Write-Host '[captura] escena=gate128 (faroles 96..152 en un SUELO: el radio del near tier en X)'
+}
+elseif ($Escena -eq 'gate128v') {
+    # ============ EL GATE DE LANZAMIENTO, EJE VERTICAL (2026-11-23) ============
+    # Ver el comentario de `gate128`. Aqui solo cambia el eje: una columna despejada en z=-60 con
+    # suelo a y=55 (farol a -128 de la camara a y=184) y techo a y=313 (farol a +128).
+    # El farol de arriba queda FUERA de la caja por construccion (la caja sube a 127-local), y el de
+    # abajo DENTRO (baja a -128-local): la foto dice si eso se ve en la luz.
+    $Cmds = ('gamerule sendCommandFeedback false;gamerule doDaylightCycle false;' +
+        'time set 23000;weather clear;gamemode spectator;wait 20;')
+    for ($z = -76; $z -le -44; $z += 1) {
+        $Cmds += "fill -16 56 $z 16 312 $z minecraft:air;wait 2;"
+    }
+    $Cmds += ('fill -16 55 -76 16 55 -44 minecraft:smooth_stone;wait 3;' +
+        'setblock 0 56 -60 minecraft:sea_lantern;wait 1;' +
+        'fill -16 313 -76 16 313 -44 minecraft:smooth_stone;wait 3;' +
+        'setblock 0 312 -60 minecraft:sea_lantern;wait 2;')
+    $Cmds += ('tp @s 0 184 -60 0 90;wait 1900;organellium shot dn;wait 100;' +
+        'tp @s 0 184 -60 0 -90;wait 300;organellium shot up;wait 200')
+    Write-Host '[captura] escena=gate128v (faroles a -128 y +128 de la camara: el borde vertical medido)'
+}
 elseif ($Escena -ne 'ninguna') {
     throw ("escena desconocida: '" + $Escena + "' (sala|pasillo|dinamica|dinamica64|noche|dimension|cristal|cueva|material|ninguna)")
 }
