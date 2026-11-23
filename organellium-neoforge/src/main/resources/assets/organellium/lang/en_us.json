@@ -41,7 +41,7 @@
   "organellium.options.lumina.quality.high": "High",
   "organellium.options.lumina.entity_shadows.name": "Dynamic entity shadows",
   "organellium.options.lumina.bloom3d.name": "Bloom 3D",
-  "organellium.options.lumina.bloom3d.tooltip": "Soft glow around light sources (torches, lava, fire). It is computed from the LIGHT, not from the image, so the sky and bright surfaces do not glow. EXPERIMENTAL and OFF by default: it has no depth occlusion yet, so a light hidden behind a wall still leaves its halo. Applies on restart.",
+  "organellium.options.lumina.bloom3d.tooltip": "Soft glow around light sources (torches, lava, fire). It is computed from the LIGHT, not from the image, so the sky and bright surfaces do not glow. The halo is occluded by the world depth: a light hidden behind a wall does not glow through it. Applies on restart.",
   "organellium.options.lumina.entity_shadows.tooltip": "Mobs cast their own silhouette onto the light that illuminates them, so a zombie standing next to a torch darkens the wall behind it. Takes effect after restarting the game.",
   "organellium.options.lumina.block_shadows.name": "Dynamic block shadows",
   "organellium.options.lumina.block_shadows.tooltip": "Solid blocks block the light, so a wall casts a shadow. With this off the lighting is flat and the light passes through walls. Takes effect after restarting the game.",

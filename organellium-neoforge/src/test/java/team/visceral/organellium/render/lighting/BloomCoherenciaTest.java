@@ -185,8 +185,8 @@ class BloomCoherenciaTest {
         String java = leer(JAVA.resolve("OrganelliumBloom.java"));
         assertTrue(java.contains("PUSH_SPLAT.putFloat(PROJ_Y)"), "el Java tiene que escribir projY");
         assertTrue(java.contains("PROJ_Y = proj.m11()"), "projY es la P[1][1] de la proyeccion");
-        assertTrue(java.contains("PUSH_SPLAT_BYTES = 96"),
-                "el push mide 96 B (mat4 64 + vec2 8 + 2f 8 + 3u 12 + projY 4)");
+        assertTrue(java.contains("PUSH_SPLAT_BYTES = 112"),
+                "el push mide 112 B (mat4 64 + vec2 8 + 2f 8 + 3u 12 + projY 4 + vec4 prof 16)");
     }
 
     /**

@@ -9,8 +9,11 @@ import net.neoforged.fml.common.EventBusSubscriber;
 import net.neoforged.neoforge.client.event.RenderLevelStageEvent;
 import net.vulkanmod.vulkan.Renderer;
 import net.vulkanmod.vulkan.VRenderSystem;
+import net.vulkanmod.vulkan.Vulkan;
+import net.vulkanmod.vulkan.framebuffer.SwapChain;
 import net.vulkanmod.vulkan.memory.MemoryTypes;
 import net.vulkanmod.vulkan.memory.StorageBuffer;
+import net.vulkanmod.vulkan.pass.MainPass;
 import net.vulkanmod.vulkan.shader.ComputePipeline;
 import net.vulkanmod.vulkan.shader.GraphicsPipeline;
 import net.vulkanmod.vulkan.shader.PipelineManager;
@@ -25,6 +28,7 @@ import org.lwjgl.opengl.GL11;
 import org.lwjgl.system.MemoryStack;
 import org.lwjgl.vulkan.VkBufferMemoryBarrier;
 import org.lwjgl.vulkan.VkCommandBuffer;
+import org.lwjgl.vulkan.VkImageCopy;
 import org.lwjgl.vulkan.VK11;
 import team.visceral.organellium.Organellium;
 import team.visceral.organellium.glue.config.OrganelliumFlags;
@@ -98,23 +102,17 @@ public final class OrganelliumBloom {
     // LOS VALORES EFECTIVOS, LEIDOS UNA VEZ: EngineAutoConfig lee el fichero ENTERO por llamada y
     // esto se consulta por frame (un readAllLines por frame no se negocia). (o_-)
     /**
-     * [DELTA] S5-V2 (2026-11-23) <b>APAGADO POR DEFECTO: LE FALTA LA OCLUSION.</b>
+     * [DELTA] S5-V3 (2026-11-23) <b>ON POR DEFECTO, CON OCLUSION POR PROFUNDIDAD.</b>
      *
-     * <p>MEDIDO EN LA FOTO DEL GENERAL (23-11, partida real): con <b>3.153 emisores</b>
-     * (lava/incendio) el pase aditivo pintaba <b>halos de emisores SUBTERRANEOS sobre el pasto</b>:
-     * el splat proyecta el halo a la pantalla y el fragmento lo SUMA aunque entre la camara y la
-     * fuente haya 20 bloques de piedra. Con 4 antorchas de banco no se ve; con cuevas y lava debajo
-     * la pantalla se llena de manchas y el color del terreno se pierde. NO es un ajuste de tope ni
-     * de alcance: es que falta el DATO.</p>
+     * <p>MEDIDO EN LA FOTO DEL GENERAL (23-11): con <b>3.153 emisores</b> (lava/incendio) el pase
+     * aditivo pintaba halos de fuentes SUBTERRANEAS sobre el pasto, porque no sabia que hay delante
+     * del pixel. Ahora el {@code bloom_splat} muestrea la profundidad del mundo por texel y descarta
+     * el halo cuando la geometria esta DELANTE del emisor (ver {@code copiarProfundidad}).</p>
      *
-     * <p>La solucion de fondo esta disenada en `docs/plans/lumina-rendimiento.md` 5-bis: el
-     * `bloom_splat` muestrea la PROFUNDIDAD de la escena por texel y descarta el halo cuando la
-     * geometria esta DELANTE del emisor. Hasta que exista y se mida, el efecto se queda APAGADO: un
-     * bloom que miente es peor que ningun bloom. (x_x)</p>
-     *
-     * <p>El flag de desarrollo `organellium.bloom=true` (archivo del motor o `-D`) SIGUE pudiendo
-     * encenderlo para un A/B o para revisar la pieza, y el interruptor del jugador (<b>"Bloom
-     * 3D"</b>) tambien; lo que cambia es el DEFAULT. (o_-)</p>
+     * <p>El DEFAULT sale del archivo del jugador (`config/organellium-light.properties`), que es lo
+     * que escribe el interruptor <b>"Bloom 3D"</b> de Opciones -&gt; LUMINA. El flag de desarrollo
+     * `organellium.bloom` (archivo del motor o `-D`) SIGUE MANDANDO: el arnes escribe ahi y un A/B no
+     * puede depender del archivo del jugador (landmines 143 y 160). (o_-)</p>
      */
     public static final boolean ON = VULKAN && OrganelliumFlags.getBoolean(FLAG, onPorDefecto());
 
@@ -122,7 +120,7 @@ public final class OrganelliumBloom {
         try {
             return team.visceral.organellium.glue.config.LuminaConfig.bloom3dEnabled();
         } catch (Throwable t) {
-            return false;              // sin archivo legible se queda APAGADO: la duda no pinta. (o_-)
+            return true;               // sin archivo legible, el efecto esta medido: ON. (o_-)
         }
     }
     // GANANCIA. MEDIDO en `halos` (22-11, bloom-v2): con 0,55 el alma sumaba +0,31 de luma en el
@@ -161,8 +159,8 @@ public final class OrganelliumBloom {
     private static final int SLOTS = VoxelOccupancyBuffer.SLOTS;
 
     private static final int PUSH_LISTA_BYTES = 36;     // 3 ints + 3 floats + float + 2 uints
-    // mat4 (64) + vec2 (8) + 2 floats (8) + 3 uints (12) + float projY (4) = 96.
-    private static final int PUSH_SPLAT_BYTES = 96;
+    // mat4 (64) + vec2 (8) + 2 floats (8) + 3 uints (12) + float projY (4) + vec4 prof (16) = 112.
+    private static final int PUSH_SPLAT_BYTES = 112;
 
     private static final ByteBuffer PUSH_LISTA =
             ByteBuffer.allocateDirect(PUSH_LISTA_BYTES).order(ByteOrder.LITTLE_ENDIAN);
@@ -171,6 +169,9 @@ public final class OrganelliumBloom {
     private static final float[] MVP = new float[16];
     /** P[1][1] de la proyeccion del frame (escala vertical): bloques -> texeles en el splat. (o_-) */
     private static float PROJ_Y = 1.0f;
+    /** [DELTA] S5-V3: P[2][2] y P[3][2]: `dist = P32/(d + P22)` pasa el depth a BLOQUES de vista. */
+    private static float PROJ_22 = -1.0f;
+    private static float PROJ_32 = -1.0f;
 
     private static StorageBuffer lista;
     private static VulkanImage bloom;
@@ -179,6 +180,27 @@ public final class OrganelliumBloom {
     private static GraphicsPipeline pAdd;
     private static int ancho;
     private static int alto;
+
+    // ================== [DELTA] S5-V3 (2026-11-23): LA OCLUSION POR PROFUNDIDAD (⌒‿⌒) ==================
+    //
+    // EL DEFECTO QUE CIERRA (medido en la foto del General): el splat escribia el halo en 2D y el
+    // fragmento aditivo lo SUMABA aunque entre la camara y la fuente hubiera 20 bloques de piedra.
+    // Con 3.153 emisores (lava/incendio) la pantalla se llenaba de manchas y el color del terreno se
+    // perdia. Ahora cada texel compara la distancia de la ESCENA (la profundidad del mundo) con la
+    // del emisor: si hay geometria DELANTE, ese texel no recibe nada.
+    //
+    // DE DONDE SALE LA PROFUNDIDAD SIN TOCAR EL VENDOR: de la MISMA receta que usa la niebla
+    // (`DefaultMainPass.snapshotDepth`), que es codigo probado cada frame: cerrar el pase, copiar el
+    // depth a una imagen propia, dejarla en SHADER_READ_ONLY y devolver el original a
+    // DEPTH_STENCIL_ATTACHMENT. Y se reabre con `MainPass.rebindMainTarget()` (en la INTERFAZ, con
+    // loadOp=LOAD: no borra el frame). Los dos son API publica; no se edita `net/vulkanmod/**`.
+    private static VulkanImage profundidad;
+    private static boolean avisadoProfundidad;
+    /** 1x1: el descriptor del sampler tiene que ser valido aunque este frame no haya profundidad. */
+    private static VulkanImage PROFUNDIDAD_NULA;
+    /** 1 = el halo se ocluye con la profundidad (flag `organellium.bloom.oclusion`). */
+    private static final boolean OCLUIR =
+            OrganelliumFlags.getBoolean("organellium.bloom.oclusion", true);
 
     private static boolean fallo;
     private static boolean avisadoBind;
@@ -236,6 +258,11 @@ public final class OrganelliumBloom {
                 // GPU_MEM: el fill del contador y los atomicAdd de la lista se hacen en device.
                 lista = new StorageBuffer(LISTA_BYTES, MemoryTypes.GPU_MEM);
             }
+            if (PROFUNDIDAD_NULA == null) {
+                // [DELTA] S5-V3: el relleno del binding 2 cuando no hay profundidad este frame. (o_-)
+                PROFUNDIDAD_NULA = VulkanImage.createDepthImage(VK_FORMAT_D32_SFLOAT, 1, 1,
+                        VK_IMAGE_USAGE_SAMPLED_BIT, false, true);
+            }
             if (pLista == null) {
                 pLista = new ComputePipeline("basic/bloom_list/bloom_list",
                         new int[]{VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,
@@ -246,7 +273,10 @@ public final class OrganelliumBloom {
             }
             if (pSplat == null) {
                 pSplat = new ComputePipeline("basic/bloom_splat/bloom_splat",
-                        new int[]{VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE},
+                        new int[]{VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE,
+                                // [DELTA] S5-V3 (2026-11-23): la PROFUNDIDAD de la escena (binding 2):
+                                // sin ella el halo se pinta encima de lo que hay delante. (⌒‿⌒)
+                                VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER},
                         PUSH_SPLAT_BYTES);
             }
             if (pAdd == null) {
@@ -268,6 +298,77 @@ public final class OrganelliumBloom {
         }
     }
 
+    /**
+     * [DELTA] S5-V3 (2026-11-23) <b>LA PROFUNDIDAD DEL MUNDO, EN UNA IMAGEN PROPIA.</b>
+     *
+     * <p>Misma receta que {@code DefaultMainPass.snapshotDepth} (la que usa la niebla cada frame,
+     * probada): cerrar el pase, copiar el depth a una imagen del sistema, dejarla en
+     * SHADER_READ_ONLY y devolver el original a DEPTH_STENCIL_ATTACHMENT. NO se toca el vendor: se
+     * usan dos metodos publicos ({@code Renderer.endRenderPass} y {@code MainPass.rebindMainTarget},
+     * este ultimo en la INTERFAZ y con loadOp=LOAD).</p>
+     *
+     * <p>EL PASE SE QUEDA CERRADO a proposito: lo reabre {@code dibujar} justo antes del draw, y
+     * asi los dispatches del bloom corren FUERA del render pass (que es donde la spec los quiere).</p>
+     *
+     * @return true si `profundidad` se puede muestrear este frame.
+     */
+    private static boolean copiarProfundidad(int w, int h) {
+        if (!OCLUIR) {
+            return false;
+        }
+        SwapChain cadena = Vulkan.getSwapChain();
+        if (cadena == null) {
+            return false;
+        }
+        VulkanImage src = cadena.getDepthAttachment();
+        if (src == null || src.width != w || src.height != h) {
+            if (!avisadoProfundidad) {
+                avisadoProfundidad = true;
+                LOGGER.warn("[bloom] sin profundidad para ocluir (depth {}x{} contra ventana {}x{}):"
+                                + " el halo se pinta SIN oclusion (render scale o framebuffer ajeno)",
+                        src == null ? 0 : src.width, src == null ? 0 : src.height, w, h);
+            }
+            return false;
+        }
+
+        VkCommandBuffer cb = Renderer.getCommandBuffer();
+        Renderer.getInstance().endRenderPass(cb);          // idempotente: sin pase no hace nada. (o_-)
+        try (MemoryStack stack = MemoryStack.stackPush()) {
+            if (profundidad == null || profundidad.width != w || profundidad.height != h
+                    || profundidad.format != src.format) {
+                if (profundidad != null) {
+                    profundidad.free();
+                }
+                profundidad = VulkanImage.createDepthImage(src.format, w, h,
+                        VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_SAMPLED_BIT, false, true);
+            }
+            src.transitionImageLayout(stack, cb, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL);
+            profundidad.transitionImageLayout(stack, cb, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
+
+            VkImageCopy.Buffer region = VkImageCopy.calloc(1, stack);
+            region.srcSubresource().set(VK_IMAGE_ASPECT_DEPTH_BIT, 0, 0, 1);
+            region.srcOffset().set(0, 0, 0);
+            region.dstSubresource().set(VK_IMAGE_ASPECT_DEPTH_BIT, 0, 0, 1);
+            region.dstOffset().set(0, 0, 0);
+            region.extent().set(w, h, 1);
+            vkCmdCopyImage(cb, src.getId(), VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
+                    profundidad.getId(), VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, region);
+
+            profundidad.transitionImageLayout(stack, cb, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+            // EL ORIGINAL VUELVE A SU LAYOUT DE ATTACHMENT: si no, el proximo `beginRenderPass` lo
+            // pide con otro layout y la validacion (o el driver) revienta. (x_x)
+            src.transitionImageLayout(stack, cb, VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL);
+            return true;
+        } catch (Throwable t) {
+            if (!avisadoProfundidad) {
+                avisadoProfundidad = true;
+                LOGGER.error("[bloom] no pude copiar la profundidad ({}): el halo va SIN oclusion",
+                        t.toString());
+            }
+            return false;
+        }
+    }
+
     private static void dibujar(RenderLevelStageEvent event, Minecraft mc) {
         int w = mc.getWindow().getWidth();
         int h = mc.getWindow().getHeight();
@@ -284,6 +385,10 @@ public final class OrganelliumBloom {
         var cam = mc.gameRenderer.getMainCamera().getPosition();
         VkCommandBuffer cb = Renderer.getCommandBuffer();
 
+        // [DELTA] S5-V3: LA PROFUNDIDAD, ANTES DE LOS DISPATCHES (cierra el pase y lo deja cerrado;
+        // `dibujar` lo reabre con loadOp=LOAD antes del draw). (⌒‿⌒)
+        boolean conProfundidad = copiarProfundidad(w, h);
+
         // LA MISMA matriz que ve el terreno (el evento la trae): proyeccion x model-view. Las
         // posiciones de la lista ya son RELATIVAS A LA CAMARA, que es el espacio de este motor.
             Matrix4f proj = new Matrix4f(event.getProjectionMatrix());
@@ -292,6 +397,11 @@ public final class OrganelliumBloom {
             // La necesita el splat para pasar BLOQUES a texeles: sin ella el radio seria de pantalla
             // y una masa de lava volveria a salir en orbes. (o_-)
             PROJ_Y = proj.m11();
+            // [DELTA] S5-V3 (2026-11-23): los dos elementos que pasan el depth a BLOQUES de vista.
+            // `dist = P32 / (d + P22)` sale de despejar z en el clip y vale igual para la convencion
+            // GL y la de Vulkan: no se adivina ninguna. (o_-)
+            PROJ_22 = proj.m22();
+            PROJ_32 = proj.m32();
 
         try (MemoryStack stack = MemoryStack.stackPush()) {
             // 1) EL CONTADOR A CERO. `vkCmdFillBuffer` en device: 4 bytes, y hace falta barrera
@@ -374,12 +484,24 @@ public final class OrganelliumBloom {
             // [DELTA] S4-undecies (2026-11-22): la escala de la proyeccion (ver PROJ_Y). Sin este
             // numero el shader no puede convertir el radio del mundo a texeles. (o_-)
             PUSH_SPLAT.putFloat(PROJ_Y);
+            // [DELTA] S5-V3 (2026-11-23): LA OCLUSION. x/y = P22/P32 (depth -> bloques de vista),
+            // z = 1 si hay profundidad muestreable este frame, w reservado (alineacion de vec4). (o_-)
+            PUSH_SPLAT.putFloat(PROJ_22);
+            PUSH_SPLAT.putFloat(PROJ_32);
+            PUSH_SPLAT.putFloat(conProfundidad ? 1.0f : 0.0f);
+            PUSH_SPLAT.putFloat(0.0f);
             PUSH_SPLAT.flip();
             pSplat.bind(cb);
             pSplat.pushConstants(cb, PUSH_SPLAT);
             pSplat.bindResources(cb,
                     new ComputePipeline.BufferResource(lista.getId(), 0, VK_WHOLE_SIZE),
-                    new ComputePipeline.StorageImageResource(bloom.getImageView()));
+                    new ComputePipeline.StorageImageResource(bloom.getImageView()),
+                    // [DELTA] S5-V3: la profundidad de la escena (o una 1x1 si este frame no la hay:
+                    // el descriptor tiene que ser VALIDO aunque el shader no la lea). (x_x)
+                    new ComputePipeline.SamplerResource(
+                            (conProfundidad ? profundidad : PROFUNDIDAD_NULA).getImageView(),
+                            (conProfundidad ? profundidad : PROFUNDIDAD_NULA).getSampler(),
+                            VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL));
             pSplat.dispatch(cb, (ancho + 7) / 8, (alto + 7) / 8, 1);
 
             // 4) LISTO PARA EL FRAGMENT: de GENERAL a SHADER_READ_ONLY, con el MISMO helper y las
@@ -390,6 +512,14 @@ public final class OrganelliumBloom {
                     VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_ACCESS_SHADER_WRITE_BIT,
                     VK_PIPELINE_STAGE_VERTEX_SHADER_BIT | VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT,
                     VK_ACCESS_SHADER_READ_BIT);
+        }
+
+        // [DELTA] S5-V3 (2026-11-23): REABRIR EL PASE DEL MUNDO. La copia de la profundidad lo
+        // cerro, y los dispatches corrieron fuera (donde la spec los quiere). `rebindMainTarget` es
+        // de la INTERFAZ `MainPass` y reabre con loadOp=LOAD: NO borra el frame. (⌒‿⌒)
+        MainPass principal = Renderer.getInstance().getMainPass();
+        if (principal != null) {
+            principal.rebindMainTarget();
         }
 
         OrganelliumBloomUniforms.actualizar(GANANCIA, MODO);

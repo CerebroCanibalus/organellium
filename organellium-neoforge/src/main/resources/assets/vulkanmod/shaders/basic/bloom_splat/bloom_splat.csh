@@ -29,6 +29,13 @@ layout (std430, binding = 0) readonly buffer ListData {
 // recorte a 1 aqui seria el mismo error que el `clampColor` del lightmap (landmine 130). (o_-)
 layout (binding = 1, rgba16f) writeonly uniform image2D bloomDest;
 
+// [DELTA] S5-V3 (2026-11-23) **LA PROFUNDIDAD DE LA ESCENA (la oclusion que faltaba).**
+//
+// Sin esto el halo se pintaba encima de lo que hubiera delante: con 3.153 emisores (lava/incendio)
+// la foto del General salio llena de manchas sobre el pasto. `centro` es el UV de ESTE texel del
+// atlas, y la profundidad es la del mundo a resolucion completa en el mismo espacio de pantalla.
+layout (binding = 2) uniform sampler2D escenaDepth;
+
 layout (push_constant) uniform SplatPush {
     mat4 mvp;               // 64 B, columna mayor (JOML)
     vec2 tam;               // resolucion del buffer del bloom
@@ -39,6 +46,9 @@ layout (push_constant) uniform SplatPush {
                             // 2 = NUCLEO + FALDA (la forma de un bloom de lente)
     uint voltearY;          // 1 = invertir la Y de la proyeccion
     float projY;            // P[1][1] de la proyeccion (1/tan(fovY/2)): pasa bloques a texeles
+    // [DELTA] S5-V3: x/y = P[2][2]/P[3][2] (depth -> bloques de vista), z = 1 si hay profundidad,
+    // w reservado (el bloque tiene que seguir siendo multiplo de vec4). (o_-)
+    vec4 prof;
 } pc;
 
 const uint ENTRADA = 8u;
@@ -53,6 +63,21 @@ void main() {
     vec2 centro = (vec2(px) + 0.5) / pc.tam;
     vec3 acc = vec3(0.0);
     uint n = min(lista[0], pc.tope);
+
+    // [DELTA] S5-V3 (2026-11-23) **LA DISTANCIA DE LA ESCENA EN ESTE TEXEL, UNA VEZ.**
+    //
+    // `dist = P32 / (d + P22)` sale de despejar la z de vista en el clip y vale para las dos
+    // convenciones de profundidad (GL y Vulkan): no se adivina ninguna. Es la MISMA cantidad que
+    // `clip.w` de un emisor (distancia sobre el eje de la vista, en bloques), asi que se comparan
+    // directamente. Si el denominador se va a cero (pixel sin geometria) no se ocluye nada. (x_x)
+    float dEscena = 1.0e30;
+    if (pc.prof.z > 0.5) {
+        float d = texture(escenaDepth, centro).r;
+        float den = d + pc.prof.x;
+        if (den > 1.0e-6) {
+            dEscena = clamp(pc.prof.y / den, 0.0, 1.0e5);
+        }
+    }
 
     for (uint i = 0u; i < n; i++) {
         uint b = 1u + i * ENTRADA;
@@ -85,6 +110,13 @@ void main() {
         // 2 unidades de ndc). Se acota por abajo para que una fuente lejana no desaparezca y por
         // arriba para que un bloque pegado a la camara no se coma la pantalla. (x_x)
         float prof = max(clip.w, 0.5);
+        // [DELTA] S5-V3 (2026-11-23) **LA OCLUSION: si la geometria esta DELANTE del emisor, este
+        // texel no recibe su halo.** El margen crece con la distancia y no baja de 0,75 bloques: el
+        // emisor viaja en el CENTRO del bloque, asi que su propia cara visible esta ~0,5 bloques por
+        // delante y un margen menor se comeria el halo de la lava al acercarse. (⌒‿⌒)
+        if (pc.prof.z > 0.5 && prof > dEscena + max(0.75, 0.05 * prof)) {
+            continue;
+        }
         float txPorBloque = pc.projY * 0.5 * pc.tam.y / prof;
         float r = clamp((pc.radio + pc.radioNivel * level) * txPorBloque, 2.0, 160.0);
         float d2 = dot(d, d);

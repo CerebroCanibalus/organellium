@@ -46,7 +46,7 @@
   "organellium.options.lumina.quality.high": "Alta",
   "organellium.options.lumina.entity_shadows.name": "Sombras dinámicas de entidades",
   "organellium.options.lumina.bloom3d.name": "Bloom 3D",
-  "organellium.options.lumina.bloom3d.tooltip": "Resplandor suave alrededor de las fuentes de luz (antorchas, lava, fuego). Se calcula desde la LUZ, no desde la imagen, asi que el cielo ni las superficies claras brillan de mas. EXPERIMENTAL y APAGADO por defecto: aun no tiene oclusion por profundidad, asi que una fuente tapada por un muro deja su halo. Se aplica al reiniciar.",
+  "organellium.options.lumina.bloom3d.tooltip": "Resplandor suave alrededor de las fuentes de luz (antorchas, lava, fuego). Se calcula desde la LUZ, no desde la imagen, asi que el cielo ni las superficies claras brillan de mas. El halo se ocluye con la profundidad del mundo: una luz tapada por un muro no brilla a traves. Se aplica al reiniciar.",
   "organellium.options.lumina.entity_shadows.tooltip": "Los mobs proyectan su propia silueta sobre la luz que los ilumina, así que un zombi junto a una antorcha oscurece la pared de detrás. Se aplica al reiniciar el juego.",
   "organellium.options.lumina.block_shadows.name": "Sombras dinámicas de bloques",
   "organellium.options.lumina.block_shadows.tooltip": "Los bloques sólidos tapan la luz, así que un muro hace sombra. Si lo apagas, la iluminación es plana y la luz atraviesa los muros. Se aplica al reiniciar el juego.",

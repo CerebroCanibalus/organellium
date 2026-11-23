@@ -60,6 +60,9 @@ class FieldShadersCompileTest {
     // validez de los slots, y hasta hoy no tenia gate offline: un error de GLSL ahi solo se veia al
     // abrir el cliente (y el bloom se apagaba en silencio). (⌒‿⌒)
     private static final String BLOOM_LIST = "/assets/vulkanmod/shaders/basic/bloom_list/bloom_list";
+    // [DELTA] S5-V3 (2026-11-23): el SPLAT del bloom, que ahora muestrea la PROFUNDIDAD (binding 2).
+    // Sin gate, un error de GLSL ahi solo se ve abriendo el cliente. (⌒‿⌒)
+    private static final String BLOOM_SPLAT = "/assets/vulkanmod/shaders/basic/bloom_splat/bloom_splat";
     private static final String TERRAIN = "/assets/vulkanmod/shaders/basic/terrain/terrain";
     private static final String TERRAIN_FADE = "/assets/vulkanmod/shaders/basic/terrain/terrain_fade";
 
@@ -80,6 +83,13 @@ class FieldShadersCompileTest {
     void bloomListComputesToSpirv() {
         assumeWindows();
         compile(BLOOM_LIST + ".csh", SPIRVUtils.ShaderKind.COMPUTE_SHADER);
+    }
+
+    /** [DELTA] S5-V3 (2026-11-23): el splat con la profundidad (binding 2 = la oclusion). (o_-) */
+    @Test
+    void bloomSplatComputesToSpirv() {
+        assumeWindows();
+        compile(BLOOM_SPLAT + ".csh", SPIRVUtils.ShaderKind.COMPUTE_SHADER);
     }
 
     /** [DELTA] (2026-11-14) el blur del composito compila (es la via de la sombra suave). (o_-) */

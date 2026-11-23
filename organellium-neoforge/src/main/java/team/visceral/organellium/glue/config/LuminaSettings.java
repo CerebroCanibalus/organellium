@@ -59,9 +59,9 @@ public final class LuminaSettings {
         s.resolution = resolveResolution(fileSource);
         s.entityShadows = resolve(fileSource, KEY_ENTITY_SHADOWS, false);
         s.blockShadows = resolve(fileSource, KEY_BLOCK_SHADOWS, true);
-        // [DELTA] S5-V2 (2026-11-23): OFF por defecto. Sin oclusion por profundidad el halo de un
-        // emisor tapado se pinta encima del terreno (medido con 3.153 emisores). (x_x)
-        s.bloom3d = resolve(fileSource, KEY_BLOOM3D, false);
+        // [DELTA] S5-V3 (2026-11-23): ON por defecto. El 23-11 se apago porque el halo de un emisor
+        // tapado se pintaba encima del terreno; el splat ya muestrea el depth y lo descarta. (⌒‿⌒)
+        s.bloom3d = resolve(fileSource, KEY_BLOOM3D, true);
         return s;
     }
 
