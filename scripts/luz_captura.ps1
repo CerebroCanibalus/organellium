@@ -430,7 +430,7 @@ elseif ($Escena -eq 'l128') {
         # shroomlight (z=126) el pilar (z=122..124) tapa el rayo a un punto que esta a la MISMA
         # distancia de la fuente que su referencia (8 bloques => nivel 7). Asi la pareja sombra/luz es
         # comparable: (5,201,118) tapado contra (-5,201,118) al aire.
-        'fill 4 201 122 6 206 124 minecraft:smooth_stone;wait 4;' +
+        'fill 4 201 122 6 206 124 minecraft:quartz_block;wait 4;' +
         'tp @s 0 204 -12 0 6;wait 240')
     Write-Host '[captura] escena=l128 (antorcha a 12, shroomlight a 140 y pilar: color, sombra y bloom a 128)'
 }
@@ -455,7 +455,7 @@ elseif ($Escena -eq 'l128zoom') {
     $Cmds += ('fill -32 200 -16 32 200 176 minecraft:smooth_stone;wait 6;' +
         'setblock 0 201 0 minecraft:torch;wait 2;' +
         'fill -2 201 126 2 206 130 minecraft:shroomlight;wait 4;' +
-        'fill 4 201 122 6 206 124 minecraft:smooth_stone;wait 4;' +
+        'fill 4 201 122 6 206 124 minecraft:quartz_block;wait 4;' +
         'tp @s 0 251 119 0 80;wait 240')
     Write-Host '[captura] escena=l128zoom (zoom a 128: camara a 50 bloques encima del pozo, pitch 80)'
 }

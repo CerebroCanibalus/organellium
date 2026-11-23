@@ -230,6 +230,10 @@ void main() {
 
     imageStore(bloomDest, px, vec4(clamp(acc, 0.0, 8.0), 1.0));
     if (pc.forma == 5u) {
-        imageStore(bloomDest, px, vec4(clamp(diag, 0.0, 1.0), 1.0));
+        // [DELTA] S5-V3h: ademas de clip.w (G) y vis (B), el ROJO dice CUANTOS emisores recorre el
+        // bucle (`n/16`): con n=0 el resto de canales es 0 y no se puede distinguir de "la entrada
+        // esta a cero". Con n=1, R=16. (x_x)
+        imageStore(bloomDest, px, vec4(clamp(float(n) / 16.0, 0.0, 1.0),
+                clamp(diag.x, 0.0, 1.0), clamp(diag.y, 0.0, 1.0), 1.0));
     }
 }
