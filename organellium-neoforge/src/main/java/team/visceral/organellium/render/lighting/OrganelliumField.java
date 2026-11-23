@@ -1096,9 +1096,23 @@ public static final int ATLAS_H_TOTAL = ATLAS_H;
      * nada (y con el tope de aplazos se hornearia antes de que la rejilla llegue). Se aparca con su
      * turno y `soltarParque` la devuelve a la cola cuando vence. (x_x)
      */
-    private static final int[] PARQUE = new int[SLOTS * 3];
+    private static final int[] PARQUE = new int[SLOTS * 2 * 3];
 
     private static int parqueCount;
+
+    /**
+     * [DELTA] S5-A4 (2026-11-22) <b>EL APARCADERO NO SE QUEDA CORTO, O SE PIERDEN SECCIONES.</b>
+     *
+     * <p>MEDIDO en la escena `visita` (telemetria del campo): `tilesValidos=308` con `apagados=716` y
+     * `pendientes=0`. O sea 716 secciones con el tile invalidado que NO estaban en la cola: el bombeo
+     * las aparcaba (128 por frame) mas rapido de lo que `soltarParque` las devolvia (cada 8 frames), el
+     * aparcadero -de solo `SLOTS` plazas- se llenaba, y `aplazarHorneado` devolvia `true` SIN
+     * aparcarlas: se tiraban. Nada las volvia a marcar, asi que su luz quedaba vieja para siempre.</p>
+     *
+     * <p>AHORA: caben `QUEUE_MAX` (2048 = la cola entera dos veces) y si aun asi no hay sitio, la
+     * seccion <b>se hornea</b> (devolver {@code false}): el aplazamiento es una optimizacion, jamas un
+     * agujero. (x_x)</p>
+     */
 
     /** Telemetria: cuantos aplazamientos se hicieron (si es 0, el gate no se ejecuto nunca). (o_-) */
     private static long aplazosTotal;
@@ -3343,8 +3357,9 @@ public static final int ATLAS_H_TOTAL = ATLAS_H;
         if (slot < 0 || slot >= SLOTS) {
             return false;
         }
-        if (APLAZOS[slot] >= APLAZO_MAX) {
-            return false;                  // tope: se hornea con lo que haya (landmine 169)
+        if (APLAZOS[slot] >= APLAZO_MAX || parqueCount >= QUEUE_MAX) {
+            // tope, o sin sitio en el aparcadero: se hornea con lo que haya (landmine 169) (x_x)
+            return false;
         }
         APLAZOS[slot]++;
         APLAZO_HASTA[slot] = frame + APLAZO_FRAMES;
