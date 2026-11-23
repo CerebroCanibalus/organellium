@@ -64,6 +64,7 @@ void main() {
     vec3 acc = vec3(0.0);
     float mejor = 0.0;
     uint n = min(lista[0], pc.tope);
+    vec3 diag = vec3(-1.0);
 
     // [DELTA] S5-V3f (2026-11-23) **EL INSTRUMENTO DE LA LISTA (`forma = 4`).**
     //
@@ -131,6 +132,14 @@ void main() {
         float vis = uintBitsToFloat(lista[b + 5u]);
 
         vec4 clip = pc.mvp * vec4(rel, 1.0);
+        // [DELTA] S5-V3g (2026-11-23) **EL INSTRUMENTO DE DENTRO DEL BUCLE (`forma = 5`).**
+        // Con `lista[0] = 1` y el atlas VACIO, el que lo tira es una de las tres condiciones de aqui.
+        // Se guarda del PRIMER emisor: R = clip.w/64 (0 = detras de la camara), G = vis (la
+        // transmitancia de la linea de vista), B = nivel/15. (x_x)
+        if (i == 0u) {
+            diag = vec3(clamp(clip.w / 64.0, 0.0, 1.0), clamp(vis, 0.0, 1.0),
+                    clamp(level / 15.0, 0.0, 1.0));
+        }
         if (clip.w <= 0.05) {
             continue;                       // detras de la camara
         }
@@ -220,4 +229,7 @@ void main() {
     }
 
     imageStore(bloomDest, px, vec4(clamp(acc, 0.0, 8.0), 1.0));
+    if (pc.forma == 5u) {
+        imageStore(bloomDest, px, vec4(clamp(diag, 0.0, 1.0), 1.0));
+    }
 }
