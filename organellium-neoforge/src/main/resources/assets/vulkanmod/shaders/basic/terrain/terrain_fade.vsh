@@ -105,22 +105,34 @@ void main() {
         propio *= orgEntityShadow(preWavePos);
         vec3 leyVanilla = blockTerm;
         vec3 brillo = mix(leyVanilla * tono, propio, autoridad);
-        // [DELTA] S5-P1a (2026-11-22) **EL CANAL ADITIVO DEL CAMPO LEJANO.**
+        // [DELTA] S5-P1a/P1b (2026-11-22) **LA COMPOSICION CONTINUA: NUESTRA LUZ SIEMPRE, VANILLA
+        // SOLO DONDE NO MANDAMOS, Y EL BORDE DE LA CAJA ENTREGA A VANILLA.**
         //
-        // EL DEFECTO QUE CIERRA (medido en `halos` y en `lejos-*`): la cola del far tier tiene que
+        // EL DEFECTO QUE CIERRA (medido en `halos` y en `lejos-*`): la cola del far tier tenia que
         // GANAR el maximo Y RECLAMAR autoridad para verse, porque esta composicion SUSTITUYE la luz de
         // vanilla. Con ese contrato una cola de 2/255 no se ve; subir la ganancia para que se vea
         // vuelve a pintar el anillo alrededor del pozo (landmine 200); y bajar el umbral de autoridad
         // (3/255) hace que la fuga del gather a traves de un muro reclame autoridad ENTERA y el REBOTE
         // se pinte como luz directa: la sombra desaparece (landmine 195).
         //
-        // LA REGLA: donde NUESTRO campo NO reclama autoridad (`fld.a == 0`: ni horneado, ni dinamica,
-        // ni far tier por encima del umbral), su luz se SUMA a la de vanilla en vez de sustituirla.
-        // Una cola de 2/255 es 2/255 de luz mas, sin umbral y sin tocar la sombra de vanilla. El borde
-        // del pozo NO cambia: ahi `fld.a > 0` y esta rama vale 0. El contenido de este RGB sin alfa es
-        // SOLO la luz directa del far tier (`field_splat.csh`), no el rebote ni la GI. (⌒‿⌒)
-        float sinCobertura = (fld.a > 0.0) ? 0.0 : 1.0;
-        brillo += propio * sinCobertura;
+        // LA FORMA (y el anillo que evita): la version anterior sumaba `propio` SOLO donde el alfa era
+        // exactamente 0. MEDIDO (A/B del charco cenital): eso dejaba un **anillo oscuro** en la
+        // transicion del alfa (donde `autoridad` pasa de 1 a 0 el `mix` recorta nuestro aporte y el
+        // sumando todavia no entra). Ahora el aporte propio NO se recorta en la transicion:
+        //
+        //     compuesto = suyo * (1 - autoridad) + propio
+        //     brillo    = mix(suyo, compuesto, fade)      // fade: 1 dentro de la caja, 0 en el borde
+        //
+        //   * donde mandamos (autoridad 1): `propio` (igual que antes, el pozo no se mueve);
+        //   * donde no hay emisor que alcance: `suyo + propio` (la cola se SUMA, sin umbral);
+        //   * en la transicion: el termino propio es el MISMO a los dos lados => no hay anillo;
+        //   * en el borde de la caja: `fade` entrega TODO a vanilla, asi que no hay doble cuenta ni
+        //     corte (el `fade` es `orgFieldFade`, la misma formula que el alfa del campo).
+        // El contenido de este RGB sin alfa es SOLO la luz directa del far tier (`field_splat.csh`),
+        // no el rebote ni la GI. (⌒‿⌒)
+        vec3 suyo = leyVanilla * tono;
+        vec3 compuesto = suyo * (1.0 - autoridad) + propio;
+        brillo = mix(suyo, compuesto, orgFieldFade(preWavePos));
         vec3 tinte = mix(vec3(1.0), Color.rgb, mix(1.0, 0.5, autoridad));
         // [DELTA] LUMINA 2.0 P1-fix (2026-11-18): **EL RECORTE VA AQUI, NO EN EL FRAMEBUFFER.**
         //

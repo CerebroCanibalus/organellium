@@ -282,6 +282,27 @@ vec4 orgFieldMask(vec3 blockWorld) {
  * por vertice en vez de 1; es el precio de que el campo sea continuo y tiene su propia medida (fps en
  * el A/B de P5). (o_O)</p>
  */
+/**
+ * [DELTA] S5-P1b (2026-11-22): EL FADE DEL BORDE DE LA CAJA (1 dentro, 0 en el borde de 8 bloques),
+ * en UNA sola formula. La usan `orgCampoGrad` (para el alfa del campo) y la composicion del terreno
+ * (para entregar a vanilla en el borde). Dos copias del mismo numero es como se cuela la landmine 175.
+ * (⌒‿⌒)
+ */
+float orgFieldFade(vec3 blockWorld) {
+    if (u_OrgField.w <= 0.0) {
+        return 0.0;
+    }
+    vec3 rel = blockWorld - u_OrgField.xyz;
+    vec3 ext = vec3(float(ORG_BOX_X * 16), float(ORG_BOX_Y * 16), float(ORG_BOX_Z * 16));
+    if (rel.x < 0.0 || rel.y < 0.0 || rel.z < 0.0
+            || rel.x >= ext.x || rel.y >= ext.y || rel.z >= ext.z) {
+        return 0.0;
+    }
+    float edge = min(min(min(rel.x, ext.x - rel.x), min(rel.y, ext.y - rel.y)),
+                      min(rel.z, ext.z - rel.z));
+    return clamp(edge / 8.0, 0.0, 1.0);
+}
+
 vec4 orgCampoGrad(vec3 blockWorld, out vec3 grad, bool conGradiente) {
     grad = vec3(0.0);
     if (u_OrgField.w <= 0.0) {
@@ -316,9 +337,8 @@ vec4 orgCampoGrad(vec3 blockWorld, out vec3 grad, bool conGradiente) {
         return vec4(0.0);
     }
     // Fade del borde: 8 bloques. Es lo que hace que la transicion campo -> vanilla sea continua.
-    float edge = min(min(min(rel.x, ext.x - rel.x), min(rel.y, ext.y - rel.y)),
-                      min(rel.z, ext.z - rel.z));
-    float fade = clamp(edge / 8.0, 0.0, 1.0);
+    // [DELTA] S5-P1b: la formula vive en `orgFieldFade` (la comparte la composicion del terreno).
+    float fade = orgFieldFade(blockWorld);
 
     // [DELTA] LUMINA 2.0 P5-bis (2026-11-18): **LAS MUESTRAS ESTAN EN EL CENTRO DEL BLOQUE.**
     //
