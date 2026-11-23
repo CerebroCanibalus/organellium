@@ -55,7 +55,23 @@ public final class VoxelOccupancyBuffer {
     // imagen) y el horneado cubre 1.024 secciones en vez de 256. El anillo sigue siendo potencia de 2
     // (16), asi que las mascaras `& (BOX_X - 1)` siguen siendo validas. (⌒‿⌒)
     public static final int BOX_X = 16;
-    public static final int BOX_Y = 4;
+    /**
+     * [DELTA] S5-P0-bis (2026-11-22): DE 4 A 6 SECCIONES EN Y (64 -> 96 bloques de alto).
+     *
+     * <p>MEDIDO EN CODIGO: el far tier usa la MISMA esquina de origen que este anillo y su rejilla
+     * (32x8x32 celdas de 8) son los mismos 256x64x256 bloques. O sea que la caja ES todo el dominio
+     * del motor de luz: fuera de ella no hay near NI far. Con 4 secciones el techo estaba en +-32
+     * bloques y por eso "a partir de una altura muy corta se pierde detalle": a 33 bloques sobre el
+     * suelo el terreno salia del campo del todo, no solo con menos resolucion.</p>
+     *
+     * <p>Con 8 secciones (y no 6) porque el anillo despeja el slot con `sy &amp; (BOX_Y - 1)`
+     * (landmine 162): 6 no es potencia de dos y dos secciones COLISIONAN en el mismo slot (medido con
+     * `BloomCoherenciaTest`: `expected 1 but was 3`). Con el ancla sesgada el jugador queda a 48
+     * bloques del techo (fuera del fade de 8) y por debajo hay 80: el valle desde una colina o desde
+     * un arbol alto entra en el campo. El coste es 2x slots (2.048) y el atlas de sombra pasa a 46
+     * filas; los dos numeros se DERIVAN y `SinEscaleraTest` los vigila. (⌒‿⌒)</p>
+     */
+    public static final int BOX_Y = 8;
     public static final int BOX_Z = 16;
     /** 256 secciones: 128x64x128 bloques. */
     public static final int SLOTS = BOX_X * BOX_Y * BOX_Z;
@@ -201,7 +217,12 @@ public final class VoxelOccupancyBuffer {
      */
     public static boolean ensureAnchor(int anchorSx, int anchorSy, int anchorSz) {
         int ox = anchorSx - BOX_X / 2;
-        int oy = anchorSy - BOX_Y / 2;
+        // [DELTA] S5-P0-bis (2026-11-22): EL SESGO HACIA ABAJO. La luz vive en el SUELO, y el
+        // jugador mira el suelo desde arriba mucho mas que el cielo desde abajo (que ademas no tiene
+        // bloques). Centrado, con 6 secciones, el jugador tendria 48 arriba y 48 abajo; sesgado deja
+        // 32 arriba (suficiente para que el fade del borde no lo toque) y 64 abajo. El -1 es lo que
+        // mantiene al jugador 2 secciones por debajo del techo. (o_-)
+        int oy = anchorSy - BOX_Y / 2 - 1;
         int oz = anchorSz - BOX_Z / 2;
         if (ox != originSx || oy != originSy || oz != originSz) {
             originSx = ox;

@@ -75,7 +75,13 @@ layout (push_constant) uniform SplatPush {
     // [DELTA] (2026-11-15) LA MASCARA DE SECCIONES SUCIAS: 256 bits, uno por TILE del atlas (el
     // `slot` del anillo coincide con el indice del bit). La pone la CPU cada frame; ver el early-out
     // de `main`. 8 uints = 32 B (el push pasa de 32 a 64 B, sobra: el limite es 128).
-    uint mask[32];
+    // [DELTA] S5-P0-bis (2026-11-22): 64 = ceil(2.048/32), la caja 16x8x16. Era 32 (1.024 bits) y con
+// la caja grande los slots 1.024..2.047 leen el bit de OTRA seccion y se recomponen cuando no toca
+// (o nunca). Lo cazo `ReboteFinoTest.elPushConstantDelSplatSonDieciseisUints` al subir la caja.
+// Es un literal y no un `const` porque GLSL no admite declaraciones dentro del bloque del push; la
+// puerta compara el TAMANO DEL STRUCT con `8 + ceil(SLOTS/32)`, asi que no puede desincronizarse
+// en silencio. (x_x)
+uint mask[64];
 } pc;
 
 // [DELTA] P2: la oclusion, el anillo y el layout del atlas, en un include COMPARTIDO con el

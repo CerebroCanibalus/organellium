@@ -34,7 +34,7 @@
  * mas caro (lattice 4 daria 16.384 px de lado = 1 GB) => el lattice por defecto es 1 (2.048 px, 4 MB).
  * Espejo en `organellium_shadow.glsl` y en `OrganelliumField.SHADOW_TILES_ROW`. (o_-)</p>
  */
-const int SHADOW_TILES_ROW = 32;
+const int SHADOW_TILES_ROW = 46;   // [DELTA] S5-P0-bis: ceil(sqrt(2048)) con BOX_Y=8 (x_x)
 /**
  * [DELTA] (2026-11-14) LA RESOLUCION DEL CAMPO, EN UN SOLO SITIO: <b>1 muestra por bloque</b>.
  *
