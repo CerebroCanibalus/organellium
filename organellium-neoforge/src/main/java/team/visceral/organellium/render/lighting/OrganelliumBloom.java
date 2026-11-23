@@ -395,7 +395,10 @@ public final class OrganelliumBloom {
         try (MemoryStack stack = MemoryStack.stackPush()) {
             // 1) EL CONTADOR A CERO. `vkCmdFillBuffer` en device: 4 bytes, y hace falta barrera
             //    porque la escribe TRANSFER y la leen los atomicAdd del compute.
-            vkCmdFillBuffer(cb, lista.getId(), 0L, Integer.BYTES, 0);
+            //    [DELTA] S5-V3f (2026-11-23): SE LLENA EL BUFFER ENTERO (4 KB, gratis) y no solo el
+            //    contador: la CENTINELA de `bloom_list` vive en el ultimo uint y tiene que nacer a 0
+            //    en cada frame, o "la lista corrio" se leeria del frame anterior. (o_-)
+            vkCmdFillBuffer(cb, lista.getId(), 0L, VK_WHOLE_SIZE, 0);
             VkBufferMemoryBarrier.Buffer b1 = VkBufferMemoryBarrier.calloc(4, stack);
             fillBarrier(b1.get(0), lista.getId(), 0L, VK_WHOLE_SIZE,
                     VK_ACCESS_TRANSFER_WRITE_BIT, VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT);

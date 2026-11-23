@@ -75,6 +75,14 @@ void main() {
     if (s >= SLOTS) {
         return;
     }
+    // [DELTA] S5-V3f (2026-11-23) **LA CENTINELA DE LA LISTA.** El hilo 0 escribe un valor conocido
+    // en el ULTIMO uint del buffer (`LISTA_UINTS = 1025` en Java: indices 0..1024; el 1024 no lo usa
+    // nadie porque el tope son 128 emisores). El splat lo lee: si NO esta, este dispatch no corrio
+    // (descriptor invalido o pase cerrado) y no es que "no hubiera emisores". Sin separar esas dos
+    // cosas se pierden corridas enteras. (x_x)
+    if (s == 0u) {
+        lista[1024] = 0xBEEFu;
+    }
     // [DELTA] S5-V (2026-11-23): si el registro de este slot no es de la seccion que le toca, no se
     // lee: sus emisores son de la seccion que SALIO de la caja (el halo fantasma). (x_x)
     if (!orgSlotValido(int(s), 2u)) {
@@ -84,6 +92,15 @@ void main() {
     if (count == 0u) {
         return;
     }
+    // [DELTA] S5-V3f (2026-11-23) **LA ESCALERA DEL INSTRUMENTO: hasta donde llega cada emisor.**
+    // `lista[1023]` guarda el ULTIMO ESCALON alcanzado por cualquier emisor (atomicMax):
+    //   0 = ningun slot con emisores (falla la validez o el registro esta vacio)
+    //   1 = hay emisores y NINGUNO pasa el ALCANCE (`pc.alcance`)
+    //   2 = pasan el alcance y NINGUNO pasa la OCLUSION (`orgTransmitencia255`)
+    //   3 = al menos uno entra en la lista
+    // (El indice 1023 cae en la entrada 127 del buffer: solo se pisa si la lista se llena, y en un
+    // instrumento eso no importa. (o_-))
+    atomicMax(lista[1023], 1u);
 
     // EL DESPEJE, con las constantes del include (nada de 16/4/15 cableados: landmine 175).
     int si = int(s);
@@ -117,12 +134,14 @@ void main() {
         if (dot(rel, rel) > pc.alcance * pc.alcance) {
             continue;
         }
+        atomicMax(lista[1023], 2u);
 
         // LA LINEA DE VISTA: del OJO al emisor, por la misma rejilla que la luz.
         uint tr = orgTransmitencia255(camBlk, bloque, org, pc.estricta != 0u);
         if (tr == 0u) {
             continue;                   // tapado del todo: no hay halo que dar
         }
+        atomicMax(lista[1023], 3u);
 
         uint slot = atomicAdd(lista[0], 1u);
         if (slot >= pc.tope) {

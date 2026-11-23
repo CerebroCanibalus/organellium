@@ -68,15 +68,29 @@ void main() {
     // [DELTA] S5-V3f (2026-11-23) **EL INSTRUMENTO DE LA LISTA (`forma = 4`).**
     //
     // POR QUE EXISTE: con el bloom ENCENDIDO la foto salia IDENTICA a la del bloom apagado, pixel a
-    // pixel, y no habia un solo error. Eso deja tres candidatos que desde fuera se ven iguales: (a) el
-    // pase aditivo no llega a la pantalla, (b) la lista de emisores sale VACIA, (c) el splat escribe
-    // cero. Este modo pinta un color PLANO sobre toda la pantalla (el pase aditivo lo suma):
-    //   AMARILLO = el pase dibuja y la lista esta VACIA (n == 0)
-    //   MAGENTA  = el pase dibuja y la lista TIENE emisores (n > 0)
-    //   NADA     = el pase no llega a la pantalla (blend, viewport, target o layout)
-    // Tres estados, una corrida. Es la leccion de la landmine 202. (o_-)
+    // pixel, y no habia un solo error. Este modo pinta un color PLANO sobre toda la pantalla (el pase
+    // aditivo lo suma) y separa los escalones con UNA corrida:
+    //   AZUL    = la CENTINELA no llego => el dispatch de `bloom_list` NO corrio
+    //   CIAN    = corrio y NINGUN slot tiene emisores (validez / registro vacio)
+    //   VERDE   = hay emisores y NINGUNO pasa el ALCANCE
+    //   ROJO    = pasan el alcance y NINGUNO pasa la OCLUSION
+    //   MAGENTA = al menos uno entra en la lista
+    // Es la leccion de la landmine 202. (o_-)
     if (pc.forma == 4u) {
-        imageStore(bloomDest, px, (n > 0u) ? vec4(1.0, 0.0, 1.0, 1.0) : vec4(1.0, 1.0, 0.0, 1.0));
+        if (lista[1024] != 0xBEEFu) {
+            imageStore(bloomDest, px, vec4(0.0, 0.0, 1.0, 1.0));
+        } else {
+            uint g = lista[1023];
+            if (g >= 3u) {
+                imageStore(bloomDest, px, vec4(1.0, 0.0, 1.0, 1.0));
+            } else if (g == 2u) {
+                imageStore(bloomDest, px, vec4(1.0, 0.0, 0.0, 1.0));
+            } else if (g == 1u) {
+                imageStore(bloomDest, px, vec4(0.0, 1.0, 0.0, 1.0));
+            } else {
+                imageStore(bloomDest, px, vec4(0.0, 1.0, 1.0, 1.0));
+            }
+        }
         return;
     }
 
