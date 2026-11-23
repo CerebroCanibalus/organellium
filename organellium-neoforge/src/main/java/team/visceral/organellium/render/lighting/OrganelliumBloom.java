@@ -196,6 +196,8 @@ public final class OrganelliumBloom {
     // loadOp=LOAD: no borra el frame). Los dos son API publica; no se edita `net/vulkanmod/**`.
     private static VulkanImage profundidad;
     private static boolean avisadoProfundidad;
+    /** Se dice UNA vez que la oclusion esta viva (landmine 131: sin el valor en el log es humo). */
+    private static boolean avisadoOclusion;
     /** 1x1: el descriptor del sampler tiene que ser valido aunque este frame no haya profundidad. */
     private static VulkanImage PROFUNDIDAD_NULA;
     /** 1 = el halo se ocluye con la profundidad (flag `organellium.bloom.oclusion`). */
@@ -286,9 +288,10 @@ public final class OrganelliumBloom {
                 PipelineManager manager = Renderer.getInstance().getPipelineManager();
                 manager.registerPipeline(NOMBRE_ADD, pAdd);
                 LOGGER.info("[bloom] cadena lista: ganancia={} radio={}b radioNivel={}b/nivel alcance={}"
-                                + " modo={} forma={} voltear={} tope={} oclusionEstricta={} projY={}",
+                                + " modo={} forma={} voltear={} tope={} oclusionEstricta={} projY={}"
+                                + " oclusionDepth={}",
                         GANANCIA, RADIO, RADIO_NIVEL, ALCANCE, MODO, FORMA, VOLTEAR, TOPE, ESTRICTA,
-                        PROJ_Y);
+                        PROJ_Y, OCLUIR);
             }
             return pAdd != null && pLista != null && pSplat != null && bloom != null && lista != null;
         } catch (Throwable t) {
@@ -358,6 +361,11 @@ public final class OrganelliumBloom {
             // EL ORIGINAL VUELVE A SU LAYOUT DE ATTACHMENT: si no, el proximo `beginRenderPass` lo
             // pide con otro layout y la validacion (o el driver) revienta. (x_x)
             src.transitionImageLayout(stack, cb, VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL);
+            if (!avisadoOclusion) {
+                avisadoOclusion = true;
+                LOGGER.info("[bloom] OCLUSION ACTIVA: profundidad {}x{} copiada del mundo"
+                                + " (P22={} P32={})", w, h, PROJ_22, PROJ_32);
+            }
             return true;
         } catch (Throwable t) {
             if (!avisadoProfundidad) {
