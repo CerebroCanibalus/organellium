@@ -1065,57 +1065,15 @@ public static final int ATLAS_H_TOTAL = ATLAS_H;
      */
     private static final int BARRIDO_CADA = 60;
 
-    /**
-     * [DELTA] S5-A2 (2026-11-22) <b>EL HORNEADO SE APLAZA MIENTRAS LA REJILLA SE RECUPERA.</b>
-     *
-     * <p>LA CADENA, MEDIDA en la escena `visita` (una sola sesion, mismo mundo): la caja se guarda
-     * entera en disco (`guardadas=1034`) y al volver a la zona `servidas=0` y `horneadas` +1024. No
-     * era la clave (por seccion, correcta) ni la cobertura (la caja entera): era el ORDEN. Al volver,
-     * `markDirtyOnBoxMove` encola las 1024 secciones y el bombeo las hornea en dos frames, mientras
-     * el anillo de la REJILLA tarda 16-128 frames en darles su contenido. En ese hueco la clave del
-     * cache es {@code HASH_INDECIDIBLE} (el halo es de otra seccion) y la seccion se hornea: el
-     * trabajo del disco se paga y no se usa.</p>
-     *
-     * <p>LA REGLA: si la clave es indecidible PORQUE NUESTRA rejilla va con retraso, la seccion se
-     * APLAZA (vuelve a la cola) en vez de hornearse. El tope ({@link #APLAZO_MAX} x
-     * {@link #APLAZO_FRAMES} frames) garantiza que ninguna seccion se queda sin luz para siempre: un
-     * "no lo se" que no se resuelve se hornea, como manda la landmine 169. (x_x)</p>
-     */
-    private static final long[] APLAZO_HASTA = new long[SLOTS];
+    // [DELTA] S5-A2 -> S5-A4c (2026-11-22) **AQUI VIVIA EL APLAZAMIENTO DEL HORNEADO Y SE QUITO.**
+    //
+    // Se anadio para que un horneado que llegaba mientras la rejilla se recolocaba no pagara el trabajo
+    // del disco con una clave indecidible. MEDIDO en la escena `visita`: (a) el arreglo de raiz de verdad
+    // era el hash POR SECCION (S5-A3: 12 -> 496 aciertos), y (b) el aplazamiento introdujo una ruta de
+    // perdida: el aparcadero se llenaba y las secciones se tiraban SIN hornear (`tilesValidos=308` con
+    // `apagados=716` y `pendientes=0`). Un "no lo se" se HORNEA (landmine 169) y no hay estado que pueda
+    // perder una seccion: menos piezas, el mismo acierto. (x_x)
 
-    /** Cuantos aplazamientos lleva cada slot (se resetea al hornearlo). (o_-) */
-    private static final int[] APLAZOS = new int[SLOTS];
-
-    private static final int APLAZO_FRAMES = 8;
-
-    private static final int APLAZO_MAX = 12;
-
-    /**
-     * [DELTA] S5-A2: EL APARCADERO. Una seccion aplazada NO vuelve a la cola en el acto: si volviera,
-     * el bombeo la sacaria otra vez en el MISMO frame, la volveria a aplazar y el turno no serviria de
-     * nada (y con el tope de aplazos se hornearia antes de que la rejilla llegue). Se aparca con su
-     * turno y `soltarParque` la devuelve a la cola cuando vence. (x_x)
-     */
-    private static final int[] PARQUE = new int[SLOTS * 2 * 3];
-
-    private static int parqueCount;
-
-    /**
-     * [DELTA] S5-A4 (2026-11-22) <b>EL APARCADERO NO SE QUEDA CORTO, O SE PIERDEN SECCIONES.</b>
-     *
-     * <p>MEDIDO en la escena `visita` (telemetria del campo): `tilesValidos=308` con `apagados=716` y
-     * `pendientes=0`. O sea 716 secciones con el tile invalidado que NO estaban en la cola: el bombeo
-     * las aparcaba (128 por frame) mas rapido de lo que `soltarParque` las devolvia (cada 8 frames), el
-     * aparcadero -de solo `SLOTS` plazas- se llenaba, y `aplazarHorneado` devolvia `true` SIN
-     * aparcarlas: se tiraban. Nada las volvia a marcar, asi que su luz quedaba vieja para siempre.</p>
-     *
-     * <p>AHORA: caben `QUEUE_MAX` (2048 = la cola entera dos veces) y si aun asi no hay sitio, la
-     * seccion <b>se hornea</b> (devolver {@code false}): el aplazamiento es una optimizacion, jamas un
-     * agujero. (x_x)</p>
-     */
-
-    /** Telemetria: cuantos aplazamientos se hicieron (si es 0, el gate no se ejecuto nunca). (o_-) */
-    private static long aplazosTotal;
 
     /**
      * [DELTA] S4-quaterdecies: TOPE de tiles por barrido. Sin tope, al entrar a una zona nueva el
@@ -2117,9 +2075,6 @@ public static final int ATLAS_H_TOTAL = ATLAS_H;
         rbUltimoFrame = -1;
         java.util.Arrays.fill(CACHED_DATA, null);
         java.util.Arrays.fill(SLOT_SAVED_HASH, 0L);   // [DELTA] S4-quaterdecies: otro mundo, otras claves (o_-)
-        java.util.Arrays.fill(APLAZOS, 0);            // [DELTA] S5-A2: otro mundo, otros aplazos (o_-)
-        java.util.Arrays.fill(APLAZO_HASTA, 0L);
-        parqueCount = 0;
         ultimoBarrido = 0L;
         java.util.Arrays.fill(SLOT_SEC_X, Integer.MIN_VALUE);
         java.util.Arrays.fill(SLOT_SEC_Y, Integer.MIN_VALUE);
@@ -3347,58 +3302,6 @@ public static final int ATLAS_H_TOTAL = ATLAS_H;
         }
     }
 
-    /**
-     * [DELTA] S5-A2 (2026-11-22): APLAZA una seccion cuyo halo aun no se puede hashear. Devuelve
-     * {@code false} cuando ya toca hornearla (tope alcanzado o aun no es su turno de reintento).
-     * (o_-)
-     */
-    private static boolean aplazarHorneado(int wx, int wy, int wz) {
-        int slot = VoxelOccupancyBuffer.ringSlot(wx, wy, wz);
-        if (slot < 0 || slot >= SLOTS) {
-            return false;
-        }
-        if (APLAZOS[slot] >= APLAZO_MAX || parqueCount >= QUEUE_MAX) {
-            // tope, o sin sitio en el aparcadero: se hornea con lo que haya (landmine 169) (x_x)
-            return false;
-        }
-        APLAZOS[slot]++;
-        APLAZO_HASTA[slot] = frame + APLAZO_FRAMES;
-        aplazosTotal++;
-        if (parqueCount < SLOTS) {
-            PARQUE[parqueCount * 3] = wx;
-            PARQUE[parqueCount * 3 + 1] = wy;
-            PARQUE[parqueCount * 3 + 2] = wz;
-            parqueCount++;
-        }
-        return true;                       // NO se hornea: queda aparcada con su turno
-    }
-
-    /**
-     * [DELTA] S5-A2: devuelve a la cola las aparcadas cuyo turno llego (o que agotaron el tope).
-     * Corre UNA vez por frame, antes del bombeo. (o_-)
-     */
-    private static void soltarParque() {
-        int k = 0;
-        for (int i = 0; i < parqueCount; i++) {
-            int wx = PARQUE[i * 3];
-            int wy = PARQUE[i * 3 + 1];
-            int wz = PARQUE[i * 3 + 2];
-            int slot = VoxelOccupancyBuffer.ringSlot(wx, wy, wz);
-            if (slot < 0 || slot >= SLOTS) {
-                continue;
-            }
-            if (frame >= APLAZO_HASTA[slot] || APLAZOS[slot] >= APLAZO_MAX) {
-                pushDirty(wx, wy, wz);
-            } else {
-                PARQUE[k * 3] = wx;
-                PARQUE[k * 3 + 1] = wy;
-                PARQUE[k * 3 + 2] = wz;
-                k++;
-            }
-        }
-        parqueCount = k;
-    }
-
     private static void leerReadback(int slot) {
         int n = RB_COUNT[slot];
         try {
@@ -4283,11 +4186,6 @@ public static final int ATLAS_H_TOTAL = ATLAS_H;
             int orgZ = VoxelOccupancyBuffer.originSz();
             // [DELTA] S5-A2: ¿la rejilla va con retraso? Se pregunta UNA vez por frame (el coste es
             // un recorrido de 1024 sellos, microsegundos) y no por seccion. (o_-)
-            boolean rejillaRecuperando = VoxelOccupancyBuffer.sinDatoFresco() > 0
-                    || staleSections() > 0;
-            if (!rejillaRecuperando || frame % APLAZO_FRAMES == 0) {
-                soltarParque();            // [DELTA] S5-A2: los turnos vencidos vuelven a la cola (o_-)
-            }
             for (int i = 0; i < budget; i++) {
                 if (i >= BAKES_PER_FRAME
                         && System.nanoTime() - bakeInicioNs > bakePresupuestoNs) {
@@ -4357,15 +4255,7 @@ public static final int ATLAS_H_TOTAL = ATLAS_H;
                 // siguiente (un frame, no un horneado). (o_-)
                 if (OrganelliumFieldCache.ENABLED) {
                     long clave = OrganelliumFieldCache.hash(wx, wy, wz);
-                    if (clave == OrganelliumFieldCache.HASH_INDECIDIBLE) {
-                        // [DELTA] S5-A2: el "no lo se" que se resuelve solo (nuestra rejilla esta
-                        // refrescando el halo) NO se hornea: se aplaza. El que NO se resuelve (un
-                        // vecino que no existe) llega aqui con la rejilla ya quieta y se hornea
-                        // igual, que es la regla de la landmine 169. (x_x)
-                        if (rejillaRecuperando && aplazarHorneado(wx, wy, wz)) {
-                            continue;
-                        }
-                    } else if (cachedCount < SLOTS) {
+                    if (clave != OrganelliumFieldCache.HASH_INDECIDIBLE && cachedCount < SLOTS) {
                         int[] delCache = OrganelliumFieldCache.load(wx, wy, wz, clave);
                         if (delCache != null) {
                             CACHED_QUEUE[cachedCount * 3] = wx;
@@ -4378,14 +4268,10 @@ public static final int ATLAS_H_TOTAL = ATLAS_H;
                             synchronized (DIRTY_LOCK) {
                                 BAKED[VoxelOccupancyBuffer.ringSlot(wx, wy, wz)] = true;
                             }
-                            APLAZOS[VoxelOccupancyBuffer.ringSlot(wx, wy, wz)] = 0;   // [DELTA] S5-A2 (o_-)
                             continue;          // no se hornea: ya esta
                         }
                     }
                 }
-
-                // [DELTA] S5-A2: esta seccion ya no esta aplazada (se hornea ahora de verdad) (o_-)
-                APLAZOS[VoxelOccupancyBuffer.ringSlot(wx, wy, wz)] = 0;
 
                 // [DELTA] P2b-2: esta seccion se va a re-hornear => su tile puede cambiar ANTES de que
                 // su readback se lea. Sin esta cancelacion se guardaria el tile NUEVO con la clave
@@ -5458,8 +5344,9 @@ public static final int ATLAS_H_TOTAL = ATLAS_H;
                 + " fueraRango=" + OrganelliumFieldCache.fueraRangoTotal()
                 + " corrupto=" + OrganelliumFieldCache.corruptoTotal()
                 + " " + OrganelliumFieldCache.motivoIndecidible()
-                // [DELTA] S5-A2: los horneados que se aplazaron para no tirar el trabajo del disco.
-                + " aplazados=" + aplazosTotal
+                // [DELTA] S5-A4c: cuantas secciones de la caja NO tienen hash apuntado (0 = la clave
+                // se puede calcular en toda la caja). Es lo que impide servir del cache, medido. (o_-)
+                + " sinDato=" + VoxelOccupancyBuffer.sinDatoFresco()
                 // [DELTA] P2b-2: las secciones que se cancelaron del anillo de guardado (su tile pudo
                 // cambiar antes de leerlo). Si sube mucho, el anillo no esta sirviendo de nada. (o_-)
                 + " sinGuardar=" + cacheDescartadas;

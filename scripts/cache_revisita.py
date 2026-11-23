@@ -24,7 +24,7 @@ import sys
 PAT = re.compile(
     r'cache=servidas=(\d+) horneadas=(\d+) hit=(\S+) \((\d+)/(\d+)\) guardadas=(\d+)'
     r' rechazadas=(\d+) indecidibles=(\d+)')
-OPT = re.compile(r'\b(sinEntrada|fueraRango|corrupto|aplazados)=(\d+)')
+OPT = re.compile(r'\b(sinEntrada|fueraRango|corrupto|aplazados|sinDato)=(\d+)')
 TS = re.compile(r'\[(\d\d:\d\d:\d\d)\]')
 
 
@@ -94,6 +94,7 @@ def main(argv):
              (final.get('fueraRango', 0), 'FUERA DE RANGO (la seccion no cabe en el fichero)'),
              (final.get('corrupto', 0), 'CORRUPTO (los bytes de la entrada no valen)'),
              (final['rechazadas'], 'OTRO-HASH (el mundo cambio bajo la seccion)'),
+             (final.get('sinDato', 0), 'SIN DATO (la rejilla nunca leyo esas secciones)'),
              (final.get('aplazados', 0), 'APLAZADOS (la rejilla no llego a tiempo)'),
              (final['indecidibles'], 'INDECIDIBLES (el halo no se pudo hashear)')]
     ramas.sort(reverse=True)
