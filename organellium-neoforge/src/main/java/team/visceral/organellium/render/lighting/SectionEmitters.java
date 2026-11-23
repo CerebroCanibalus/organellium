@@ -479,6 +479,11 @@ public final class SectionEmitters {
                 }
                 STAGING_I.put(base, 0);
                 slotStamp[rslot] = sectionStamp(sx, sy, sz);
+                // [DELTA] S5-V (2026-11-23): SIN CHUNK = SIN EMISORES, y el sello ya lo declara. No
+                // marcarlo dejaba el slot con sello valido y bit 0 PARA SIEMPRE (el barrido no lo
+                // vuelve a tocar): el bloom trataba la seccion como opaca y apagaba halos lejanos.
+                // MEDIDO en `dinamica-c1`: 1.540 secciones congeladas en 0. (x_x)
+                ValidezSlots.marcar(rslot, ValidezSlots.BIT_EMISORES);
                 // [DELTA] S5-A3: "no hay chunk" NO es "no hay emisores": no se apunta hash, para que
                 // la clave del cache diga "no lo se" y la seccion se hornee en vez de servirse con
                 // una clave de lista vacia que podria coincidir con la de una seccion de aire. (x_x)

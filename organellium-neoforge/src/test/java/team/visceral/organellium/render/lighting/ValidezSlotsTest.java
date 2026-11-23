@@ -44,6 +44,24 @@ class ValidezSlotsTest {
     }
 
     /**
+     * `stats()` CUENTA EL STAGING, NO EL ULTIMO RECALCULO.
+     *
+     * <p>MEDIDO en `dinamica-c1`: la linea publicaba `ocupacion=6460` congelado porque el contador
+     * solo se actualizaba en `recalcular`, mientras el barrido seguia marcando. El numero que se
+     * publica tiene que ser el estado, no la ultima foto. (x_x)</p>
+     */
+    @Test
+    void statsCuentaElStagingYNoElUltimoRecalculo() {
+        ValidezSlots.reiniciar();
+        ValidezSlots.marcar(7, ValidezSlots.BIT_OCUPACION);
+        ValidezSlots.marcar(9, ValidezSlots.BIT_EMISORES);
+        String s = ValidezSlots.stats();
+        assertTrue(s.contains("ocupacion=1"), s);
+        assertTrue(s.contains("emisores=1"), s);
+        ValidezSlots.reiniciar();
+    }
+
+    /**
      * SIN SELLOS, TODO ES DUDA. Es el arranque y el cambio de mundo: hasta que el barrido escribe,
      * el shader tiene que tratar los slots como OPACOS, no como aire. (x_x)
      */

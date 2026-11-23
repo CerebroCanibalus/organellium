@@ -58,9 +58,6 @@ public final class ValidezSlots {
     /** Hay bits que la GPU todavia no tiene. */
     private static boolean pendiente;
     private static int subidas;
-    /** Telemetria: cuantos slots declaran valido cada dato (lo publica el log del campo). */
-    private static int validosOcupacion;
-    private static int validosEmisores;
 
     private ValidezSlots() {
     }
@@ -100,8 +97,6 @@ public final class ValidezSlots {
      * 0,1 ms, y solo cuando el jugador cambia de seccion. (⌒‿⌒)</p>
      */
     public static void recalcular(int ox, int oy, int oz) {
-        int oc = 0;
-        int em = 0;
         for (int pos = 0; pos < SLOTS; pos++) {
             int x = pos % VoxelOccupancyBuffer.BOX_X;
             int rest = pos / VoxelOccupancyBuffer.BOX_X;
@@ -114,19 +109,15 @@ public final class ValidezSlots {
             int v = 0;
             if (VoxelOccupancyBuffer.slotAlDia(slot, sx, sy, sz)) {
                 v |= BIT_OCUPACION;
-                oc++;
             }
             if (SectionEmitters.slotAlDia(slot, sx, sy, sz)) {
                 v |= BIT_EMISORES;
-                em++;
             }
             if (STAGING.get(slot) != v) {
                 STAGING.put(slot, v);
                 pendiente = true;
             }
         }
-        validosOcupacion = oc;
-        validosEmisores = em;
     }
 
     /** Los bits del slot (para tests y para el espejo de la sonda). (o_-) */
@@ -153,8 +144,6 @@ public final class ValidezSlots {
         for (int i = 0; i < SLOTS; i++) {
             STAGING.put(i, 0);
         }
-        validosOcupacion = 0;
-        validosEmisores = 0;
         pendiente = true;
     }
 
@@ -174,8 +163,21 @@ public final class ValidezSlots {
     }
 
     public static String stats() {
+        // [DELTA] S5-V (2026-11-23): el numero que se publica es el del STAGING, no el contador del
+        // ultimo `recalcular`. MEDIDO: con el contador, la linea decia `ocupacion=6460` congelado
+        // mientras el barrido seguia marcando; el dato era del movimiento, no del estado. (x_x)
+        int oc = 0;
+        int em = 0;
+        for (int i = 0; i < SLOTS; i++) {
+            int v = STAGING.get(i);
+            if ((v & BIT_OCUPACION) != 0) {
+                oc++;
+            }
+            if ((v & BIT_EMISORES) != 0) {
+                em++;
+            }
+        }
         return "validez: slots=" + SLOTS + " bytes=" + BYTES + " subidas=" + subidas
-                + " ocupacion=" + validosOcupacion + " emisores=" + validosEmisores
-                + " pendiente=" + pendiente;
+                + " ocupacion=" + oc + " emisores=" + em + " pendiente=" + pendiente;
     }
 }
