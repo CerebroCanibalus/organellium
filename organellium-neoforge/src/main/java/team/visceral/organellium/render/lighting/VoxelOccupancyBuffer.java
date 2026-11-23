@@ -213,7 +213,19 @@ public final class VoxelOccupancyBuffer {
         // del anillo tiene la grilla de la seccion que salio). Es lo que hace que la grilla (y por
         // tanto la SOMBRA de bloques) sea correcta en las secciones nuevas sin releer las 256.
         // El presupuesto DOBLE es solo durante la recuperacion (el regimen normal sigue en 4/frame).
-        while (done < n * 2) {
+        // [DELTA] S5-A2 (2026-11-22) **EL PRESUPUESTO DE RECUPERACION SE ADAPTA A CUANTAS FALTAN.**
+        //
+        // Cuando la caja se MUEVE (o se salta 19 secciones, como el `tp` de la escena `visita`) hay
+        // 1024 slots viejos, y con 8 por frame el anillo tarda 128 frames (~4 s a 30 fps). En ese
+        // hueco cada horneado pide la clave del cache con el halo sin sello: indecidible => se
+        // hornea => el trabajo del DISCO se tira (medido: `guardadas=1034`, `servidas=0`).
+        //
+        // Con 64 por frame son 16 frames. El pico son 64 x 4096 lecturas (~130k, ~1 ms): el MISMO
+        // peaje que `SectionEmitters.refreshStaleNow` ya declara y paga UNA vez por movimiento. En
+        // regimen (nada viejo) esto sigue siendo n*2, exactamente como antes. (⌒‿⌒)
+        int viejas = sinDatoFresco();
+        int presupuestoViejas = Math.max(n * 2, Math.min(viejas, 64));
+        while (done < presupuestoViejas) {
             int pos = nextStaleSlot();
             if (pos < 0) {
                 break;
@@ -248,6 +260,37 @@ public final class VoxelOccupancyBuffer {
      *
      * <p>"Vieja" = su slot del anillo tiene la grilla de otra seccion de mundo.
      */
+    /**
+     * [DELTA] S5-A2 (2026-11-22) <b>CUANTAS SECCIONES DE LA CAJA NO TIENEN DATO FRESCO.</b>
+     *
+     * <p>Lo pide el CACHE: su clave es el hash del HALO, y mientras el slot de una seccion tenga el
+     * contenido de OTRA, ese hash es indecidible y la consulta no puede decidir. MEDIDO en la escena
+     * `visita` (una sola sesion): la caja se guarda entera (`guardadas=1034`) y al volver
+     * `servidas=0`, porque los horneados del regreso llegan ANTES que el refresco del anillo (4-8
+     * slots por frame son 128 frames para 1024). (x_x)</p>
+     */
+    public static int sinDatoFresco() {
+        if (originSx == Integer.MIN_VALUE) {
+            return SLOTS;
+        }
+        int n = 0;
+        for (int pos = 0; pos < SLOTS; pos++) {
+            int x = pos % BOX_X;
+            int rest = pos / BOX_X;
+            int z = rest % BOX_Z;
+            int y = rest / BOX_Z;
+            int sx = originSx + x;
+            int sy = originSy + y;
+            int sz = originSz + z;
+            int rslot = ringSlot(sx, sy, sz);
+            if (!slotDato[rslot]
+                    || slotStamp[rslot] != SectionEmitters.sectionStamp(sx, sy, sz)) {
+                n++;
+            }
+        }
+        return n;
+    }
+
     private static int nextStaleSlot() {
         if (originSx == Integer.MIN_VALUE) {
             return -1;

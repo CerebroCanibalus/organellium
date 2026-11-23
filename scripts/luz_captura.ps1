@@ -719,6 +719,28 @@ elseif ($Escena -eq 'halos') {
         'tp @s 0 230 0 180 90;wait 1500')
     Write-Host '[captura] escena=halos (redstone nivel 7 y alma nivel 10, separadas 28, cenital a medianoche)'
 }
+elseif ($Escena -eq 'visita') {
+    # ============ EL CACHE, MEDIDO EN UNA SOLA SESION (2026-11-22) ============
+    # POR QUE EXISTE: G12 compara DOS corridas y eso mete una varianza que hoy resulto ser el mensaje
+    # entero (el frio anclo la caja en sy 12..15 y el caliente en sy 10..13 => el caliente pedia
+    # secciones que el frio nunca horneo, 0 % de escenario). Aqui se mide lo que el jugador HACE:
+    # entrar, salir y VOLVER, todo en la misma sesion y con el mismo mundo => la caja del regreso es
+    # la misma por construccion.
+    #
+    # LA SECUENCIA: se asienta en el origen (el campo hornea y el barrido guarda la caja en disco),
+    # se sube 300 bloques (el anillo rota: las secciones de abajo salen, sus slots pasan a otras), y
+    # se vuelve. En el regreso `servidas=` tiene que CRECER: si no crece, el cache no sirve de nada y
+    # "ya esta en caché" es mentira.
+    #
+    # 300 BLOQUES HACIA ARRIBA Y NO HACIA EL LADO: subir no genera chunks nuevos, asi que la medida no
+    # se contamina con worldgen (un `tp` de 300 bloques en horizontal carga decenas de chunks).
+    $Cmds = ('gamerule sendCommandFeedback false;gamerule doDaylightCycle false;time set noon;' +
+        'gamemode spectator;wait 40;' +
+        'tp @s 0 202 0 0 0;wait 900;' +
+        'tp @s 0 502 0 0 0;wait 600;' +
+        'tp @s 0 202 0 0 0;wait 900')
+    Write-Host '[captura] escena=visita (ir, salir 300 bloques arriba y volver: el cache en UNA sesion)'
+}
 elseif ($Escena -eq 'pilar') {
     # ================== EL PILAR DE LAVA: LA MASA QUE ATASCA (2026-11-22) ==================
     # Reporte del General jugando, con la foto del pilar: "me da muchísimo lag intentando cargarlo, y

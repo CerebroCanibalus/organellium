@@ -294,6 +294,23 @@ public final class OrganelliumFieldCache {
     private static long saved;
     private static long loaded;
     private static long rejected;
+
+    /**
+     * [DELTA] S5-A2 (2026-11-22) <b>LAS TRES RAMAS QUE NO CONTABAN NADA.</b>
+     *
+     * <p>MEDIDO en la escena `visita`: el resumen decia `servidas=0 rechazadas=0 indecidibles=0` y
+     * eso se leyo como "no se consulto el cache". Pero `SIN-ENTRADA` (el fichero existe y no tiene
+     * esa seccion), `fuera de rango vertical` y `datos corruptos` devolvian null SIN tocar un solo
+     * contador: "cero en todo" no era "no se consulto", era "se consulto y fallo por una rama
+     * invisible". Un contador por rama, o el diagnostico es una opinion. (x_x)</p>
+     */
+    private static long sinEntrada;
+
+    /** [DELTA] S5-A2: la seccion cae fuera de las 24 entradas verticales del fichero. (o_-) */
+    private static long fueraRango;
+
+    /** [DELTA] S5-A2: la entrada estaba y sus bytes no valian (zlib roto o tile corto). (o_-) */
+    private static long corrupto;
     /** [DELTA] P2b-1: los intentos que no se pudieron decidir (el staging no tenia el halo). (o_-) */
     private static long indecidibles;
     /** [DELTA] P2b-1: las secciones que se HORNEARON sin clave (no se guardan: el valor sale con basura). */
@@ -501,6 +518,7 @@ public final class OrganelliumFieldCache {
         int cz = sz;
         int secY = secIndex(sy);
         if (secY < 0) {
+            fueraRango++;                  // [DELTA] S5-A2: sin contador, esta rama era invisible (x_x)
             return null;                   // fuera del rango vertical del fichero (24 secciones)
         }
         Chunk chunk = chunkOf(cx, cz);
@@ -514,6 +532,7 @@ public final class OrganelliumFieldCache {
         }
         Entry e = chunk.entries.get(secY);
         if (e == null || e.packed == null) {
+            sinEntrada++;                  // [DELTA] S5-A2: el fichero esta, la seccion no (o_-)
             if (trazaFallos < 5) {
                 trazaFallos++;
                 net.vulkanmod.Initializer.LOGGER.info("[cache-miss] SIN-ENTRADA sec=({},{},{}) chunk=({},{})"
@@ -539,6 +558,7 @@ public final class OrganelliumFieldCache {
             if (raw == null || raw.length < out.length * 4) {
                 // [DELTA] P4-fix: un archivo corrupto (o de otra version) NO puede reventar la subida:
                 // se ignora la entrada y la seccion se hornea normal.
+                corrupto++;                // [DELTA] S5-A2: contado, o "no acierta" es una opinion (x_x)
                 return null;
             }
             ByteBuffer bb = ByteBuffer.wrap(raw).order(ByteOrder.LITTLE_ENDIAN);
@@ -546,6 +566,7 @@ public final class OrganelliumFieldCache {
                 out[i] = bb.getInt(i * 4);
             }
         } catch (RuntimeException ex) {
+            corrupto++;                    // [DELTA] S5-A2: idem (x_x)
             return null;
         }
         loaded++;
@@ -913,7 +934,11 @@ public final class OrganelliumFieldCache {
         // proteger (un kernel se movio) y hay que verlo aqui, no dentro de una sesion rara. (o_-)
         return "cache: " + (ENABLED ? "ON" : "OFF") + " guardadas=" + saved + " cargadas=" + loaded
                 + " rechazadas=" + rejected + " sinClave=" + sinClave
-                + " indecidibles=" + indecidibles + " chunksEnMemoria=" + MEMO.size()
+                + " indecidibles=" + indecidibles
+                // [DELTA] S5-A2: el desglose de "por que no se sirvio". Sin esto, fallar por
+                // SIN-ENTRADA y no consultar se ven igual (y se arreglan distinto). (x_x)
+                + " sinEntrada=" + sinEntrada + " fueraRango=" + fueraRango
+                + " corrupto=" + corrupto + " chunksEnMemoria=" + MEMO.size()
                 + " ley=" + Integer.toHexString(huellaLey()) + "/" + kernelsLeidos();
     }
 }
