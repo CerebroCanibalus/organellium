@@ -133,7 +133,10 @@ public final class OrganelliumBloom {
     // deja el nucleo en ~36 px y la cola llega a ~157 px apagandose sin borde.
     private static final float RADIO = OrganelliumFlags.getFloat(FLAG_RADIO, 1.5f);
     private static final float RADIO_NIVEL = OrganelliumFlags.getFloat(FLAG_RADIO_NIVEL, 0.07f);
-    private static final float ALCANCE = OrganelliumFlags.getFloat(FLAG_ALCANCE, 64.0f);
+    // [DELTA] S5-V3i (2026-11-23): 64 -> 192. El bloom tiene que llegar a la distancia de diseno
+    // (128 bloques): con 64 el halo de una luz a 128 quedaba EXCLUIDO por construccion, que es justo
+    // lo que el General pide ver. La caja mide 320, asi que 192 cubre lo que importa. (o_-)
+    private static final float ALCANCE = OrganelliumFlags.getFloat(FLAG_ALCANCE, 192.0f);
     private static final int MODO = OrganelliumFlags.getInt(FLAG_MODO, 0);
     private static final int FORMA = OrganelliumFlags.getInt(FLAG_FORMA, 3);
     private static final int VOLTEAR = OrganelliumFlags.getInt(FLAG_VOLTEAR, 0);
@@ -163,6 +166,22 @@ public final class OrganelliumBloom {
     private static final int ENTRADA_UINTS = 8;
     private static final int LISTA_UINTS = 1 + TOPE * ENTRADA_UINTS;
     private static final int LISTA_BYTES = LISTA_UINTS * Integer.BYTES;
+    /**
+     * [DELTA] S5-V3i (2026-11-23) **LA LISTA SE CONSTRUYE EN LA CPU.**
+     *
+     * <p>El shader de la lista (`bloom_list.csh`) decodificaba la seccion de cada slot del anillo y
+     * filtraba por camara y oclusion. MEDIDO: la CPU veia 30 emisores dentro del alcance y la GPU
+     * dejaba pasar 5, con la camara y el registro correctos (biseccto: `pc.camY=252`, 32 emisores,
+     * 8000 slots validos). La decodificacion del slot en GLSL no coincidia con su espejo de Java.</p>
+     *
+     * <p>La CPU ya tiene el dato bueno y la MISMA ley de oclusion en Java (`VoxelOcclusion`, que es
+     * el espejo de la reja). Se arma aqui y la GPU solo hace el splat: un problema de indices menos,
+     * y la lista es determinista. Coste: un recorrido de 8000 slots por frame (~50 us). (o_-)</p>
+     */
+    private static final int[] LISTA_CPU = new int[LISTA_UINTS];
+    private static final java.nio.ByteBuffer LISTA_STAGING =
+            java.nio.ByteBuffer.allocateDirect(LISTA_BYTES).order(java.nio.ByteOrder.LITTLE_ENDIAN);
+    private static final VoxelOcclusion.Opacidad GRID = VoxelOccupancyBuffer::opacidadRel;
     // [DELTA] S5-P0 (2026-11-22): DERIVADO. Era el literal 1024 ("16 x 4 x 16"): si la caja crece, el
     // bloom recorre solo las 1.024 primeras secciones y las demas no tienen halo, sin avisar. Es la
     // landmine 163 (el mismo 1024 cableado) por otra puerta. (x_x)
@@ -187,7 +206,6 @@ public final class OrganelliumBloom {
 
     private static StorageBuffer lista;
     private static VulkanImage bloom;
-    private static ComputePipeline pLista;
     private static ComputePipeline pSplat;
     private static GraphicsPipeline pAdd;
     private static int ancho;
@@ -272,14 +290,6 @@ public final class OrganelliumBloom {
                 // GPU_MEM: el fill del contador y los atomicAdd de la lista se hacen en device.
                 lista = new StorageBuffer(LISTA_BYTES, MemoryTypes.GPU_MEM);
             }
-            if (pLista == null) {
-                pLista = new ComputePipeline("basic/bloom_list/bloom_list",
-                        new int[]{VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,
-                                VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,
-                                // [DELTA] S5-V (2026-11-23): la validez (binding 3). (⌒‿⌒)
-                                VK_DESCRIPTOR_TYPE_STORAGE_BUFFER},
-                        PUSH_LISTA_BYTES);
-            }
             if (pSplat == null) {
                 pSplat = new ComputePipeline("basic/bloom_splat/bloom_splat",
                         new int[]{VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE,
@@ -300,7 +310,7 @@ public final class OrganelliumBloom {
                         GANANCIA, RADIO, RADIO_NIVEL, ALCANCE, MODO, FORMA, VOLTEAR, TOPE, ESTRICTA,
                         PROJ_Y);
             }
-            return pAdd != null && pLista != null && pSplat != null && bloom != null && lista != null;
+            return pAdd != null && pSplat != null && bloom != null && lista != null;
         } catch (Throwable t) {
             fallo = true;
             LOGGER.error("[bloom] no se pudo construir la cadena del bloom: {}", t.toString());
@@ -417,6 +427,88 @@ public final class OrganelliumBloom {
         }
     }
 
+    /**
+     * [DELTA] S5-V3i (2026-11-23): la lista de emisores del bloom, armada en la CPU.
+     *
+     * <p>Filtro EXACTO el de la ley de la luz: nivel > 0, dentro de `alcance` de la camara y con
+     * linea de vista (`VoxelOcclusion.transmitencia`, el espejo Java de la rejilla). Se guarda
+     * `rel` (posicion RELATIVA A LA CAMARA, que es el espacio del MVP), el color, el nivel y la
+     * visibilidad. El formato es el que lee `bloom_splat.csh`: 8 uints por emisor. (o_-)</p>
+     */
+    private static void construirLista(Vec3 cam) {
+        java.util.Arrays.fill(LISTA_CPU, 0);
+        int n = 0;
+        int ox = VoxelOccupancyBuffer.originSx();
+        if (ox != Integer.MIN_VALUE) {
+            int oy = VoxelOccupancyBuffer.originSy();
+            int oz = VoxelOccupancyBuffer.originSz();
+            int bx = VoxelOccupancyBuffer.BOX_X;
+            int by = VoxelOccupancyBuffer.BOX_Y;
+            int bz = VoxelOccupancyBuffer.BOX_Z;
+            int camX = (int) Math.floor(cam.x);
+            int camY = (int) Math.floor(cam.y);
+            int camZ = (int) Math.floor(cam.z);
+            double a2 = (double) ALCANCE * ALCANCE;
+            boolean lleno = false;
+            for (int slot = 0; slot < VoxelOccupancyBuffer.SLOTS && !lleno; slot++) {
+                int c = SectionEmitters.count(slot);
+                if (c <= 0) {
+                    continue;
+                }
+                if (c > 64) {
+                    c = 64;
+                }
+                int rx = Math.floorMod(slot, bx);
+                int rest = slot / bx;
+                int rz = Math.floorMod(rest, bz);
+                int ry = Math.floorMod(rest / bz, by);
+                int wx = ox + Math.floorMod(rx - ox, bx);
+                int wy = oy + Math.floorMod(ry - oy, by);
+                int wz = oz + Math.floorMod(rz - oz, bz);
+                for (int e = 0; e < c; e++) {
+                    int u0 = SectionEmitters.packed(slot, 1 + e * 2);
+                    int level = (u0 >>> 12) & 15;
+                    if (level <= 0) {
+                        continue;
+                    }
+                    int ex = wx * 16 + (u0 & 15);
+                    int ey = wy * 16 + ((u0 >>> 4) & 15);
+                    int ez = wz * 16 + ((u0 >>> 8) & 15);
+                    double dx = ex + 0.5 - cam.x;
+                    double dy = ey + 0.5 - cam.y;
+                    double dz = ez + 0.5 - cam.z;
+                    if (dx * dx + dy * dy + dz * dz > a2) {
+                        continue;
+                    }
+                    int tr = VoxelOcclusion.transmitencia(GRID, camX, camY, camZ, ex, ey, ez, ESTRICTA);
+                    if (tr == 0) {
+                        continue;
+                    }
+                    int b = 1 + n * ENTRADA_UINTS;
+                    LISTA_CPU[b] = Float.floatToIntBits((float) dx);
+                    LISTA_CPU[b + 1] = Float.floatToIntBits((float) dy);
+                    LISTA_CPU[b + 2] = Float.floatToIntBits((float) dz);
+                    LISTA_CPU[b + 3] = SectionEmitters.packed(slot, 2 + e * 2);
+                    LISTA_CPU[b + 4] = level;
+                    LISTA_CPU[b + 5] = Float.floatToIntBits(tr / 255.0f);
+                    n++;
+                    if (n >= TOPE) {
+                        lleno = true;
+                        break;
+                    }
+                }
+            }
+        }
+        LISTA_CPU[0] = n;
+        // La CENTINELA del instrumento (`forma = 4/5`): el ultimo uint del buffer no lo usa nadie.
+        LISTA_CPU[LISTA_UINTS - 1] = 0xBEEF;
+        LISTA_STAGING.clear();
+        for (int i = 0; i < LISTA_UINTS; i++) {
+            LISTA_STAGING.putInt(LISTA_CPU[i]);
+        }
+        LISTA_STAGING.flip();
+    }
+
     private static void dibujar(RenderLevelStageEvent event, Minecraft mc) {        int w = mc.getWindow().getWidth();
         int h = mc.getWindow().getHeight();
         if (!asegurar(w, h)) {
@@ -495,62 +587,18 @@ public final class OrganelliumBloom {
         }
 
         try (MemoryStack stack = MemoryStack.stackPush()) {
-            // 1) EL CONTADOR A CERO. `vkCmdFillBuffer` en device: 4 bytes, y hace falta barrera
-            //    porque la escribe TRANSFER y la leen los atomicAdd del compute.
-            //    [DELTA] S5-V3f (2026-11-23): SE LLENA EL BUFFER ENTERO (4 KB, gratis) y no solo el
-            //    contador: la CENTINELA de `bloom_list` vive en el ultimo uint y tiene que nacer a 0
-            //    en cada frame, o "la lista corrio" se leeria del frame anterior. (o_-)
-            vkCmdFillBuffer(cb, lista.getId(), 0L, VK_WHOLE_SIZE, 0);
-            VkBufferMemoryBarrier.Buffer b1 = VkBufferMemoryBarrier.calloc(4, stack);
+            // 1) LA LISTA, EN LA CPU (ver `construirLista`): se copia y se sincroniza TRANSFER ->
+            //    COMPUTE. Ya no hay dispatch de `bloom_list` ni contadores atomicos. (o_-)
+            construirLista(cam);
+            lista.reset();
+            lista.recordCopyCmd(LISTA_STAGING);
+            VkBufferMemoryBarrier.Buffer b1 = VkBufferMemoryBarrier.calloc(1, stack);
             fillBarrier(b1.get(0), lista.getId(), 0L, VK_WHOLE_SIZE,
-                    VK_ACCESS_TRANSFER_WRITE_BIT, VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT);
-            //    El registro de emisores lo sube `SectionEmitters` por TRANSFER: sin esta barrera el
-            //    compute puede leer la version anterior (o basura). (o_-)
-            fillBarrier(b1.get(1), SectionEmitters.buffer().getId(), 0L, VK_WHOLE_SIZE,
-                    VK_ACCESS_TRANSFER_WRITE_BIT, VK_ACCESS_SHADER_READ_BIT);
-            //    Y la REJILLA DE OCUPACION, que la sube `VoxelOccupancyProbe` por TRANSFER: la
-            //    oclusion del bloom la lee, y sin barrera podria leer la version de antes. (o_-)
-            fillBarrier(b1.get(2), VoxelOccupancyBuffer.buffer().getId(), 0L, VK_WHOLE_SIZE,
-                    VK_ACCESS_TRANSFER_WRITE_BIT, VK_ACCESS_SHADER_READ_BIT);
-            //    [DELTA] S5-V (2026-11-23): y la MASCARA DE VALIDEZ (32 KB), que decide si los dos
-            //    anteriores son de esta seccion o de la que salio. Misma regla: sin barrera, duda vieja. (x_x)
-            fillBarrier(b1.get(3), ValidezSlots.buffer().getId(), 0L, VK_WHOLE_SIZE,
                     VK_ACCESS_TRANSFER_WRITE_BIT, VK_ACCESS_SHADER_READ_BIT);
             vkCmdPipelineBarrier(cb, VK_PIPELINE_STAGE_TRANSFER_BIT,
                     VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, 0, null, b1, null);
 
-            // 2) LA LISTA: un hilo por slot del anillo (1024 = 16 workgroups de 64).
-            PUSH_LISTA.clear();
-            PUSH_LISTA.putInt(ox);
-            PUSH_LISTA.putInt(oy);
-            PUSH_LISTA.putInt(oz);
-            PUSH_LISTA.putFloat((float) cam.x);
-            PUSH_LISTA.putFloat((float) cam.y);
-            PUSH_LISTA.putFloat((float) cam.z);
-            PUSH_LISTA.putFloat(ALCANCE);
-            PUSH_LISTA.putInt(TOPE);
-            PUSH_LISTA.putInt(ESTRICTA ? 1 : 0);
-            PUSH_LISTA.flip();
-            pLista.bind(cb);
-            pLista.pushConstants(cb, PUSH_LISTA);
-            pLista.bindResources(cb,
-                    new ComputePipeline.BufferResource(SectionEmitters.buffer().getId(), 0, VK_WHOLE_SIZE),
-                    new ComputePipeline.BufferResource(lista.getId(), 0, VK_WHOLE_SIZE),
-                    new ComputePipeline.BufferResource(VoxelOccupancyBuffer.buffer().getId(), 0,
-                            VK_WHOLE_SIZE),
-                    // [DELTA] S5-V (2026-11-23): la validez (binding 3). Un slot reciclado no aporta
-                    // emisores y su rejilla es OPACA en vez de "aire". (⌒‿⌒)
-                    new ComputePipeline.BufferResource(ValidezSlots.buffer().getId(), 0, VK_WHOLE_SIZE));
-            // [DELTA] S5-P0: el dispatch cubre SLOTS enteros aunque no sea multiplo de 64 (o_-)
-            pLista.dispatch(cb, (SLOTS + 63) / 64, 1, 1);
-
-            // 3) EL SPLAT: la lista escribe con SHADER_WRITE y esto la lee => barrera compute->compute
-            //    (landmine 192: sin ella el gather leia el valor de antes).
-            VkBufferMemoryBarrier.Buffer b2 = VkBufferMemoryBarrier.calloc(1, stack);
-            fillBarrier(b2.get(0), lista.getId(), 0L, VK_WHOLE_SIZE,
-                    VK_ACCESS_SHADER_WRITE_BIT, VK_ACCESS_SHADER_READ_BIT);
-            vkCmdPipelineBarrier(cb, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
-                    VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, 0, null, b2, null);
+            // 2) EL SPLAT: lee la lista que acaba de subir la transferencia.
 
             //    EL CICLO DE LAYOUT (landmine 133): una imagen que se escribe con `imageStore` tiene
             //    que estar en GENERAL o las escrituras se DESCARTAN en silencio. Y se hace con
