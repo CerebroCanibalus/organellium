@@ -547,6 +547,50 @@ public final class OrganelliumField {
             Integer.getInteger("organellium.light.field.bakeMax", 128);
 
     /**
+     * [DELTA] S5-C1 (2026-11-23): **EL TECHO ESTABLE, PARA LA COLA QUE NO ES DE LA CAJA.**
+     *
+     * <p>La rafaga de 128 existe por UNA causa concreta: cuando la caja se mueve, la capa que ENTRA
+     * tiene el tile de otra seccion y su mascara se apaga; si no se hornea en el mismo frame, el
+     * jugador ve un parche negro alrededor (P7-fix, medido). Pero la condicion era
+     * {@code pending() > 32}, que NO distingue esa causa de una colada de lava o de un incendio: los
+     * dos pedian 128 dispatches por frame, que es el tiron que se siente.</p>
+     *
+     * <p>Ahora la rafaga la pide la CAPA QUE ENTRO ({@link #rafagaRestante}, que se llena con las
+     * secciones que marca {@code markDirtyOnBoxMove}), y una cola de mundo (lava/fuego) se drena a
+     * este techo estable. El trabajo total es el mismo: cambia quien lo paga por frame.</p>
+     */
+    private static final int BAKE_MAX_ESTABLE =
+            Integer.getInteger("organellium.light.field.bakeMaxEstable", 16);
+
+    /**
+     * Bakes que le quedan a la rafaga de la capa que ENTRO. Se llena al mover la caja y baja uno por
+     * bake. Una cola de lava NO lo toca: por eso no puede pedir la rafaga. (⌒‿⌒)
+     */
+    private static int rafagaRestante;
+
+    /**
+     * [DELTA] S5-C1: LA POLITICA DEL PRESUPUESTO, en una funcion PURA (se prueba sin GPU).
+     *
+     * <p>Se hornea hasta {@code maxRafaga} mientras quede capa que entro; si no, hasta
+     * {@code maxEstable} cuando la cola es mas grande que el minimo por frame.</p>
+     */
+    static int presupuestoDeFrame(int pendientes, int rafaga, int bakesPorFrame, int maxRafaga,
+                                  int maxEstable) {
+        if (pendientes <= 0) {
+            return 0;
+        }
+        if (rafaga > 0) {
+            // La rafaga NO hornea mas que la capa que quedo (mas el minimo estable): si solo queda
+            // 1 seccion de capa y la cola tiene 500 de lava, se hornean 1 + el ritmo estable, no 128.
+            return Math.min(pendientes, Math.max(maxEstable, Math.min(rafaga, maxRafaga)));
+        }
+        if (pendientes > bakesPorFrame) {
+            return Math.min(pendientes, maxEstable);
+        }
+        return Math.min(pendientes, bakesPorFrame);
+    }
+
+    /**
      * [DELTA] LUMINA 2.0 L2-P9: **EL ORDEN DE LA COLA ES POR CERCANIA AL JUGADOR** (default ON;
      * {@code -Dorganellium.light.field.prioridad=false} deja el LIFO de antes, que es el brazo de A/B).
      *
@@ -1380,6 +1424,11 @@ public static final int ATLAS_H_TOTAL = ATLAS_H;
                 } else {
                     marked = markDirtyOnBoxMove(oldX, oldY, oldZ);
                 }
+                // [DELTA] S5-C1 (2026-11-23): ESTA es la unica causa que pide la rafaga de 128: la capa
+                // que ENTRA (su tile es de otra seccion y su mascara se apaga). Se pide por SECCIONES
+                // marcadas, no por frame: la rafaga dura exactamente lo que dura la capa. Una colada de
+                // lava NO pasa por aqui y se drena al techo estable. (⌒‿⌒)
+                rafagaRestante = Math.max(rafagaRestante, marked);
                 // [DELTA] 2026-10-19: TELEMETRIA del movimiento de caja. Es el instrumento del bug
                 // "formas de bloques que fluctuan": el ancla (VoxelOccupancyProbe) puede OSCILAR en un
                 // borde de seccion y esto se dispara por frame (256 secciones sucias cada vez). Sin esta
@@ -4235,6 +4284,12 @@ public static final int ATLAS_H_TOTAL = ATLAS_H;
             // trabajo TOTAL es el mismo (solo se reparte en menos frames), asi que el costo promedio no
             // sube.
             int budget = BAKES_PER_FRAME;
+            // [DELTA] S5-C1 (2026-11-23): LA RAFAGA LA PIDE LA CAJA, NO CUALQUIER COLA. Antes
+            // `pending() > 32` metia 128 dispatches por frame igual para un movimiento de caja que
+            // para una colada de lava con incendio (el tiron). Ahora `rafagaRestante` solo lo llena
+            // `markDirtyOnBoxMove`; una cola de mundo se drena a `BAKE_MAX_ESTABLE`. (⌒‿⌒)
+            budget = presupuestoDeFrame(pending(), rafagaRestante, BAKES_PER_FRAME, BAKE_MAX,
+                    BAKE_MAX_ESTABLE);
             // [DELTA] P4-fix (2026-10-20): CON LA CAJA EN MOVIMIENTO (volando) el presupuesto sube
             // mas: la cola se LLENA de secciones que entran (96-192 por movimiento) y mientras no se
             // horneen, su tile es oscuro => se ve un parche que aparece y desaparece (el reporte del
@@ -4259,9 +4314,10 @@ public static final int ATLAS_H_TOTAL = ATLAS_H;
             // frame. Es un pico de GPU de unos pocos ms, UNA vez por movimiento de caja (no cada
             // frame). Lo que NO entra en la rafaja (la cascada de los vecinos) se drena al ritmo
             // normal: esas secciones NO se apagan (su tile sigue siendo su luz) => no se ven.
-            if (pending() > 32) {
-                budget = Math.min(pending(), BAKE_MAX);
-            }
+            // [DELTA] S5-C1 (2026-11-23): el `if (pending() > 32) budget = 128` de P7-fix se sustituyo
+            // por `presupuestoDeFrame` arriba: la rafaga solo la pide la capa que ENTRO. Lo que NO
+            // entra en la rafaga (la cascada de los vecinos) se drena al ritmo estable: esas secciones
+            // NO se apagan (su tile sigue siendo su luz) => no se ven.
             // El RELOJ manda: se para al pasar del presupuesto, con BAKES_PER_FRAME como minimo.
             long bakeInicioNs = System.nanoTime();
             long bakePresupuestoNs = (long) (BAKE_BUDGET_MS * 1_000_000.0);
@@ -4401,6 +4457,11 @@ public static final int ATLAS_H_TOTAL = ATLAS_H;
                 bakePipeline.dispatch(cb, 1, 1, 1);
                 bakesTotal++;
                 bakesEsteFrame++;
+                // [DELTA] S5-C1 (2026-11-23): la rafaga se consume con los bakes, no con los frames:
+                // dura exactamente la capa que entro, aunque el reloj la reparta en varios. (o_-)
+                if (rafagaRestante > 0) {
+                    rafagaRestante--;
+                }
                 // [DELTA] (2026-11-15) LUMINA DISPERSA: dar de alta los 8 bricks de esta seccion.
                 //
                 // POR QUE AQUI Y NO EN `pushDirty`: `markDirtyOnBoxMove` encola escribiendo QUEUE/BAKED
@@ -5486,6 +5547,9 @@ public static final int ATLAS_H_TOTAL = ATLAS_H;
                 // [DELTA] S5-V (2026-11-23): la autoridad de los slots (ocupacion y emisores). Un
                 // `ocupacion` bajo con `tilesValidos` alto es el sintoma del slot reciclado. (o_-)
                 + " " + ValidezSlots.stats()
+                // [DELTA] S5-C1: la rafaga que queda de la capa que entro (0 = la cola va al techo
+                // estable). (o_-)
+                + " rafaga=" + rafagaRestante
                 // [DELTA] P2 (2026-10-20): LA LUZ DINAMICA (el splat). `splats` = quantos splats
                 // corrieron; `fuentesDinamicas` = cuantas havia en el ultimo (0 = la luz
                 // dinamica esta apagada y el composito ES el campo horneado).
