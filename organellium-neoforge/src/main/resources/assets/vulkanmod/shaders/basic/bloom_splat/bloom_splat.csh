@@ -230,10 +230,13 @@ void main() {
 
     imageStore(bloomDest, px, vec4(clamp(acc, 0.0, 8.0), 1.0));
     if (pc.forma == 5u) {
-        // [DELTA] S5-V3h: ademas de clip.w (G) y vis (B), el ROJO dice CUANTOS emisores recorre el
-        // bucle (`n/16`): con n=0 el resto de canales es 0 y no se puede distinguir de "la entrada
-        // esta a cero". Con n=1, R=16. (x_x)
-        imageStore(bloomDest, px, vec4(clamp(float(n) / 16.0, 0.0, 1.0),
-                clamp(diag.x, 0.0, 1.0), clamp(diag.y, 0.0, 1.0), 1.0));
+        // [DELTA] S5-V3h: EL BISECTO, con los contadores de `bloom_list` (indices 1020..1022).
+        //   R = slots que pasan la VALIDEZ (x16)   -> 0 = los tira la validez
+        //   G = emisores de esos slots (x4)        -> 0 = el registro llego vacio a la GPU
+        //   B = los que pasan el ALCANCE (x4)      -> 0 = los tira la distancia
+        // Si B > 0 y `lista[0]` sigue 0, los tira la OCLUSION. (x_x)
+        imageStore(bloomDest, px, vec4(clamp(float(lista[1020]) * 16.0 / 255.0, 0.0, 1.0),
+                clamp(float(lista[1021]) * 4.0 / 255.0, 0.0, 1.0),
+                clamp(float(lista[1022]) * 4.0 / 255.0, 0.0, 1.0), 1.0));
     }
 }

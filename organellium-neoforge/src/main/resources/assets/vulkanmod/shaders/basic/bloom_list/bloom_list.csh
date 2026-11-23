@@ -95,11 +95,19 @@ void main() {
     if (s == 0u) {
         lista[1022] = 0u;
     }
-    // [DELTA] S5-V (2026-11-23): si el registro de este slot no es de la seccion que le toca, no se
+    // [DELTA] S5-V3 (2026-11-23): si el registro de este slot no es de la seccion que le toca, no se
     // lee: sus emisores son de la seccion que SALIO de la caja (el halo fantasma). (x_x)
     if (!orgSlotValido(int(s), 2u)) {
         return;
     }
+    // [DELTA] S5-V3h (2026-11-23) **LOS CONTADORES DEL BISECTO** (instrumento, indices 1020..1023:
+    // caen en la entrada 127, solo se pisan si la lista se llena). El splat los pinta en `forma=5`:
+    //   R = slots que pasan la VALIDEZ   G = emisores de esos slots
+    //   B = los que pasan el ALCANCE     (y `lista[1023]` = los que pasan la OCLUSION)
+    // Con `enAlcance=30` en la CPU y `lista[0]=0` en la GPU, esto dice CUAL de las dos puertas los
+    // tira. (o_-)
+    atomicAdd(lista[1020], 1u);
+    atomicAdd(lista[1021], min(emitter[s * EMITTER_UINTS], MAX_EMITTERS));
     uint count = min(emitter[s * EMITTER_UINTS], MAX_EMITTERS);
     if (count == 0u) {
         return;
@@ -134,25 +142,17 @@ void main() {
         // bloque y en un halo de 10 px eso es un cuarto del radio. (o_-)
         vec3 p = vec3(bloque) + 0.5;
         vec3 rel = p - cam;
-        // [DELTA] S5-V3f: el decodificador del instrumento (ver la cabecera de `main`). Los tres con
-        // atomicMax: el de la distancia va INVERTIDO (255 - g) para que el cero del fill no lo gane.
-        // (o_-)
-        atomicMax(lista[1020], uint(clamp(p.y * 0.5, 0.0, 255.0)));
-        float g = clamp(dot(rel, rel) / (pc.alcance * pc.alcance + 1.0e-6), 0.0, 1.0);
-        atomicMax(lista[1021], uint((1.0 - g) * 255.0));
-        atomicMax(lista[1022], uint(clamp(cam.y * 0.5, 0.0, 255.0)));
         if (dot(rel, rel) > pc.alcance * pc.alcance) {
             continue;
         }
-        atomicMax(lista[1023], 1u);
-        atomicMax(lista[1023], 2u);
+        atomicAdd(lista[1022], 1u);
 
         // LA LINEA DE VISTA: del OJO al emisor, por la misma rejilla que la luz.
         uint tr = orgTransmitencia255(camBlk, bloque, org, pc.estricta != 0u);
         if (tr == 0u) {
             continue;                   // tapado del todo: no hay halo que dar
         }
-        atomicMax(lista[1023], 3u);
+        atomicAdd(lista[1023], 1u);
 
         uint slot = atomicAdd(lista[0], 1u);
         if (slot >= pc.tope) {
