@@ -173,8 +173,6 @@ public final class SectionEmitters {
 
     /** [DELTA] T3-f: un unico vistazo a la seccion del cristal en writeSlot. */
     private static boolean testigoSeccion;
-    /** [DELTA] S5-P1 DIAG TEMPORAL: tope de trazas de emisores extendidos. Quitar tras medir. */
-    private static int trazasAabb;
 
     /** [DELTA] T3-h: el contexto de la ultima writeSlot (para leerlo desde una pisada). */
     public static volatile int ctxSx;
@@ -703,28 +701,6 @@ public final class SectionEmitters {
                 }
                 STAGING_I.put(base + 1 + k * 2, p0);
                 STAGING_I.put(base + 2 + k * 2, p1);
-            }
-            // [DELTA] S5-P1 DIAG TEMPORAL: volcar los emisores seleccionados de las secciones con lava
-            // (sy==12) una vez por seccion, para ver los AABB que llegan al staging. Quitar tras medir.
-            if (sy == 12 && count > 0 && trazasAabb < 6) {
-                trazasAabb++;
-                StringBuilder sb = new StringBuilder("[SectionEmitters] TRACE sec=")
-                        .append(sx).append(',').append(sy).append(',').append(sz)
-                        .append(" count=").append(count).append(" [");
-                for (int k = 0; k < Math.min(count, 6); k++) {
-                    int p0v = OUT_P0[k];
-                    int lev = (p0v >>> 12) & 15;
-                    int aabb = (p0v >>> AABB_SHIFT) & 0xFFF;
-                    sb.append(" (l=").append(lev)
-                            .append(" pos=").append(p0v & 15).append(',').append((p0v >> 4) & 15)
-                            .append(',').append((p0v >> 8) & 15)
-                            .append(" aabb=").append(aabb & 3).append(',').append((aabb >> 2) & 3)
-                            .append(',').append((aabb >> 4) & 3).append("..")
-                            .append((aabb >> 6) & 3).append(',').append((aabb >> 8) & 3)
-                            .append(',').append((aabb >> 10) & 3).append(')');
-                }
-                sb.append(']');
-                Initializer.LOGGER.info(sb.toString());
             }
         } else {
             missingSections++;
