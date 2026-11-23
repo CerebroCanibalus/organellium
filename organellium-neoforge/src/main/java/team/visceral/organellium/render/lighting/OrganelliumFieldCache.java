@@ -505,14 +505,32 @@ public final class OrganelliumFieldCache {
         }
         Chunk chunk = chunkOf(cx, cz);
         if (chunk == null) {
+            if (trazaFallos < 5) {
+                trazaFallos++;
+                net.vulkanmod.Initializer.LOGGER.info("[cache-miss] SIN-FICHERO sec=({},{},{}) chunk=({},{})",
+                        sx, sy, sz, cx, cz);
+            }
             return null;
         }
         Entry e = chunk.entries.get(secY);
         if (e == null || e.packed == null) {
+            if (trazaFallos < 5) {
+                trazaFallos++;
+                net.vulkanmod.Initializer.LOGGER.info("[cache-miss] SIN-ENTRADA sec=({},{},{}) chunk=({},{})"
+                                + " secY={} entradasEnFichero={} pedido=0x{}",
+                        sx, sy, sz, cx, cz, secY, chunk.entries.size(),
+                        Long.toHexString(hash));
+            }
             return null;
         }
         if (e.hash != hash) {
             rejected++;
+            if (trazaFallos < 5) {
+                trazaFallos++;
+                net.vulkanmod.Initializer.LOGGER.info("[cache-miss] OTRO-HASH sec=({},{},{}) secY={}"
+                                + " pedido=0x{} guardado=0x{}",
+                        sx, sy, sz, secY, Long.toHexString(hash), Long.toHexString(e.hash));
+            }
             return null;                   // el mundo cambio: esta seccion ya no vale
         }
         int[] out = new int[OrganelliumField.SAMPLES_PER_SECTION];
@@ -560,6 +578,17 @@ public final class OrganelliumFieldCache {
      */
     private static int traceLecturas;
     private static int traceEscrituras;
+
+    /**
+     * [DELTA] S4-duodecies (2026-11-22) <b>POR QUE FALLA UNA CONSULTA: las 5 primeras, con los dos
+     * numeros.</b>
+     *
+     * <p>MEDIDO en G12: el brazo frio guarda la caja de la camara (`secY=16: 256` entradas, tiles de
+     * 1685 B) y el caliente sigue sirviendo 0, con 172 rechazos y ~970 consultas sin entrada. Sin
+     * esta traza, "la clave no coincide" y "esa seccion nunca se guardo" se ven igual en el
+     * resumen, y se arreglan en sitios distintos. (x_x)</p>
+     */
+    private static int trazaFallos;
 
     private static Chunk readChunk(int cx, int cz) {
         return readChunkFrom(fileOf(cx, cz));
