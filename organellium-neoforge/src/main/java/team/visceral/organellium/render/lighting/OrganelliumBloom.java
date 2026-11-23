@@ -106,7 +106,7 @@ public final class OrganelliumBloom {
      * <p>MEDIDO EN LA FOTO DEL GENERAL (23-11): con <b>3.153 emisores</b> (lava/incendio) el pase
      * aditivo pintaba halos de fuentes SUBTERRANEAS sobre el pasto, porque no sabia que hay delante
      * del pixel. Ahora el {@code bloom_splat} muestrea la profundidad del mundo por texel y descarta
-     * el halo cuando la geometria esta DELANTE del emisor (ver {@code copiarProfundidad}).</p>
+     * el halo cuando la geometria esta DELANTE del emisor (ver {@code prepararProfundidad}).</p>
      *
      * <p>El DEFAULT sale del archivo del jugador (`config/organellium-light.properties`), que es lo
      * que escribe el interruptor <b>"Bloom 3D"</b> de Opciones -&gt; LUMINA. El flag de desarrollo
