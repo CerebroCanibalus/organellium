@@ -3,6 +3,7 @@ package team.visceral.organellium.render.lighting;
 
 import com.mojang.blaze3d.systems.RenderSystem;
 import net.minecraft.client.Minecraft;
+import net.minecraft.world.phys.Vec3;
 import net.neoforged.api.distmarker.Dist;
 import net.neoforged.bus.api.SubscribeEvent;
 import net.neoforged.fml.common.EventBusSubscriber;
@@ -24,6 +25,7 @@ import net.vulkanmod.vulkan.texture.VulkanImage;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 import org.joml.Matrix4f;
+import org.joml.Vector3f;
 import org.lwjgl.opengl.GL11;
 import org.lwjgl.system.MemoryStack;
 import org.lwjgl.vulkan.VkBufferMemoryBarrier;
@@ -357,17 +359,23 @@ public final class OrganelliumBloom {
         int oz = VoxelOccupancyBuffer.originSz();
 
         var cam = mc.gameRenderer.getMainCamera().getPosition();
-        // [DELTA] S5-V3g (2026-11-23) **LA CAMARA, CON LOS NUMEROS CRUDOS Y UNA VEZ.**
+        // [DELTA] S5-V3g (2026-11-23) **LA CAMARA SE DEDUCE DE LA MATRIZ, NO SE PREGUNTA.**
         //
-        // POR QUE: la lista del bloom salia VACIA y el unico termino que puede vaciarla sin que la
-        // luz se entere es este: `rel = emisor - cam` se compara con `alcance` en BLOQUES DE MUNDO,
-        // mientras que el CAMPO no sufre porque su `cam` se CANCELA (`worldPos - cam` contra
-        // `originBlock - cam`). O sea: una camara equivocada es invisible en la luz y letal aqui.
-        // `Camera.position` nace en `Vec3.ZERO` y solo la llena `setup()`, asi que un cero es un
-        // valor POSIBLE y silencioso. (x_x)
+        // MEDIDO: `getMainCamera().getPosition()` devolvio **(9.5, 201.0, 6.5)** con la escena
+        // filmada desde (0, 204, -12). Con esa camara falsa TODOS los emisores caian fuera de los 64
+        // bloques y la LISTA salia vacia (el instrumento `forma=4` lo pinto: distancia/alcance = 1 en
+        // todos). La luz no lo nota porque su `cam` se CANCELA (`worldPos - cam` contra
+        // `originBlock - cam`), asi que un valor rancio o de otra entidad puede vivir en el motor sin
+        // sintoma hasta que algo compare DISTANCIAS.
+        //
+        // La camara que el render uso de verdad esta DENTRO del model-view (su inversa traslada al
+        // origen), y es la MISMA que se usa para el MVP del splat => el filtro y la proyeccion no
+        // pueden discrepar. (x_x)
+        Vector3f camReal = new Matrix4f(event.getModelViewMatrix()).invert().getTranslation(new Vector3f());
+        cam = new Vec3(camReal.x, camReal.y, camReal.z);
         if (!avisadoCam) {
             avisadoCam = true;
-            LOGGER.info("[bloom] camara de la lista: ({}, {}, {}) alcance={}b tope={}",
+            LOGGER.info("[bloom] camara de la lista: ({}, {}, {}) [de la matriz] alcance={}b tope={}",
                     cam.x, cam.y, cam.z, ALCANCE, TOPE);
         }
         VkCommandBuffer cb = Renderer.getCommandBuffer();
