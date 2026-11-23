@@ -1041,6 +1041,23 @@ public static final int ATLAS_H_TOTAL = ATLAS_H;
      * <p>Se anota cuando un tile se escribe en el atlas: en el horneado y en la subida del cache.
      * `Integer.MIN_VALUE` = slot sin dueño conocido (nunca coincide con una seccion real). (x_x)</p>
      */
+    /**
+     * [DELTA] S4-quaterdecies (2026-11-22) <b>LA CLAVE CON LA QUE ESE SLOT YA SE GUARDO.</b>
+     *
+     * <p>MEDIDO en G12: el brazo caliente pedia `secY=15` en ficheros que existian con solo 2
+     * entradas -o sea el frio NO guardo la caja entera, solo lo que le dio tiempo a drenar el anillo
+     * de readback-. Con este registro la cobertura deja de depender del drenaje: un barrido cada
+     * {@link #BARRIDO_CADA} frames encula <b>solo</b> las secciones cuyo tile tiene una clave distinta
+     * de la ya guardada. En regimen cuesta CERO (todo coincide); al entrar a una zona nueva guarda lo
+     * que falte sin esperar a que el anillo rote. (o_-)</p>
+     */
+    private static final long[] SLOT_SAVED_HASH = new long[SLOTS];
+
+    /** Cada cuantos frames se barre la caja buscando tiles sin guardar (150 = 5 s a 30 fps). */
+    private static final int BARRIDO_CADA = 150;
+
+    private static long ultimoBarrido;
+
     private static final int[] SLOT_SEC_X = new int[SLOTS];
     private static final int[] SLOT_SEC_Y = new int[SLOTS];
     private static final int[] SLOT_SEC_Z = new int[SLOTS];
@@ -2030,8 +2047,8 @@ public static final int ATLAS_H_TOTAL = ATLAS_H;
         java.util.Arrays.fill(RB_COUNT, 0);
         rbUltimoFrame = -1;
         java.util.Arrays.fill(CACHED_DATA, null);
-        // [DELTA] S4-duodecies: los dueños de los slots son de ESTE mundo; el siguiente empieza sin
-        // dueño conocido (si no, un pendiente del mundo A se daria por bueno en el B). (x_x)
+        java.util.Arrays.fill(SLOT_SAVED_HASH, 0L);   // [DELTA] S4-quaterdecies: otro mundo, otras claves (o_-)
+        ultimoBarrido = 0L;
         java.util.Arrays.fill(SLOT_SEC_X, Integer.MIN_VALUE);
         java.util.Arrays.fill(SLOT_SEC_Y, Integer.MIN_VALUE);
         java.util.Arrays.fill(SLOT_SEC_Z, Integer.MIN_VALUE);
@@ -3054,6 +3071,13 @@ public static final int ATLAS_H_TOTAL = ATLAS_H;
         if (!OrganelliumFieldCache.ENABLED || readbackPipeline == null) {
             return;
         }
+        // [DELTA] S4-quaterdecies: EL BARRIDO DE LA CAJA. Sin el, lo que no drenaba el anillo antes
+        // de salir del mundo no se guardaba, y el acierto entre sesiones medido era 0 % aunque la
+        // clave fuese correcta (G12: `SIN-ENTRADA secY=15`, el fichero con 2 entradas). (x_x)
+        if (frame - ultimoBarrido >= BARRIDO_CADA) {
+            ultimoBarrido = frame;
+            barridoDeCaja();
+        }
         int ring = ringDeReadback();
         // (1) LEER lo que ya vencio. `frame - RB_FRAME[s] >= ring`: el fence de ese frame ya se
         // espero, asi que la GPU TERMINO de escribir el buffer. Nada de "2 frames y a ver". (o_-)
@@ -3216,6 +3240,39 @@ public static final int ATLAS_H_TOTAL = ATLAS_H;
      * [DELTA] P4: LA LECTURA DEL READBACK de un slot (memcpy, sin espera: el fence ya se espero) y la
      * escritura al disco en un hilo aparte. (o_-)
      */
+    /**
+     * [DELTA] S4-quaterdecies: encola las secciones RESIDENTES cuyo tile no se ha guardado con su
+     * clave actual. Es idempotente (una seccion ya guardada no vuelve a entrar) y no toca nada si el
+     * campo no esta horneado. (o_-)
+     */
+    private static void barridoDeCaja() {
+        if (!OrganelliumFieldCache.ENABLED || VoxelOccupancyBuffer.originSx() == Integer.MIN_VALUE) {
+            return;
+        }
+        synchronized (DIRTY_LOCK) {
+            for (int slot = 0; slot < SLOTS && saveCount < SLOTS; slot++) {
+                if (!BAKED[slot]) {
+                    continue;
+                }
+                int wx = SLOT_SEC_X[slot];
+                int wy = SLOT_SEC_Y[slot];
+                int wz = SLOT_SEC_Z[slot];
+                if (wx == Integer.MIN_VALUE || !sigueSiendoSuTile(wx, wy, wz)) {
+                    continue;                   // el slot no tiene el tile de esa seccion
+                }
+                long clave = OrganelliumFieldCache.hash(wx, wy, wz);
+                if (clave == OrganelliumFieldCache.HASH_INDECIDIBLE || clave == SLOT_SAVED_HASH[slot]) {
+                    continue;                   // sin dato, o ya guardada con esta misma clave
+                }
+                SAVE_QUEUE[saveCount * 3] = wx;
+                SAVE_QUEUE[saveCount * 3 + 1] = wy;
+                SAVE_QUEUE[saveCount * 3 + 2] = wz;
+                SAVE_HASH[saveCount] = clave;
+                saveCount++;
+            }
+        }
+    }
+
     private static void leerReadback(int slot) {
         int n = RB_COUNT[slot];
         try {
@@ -3235,6 +3292,8 @@ public static final int ATLAS_H_TOTAL = ATLAS_H;
                     continue;
                 }
                 cacheSaves++;
+                // [DELTA] S4-quaterdecies: "guardada con esta clave" (el barrido no la repite). (o_-)
+                SLOT_SAVED_HASH[VoxelOccupancyBuffer.ringSlot(wx, wy, wz)] = hash;
                 final int fx = wx;
                 final int fy = wy;
                 final int fz = wz;
