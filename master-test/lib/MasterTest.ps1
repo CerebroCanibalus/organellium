@@ -688,6 +688,25 @@ function Verify-LuzBorde {
     return $true
 }
 
+function Verify-CacheRevisita {
+    param([string]$Tag = "master-revisita", [int]$Gate = 512)
+    $log = Join-Path $LuzWorktree ("build/" + $Tag + ".log")
+    if (-not (Test-Path $log)) {
+        Write-Host ("[luz-revisita] FALLO: no hay log de la escena " + $log) -ForegroundColor Red
+        return $false
+    }
+    # [DELTA] S5-A3 (2026-11-22): EL CACHE EN UNA SESION. La escena `visita` entra, sube 300 bloques y
+    # vuelve con el MISMO mundo y la MISMA caja, asi que no hay dos corridas que comparar (que es lo que
+    # hizo invalido al G12 en el banco). El veredicto y el desglose de la rama que falle los da
+    # `scripts/cache_revisita.py`. (o_-)
+    $out = & python (Join-Path $MasterTestRoot "scripts/cache_revisita.py") $log '--gate' $Gate 2>&1
+    $out | ForEach-Object { Write-Host ("  " + $_) }
+    $codigo = $LASTEXITCODE
+    if ($codigo -eq 0) { Write-Host "[luz-revisita] PASA" -ForegroundColor Green; return $true }
+    Write-Host "[luz-revisita] NO PASA (o sin linea de cache)" -ForegroundColor Red
+    return $false
+}
+
 function Verify-LuzG12 {
     param([string]$Tag = "master-g12", [double]$Gate = 95)
     $logCal = Join-Path $LuzWorktree ("build/" + $Tag + "-h3.log")

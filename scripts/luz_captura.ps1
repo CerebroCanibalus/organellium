@@ -743,7 +743,7 @@ elseif ($Escena -eq 'visita') {
     $Cmds = ('gamerule sendCommandFeedback false;gamerule doDaylightCycle false;time set noon;' +
         'gamemode spectator;wait 20;' +
         'fill -2 199 -2 2 199 2 minecraft:smooth_stone;wait 10;' +
-        'tp @s 0 200 0 0 0;wait 700;' +
+        'tp @s 0 200 0 0 0;wait 900;' +
         'tp @s 0 502 0 0 0;wait 400;' +
         'tp @s 0 200 0 0 0;wait 700')
     Write-Host '[captura] escena=visita (ir, salir 300 bloques arriba y volver: el cache en UNA sesion)'

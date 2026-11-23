@@ -1053,8 +1053,17 @@ public static final int ATLAS_H_TOTAL = ATLAS_H;
      */
     private static final long[] SLOT_SAVED_HASH = new long[SLOTS];
 
-    /** Cada cuantos frames se barre la caja buscando tiles sin guardar (150 = 5 s a 30 fps). */
-    private static final int BARRIDO_CADA = 150;
+    /**
+     * Cada cuantos frames se barre la caja buscando tiles sin guardar.
+     *
+     * <p>[DELTA] S5-A4 (2026-11-22): de 150 (5 s) a 60 (2 s). MEDIDO en la escena `visita`: con 5 s el
+     * barrido solo guardo **384 de 1024** secciones en los 35 s de la primera estancia (el volcado de
+     * `disco` lo confirma: `secY=14..17` con 256 entradas, ni una de la caja de arriba), asi que al
+     * volver la mitad de las consultas eran `SIN-ENTRADA` aunque el cache estuviera bien escrito. El
+     * objetivo del barrido es que al salir de una zona este TODO lo horneado; 2 s lo consigue dentro de
+     * una visita normal y el coste es el mismo readback que ya se hacia. (x_x)</p>
+     */
+    private static final int BARRIDO_CADA = 60;
 
     /**
      * [DELTA] S5-A2 (2026-11-22) <b>EL HORNEADO SE APLAZA MIENTRAS LA REJILLA SE RECUPERA.</b>
@@ -1100,7 +1109,7 @@ public static final int ATLAS_H_TOTAL = ATLAS_H;
      * memcpy) => un tiron cada 5 s. Con 192 por pasada (3 MB) el coste cabe en el frame y la caja
      * entera se guarda en 6 pasadas (30 s), que es de sobra para una sesion. (x_x)
      */
-    private static final int BARRIDO_TOPE = 192;
+    private static final int BARRIDO_TOPE = 256;   // [DELTA] S5-A4: un readback cubre 1024 (o_-)
 
     private static long ultimoBarrido;
 

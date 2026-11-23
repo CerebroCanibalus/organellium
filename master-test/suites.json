@@ -185,12 +185,20 @@
       "timeoutSec": 900,
       "gate": "luzBordeOk"
     },
+    "luz-revisita": {
+      "description": "LUMINA: el cache de disco medido en UNA sesion (escena visita: entrar, subir 300 bloques y volver). Un solo log y una sola caja: sin la varianza del G12, que compara dos corridas",
+      "command": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts\\luz_captura.ps1 -Tag master-revisita -Sha HEAD -Wt <neoforge-workspace>/organellium-luz2 -Escena visita",
+      "ignoreExitCode": true,
+      "postScript": "Verify-CacheRevisita",
+      "timeoutSec": 900,
+      "gate": "luzRevisitaOk"
+    },
     "luz-all": {
-      "description": "LUMINA: unit + escena + G12 (secuencial). luz-borde NO va: esta OBSOLETO desde S3 y su medicion la recupera S5",
+      "description": "LUMINA: unit + escena + REVISITA (secuencial). El G12 ya NO va: compara dos corridas y sus cajas no coinciden en el banco (sale con codigo 3); la revision mide el cache en UNA sesion, que es el caso del jugador. luz-borde sigue OBSOLETO desde S3",
       "sequence": [
         "luz-unit",
         "luz-escena",
-        "luz-g12"
+        "luz-revisita"
       ],
       "timeoutSec": 5100
     }
@@ -245,6 +253,10 @@
     "luzBordeOk": {
       "type": "custom",
       "check": "Verify-LuzBorde"
+    },
+    "luzRevisitaOk": {
+      "type": "custom",
+      "check": "Verify-CacheRevisita"
     }
   },
   "cleanup": {
