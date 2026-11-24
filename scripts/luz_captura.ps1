@@ -1009,6 +1009,80 @@ elseif ($Escena -eq 'halos-tapado') {
         'tp @s 0 230 0 180 90;wait 1500')
     Write-Host '[captura] escena=halos-tapado (losa sobre la redstone: el halo tiene que desaparecer)'
 }
+elseif ($Escena -eq 'reemplazo') {
+    # =========== R0: QUE CUBRE EL CAMPO CUANDO VANILLA SE APAGA (2026-11-24) ===========
+    #
+    # Con `organellium.light.sinVanilla=true` (u_OrgField.w = 9) la luz de BLOQUE de vanilla vale
+    # CERO en el pixel: la foto dice QUE CUBRE nuestro campo. Es la medida que dimensiona el trabajo
+    # del dueno unico (plan `docs/plans/luz-estado-unico.md`, seccion 8, paso 1 del orden).
+    #
+    #   - antorchas a 8, 40, 80, 120 y 156 bloques (DENTRO de la caja: 20 secciones centradas en la
+    #     seccion del jugador = bloques -160..159): el campo TIENE que pintar su charco;
+    #   - una antorcha a 176 (FUERA de la caja): CONTROL NEGATIVO. Si se enciende, la composicion NO
+    #     esta apagando vanilla y el instrumento miente.
+    #
+    # A MEDIANOCHE: de dia el cielo tapa el hueco y la medida miente (8.3 del plan). La niebla
+    # empieza a 0,70 x 256 = 179 bloques, asi que el control a 176 entra justo; con margen,
+    # `-ExtraD "-Dorganellium.fog.inicio=0.95"` (ya esta en la lista blanca del kts).
+    #
+    # El verificador NO usa umbrales absolutos: cada charco se compara contra el SUELO SIN LUZ de
+    # la misma foto (el punto a 20 bloques de las dos antorchas vecinas). Una escena se juzga con su
+    # propio control (landmine 16). (o_-)
+    $Cmds = ('gamerule sendCommandFeedback false;gamerule doDaylightCycle false;' +
+        'gamerule randomTickSpeed 0;gamerule doMobSpawning false;' +
+        'time set midnight;weather clear;gamemode spectator;wait 20;')
+    # Pasillo de 195x8x11 = 17.160 bloques (el tope de /fill es 32.768 y lo rechaza EN SILENCIO:
+    # landmine 178). Plataforma en 198 => la superficie es y=199, que es donde se apoyan las
+    # antorchas y el plano que se proyecta en la foto.
+    $Cmds += 'fill -8 199 -5 186 206 5 minecraft:air;wait 2;'
+    $Cmds += 'fill -8 198 -5 186 198 5 minecraft:smooth_stone;wait 3;'
+    $lucesX = @(8, 40, 80, 120, 156, 176)
+    foreach ($x in $lucesX) {
+        $Cmds += ('setblock ' + $x + ' 199 0 minecraft:torch;wait 1;')
+    }
+    # La sonda lee el ATLAS (independiente del shader): dice si el campo HORNEADO tiene dato en cada
+    # charco. Un punto a 3 bloques de la antorcha, en el suelo.
+    foreach ($x in $lucesX) {
+        $Cmds += ('organellium lumina sonda ' + ($x + 3) + ' 199 3 6;wait 20;')
+    }
+    $Cmds += 'tp @s 0.5 199 0.5 -90 3;wait 40;organellium shot reemplazo;'
+    # Segunda foto: la camara 40 bloques al OESTE. La caja se mueve con el jugador, asi que ahora
+    # 156 y 176 caen FUERA: si el borde se mueve con el jugador, se ve aqui (es el defecto que el
+    # nivel grueso tiene que quitar).
+    $Cmds += 'tp @s -40.5 199 0.5 -90 3;wait 30;organellium shot borde;'
+
+    $ticksEscena = 0
+    foreach ($paso in $Cmds.Split(';')) {
+        if ([string]::IsNullOrWhiteSpace($paso)) { continue }
+        if ($paso.Trim() -match '^wait (\d+)$') { $ticksEscena += [int]$Matches[1] }
+        else { $ticksEscena += 1 }
+    }
+    $segEscena = [Math]::Round($ticksEscena / 20.0, 1)
+    Write-Host ('[captura] escena=reemplazo: ' + $ticksEscena + ' ticks = ' + $segEscena +
+        ' s a 20 tps (sin contar la carga)')
+
+    $listaEmisores = @()
+    foreach ($x in $lucesX) { $listaEmisores += [ordered]@{ x = $x; y = 199; z = 0 } }
+    $puntos = @()
+    foreach ($x in $lucesX) { $puntos += [ordered]@{ x = $x; y = 199; z = 4; emisor = $x } }
+    $puntos += [ordered]@{ x = 60; y = 199; z = 4; emisor = -1 }
+    $layout = [ordered]@{
+        camara = [ordered]@{ x = 0.5; y = 199.0; z = 0.5; pitch = 3.0; fov = 70.0;
+            foto = 1920; fila = 1080 }
+        vistas = @(
+            [ordered]@{ nombre = 'reemplazo'; yaw = -90; ojoX = 0.5 },
+            [ordered]@{ nombre = 'borde'; yaw = -90; ojoX = -40.5 }
+        )
+        emisores = $listaEmisores
+        puntos = $puntos
+        ticks = $ticksEscena
+    }
+    $rutaJson = Join-Path $outdir 'escena.json'
+    [System.IO.File]::WriteAllText($rutaJson, ($layout | ConvertTo-Json -Depth 8),
+        (New-Object System.Text.UTF8Encoding($false)))
+    Write-Host ('[captura] layout -> ' + $rutaJson)
+    Write-Host ('[captura] escena=reemplazo (6 antorchas: 5 dentro de la caja y 1 fuera, a medianoche)')
+}
 elseif ($Escena -eq 'noche') {
     # Meseta de 25x25 a medianoche. Cuatro antorchas (union de charcos), alma azul y linterna blanca,
     # agua y hierba (tintes), un muro para la penumbra y dos bichos (sombra de entidad y N.L).
@@ -1425,7 +1499,7 @@ elseif ($Escena -eq 'estres') {
         $emisores.Count + ' luces)')
 }
 elseif ($Escena -ne 'ninguna') {
-    throw ("escena desconocida: '" + $Escena + "' (sala|pasillo|dinamica|dinamica64|noche|dimension|cristal|cueva|material|planicie|l128|gate128|estres|ninguna)")
+    throw ("escena desconocida: '" + $Escena + "' (sala|pasillo|dinamica|dinamica64|noche|dimension|cristal|cueva|material|planicie|l128|gate128|estres|reemplazo|ninguna)")
 }
 
 # 4-ter-bis) LAS CUATRO MAGNITUDES, EN LA MISMA SESION. El equilibrio fisico de una sala de piedra es

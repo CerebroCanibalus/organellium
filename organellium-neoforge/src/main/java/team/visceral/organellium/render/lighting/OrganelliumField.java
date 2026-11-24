@@ -482,6 +482,19 @@ public final class OrganelliumField {
     private static volatile boolean nivelDebug =
             "true".equalsIgnoreCase(flagString("organellium.light.field.niveldebug"));
 
+    /**
+     * [DELTA] R0 (2026-11-24) **EL INSTRUMENTO DEL REEMPLAZO (`u_OrgField.w = 9`): LA LUZ DE BLOQUE
+     * DE VANILLA SE APAGA EN EL PIXEL.**
+     *
+     * <p>No es un modo de color: la composicion sigue siendo la de siempre, pero `blockTerm` vale
+     * cero, asi que donde el campo no llega queda SOLO el cielo. La foto dice **que cubre el campo**
+     * —y por tanto cuanto falta para que la luz de bloque tenga un dueno unico (plan
+     * `docs/plans/luz-estado-unico.md` 8)—. Se mide a MEDIANOCHE: de dia el cielo tapa el hueco y la
+     * medida miente. Default OFF ({@code organellium.light.sinVanilla=true}). (o_-)</p>
+     */
+    private static volatile boolean sinVanilla =
+            "true".equalsIgnoreCase(flagString("organellium.light.sinVanilla"));
+
     /** Enciende/apaga el modo debug DEL CAMPO en vivo (instrumento de juego). */
     public static void setDebug(boolean on) {
         debug = on;
@@ -4320,8 +4333,9 @@ public static final int ATLAS_H_TOTAL = ATLAS_H;
         // conclusion "cobertura 0 %" era falsa en las dos. Un instrumento cuyo modo no se puede
         // verificar no es un instrumento.
         Initializer.LOGGER.info("[OrganelliumField] debug: campo={} sombra={} crudos={} terminos={} "
-                        + "bricks={} color={} cola={} => w={}", debug, shadowDebug, nivelDebug,
-                terminosDebug, bricksDebug, colorDebug, colaDebug, wInstrumento(ENABLED));
+                        + "bricks={} color={} cola={} sinVanilla={} => w={}", debug, shadowDebug,
+                nivelDebug, terminosDebug, bricksDebug, colorDebug, colaDebug, sinVanilla,
+                wInstrumento(ENABLED));
         // [DELTA] S5-V11: los tres flags que se leen del ARCHIVO DEL MOTOR, en el log. Un
         // instrumento que no dice si esta encendido se confunde con un defecto (landmine 131). (o_-)
         Initializer.LOGGER.info("[OrganelliumField] flags: vecinas={} diferirAtras={}",
@@ -4342,6 +4356,11 @@ public static final int ATLAS_H_TOTAL = ATLAS_H;
      * @param enabled si el campo esta encendido (1) o apagado (0); los modos de debug mandan sobre eso
      */
     private static int wInstrumento(boolean enabled) {
+        // [DELTA] R0 (2026-11-24): el instrumento del REEMPLAZO manda sobre los de color: no cambia
+        // lo que se pinta, cambia QUIEN pinta (se apaga la pata de vanilla en el pixel). (o_-)
+        if (sinVanilla) {
+            return 9;
+        }
         if (colaDebug) {
             return 8;                        // el instrumento de la COLA (T9)
         }

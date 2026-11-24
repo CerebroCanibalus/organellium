@@ -329,6 +329,14 @@ void main() {
         // parte de bloque (la tabla es max(bloque, cielo) + ambiente => la diferencia es la de bloque).
         vec3 full = sample_lightmap2(Sampler2, Position.a).rgb;
         vec3 blockTerm = max(vec3(0.0), full - skyTerm);
+        // [DELTA] R0 (2026-11-24) **EL INSTRUMENTO DEL REEMPLAZO (`u_OrgField.w = 9`).**
+        // Con `organellium.light.sinVanilla=true` la pata de BLOQUE de vanilla vale cero y el pixel
+        // solo recibe nuestro campo (+ el cielo): la foto dice QUE CUBRE. Se mide a MEDIANOCHE; de
+        // dia el cielo tapa el hueco y la medida mentiria. Coste con el flag apagado: una
+        // comparacion. Plan: `docs/plans/luz-estado-unico.md` 8. (o_-)
+        if (u_OrgField.w == 9.0) {
+            blockTerm = vec3(0.0);
+        }
         // [DELTA] (2026-11-17, noche 8) **AQUI ESTABA `room = 1 - skyTerm` Y YA NO.**
         //
         // MEDIDO (arnes, ON contra OFF en la misma escena): nuestro charco daba 0,721 donde vanilla
