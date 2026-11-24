@@ -2809,8 +2809,14 @@ public static final int ATLAS_H_TOTAL = ATLAS_H;
         }
     }
 
-    /** Cuantas secciones de albedo suben por frame (la cola se llena al ritmo del barrido de emisores). */
-    private static final int ALBEDO_UPLOADS_PER_FRAME = 8;
+    /**
+     * Cuantas secciones de albedo pueden subir por frame (TECHO; quien corta en regimen es
+     * {@link #ALBEDO_NS}). Era 8 fijo: con el cliente a 18 fps eso son 144/s contra un productor de
+     * ~320/s, asi que la cola crecia sin freno (medido: `sucias=6896` de 8000).
+     */
+    private static final int ALBEDO_UPLOADS_PER_FRAME = 64;
+    /** El presupuesto REAL de la subida del albedo: 0,5 ms por frame (independiente de los fps). (o_-) */
+    private static final long ALBEDO_NS = 500_000L;
     /** Telemetria: cuantas secciones de albedo se han subido. */
     private static long albedoUploads;
 
@@ -2858,8 +2864,26 @@ public static final int ATLAS_H_TOTAL = ATLAS_H;
                         net.vulkanmod.vulkan.memory.MemoryTypes.HOST_MEM);
             }
             uploadBufferAlbedo.reset();    // un solo reset por FRAME: cada subida va a su trozo (T3-v)
-            int slot = SectionAlbedo.tomarSucia();
-            while (slot >= 0 && subidas < ALBEDO_UPLOADS_PER_FRAME) {
+            // [DELTA] S5-V5 (2026-11-23) **DOS BUGS DEL MISMO BUCLE, LOS DOS MUDOS.**
+            //
+            // (a) SE PERDIA UNA SECCION POR FRAME: el `slot` se tomaba ANTES de comprobar el tope y
+            //     el que sobraba se descartaba con `SUCIA = false` => esa seccion no se subia NUNCA.
+            //     Medido en la partida del General: `albedo[sucias=6896]` de 8000 con la cola
+            //     creciendo, y `enArray` sin censo.
+            // (b) EL PRESUPUESTO ERA POR FRAME (8) y con el cliente a ~18 fps son 144/s contra un
+            //     productor de ~320/s (95.517 refrescos en 5 min): la cola crece, llega al tope del
+            //     anillo (8000) y ahi se pisan entradas. Ahora corta el RELOJ (0,5 ms) con el mismo
+            //     techo, que es lo que hace que no dependa de los fps (landmine 80 otra vez: un
+            //     contador por frame no mide nada cuando el frame se cae).
+            long t0Albedo = System.nanoTime();
+            for (int i = 0; i < ALBEDO_UPLOADS_PER_FRAME; i++) {
+                if (i > 0 && System.nanoTime() - t0Albedo > ALBEDO_NS) {
+                    break;                  // presupuesto agotado: NO se toma el siguiente (o_-)
+                }
+                int slot = SectionAlbedo.tomarSucia();
+                if (slot < 0) {
+                    break;
+                }
                 // la posicion de MUNDO de ese slot (la seccion que lo ocupa AHORA)
                 //
                 // [DELTA] (2026-11-19, T3-o) **EL SLOT ES UNA MASCARA, NO UNA POSICION EN LA
@@ -2944,7 +2968,6 @@ public static final int ATLAS_H_TOTAL = ATLAS_H;
                                 SectionAlbedo.SAMPLES * Integer.BYTES));
                 uploadPipeline.dispatch(cb, SectionAlbedo.SAMPLES / 64, 1, 1);
                 subidas++;
-                slot = SectionAlbedo.tomarSucia();
             }
             // [DELTA] T3-j: y al terminar, lo escrito queda visible a los que LEEN el albedo en el
             // mismo frame (el horneado y el splat lo hacen con `imageLoad`). Se deja en GENERAL, que

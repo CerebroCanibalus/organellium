@@ -126,6 +126,20 @@ public final class OrganelliumClientCommands {
                 // la GPU cada N frames. La serie sale sola en el log (`[sonda fija]`), tres o cuatro
                 // numeros por linea, para que el parser no dependa de un orden largo (landmine 151).
                 .then(Commands.literal("sonda")
+                        // [DELTA] S5-V5 (2026-11-23): sin argumentos = el bloque donde estas. Pedirle
+                        // las coordenadas al jugador para una sonda es la forma de que la sonda no
+                        // se use, y sin sonda "no hay color" admite cinco culpables distintos. (o_-)
+                        .executes(ctx -> {
+                            var p = net.minecraft.client.Minecraft.getInstance().player;
+                            if (p == null) {
+                                ctx.getSource().sendFailure(Component.literal("[Luz] sin jugador"));
+                                return 0;
+                            }
+                            var b = p.blockPosition();
+                            String r = OrganelliumField.encenderSondaFija(b.getX(), b.getY(), b.getZ(), 20);
+                            ctx.getSource().sendSuccess(() -> Component.literal("[Luz] " + r), false);
+                            return 1;
+                        })
                         .then(Commands.literal("off")
                                 .executes(ctx -> {
                                     String r = OrganelliumField.apagarSondaFija();
