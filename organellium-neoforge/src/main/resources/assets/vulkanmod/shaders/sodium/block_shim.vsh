@@ -44,9 +44,7 @@ void main() {
     gl_Position = MVP * pos;
 
     v_FragDistance = fog_distance(pos.xyz, 0);
-    // [DELTA] R0 (2026-11-24): la luz va en UV2, no en Position.a (que es el viento). Ver
-// `light.glsl` / `orgLuzUV2`. El mismo error estaba en los dos shaders del terreno. (x_x)
-v_Color = Color * sample_lightmap2(Sampler2, orgLuzUV2(uint(UV2.x), uint(UV2.y)));
+    v_Color = Color * sample_lightmap2(Sampler2, Position.a);
     v_TexCoord = UV0 * UV_INV;
     v_MaterialMipBias = SODIUM_MIP_BIAS;
     v_MaterialAlphaCutoff = SODIUM_ALPHA_CUTOFF;

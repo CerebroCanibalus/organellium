@@ -197,7 +197,7 @@ void main() {
         vec4 fldC = orgFieldMaskTerreno(preWavePos);
         float autC = smoothstep(0.0, 0.10, clamp(fldC.a, 0.0, 1.0));
         float colaC1 = 0.0;             // [DELTA] S3: la cola no existe
-        float vanC = dot(sample_lightmap2(Sampler2, orgLuzUV2(uint(UV2.x), uint(UV2.y))).rgb, vec3(0.299, 0.587, 0.114));
+        float vanC = dot(sample_lightmap2(Sampler2, Position.a).rgb, vec3(0.299, 0.587, 0.114));
         vec3 grisC = vec3(vanC * 0.6);
         float proC = clamp(dot(fldC.rgb, ORG_LUM) * ORG_LEY_GANANCIA, 0.0, 1.0);
         lightCol = (autC > 0.5)
@@ -211,7 +211,7 @@ void main() {
         // El fragment (w > 1.5) los pinta CRUDOS (sin textura ni tinte): lo que se ve ES el dato. (o_-)
         vec4 fldCrudo = orgFieldMaskTerreno(preWavePos);
         float lumaCruda = dot(fldCrudo.rgb, vec3(0.299, 0.587, 0.114));
-        float nivelVa = float(bitfieldExtract(uint(UV2.x), 4, 4)) / 15.0;
+        float nivelVa = float(bitfieldExtract(uint(Position.a), 4, 4)) / 15.0;
         lightCol = vec3(fldCrudo.a, lumaCruda, nivelVa);
     } else if (u_OrgField.w > 2.5) {
         // [DELTA] P8-bis (2026-10-21): EL MODO DEBUG DE LA SOMBRA: la MASCARA (1 = sin sombra;
@@ -222,7 +222,7 @@ void main() {
         vec4 fldDbg = orgFieldMaskTerreno(preWavePos);
         lightCol = fldDbg.rgb * 3.0 + vec3(0.0, 0.0, 0.2);
     } else if (u_FieldSky > 0.5) {
-        vec3 skyTerm = sample_lightmap_sky(Sampler2, orgLuzUV2(uint(UV2.x), uint(UV2.y))).rgb;
+        vec3 skyTerm = sample_lightmap_sky(Sampler2, Position.a).rgb;
         vec4 fld = orgFieldMaskTerreno(preWavePos);
         // [DELTA] (2026-11-15) LUMINA DISPERSA: SI EL BRICK DE ESTE BLOQUE ESTA AL DIA, SU LUZ MANDA.
         //
@@ -327,7 +327,7 @@ void main() {
         // normal y el modo 6 parece no hacer nada: costo una corrida).
         // El termino de BLOQUE de vanilla (el fallback fuera de la caja): `full - sky` es exactamente la
         // parte de bloque (la tabla es max(bloque, cielo) + ambiente => la diferencia es la de bloque).
-        vec3 full = sample_lightmap2(Sampler2, orgLuzUV2(uint(UV2.x), uint(UV2.y))).rgb;
+        vec3 full = sample_lightmap2(Sampler2, Position.a).rgb;
         vec3 blockTerm = max(vec3(0.0), full - skyTerm);
         // [DELTA] R0 (2026-11-24) **EL INSTRUMENTO DEL REEMPLAZO (`u_OrgField.w = 0.5`).**
         // Con `organellium.light.sinVanilla=true` la pata de BLOQUE de vanilla vale cero y el pixel
@@ -493,7 +493,7 @@ void main() {
         // la sombra del sol no se aplica (el kill-switch deja el mundo como estaba).
         vSkyPart = Color.rgb * skyTerm;
     } else {
-        lightCol = Color.rgb * sample_lightmap2(Sampler2, orgLuzUV2(uint(UV2.x), uint(UV2.y))).rgb;
+        lightCol = Color.rgb * sample_lightmap2(Sampler2, Position.a).rgb;
     }
     // [DELTA] LUMINA 2.0 P2 (2026-11-18): EL INSTRUMENTO DE LA COBERTURA, AL FINAL.
     //

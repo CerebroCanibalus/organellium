@@ -22,25 +22,17 @@ vec4 sample_lightmap(sampler2D lightMap, ivec2 uv) {
 }
 
 vec4 sample_lightmap2(sampler2D lightMap, uint uv) {
-    const ivec2 lm = ivec2(bitfieldExtract(uv, 4, 4), bitfieldExtract(uv, 12, 4));
+    // [DELTA] R0 (2026-11-24) **EL CIELO ESTA EN LOS BITS 16..19, NO EN 12..15.**
+    //
+    // El mesher empaqueta `packLightMap(sl, bl) = (sl << 16) | bl` (BlockRenderer: `light =
+    // lights[idx]` y va al `a` de la POSICION del vertice). Con `bitfieldExtract(uv, 12, 4)` el
+    // indice de cielo era SIEMPRE 0: el terreno leia la columna `cielo = 0` de la tabla, o sea que
+    // el ciclo dia/noche no lo tocaba y `skyTerm` era una constante. MEDIDO con el instrumento de
+    // packing: `(Position.a >> 16) & 15` = 15 a cielo abierto de medianoche (el nivel de cielo del
+    // vertice) mientras el nibble 12..15 daba 0. El nibble del BLOQUE (4..7) ya estaba bien. (x_x)
+    const ivec2 lm = ivec2(bitfieldExtract(uv, 4, 4), bitfieldExtract(uv, 16, 4));
     //    const ivec2 lm = ivec2(uv >> 12, (uv >> 4) & 0xF);
     return texelFetch(lightMap, lm, 0);
-}
-
-// [DELTA] R0 (2026-11-24) **LA LUZ DEL VERTICE, EMPAQUETADA COMO LA ESPERAN LOS MUESTREOS.**
-//
-// MEDIDO en la escena `reemplazo` con el instrumento de packing (un suelo a cielo abierto de
-// medianoche): `UV2.x >> 4` da el nivel de BLOQUE (10,4 / 8,7 / 6,4 alrededor de una antorcha) y
-// `UV2.y >> 4` el de CIELO (15,0 a cielo abierto). `Position.a` NO lleva luz: sus bits 16..19
-// valen 15 SIEMPRE (es el peso del viento, `heightWeight`).
-//
-// Y el terreno muestreaba con `Position.a` => bits 4..7 = 0 y 12..15 = 0 => **siempre el texel
-// (0,0)**: el cielo del terreno era una constante oscura y el termino de bloque era CERO. Todo lo
-// que se veia lo ponia el campo, y por eso el campo parecia "sobrepuesto" a vanilla: era la unica
-// luz. Esta funcion reconstruye el par que `sample_lightmap2`/`sample_lightmap_sky` esperan
-// (bloque en bits 4..7, cielo en bits 12..15). (x_x)
-uint orgLuzUV2(uint uvx, uint uvy) {
-    return (uvx & 0xF0u) | (uvy << 8u);
 }
 
 // [DELTA] C2-fix (2026-10-19): LA COLUMNA DE CIELO -- el TERRENO no lee el eje de BLOQUE.
@@ -55,7 +47,7 @@ uint orgLuzUV2(uint uvx, uint uvy) {
 // General: "de noche toda la UI se oscurece"). Ignorando el eje ACA, el terreno no lee el bloque y
 // el texel de la UI queda intacto. (⌒‿⌒)
 vec4 sample_lightmap_sky(sampler2D lightMap, uint uv) {
-    return texelFetch(lightMap, ivec2(0, bitfieldExtract(uv, 12, 4)), 0);
+    return texelFetch(lightMap, ivec2(0, bitfieldExtract(uv, 16, 4)), 0);   // [DELTA] R0: cielo en 16..19
 }
 
 float block_brightness(vec3 normal) {

@@ -83,9 +83,9 @@ void main() {
     vec3 lightCol;
     vSkyPart = vec3(0.0);
     if (u_FieldSky > 0.5) {
-        vec3 skyTerm = sample_lightmap_sky(Sampler2, orgLuzUV2(uint(UV2.x), uint(UV2.y))).rgb;
+        vec3 skyTerm = sample_lightmap_sky(Sampler2, Position.a).rgb;
         vec4 fld = orgFieldMaskTerreno(preWavePos);
-        vec3 full = sample_lightmap2(Sampler2, orgLuzUV2(uint(UV2.x), uint(UV2.y))).rgb;
+        vec3 full = sample_lightmap2(Sampler2, Position.a).rgb;
         vec3 blockTerm = max(vec3(0.0), full - skyTerm);
         // [DELTA] R0 (2026-11-24): el instrumento del reemplazo (`u_OrgField.w = 0.5`) tambien aqui:
         // son DOS shaders de terreno y un flag que solo llega a uno miente en la mitad de la
@@ -158,7 +158,7 @@ void main() {
         // [DELTA] F-SUN (2026-10-19): la parte de CIELO, suelta, para el fragment (ver terrain.vsh).
         vSkyPart = Color.rgb * skyTerm;
     } else {
-        lightCol = Color.rgb * sample_lightmap2(Sampler2, orgLuzUV2(uint(UV2.x), uint(UV2.y))).rgb;
+        lightCol = Color.rgb * sample_lightmap2(Sampler2, Position.a).rgb;
     }
     vertexColor = vec4(lightCol, Color.a);
     texCoord0 = UV0 * UV_INV;
