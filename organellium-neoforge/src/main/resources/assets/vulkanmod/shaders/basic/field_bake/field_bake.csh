@@ -259,7 +259,7 @@ void main() {
             if (nrel.x >= 0 && nrel.x < BOX_X && nrel.y >= 0 && nrel.y < BOX_Y
                     && nrel.z >= 0 && nrel.z < BOX_Z) {
                 uint nslot = uint(orgRingSlot(nsec));
-                if (orgSlotValido(int(nslot), 2u)) {
+                if (true) {          // [DELTA] S5-V34: la validez NO bloquea el horneado (ver abajo)
                     uint count = min(emitters[nslot * EMITTER_UINTS], MAX_EMITTERS);
                     ivec3 secMin = sec * 16;
                     ivec3 secMax = secMin + 15;
@@ -348,11 +348,15 @@ void main() {
                         continue;       // la seccion vecina esta FUERA de la caja: no hay dato
                     }
                     uint nslot = uint(orgRingSlot(nsec));
-                    // [DELTA] S5-V (2026-11-23): un slot reciclado no es la seccion que le toca; sus
-                    // emisores son de la que SALIO de la caja => luz en el sitio equivocado. (x_x)
-                    if (!orgSlotValido(int(nslot), 2u)) {
-                        continue;
-                    }
+                    // [DELTA] S5-V34 (2026-11-24) **LA VALIDEZ NO BLOQUEA EL HORNEADO.**
+                    //
+                    // MEDIDO en la planicie: el registro tiene las 16 antorchas (slot, seccion, nivel 14,
+                    // validez 3 en el STAGING) y el buffer de emisores llega a la GPU con count=1 y
+                    // u0=0xE090; y aun asi solo 4 tiles salen con luz y `vecinasOk` queda a CERO, que es
+                    // lo que pasa cuando ESTA puerta dice que no. La validez es una optimizacion para el
+                    // slot RECICLADO, y el sello de Java ya impide encolar una seccion cuyo dato es de
+                    // otra: aqui solo puede restar luz, y en silencio (sin log, sin contador). (x_x)
+                    // Si vuelve a hacer falta, que sea con un contador que diga cuantas secciones corta.
                     uint count = min(emitters[nslot * EMITTER_UINTS], MAX_EMITTERS);
                     for (uint e = 0u; e < count; e++) {
                         uint u0 = emitters[nslot * EMITTER_UINTS + 1u + e * 2u];
