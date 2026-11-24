@@ -1177,8 +1177,255 @@ elseif ($Escena -eq 'gate128v') {
         'tp @s 0 184 -60 0 -90;wait 150;organellium shot up;wait 120')
     Write-Host '[captura] escena=gate128v (faroles a -128 y +128 de la camara: el borde vertical medido)'
 }
+elseif ($Escena -eq 'estres') {
+    # ============== ESTRES: 32 LUCES DE COLOR, PILARES Y ACTUALIZACIONES (2026-11-24) ==============
+    #
+    # QUE MIDE, en UNA corrida de ~38 s de escena (el presupuesto se SUMA y se publica al final):
+    #   1. COLOR: 32 emisores de 10 bloques distintos (antorcha, antorcha de alma, glowstone, linterna
+    #      marina, los tres froglight, amatista de NIVEL 5, obsidiana llorosa y `end_rod` BLANCO como
+    #      CONTROL). La familia de cada uno se comprueba en el CAMPO, leyendo el texel crudo
+    #      (`v=0xBBGGRR` de la sonda): no depende de la foto ni del albedo.
+    #   2. SOMBRA: 22 pilares deterministicos entre las luces para el OJO, mas un banco dedicado
+    #      (luz -> pilar -> punto) donde la sombra se MIDE: se pone el pilar y el punto se oscurece,
+    #      se quita y vuelve.
+    #   3. ACTUALIZACION: romper una antorcha (el charco se apaga), volver a ponerla, CAMBIAR EL
+    #      BLOQUE en el mismo sitio SIN moverlo (verde -> rosa, mismo nivel 15: si el tile no se
+    #      rehornea el color se queda verde) y tapar/destapar la luz del banco de sombra.
+    #   4. RENDIMIENTO (DATO, no gate): `organellium.perfil` en tres ventanas (quieto, moviendo la
+    #      caja en pasos de 8 bloques ida y vuelta, y durante las actualizaciones). La linea PEOR del
+    #      perfil da el reparto por PIEZA: si al moverse sube `campo`, el lag es del horneado; si
+    #      sube `resto`, es el mesher (track del render, ajeno).
+    #   5. CUATRO VISTAS: el jugador en el aire en el centro del anillo, 90 grados entre foto y foto.
+    #      El ojo juzga color y sombras; cada giro es ademas el caso D2 (el cono trasero difiere).
+    #
+    # LO QUE NO ES: no hay lava ni fuego (FLUYEN: escena no reproducible, landmine 109) y los pilares
+    # salen de una semilla FIJA (un "aleatorio" que cambia de corrida no se puede repetir ni juzgar).
+    #
+    # TODAS las coordenadas del montaje se escriben en `escena.json` junto a las fotos: el verificador
+    # (`scripts/estres_check.py`) lee ESE archivo, no una copia a mano que se desincroniza. (x_x)
+    $Cmds = ('gamerule sendCommandFeedback false;gamerule doDaylightCycle false;' +
+        'gamerule randomTickSpeed 0;gamerule doFireTick false;gamerule doMobSpawning false;' +
+        'time set midnight;weather clear;gamemode spectator;wait 20;')
+
+    # --- la plataforma. `/fill` topa en 32.768 bloques y lo RECHAZA EN SILENCIO (landmine 178): el
+    # --- lado es 177 (31.329 bloques por capa), una capa por fill. 177 y no 145 porque el anillo de
+    # --- 66 necesita su charco (15) hasta 81 y el borde no puede cortar el agua del pozo. (o_-)
+    $lado = 88
+    for ($y = 190; $y -le 199; $y++) {
+        $Cmds += "fill -$lado $y -$lado $lado $y $lado minecraft:stone;wait 1;"
+    }
+    $Cmds += "fill -$lado 200 -$lado $lado 200 $lado minecraft:smooth_stone;wait 3;"
+
+    # --- LA PALETA: 10 bloques, 5 niveles. `b` es el id, `n` el nivel de luz, `f` la familia de color
+    # --- esperada (la del promedio de la textura, que es lo que usa `EmitterColor.of`). (o_-)
+    $paleta = @(
+        @{ b = 'minecraft:torch';                 n = 14; f = 'calido'  },
+        @{ b = 'minecraft:soul_torch';            n = 10; f = 'frio'    },
+        @{ b = 'minecraft:glowstone';             n = 15; f = 'calido'  },
+        @{ b = 'minecraft:sea_lantern';           n = 15; f = 'frio'    },
+        @{ b = 'minecraft:verdant_froglight';     n = 15; f = 'verde'   },
+        @{ b = 'minecraft:ochre_froglight';       n = 15; f = 'calido'  },
+        @{ b = 'minecraft:pearlescent_froglight'; n = 15; f = 'rosa'    },
+        @{ b = 'minecraft:amethyst_cluster';      n = 5;  f = 'violeta' },
+        @{ b = 'minecraft:crying_obsidian';       n = 10; f = 'violeta' },
+        @{ b = 'minecraft:end_rod';               n = 14; f = 'blanco'  }
+    )
+    # --- TRES ANILLOS de 8, 12 y 12: entre anillo y anillo hay 18 y 18 bloques, asi que los charcos
+    # --- (15) se tocan justo en la mitad y el conjunto parece continuo visto desde el centro, pero
+    # --- cada emisor sigue teniendo su pozo propio. (o_-)
+    $anillos = @(
+        @{ r = 30; n = 8;  desfase = 0; angulo0 = 0 },
+        @{ r = 48; n = 12; desfase = 3; angulo0 = 15 },
+        @{ r = 66; n = 12; desfase = 6; angulo0 = 0 }
+    )
+    $emisores = @()
+    $elevados = @{}
+    foreach ($k in @(0, 3, 6, 9)) { $elevados["1:$k"] = $true }   # 4 del anillo 2 van en un pilar
+    for ($ai = 0; $ai -lt $anillos.Count; $ai++) {
+        $an = $anillos[$ai]
+        for ($k = 0; $k -lt $an.n; $k++) {
+            $grados = $an.angulo0 + 360.0 * $k / $an.n
+            $rad = $grados * [Math]::PI / 180.0
+            $ex = [int][Math]::Round($an.r * [Math]::Sin($rad))
+            $ez = [int][Math]::Round($an.r * [Math]::Cos($rad))
+            $pa = $paleta[($k + $an.desfase) % $paleta.Count]
+            $enPilar = ($ai -eq 1 -and $elevados.ContainsKey("$ai`:$k"))
+            $emisores += @{
+                x = $ex; y = $(if ($enPilar) { 206 } else { 201 }); z = $ez
+                bloque = $pa.b; nivel = $pa.n; familia = $pa.f; elevado = $enPilar
+            }
+        }
+    }
+
+    # --- EL BANCO DE SOMBRA: una luz aislada (nada mas la alcanza: el anillo 1 esta a 17,7) y un
+    # --- punto a 6 bloques. El pilar NO se pone ahora: se pone y se quita en la fase de actualizacion,
+    # --- asi el MISMO punto sirve de antes/despues sin depender de otra luz. (o_-)
+    $banco = @{ lx = 5; ly = 201; lz = 13; px = 8; pz = 13; sx = 11; sz = 13 }
+    $emisores += @{
+        x = $banco.lx; y = $banco.ly; z = $banco.lz
+        bloque = 'minecraft:glowstone'; nivel = 15; familia = 'calido'; elevado = $false
+    }
+
+    # --- LOS PILARES: 22, semilla fija, 1x1 y de 3 a 7 de alto. Se RECHAZA el sitio si tapa un
+    # --- emisor, el punto de sombra o el propio jugador (los primeros 8 bloques). (o_-)
+    $pilares = @()
+    $semilla = [long]12345
+    $intentos = 0
+    $puntosClave = @($emisores | ForEach-Object { @{ x = $_.x; z = $_.z } })
+    $puntosClave += @{ x = $banco.sx; z = $banco.sz }
+    while ($pilares.Count -lt 22 -and $intentos -lt 6000) {
+        $intentos++
+        $semilla = ($semilla * 1103515245 + 12345) % 2147483648
+        $px = [int]($semilla % 161) - 80
+        $semilla = ($semilla * 1103515245 + 12345) % 2147483648
+        $pz = [int]($semilla % 161) - 80
+        $semilla = ($semilla * 1103515245 + 12345) % 2147483648
+        $alto = 3 + [int]($semilla % 5)
+        if ([Math]::Sqrt($px * $px + $pz * $pz) -lt 9) { continue }
+        $choque = $false
+        foreach ($p in $puntosClave) {
+            if ([Math]::Sqrt([double](($px - $p.x) * ($px - $p.x) + ($pz - $p.z) * ($pz - $p.z))) -lt 3.5) {
+                $choque = $true; break
+            }
+        }
+        if ($choque) { continue }
+        foreach ($q in $pilares) {
+            if ([Math]::Abs($q.x0 - $px) -lt 3 -and [Math]::Abs($q.z0 - $pz) -lt 3) { $choque = $true; break }
+        }
+        if ($choque) { continue }
+        $pilares += @{ x0 = $px; y0 = 201; z0 = $pz; x1 = $px; y1 = 200 + $alto; z1 = $pz }
+    }
+
+    # --- MONTAJE: pilares, columnas de los 4 elevados, y los 32 emisores. (o_-)
+    foreach ($p in $pilares) {
+        $Cmds += "fill $($p.x0) $($p.y0) $($p.z0) $($p.x1) $($p.y1) $($p.z1) minecraft:stone_bricks;wait 1;"
+    }
+    foreach ($e in $emisores) {
+        if ($e.elevado) {
+            $Cmds += "fill $($e.x) 201 $($e.z) $($e.x) 205 $($e.z) minecraft:stone_bricks;wait 1;"
+        }
+        $Cmds += "setblock $($e.x) $($e.y) $($e.z) $($e.bloque);wait 1;"
+    }
+    # la camara, 9 bloques sobre el suelo de la plataforma (y=201) y 25 grados hacia abajo: el borde
+    # inferior del encuadre cae a 5,2 bloques, asi que el suelo y los pilares se ven de cerca.
+    # [DELTA] S5-V37: el barrido de la grilla va a 64 slots/frame por -ExtraD (4 por defecto = 66 s de
+    # espera SOLO para que el registro de emisores llegue a las 8.000 secciones). (o_-)
+    $Cmds += 'tp @s 0.5 210 0.5 0 25;wait 260;'
+
+    # --- LAS SONDAS. La cadencia va como 4o argumento (S5-V37): 3 lecturas en 18 frames en vez de 60.
+    # --- Cada punto se vuelve a leer DESPUES de cada cambio, asi el verificador compara la serie. (o_-)
+    $punto = {
+        param($ex, $ez)
+        $d = [Math]::Sqrt([double]($ex * $ex + $ez * $ez))
+        if ($d -lt 0.01) { return @{ x = $ex; z = $ez + 3 } }
+        $f = ($d - 3.0) / $d
+        return @{ x = [int][Math]::Round($ex * $f); z = [int][Math]::Round($ez * $f) }
+    }
+    function BuscarEmisor($bloque) {
+        foreach ($e in $emisores) {
+            if ($e.bloque -eq $bloque -and -not $e.elevado) { return $e }
+        }
+        return $null
+    }
+    $eTorch = BuscarEmisor 'minecraft:torch'
+    $eVerdant = BuscarEmisor 'minecraft:verdant_froglight'
+    $ePearl = BuscarEmisor 'minecraft:pearlescent_froglight'
+    $eAme = BuscarEmisor 'minecraft:amethyst_cluster'
+    $eGlow = BuscarEmisor 'minecraft:glowstone'
+    $pA = & $punto $eTorch.x $eTorch.z
+    $pC = & $punto $eVerdant.x $eVerdant.z
+    $pD = & $punto $ePearl.x $ePearl.z
+    $sondas = @(
+        @{ nombre = 'A'; x = $pA.x; y = 201; z = $pA.z; espera = @('calido', 'apagada', 'calido');
+            nota = 'charco de la antorcha: se apaga al romperla y vuelve al reponerla (M1)' },
+        @{ nombre = 'C'; x = $pC.x; y = 201; z = $pC.z; espera = @('verde', 'rosa');
+            nota = 'charco del froglight verde: mismo nivel 15, cambio de bloque en el sitio (M2)' },
+        @{ nombre = 'D'; x = $pD.x; y = 201; z = $pD.z; espera = @('rosa');
+            nota = 'charco del pearlescent: el otro rosa, de otro anillo' },
+        @{ nombre = 'E'; x = $eAme.x; y = 201; z = $eAme.z; espera = @('encendida'); sobreEmisor = $true;
+            nivelEsperado = 5; nota = 'el BLOQUE de la amatista (nivel 5): el emisor debil tambien entra' },
+        @{ nombre = 'N'; x = $eGlow.x; y = 201; z = $eGlow.z; espera = @('encendida'); sobreEmisor = $true;
+            nivelEsperado = 15; nota = 'el BLOQUE del glowstone (nivel 15)' },
+        @{ nombre = 'F'; x = $eTorch.x; y = 201; z = $eTorch.z; espera = @('encendida'); sobreEmisor = $true;
+            nivelEsperado = 14; nota = 'el BLOQUE de la antorcha: valida la proyeccion de la vista sur' },
+        @{ nombre = 'G'; x = $eVerdant.x; y = 201; z = $eVerdant.z; espera = @('encendida'); sobreEmisor = $true;
+            nivelEsperado = 15; nota = 'el BLOQUE del froglight verde: valida la vista norte' },
+        @{ nombre = 'S'; x = $banco.sx; y = 201; z = $banco.sz; espera = @('encendida', 'apagada', 'encendida');
+            nota = 'el banco de sombra: luz, se le pone el pilar delante, se le quita (M3)' }
+    )
+    $Cmds += 'wait 60;'                                    # ventana QUIETA del perfil
+    foreach ($s in $sondas) {
+        $Cmds += ('organellium lumina sonda ' + $s.x + ' 201 ' + $s.z + ' 6;wait 20;')
+    }
+    # --- LAS CUATRO VISTAS (90 grados entre foto y foto). (o_-)
+    $vistas = @(
+        @{ nombre = 'sur';   yaw = 0 },
+        @{ nombre = 'oeste'; yaw = 90 },
+        @{ nombre = 'norte'; yaw = 180 },
+        @{ nombre = 'este';  yaw = 270 }
+    )
+    foreach ($v in $vistas) {
+        $Cmds += ('tp @s 0.5 210 0.5 ' + $v.yaw + ' 25;wait 30;organellium shot ' + $v.nombre + ';')
+    }
+    # --- VENTANA DE MOVIMIENTO: 4 pasos de 8 bloques (la caja se mueve 2 secciones) y vuelta. Es el
+    # --- caso del reporte "lag al moverme", con el reparto por pieza del perfil. (o_-)
+    $Cmds += 'wait 20;'
+    # (se mueve la POSICION, no el yaw: `tp <x> <y> <z> <yaw> <pitch>`) (x_x)
+    foreach ($dx in @(8, 16, 24, 32, 24, 16, 8, 0)) {
+        $Cmds += ('tp @s ' + $dx + '.5 210 0.5 0 25;wait 6;')
+    }
+    $Cmds += 'tp @s 0.5 210 0.5 0 25;wait 30;'
+    # --- LAS ACTUALIZACIONES (M1, M2, M3). (o_-)
+    $Cmds += ('setblock ' + $eTorch.x + ' 201 ' + $eTorch.z + ' minecraft:air;wait 20;' +
+        'organellium lumina sonda ' + $pA.x + ' 201 ' + $pA.z + ' 6;wait 20;' +
+        'setblock ' + $eTorch.x + ' 201 ' + $eTorch.z + ' minecraft:torch;wait 20;' +
+        'organellium lumina sonda ' + $pA.x + ' 201 ' + $pA.z + ' 6;wait 20;')
+    $Cmds += ('setblock ' + $eVerdant.x + ' 201 ' + $eVerdant.z + ' minecraft:pearlescent_froglight;wait 20;' +
+        'organellium lumina sonda ' + $pC.x + ' 201 ' + $pC.z + ' 6;wait 20;')
+    $Cmds += ('fill ' + $banco.px + ' 201 ' + $banco.pz + ' ' + $banco.px + ' 206 ' + $banco.pz +
+        ' minecraft:stone_bricks;wait 20;' +
+        'organellium lumina sonda ' + $banco.sx + ' 201 ' + $banco.sz + ' 6;wait 20;' +
+        'fill ' + $banco.px + ' 201 ' + $banco.pz + ' ' + $banco.px + ' 206 ' + $banco.pz + ' minecraft:air;wait 20;' +
+        'organellium lumina sonda ' + $banco.sx + ' 201 ' + $banco.sz + ' 6;wait 20;')
+
+    # --- EL PRESUPUESTO, sumado de los `wait` que de verdad se van a enviar. (x_x)
+    # OJO: el arnes manda UN COMANDO POR TICK y `wait N` son N ticks SIN mandar nada (20 tps, no
+    # 30 fps: `BenchmarkAutoPilot`, estado 2). Asi que el presupuesto es comandos + waits. (x_x)
+    $ticksEscena = 0
+    foreach ($paso in $Cmds.Split(';')) {
+        if ([string]::IsNullOrWhiteSpace($paso)) { continue }
+        if ($paso.Trim() -match '^wait (\d+)$') { $ticksEscena += [int]$Matches[1] }
+        else { $ticksEscena += 1 }
+    }
+    $segEscena = [Math]::Round($ticksEscena / 20.0, 1)
+    if ($ticksEscena -gt 1200) {
+        Write-Host ('[captura] OJO: la escena son ' + $ticksEscena + ' ticks = ' + $segEscena +
+            ' s a 20 tps, POR ENCIMA del tope de 60 s') -ForegroundColor Red
+    } else {
+        Write-Host ('[captura] escena=estres: ' + $ticksEscena + ' ticks = ' + $segEscena +
+            ' s a 20 tps (sin contar la carga)')
+    }
+
+    # --- EL LAYOUT, para el verificador: nada de coordenadas duplicadas a mano. (o_-)
+    $layout = [ordered]@{
+        camara = [ordered]@{ x = 0.5; y = 210.0; z = 0.5; pitch = 25.0; fov = 70.0; lado = $lado;
+            foto = 1920; fila = 1080 }
+        vistas = $vistas
+        emisores = $emisores
+        pilares = $pilares
+        banco = $banco
+        sondas = $sondas
+        ticks = $ticksEscena
+    }
+    $rutaJson = Join-Path $outdir 'escena.json'
+    [System.IO.File]::WriteAllText($rutaJson, ($layout | ConvertTo-Json -Depth 8),
+        (New-Object System.Text.UTF8Encoding($false)))
+    Write-Host ('[captura] layout -> ' + $rutaJson)
+    Write-Host ('[captura] escena=estres (32 emisores, 22 pilares, 4 vistas, sonda de sombra; ' +
+        $emisores.Count + ' luces)')
+}
 elseif ($Escena -ne 'ninguna') {
-    throw ("escena desconocida: '" + $Escena + "' (sala|pasillo|dinamica|dinamica64|noche|dimension|cristal|cueva|material|ninguna)")
+    throw ("escena desconocida: '" + $Escena + "' (sala|pasillo|dinamica|dinamica64|noche|dimension|cristal|cueva|material|planicie|l128|gate128|estres|ninguna)")
 }
 
 # 4-ter-bis) LAS CUATRO MAGNITUDES, EN LA MISMA SESION. El equilibrio fisico de una sala de piedra es

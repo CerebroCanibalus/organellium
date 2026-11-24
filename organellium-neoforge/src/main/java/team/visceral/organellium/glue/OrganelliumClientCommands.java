@@ -166,7 +166,30 @@ public final class OrganelliumClientCommands {
                                                     ctx.getSource().sendSuccess(
                                                             () -> Component.literal("[Luz] " + r), false);
                                                     return 1;
-                                                })))))
+                                                })
+                                                // [DELTA] S5-V37 (2026-11-24): **LA CADENCIA ES UN
+                                                // ARGUMENTO.** El banco de estres mide series CORTAS (una
+                                                // escena de < 60 s): con los 20 frames fijos, 6 puntos de
+                                                // sonda costaban 360 frames = 12 s, mas que las cuatro
+                                                // fotos. Con 6 frames, tres lecturas caben en 18. El valor
+                                                // EFECTIVO sigue saliendo en la respuesta, que es lo que
+                                                // pide el landmine 131 (sin el, "no hay color" y "la sonda
+                                                // no corre" son la misma foto). (o_-)
+                                                .then(Commands.argument("cadencia",
+                                                                IntegerArgumentType.integer(1, 240))
+                                                        .executes(ctx -> {
+                                                            int x = IntegerArgumentType.getInteger(ctx, "x");
+                                                            int y = IntegerArgumentType.getInteger(ctx, "y");
+                                                            int z = IntegerArgumentType.getInteger(ctx, "z");
+                                                            int cad = IntegerArgumentType
+                                                                    .getInteger(ctx, "cadencia");
+                                                            String r = OrganelliumField
+                                                                    .encenderSondaFija(x, y, z, cad);
+                                                            ctx.getSource().sendSuccess(
+                                                                    () -> Component.literal("[Luz] " + r),
+                                                                    false);
+                                                            return 1;
+                                                        }))))))
                 .then(Commands.literal("status")
                         .executes(ctx -> {
                             var b = new StringBuilder();
