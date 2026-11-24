@@ -33,6 +33,12 @@ except ImportError:  # pragma: no cover
     raise SystemExit(2)
 
 SUELO_Y = 201.0            # la superficie de la plataforma (smooth_stone en y=200)
+# [DELTA] S5-V42 (2026-11-24) **EL OJO NO ESTA EN LOS PIES.** El `tp` del banco pone el jugador en
+# y=210, pero la camara mira desde `getEyeY()` = y + 1,62. Proyectar desde los pies desplaza TODO
+# ~2,8 grados hacia arriba: a 30 bloques son 43 px, y el muestreo del emisor caia en el suelo de al
+# lado (luma 11-19 en vez de 100+). MEDIDO sobre `estres5`: el pixel mas brillante estaba a
+# d=(+2,+43) del proyectado en las 10 luces de la vista. (x_x)
+ALTO_OJO = 1.62
 LUMA_ENCENDIDO = 70.0      # un emisor con su tile horneado pasa de 120; uno negro no llega a 30
 LUMA_FUGA = 90.0           # el mismo umbral que el gate de la planicie
 RADIO_FUGA = 17.0          # el alcance maximo es 15: 2 de margen
@@ -147,7 +153,7 @@ def geometria(img, cam, yaw, pilares):
     """
     h, w, _ = img.shape
     f, der, arriba = base_camara(cam, yaw)
-    ojo = np.array([cam["x"], cam["y"], cam["z"]], dtype=np.float64)
+    ojo = np.array([cam["x"], cam["y"] + ALTO_OJO, cam["z"]], dtype=np.float64)
     t = np.tan(np.radians(cam["fov"]) / 2.0)
     xs = (((np.arange(w, dtype=np.float32) + 0.5) / w * 2.0 - 1.0) * t * (w / h)).astype(np.float32)
     ys = ((1.0 - (np.arange(h, dtype=np.float32) + 0.5) / h * 2.0) * t).astype(np.float32)
@@ -434,6 +440,12 @@ def main():
         if int(d) > int(r):
             print("  [AVISO] %d secciones siguen SIN dato de emisores (no es un fallo de color)"
                   % (int(d) - int(r)))
+    # [DELTA] S5-V43: los cambios que el coalescer acumulo y los que se VOLCARON. Si `vuelcos=0` y
+    # hay acumulados, algun cambio se quedo sin aplicar (era el bug de las secciones negras). (x_x)
+    vol = re.findall(r"coalescidos=(\d+) vuelcos=(\d+)", texto)
+    if vol:
+        c, v2 = vol[-1]
+        print("  coalescidos=%s  vuelcos=%s" % (c, v2))
     puerta = re.findall(r"sinEmisores=(\d+) esperaMax=(\d+)", texto)
     if puerta:
         se, em = puerta[-1]

@@ -1610,6 +1610,18 @@ public static final int ATLAS_H_TOTAL = ATLAS_H;
     private static final long[] SLOT_MS = new long[VoxelOccupancyBuffer.SLOTS];
     /** Cuantos cambios de bloque se acumularon en la ventana (telemetria). (o_-) */
     private static long coalescidos;
+    // [DELTA] S5-V43 (2026-11-24) **EL CAMBIO ACUMULADO SE VUELCA O SE PIERDE.**
+    //
+    // MEDIDO en la escena `estres`: la mitad de las secciones quedaba con el tile NEGRO
+    // (`v=0x0`, `autoridad=0`) aunque su bloque existe y vanilla lo enciende. El coalescer decide
+    // "este cambio lo vera el refresco de despues" y ese refresco solo llega si HAY OTRO CAMBIO:
+    // con un `setblock` suelto (una antorcha) dentro de la ventana de 250 ms no llega nunca, y el
+    // sello ya esta puesto => la seccion no se vuelve a mirar. Aqui se apunta la seccion acumulada
+    // y se vuelca cuando la ventana vence, que es lo que el comentario del coalescer prometia. (x_x)
+    private static final boolean[] COAL_PEND = new boolean[VoxelOccupancyBuffer.SLOTS];
+    private static final int[] COAL_POS = new int[VoxelOccupancyBuffer.SLOTS * 3];
+    /** Cuantos volcados del coalescer se hicieron (telemetria: si es 0, no habia acumulados). (o_-) */
+    private static long vuelcos;
     /** [DELTA] S4-ter (2026-11-20): cuando se imprimio la telemetria del far tier por ultima vez. */
     private static long lastFarLogNs;
     /**
@@ -2071,7 +2083,7 @@ public static final int ATLAS_H_TOTAL = ATLAS_H;
                 Initializer.LOGGER.info("[OrganelliumField] emisores={} seccionesConEmisores={} "
                                 + "seccionesViejas={} tilesValidos={} hornados={} pendientes={} "
                                 + "apagados={} huerfanos={} grillaRefrescos={} grillaCambios={} "
-                                + "coalescidos={} "
+                                + "coalescidos={} vuelcos={} "
                                 + "splats={} dormidos={} splatSecciones={}/" + SLOTS
                                 + " reboteRestante={} "
                                 + "atlasEntero={} albedo={} cache={} bricks={} gi={} "
@@ -2082,7 +2094,7 @@ public static final int ATLAS_H_TOTAL = ATLAS_H;
                         staleSections(), tilesValidos(), bakes, queueCount,
                         invalidosEnCaja(), huerfanos(),
                         VoxelOccupancyBuffer.refreshCalls(), VoxelOccupancyBuffer.solidityChanges(),
-                        coalescidos,
+                        coalescidos, vuelcos,
                         splats, splatsSaltados, splatBits, OrganelliumFarField.restantes(),
                         campoListo(), SectionAlbedo.stats()
                                 + " tinteVistos(" + SectionEmitters.tinteVistos() + ")",
@@ -2193,6 +2205,35 @@ public static final int ATLAS_H_TOTAL = ATLAS_H;
         if (level == null) {
             return;                           // sin mundo: no hay nada que leer (se intenta luego)
         }
+        // [DELTA] S5-V43 (2026-11-24): EL VOLCADO DEL COALESCER. Se recorre la mascara (8.000
+        // booleanos, ~0,02 ms) y se refresca lo que ya espero su ventana. Sin esto, un cambio
+        // aislado dentro de la ventana se quedaba en "lo vera el siguiente" para siempre.
+        if (REFRESCO_MIN_MS > 0) {
+            long ahoraV = System.currentTimeMillis();
+            int oxV = VoxelOccupancyBuffer.originSx();
+            int oyV = VoxelOccupancyBuffer.originSy();
+            int ozV = VoxelOccupancyBuffer.originSz();
+            for (int sl = 0; sl < VoxelOccupancyBuffer.SLOTS; sl++) {
+                if (!COAL_PEND[sl] || ahoraV - SLOT_MS[sl] < REFRESCO_MIN_MS) {
+                    continue;
+                }
+                COAL_PEND[sl] = false;
+                int cx = COAL_POS[sl * 3];
+                int cy = COAL_POS[sl * 3 + 1];
+                int cz = COAL_POS[sl * 3 + 2];
+                // OJO: si la seccion ya NO esta en la caja, su refresco no vale para nada y ademas
+                // escribiria en el slot de OTRA (el anillo se recicla). Se descarta. (x_x)
+                if (oxV == Integer.MIN_VALUE
+                        || cx < oxV || cx >= oxV + VoxelOccupancyBuffer.BOX_X
+                        || cy < oyV || cy >= oyV + VoxelOccupancyBuffer.BOX_Y
+                        || cz < ozV || cz >= ozV + VoxelOccupancyBuffer.BOX_Z) {
+                    continue;
+                }
+                VoxelOccupancyBuffer.refreshSection(level, cx, cy, cz, true);
+                SectionEmitters.writeSlot(level, -1, cx, cy, cz);
+                vuelcos++;
+            }
+        }
         int[] scratch = new int[3 * 64];
         // Las secciones ya barreadas en esta pasada (un muro de 20 bloques = 1 barrido, no 20).
         long[] doneSections = new long[64];
@@ -2242,6 +2283,10 @@ public static final int ATLAS_H_TOTAL = ATLAS_H;
                     long ahoraMs = System.currentTimeMillis();
                     if (SLOT_KEY[slot] == key && ahoraMs - SLOT_MS[slot] < REFRESCO_MIN_MS) {
                         refrescar = false;
+                        COAL_PEND[slot] = true;          // [DELTA] S5-V43: se vuelca al vencer
+                        COAL_POS[slot * 3] = sx;
+                        COAL_POS[slot * 3 + 1] = sy;
+                        COAL_POS[slot * 3 + 2] = sz;
                     } else {
                         SLOT_KEY[slot] = key;
                         SLOT_MS[slot] = ahoraMs;
