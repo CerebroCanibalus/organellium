@@ -105,6 +105,19 @@ if (Test-Path $cache) {
     Write-Host '[captura] cache de SPIR-V borrado'
 }
 
+# [DELTA] S5-V12 (2026-11-23) **LOS RECURSOS COMPILADOS TAMBIEN SE BORRAN, Y ESTO COSTO CUATRO
+# CORRIDAS.** El `checkout` del worktree cambia los `.csh`/`.glsl` de `src/`, pero Gradle daba
+# `processResources` por ACTUALIZADO (cache de configuracion) y el cliente seguia ejecutando los
+# shaders de `build/resources/main` de un commit ANTERIOR. MEDIDO: el instrumento publicaba los
+# valores de hace cuatro commits mientras el Java (que si se recompilaba) ya tenia los nuevos; el
+# arreglo del `int(uint)` del push NUNCA se llego a probar en el banco. Se borra el arbol de
+# recursos y Gradle lo vuelve a copiar. (x_x)
+$recursos = Join-Path $Wt 'organellium-neoforge/build/resources'
+if (Test-Path $recursos) {
+    Remove-Item $recursos -Recurse -Force
+    Write-Host '[captura] recursos compilados borrados (shaders frescos)'
+}
+
 # 4) EL REQUEST. Un solo consumidor (landmine 49): se escribe y se lanza en el MISMO comando.
 $run = Join-Path $Wt 'organellium-neoforge/run'
 # [DELTA] (2026-11-19) en un worktree NUEVO la carpeta `run/` no existe (la crea el juego al arrancar
