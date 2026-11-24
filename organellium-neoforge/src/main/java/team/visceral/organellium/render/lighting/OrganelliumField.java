@@ -1786,7 +1786,13 @@ public static final int ATLAS_H_TOTAL = ATLAS_H;
             // [DELTA] P4 (2026-10-20): PRIMERO LAS SECCIONES DEL CACHE (aparecen al instante, sin
             // hornear), y despues el horneado de las que no estan en el cache.
             int cachedBefore = cachedCount;
+            // [DELTA] S5-V40 (2026-11-24): EL CACHE, MEDIDO APARTE. `uploadCached` lee del DISCO
+            // (32 KB por seccion) dentro del tick: si las rafagas de `campo=70..85 ms` son suyas,
+            // el arreglo es de I/O y no de computo, y sin esta pieza no se distingue. (x_x)
+            long tCache = team.visceral.organellium.render.sonda.Perfil.t();
             uploadCached(cb);
+            team.visceral.organellium.render.sonda.Perfil.suma(
+                    team.visceral.organellium.render.sonda.Perfil.CACHE, tCache);
         // [DELTA] F15 (2026-11-17, noche 9): EL ALBEDO (las secciones sucias, hasta 8 por frame).
         uploadAlbedo(cb);
             // [DELTA] (2026-11-15) LA MASCARA DEL SPLAT: se limpia AQUI (antes de hornear) y la llenan
@@ -2060,6 +2066,8 @@ public static final int ATLAS_H_TOTAL = ATLAS_H;
                 int pxs = (int) Math.floor(camX / 16.0);
                 int pys = (int) Math.floor(camY / 16.0);
                 int pzs = (int) Math.floor(camZ / 16.0);
+                // [DELTA] S5-V40: las escrituras sin chunk y sus reparaciones (ver `SectionEmitters`).
+                long[] dudas = SectionEmitters.dudasYReparaciones();
                 Initializer.LOGGER.info("[OrganelliumField] emisores={} seccionesConEmisores={} "
                                 + "seccionesViejas={} tilesValidos={} hornados={} pendientes={} "
                                 + "apagados={} huerfanos={} grillaRefrescos={} grillaCambios={} "
@@ -2069,7 +2077,7 @@ public static final int ATLAS_H_TOTAL = ATLAS_H;
                                 + "atlasEntero={} albedo={} cache={} bricks={} gi={} "
                                 + "horneadoMax={}@{}ms horneadoVentana={} presupuesto={}ms "
                                 + "prioridad={} jugadorEnLaCaja=({},{},{}) validez={} diferidas={} "
-                                + "sinEmisores={} esperaMax={}",
+                                + "sinEmisores={} esperaMax={} dudas={} reparadas={}",
                         SectionEmitters.totalInBox(), SectionEmitters.sectionsWithEmittersInBox(),
                         staleSections(), tilesValidos(), bakes, queueCount,
                         invalidosEnCaja(), huerfanos(),
@@ -2115,7 +2123,7 @@ public static final int ATLAS_H_TOTAL = ATLAS_H;
                         // [DELTA] S5-V39: LA PUERTA, CONTADA (landmine 222: una puerta sin contador
                         // es una puerta que miente). `sinEmisores>0` = se horneo con la vecindad sin
                         // registrar (tile negro probable); `esperaMax` dice cuanto espero la que mas.
-                        sinEmisores, esperaMax);
+                        sinEmisores, esperaMax, dudas[0], dudas[1]);
             }
         } catch (Throwable t) {
             pipelineFailed = true;

@@ -51,9 +51,11 @@ public final class Perfil {
     public static final int TERRENO = 5;
     /** [DELTA] S5-V39 (2026-11-24): el FAR TIER, que corre DENTRO de `campo` y puede ser el tiron. */
     public static final int LEJOS = 6;
-    public static final int N = 7;
+    /** [DELTA] S5-V40 (2026-11-24): el CACHE de disco (lee por seccion DENTRO del tick). */
+    public static final int CACHE = 7;
+    public static final int N = 8;
     private static final String[] NOMBRE = {"campo", "splat", "blur", "escalera", "horneado", "terreno",
-        "lejos"};
+        "lejos", "cache"};
 
     /**
      * Histograma: 0,25 ms por bin hasta 1024 ms (lo que pase de ahi se cuenta aparte).

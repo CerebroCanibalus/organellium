@@ -424,6 +424,16 @@ def main():
     # [DELTA] S5-V39: LA PUERTA, CONTADA. `sinEmisores>0` significa que alguna seccion se horneo con
     # su vecindad sin registrar: ahi el tile puede estar negro y el verificador tiene que saberlo
     # antes de culpar al color. `esperaMax` dice cuanto espero la que mas (frames). (x_x)
+    # [DELTA] S5-V40: `dudas` = escrituras sin chunk (lista vacia por no poder leer) y
+    # `reparadas` = cuantas de esas se releyeron bien despues. Si `dudas>0` y `reparadas<dudas`, hay
+    # secciones que siguen sin dato: sus emisores saldrian apagados y NO es el color. (x_x)
+    dudas = re.findall(r"dudas=(\d+) reparadas=(\d+)", texto)
+    if dudas:
+        d, r = dudas[-1]
+        print("  escrituras sin chunk=%s  reparadas=%s" % (d, r))
+        if int(d) > int(r):
+            print("  [AVISO] %d secciones siguen SIN dato de emisores (no es un fallo de color)"
+                  % (int(d) - int(r)))
     puerta = re.findall(r"sinEmisores=(\d+) esperaMax=(\d+)", texto)
     if puerta:
         se, em = puerta[-1]

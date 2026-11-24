@@ -309,6 +309,18 @@ public final class SectionEmitters {
      * VIEJAS (las que entraron) y despues sigue con el resto.
      */
     private static final long[] slotStamp = new long[SECTIONS];
+    /**
+     * [DELTA] S5-V40 (2026-11-24): EL SLOT SE ESCRIBIO SIN CHUNK (lista vacia "porque no se pudo
+     * leer"), y eso NO es "la seccion no tiene emisores". MEDIDO en `estres`: 16 de 24 emisores
+     * apagados con `tilesValidos=8000` y `sinEmisores=0`; las secciones que SI se veian eran las
+     * del spawn, cuyo chunk estaba cargado antes. El reintento (`retryPending`) reescribe la lista
+     * buena, pero si el contenido nuevo coincide en COUNT con el viejo (0 -> 0) o si nadie invalida
+     * el tile ya horneado, el campo se queda NEGRO para siempre. Este flag es el que obliga a
+     * rehornear en cuanto la lectura de verdad llega. (x_x)
+     */
+    private static final boolean[] escritaSinChunk = new boolean[SECTIONS];
+    /** [DELTA] S5-V40: secciones que se releyeron bien DESPUES de haberlas escrito sin chunk. */
+    private static long reparadas;
 
     /**
      * [DELTA] P10b-2 (2026-11-18): EL SELLO IMPOSIBLE. {@link #sectionStamp} empaqueta 21 bits por eje
@@ -326,6 +338,11 @@ public final class SectionEmitters {
      * <p>POR QUE SIN SIGNO: los negativos tambien tienen que tener sello propio (con el signo, el
      * bit alto se contaminaria entre ejes y dos secciones distintas podrian dar el mismo sello).
      */
+    /** [DELTA] S5-V40: las escrituras que fueron una DUDA y las que se repararon despues. (o_-) */
+    public static long[] dudasYReparaciones() {
+        return new long[] {missingSections, reparadas};
+    }
+
     public static long sectionStamp(int sx, int sy, int sz) {
         return ((long) (sx & 0x1FFFFF) << 42) | ((long) (sy & 0x1FFFFF) << 21) | (sz & 0x1FFFFF);
     }
@@ -478,6 +495,7 @@ public final class SectionEmitters {
                     changed = true;
                 }
                 STAGING_I.put(base, 0);
+                escritaSinChunk[rslot] = true;   // [DELTA] S5-V40: es una DUDA, no un dato
                 slotStamp[rslot] = sectionStamp(sx, sy, sz);
                 // [DELTA] S5-V (2026-11-23): SIN CHUNK = SIN EMISORES, y el sello ya lo declara. No
                 // marcarlo dejaba el slot con sello valido y bit 0 PARA SIEMPRE (el barrido no lo
@@ -741,7 +759,15 @@ public final class SectionEmitters {
             HASH_SECCION.clear();          // se pierde memoria => indecidible => hornea (o_-)
         }
         HASH_SECCION.put(kHash, hashDelSlot(rslot));
-        if (changed) {
+        // [DELTA] S5-V40 (2026-11-24): Y SI LA ESCRITURA ANTERIOR FUE UNA DUDA (`sin chunk`), esta
+        // lectura SI es el dato: hay que rehornear la vecindad aunque el contenido "cambie poco".
+        // Sin esta rama, el tile horneado con la lista vacia se quedaba negro y no habia nada que
+        // lo reintentara (era el sintoma de `estres`: solo se veian las luces del spawn). (x_x)
+        if (changed || escritaSinChunk[rslot]) {
+            if (escritaSinChunk[rslot]) {
+                reparadas++;
+                escritaSinChunk[rslot] = false;
+            }
             OrganelliumField.markDirtyAroundWorld(sx, sy, sz);
         }
         writtenSinceReset++;
@@ -995,6 +1021,7 @@ public final class SectionEmitters {
             STAGING_I.put(i, 0);
         }
         java.util.Arrays.fill(slotStamp, SELLO_INVALIDO);
+        java.util.Arrays.fill(escritaSinChunk, false);
         HASH_SECCION.clear();      // [DELTA] S5-A3: otro mundo, otra memoria de contenido (o_-)
         ValidezSlots.reiniciar();  // [DELTA] S5-V: ningun slot de emisores vale hasta releerse (x_x)
         lastOriginSx = Integer.MIN_VALUE;
@@ -1465,7 +1492,7 @@ public final class SectionEmitters {
     public static String stats() {
         return "emisores: slots=" + collected + " conEmisores=" + sectionsWithEmitters
                 + " emisoresTotales=" + emittersTotal + " tinteVistos=" + tinteVistos
-                + " seccionesFaltantes=" + missingSections + " bytes=" + BYTES;
+                + " seccionesFaltantes=" + missingSections + " reparadas=" + reparadas + " bytes=" + BYTES;
     }
 
     /** [DELTA] (2026-11-19, T3): cuantos bloques han devuelto un indice de tinte &gt;= 0. (o_-) */
