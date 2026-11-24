@@ -379,17 +379,7 @@ void main() {
                 for (int dx = -nb; dx <= nb; dx++) {
                     // [DELTA] S5-B1 (2026-11-23): si el pre-pase vio que esta vecina no alcanza la
                     // seccion, no se recorre: sus emisores no aportan a NINGUNA muestra de aqui. (⌒‿⌒)
-                    // [DELTA] S5-V29 (INSTRUMENTO, 2026-11-23) **EL FILTRO DE VECINAS, ANTES DE
-                    // APLICARLO.** El bucle nunca llega a leer `count` para la vecina propia, asi que
-                    // algo lo salta antes: este marcador publica, para la vecina (0,0,0) de la seccion
-                    // de prueba, el bit 13 y las DOS palabras bajas de `vecinasOk`. Si sale 0x0, el
-                    // pre-pase no encendio NINGUNA vecina. (x_x)
-                    if (pc.filtrar == 8 && sec.x == -3 && sec.y == 12 && sec.z == 1
-                            && dx == 0 && dy == 0 && dz == 0) {
-                        imageStore(fieldA, orgTileTexel(0, 0, 0, 0),
-                                uvec4((vecinasOk & (1u << 13)) != 0u ? 1u : 0u,
-                                        vecinasOk & 255u, (vecinasOk >> 8u) & 255u, 255u));
-                    }
+
                     if (nb == 1) {
                         int d = (dy + 1) * 9 + (dz + 1) * 3 + (dx + 1);
                         if ((vecinasOk & (1u << uint(d))) == 0u) {
@@ -403,6 +393,17 @@ void main() {
                         continue;       // la seccion vecina esta FUERA de la caja: no hay dato
                     }
                     uint nslot = uint(orgRingSlot(nsec));
+                    // [DELTA] S5-V31 (INSTRUMENTO, 2026-11-23) **LA PUERTA DE VALIDEZ, CON SU
+                    // NUMERO.** Si `orgSlotValido` da 0, el bucle se salta la vecina sin leer sus
+                    // emisores: seria el buffer de 32 KB de la GPU el que manda, no el registro.
+                    // r = orgSlotValido(nslot,2u)?1:0, g = la cuenta CRUDA del buffer, b = nslot&255.
+                    if (pc.filtrar == 8 && sec.x == -3 && sec.y == 12 && sec.z == 1
+                            && dx == 0 && dy == 0 && dz == 0) {
+                        uint cruda = emitters[nslot * EMITTER_UINTS];
+                        imageStore(fieldA, orgTileTexel(0, 0, 0, 0),
+                                uvec4(orgSlotValido(int(nslot), 2u) ? 1u : 0u,
+                                        min(cruda, 255u), uint(nslot & 255u), 255u));
+                    }
                     // [DELTA] S5-V (2026-11-23): un slot reciclado no es la seccion que le toca; sus
                     // emisores son de la que SALIO de la caja => luz en el sitio equivocado. (x_x)
                     if (!orgSlotValido(int(nslot), 2u)) {
