@@ -200,11 +200,16 @@ void main() {
     // [DELTA] S5-V23 (INSTRUMENTO, 2026-11-23) **LAS CONSTANTES QUE USA EL SHADER QUE CORRE.**
     // r = BOX_X, g = orgModCaja(-3, BOX_X), b = orgRingSlot((-3,12,1)) & 255.
     // Sano: (20, 17, 229). Si r=16, el binario es de la caja vieja. Si g=13, el modulo trunca. (x_x)
+    // [DELTA] S5-V24 (INSTRUMENTO, 2026-11-23) **LA GUARDA DE CAJA, CON SUS NUMEROS.**
+    // r = boxRel.x+64, g = boxRel.y+64, b = boxRel.z+64, con sec=(-3,12,1) y la org del push.
+    // Sano con org=(-11,8,-10): (72, 68, 75). Si sale (61,72,65) la org es (0,8,0) y la guarda
+    // RECHAZA toda seccion negativa (el 4 de 16). (x_x)
     if (pc.filtrar == 8) {
         if (sec.x == -3 && sec.y == 12 && sec.z == 1) {
+            ivec3 br = sec - org;
             imageStore(fieldA, orgTileTexel(0, 0, 0, 0),
-                    uvec4(uint(BOX_X), uint(orgModCaja(-3, BOX_X)),
-                            uint(orgRingSlot(ivec3(-3, 12, 1)) & 255), 255u));
+                    uvec4(uint(br.x + 64) & 255u, uint(br.y + 64) & 255u,
+                            uint(br.z + 64) & 255u, 255u));
         }
         return;
     }
