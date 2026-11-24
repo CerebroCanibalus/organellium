@@ -124,7 +124,16 @@ public final class OrganelliumFieldCache {
     //
     // El formato cambia de tamaño (340 -> 500 B de cabecera+tabla) => los ficheros viejos se
     // descartan solos por la version. (x_x)
-    private static final int VERSION = 7;
+    /**
+     * [DELTA] S5-V11 (2026-11-23) **LA VERSION SUBE A 8: EL CACHE TENIA TILES DEL CODIGO ROTO.**
+     *
+     * <p>Las entradas en disco se hornearon con los defectos de hoy (el horneado sin esperar al
+     * registro de emisores, la guarda de caja descartando secciones, el push con `uint`). El cache
+     * las sirve tal cual, asi que sin subir la version un mundo ya visitado sigue viendo tiles
+     * VIEJOS aunque el codigo este arreglado: es la landmine 169 con otro traje, y explica el
+     * "al reabrir el mundo las luces siguen mal". (x_x)</p>
+     */
+    private static final int VERSION = 8;
     private static final int HEADER_BYTES = 20;
     private static final int ENTRY_BYTES = 20;        // secY(4) + hash(8) + offset(4) + len(4)
 

@@ -3743,6 +3743,16 @@ public static final int ATLAS_H_TOTAL = ATLAS_H;
                     continue;
                 }
                 cacheSaves++;
+                // [DELTA] S5-V11 (2026-11-23) **UN INSTRUMENTO NO ENVENENA EL CACHE.**
+                //
+                // MEDIDO: las corridas con `sondaEmisores=true` escriben valores de DEPURACION en los
+                // tiles (el contador, el org, la firma) y este guardado los metia en el cache de disco
+                // como si fueran luz. Las corridas siguientes los servian y las mediciones se
+                // contaminaban entre si: aparecio un tile con la firma de OTRA seccion, imposible de
+                // explicar. Con esto el instrumento mide y no deja rastro. (x_x)
+                if (SONDA_EMISORES) {
+                    continue;
+                }
                 // [DELTA] S4-quaterdecies: "guardada con esta clave" (el barrido no la repite). (o_-)
                 SLOT_SAVED_HASH[VoxelOccupancyBuffer.ringSlot(wx, wy, wz)] = hash;
                 final int fx = wx;
