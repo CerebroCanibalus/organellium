@@ -442,10 +442,10 @@ def main():
                   % (int(d) - int(r)))
     # [DELTA] S5-V43: los cambios que el coalescer acumulo y los que se VOLCARON. Si `vuelcos=0` y
     # hay acumulados, algun cambio se quedo sin aplicar (era el bug de las secciones negras). (x_x)
-    vol = re.findall(r"coalescidos=(\d+) vuelcos=(\d+)", texto)
+    vol = re.findall(r"coalescidos=(\d+) vuelcos=(\d+) descartados=(\d+)", texto)
     if vol:
-        c, v2 = vol[-1]
-        print("  coalescidos=%s  vuelcos=%s" % (c, v2))
+        c, v2, d2 = vol[-1]
+        print("  coalescidos=%s  vuelcos=%s  descartados=%s" % (c, v2, d2))
     puerta = re.findall(r"sinEmisores=(\d+) esperaMax=(\d+)", texto)
     if puerta:
         se, em = puerta[-1]

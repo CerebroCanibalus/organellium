@@ -1554,7 +1554,11 @@ public static final int ATLAS_H_TOTAL = ATLAS_H;
      * actualizacion real volveria a esperar el barrido de la grilla (~1 s). Con la cola, el drenado
      * ocurre en el tick del render SIGUIENTE, cuando el mundo ya cambio.
      */
-    private static final int[] PENDING_BLOCKS = new int[256 * 3];
+    // [DELTA] S5-V44 (2026-11-24): 256 -> 4.096. Con 768 huecos, un `fill` de plataforma (20.000
+    // bloques) desbordaba la cola y los cambios de las LUCES que llegaban despues se descartaban.
+    // 4.096 huecos = 48 KB: absorbe una escena normal y, si no llega, el descarte ya no pierde el
+    // dato (invalida el sello y el barrido relee). (x_x)
+    private static final int[] PENDING_BLOCKS = new int[4096 * 3];
     private static int pendingBlocks;
 
     // ---- [DELTA] 2026-10-19: LATENCIA (el instrumento) ----
@@ -1622,6 +1626,8 @@ public static final int ATLAS_H_TOTAL = ATLAS_H;
     private static final int[] COAL_POS = new int[VoxelOccupancyBuffer.SLOTS * 3];
     /** Cuantos volcados del coalescer se hicieron (telemetria: si es 0, no habia acumulados). (o_-) */
     private static long vuelcos;
+    /** [DELTA] S5-V44: cambios de bloque descartados por la cola llena (y re-leidos por el sello). */
+    private static long descartados;
     /** [DELTA] S4-ter (2026-11-20): cuando se imprimio la telemetria del far tier por ultima vez. */
     private static long lastFarLogNs;
     /**
@@ -2083,7 +2089,7 @@ public static final int ATLAS_H_TOTAL = ATLAS_H;
                 Initializer.LOGGER.info("[OrganelliumField] emisores={} seccionesConEmisores={} "
                                 + "seccionesViejas={} tilesValidos={} hornados={} pendientes={} "
                                 + "apagados={} huerfanos={} grillaRefrescos={} grillaCambios={} "
-                                + "coalescidos={} vuelcos={} "
+                                + "coalescidos={} vuelcos={} descartados={} "
                                 + "splats={} dormidos={} splatSecciones={}/" + SLOTS
                                 + " reboteRestante={} "
                                 + "atlasEntero={} albedo={} cache={} bricks={} gi={} "
@@ -2094,7 +2100,7 @@ public static final int ATLAS_H_TOTAL = ATLAS_H;
                         staleSections(), tilesValidos(), bakes, queueCount,
                         invalidosEnCaja(), huerfanos(),
                         VoxelOccupancyBuffer.refreshCalls(), VoxelOccupancyBuffer.solidityChanges(),
-                        coalescidos, vuelcos,
+                        coalescidos, vuelcos, descartados,
                         splats, splatsSaltados, splatBits, OrganelliumFarField.restantes(),
                         campoListo(), SectionAlbedo.stats()
                                 + " tinteVistos(" + SectionEmitters.tinteVistos() + ")",
@@ -2172,6 +2178,19 @@ public static final int ATLAS_H_TOTAL = ATLAS_H;
                 PENDING_BLOCKS[pendingBlocks++] = x;
                 PENDING_BLOCKS[pendingBlocks++] = y;
                 PENDING_BLOCKS[pendingBlocks++] = z;
+            } else {
+                // [DELTA] S5-V44 (2026-11-24) **UN CAMBIO DESCARTADO NO PUEDE DEJAR EL SELLO PUESTO.**
+                //
+                // La cola son 768 huecos y un `fill` de plataforma mete 20.000 cambios: se llena y
+                // los `setblock` de las LUCES que llegan despues se tiraban EN SILENCIO. Su seccion
+                // conservaba el sello de la ultima lectura (con `count=0`, porque la luz aun no
+                // estaba) y el barrido no la volvia a mirar: el tile quedaba NEGRO con vanilla por
+                // debajo. MEDIDO en `estres6`: `coalescidos=28245`, `reparadas=4273` y la mitad de
+                // los emisores con `v=0x0`. Ahora el descarte INVALIDA el sello de emisores de esa
+                // seccion, asi que el barrido la relee (y su tile se rehornea por el camino de
+                // siempre). El coste es una relectura, que es lo que hacia falta. (x_x)
+                descartados++;
+                SectionEmitters.invalidarSello(x >> 4, y >> 4, z >> 4);
             }
         }
     }
