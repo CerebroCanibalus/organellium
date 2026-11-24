@@ -398,6 +398,16 @@ void main() {
                         continue;
                     }
                     uint count = min(emitters[nslot * EMITTER_UINTS], MAX_EMITTERS);
+                    // [DELTA] S5-V28 (INSTRUMENTO, 2026-11-23) **EL COUNT DEL BUCLE, ANTES DEL FOR.**
+                    // Si aqui sale 0 con la vecina propia y la seccion forzada, el bucle NO itera y
+                    // el marcador de antes de la guarda (que lee el mismo indice y da 1) estaria
+                    // midiendo otro dispatch. r = count, g = nslot & 255 (229 = 4837), b = nsec.x+64.
+                    if (pc.filtrar == 8 && sec.x == -3 && sec.y == 12 && sec.z == 1
+                            && dx == 0 && dy == 0 && dz == 0) {
+                        imageStore(fieldA, orgTileTexel(0, 0, 0, 0),
+                                uvec4(min(count, 255u), uint(nslot & 255u),
+                                        uint(nsec.x + 64) & 255u, 255u));
+                    }
                     for (uint e = 0u; e < count; e++) {
                         uint u0 = emitters[nslot * EMITTER_UINTS + 1u + e * 2u];
                         uint u1 = emitters[nslot * EMITTER_UINTS + 2u + e * 2u];
@@ -480,12 +490,7 @@ void main() {
                             int d2 = d3.x * d3.x + d3.y * d3.y + d3.z * d3.z;   // `dot` entero no existe en GLSL 4.5
                             dist = int(sqrt(float(d2)));
                         }
-                        // [DELTA] S5-V27: lo que ve ESTE bucle, en el tile 0 (ver arriba). (x_x)
-                        if (pc.filtrar == 8 && sec.x == -3 && sec.y == 12 && sec.z == 1
-                                && dx == 0 && dy == 0 && dz == 0 && e == 0u) {
-                            imageStore(fieldA, orgTileTexel(0, 0, 0, 0),
-                                    uvec4(min(count, 255u), uint(level), uint(min(dist, 255)), 255u));
-                        }
+
                         if (dist >= reach) {
                             continue;
                         }
