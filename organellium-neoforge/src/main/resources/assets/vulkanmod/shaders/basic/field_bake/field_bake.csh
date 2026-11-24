@@ -197,13 +197,14 @@ void main() {
     // r = orgRingSlot(sec) & 255 (Java dice 4837 -> 229), g = emitters[623973] (control: 1),
     // b = emitters[orgRingSlot(sec) * 129] (la cuenta de SU slot). Si r=209 (4817) el shader esta
     // truncando el modulo: 4817 = ((12*20)+1)*20 + (-3) sin floorMod. (x_x)
+    // [DELTA] S5-V23 (INSTRUMENTO, 2026-11-23) **LAS CONSTANTES QUE USA EL SHADER QUE CORRE.**
+    // r = BOX_X, g = orgModCaja(-3, BOX_X), b = orgRingSlot((-3,12,1)) & 255.
+    // Sano: (20, 17, 229). Si r=16, el binario es de la caja vieja. Si g=13, el modulo trunca. (x_x)
     if (pc.filtrar == 8) {
         if (sec.x == -3 && sec.y == 12 && sec.z == 1) {
-            int sT3 = orgRingSlot(sec);
-            uint ctrl = emitters[623973u];
-            uint propio = emitters[uint(sT3) * EMITTER_UINTS];
             imageStore(fieldA, orgTileTexel(0, 0, 0, 0),
-                    uvec4(uint(sT3 & 255), min(ctrl, 255u), min(propio, 255u), 255u));
+                    uvec4(uint(BOX_X), uint(orgModCaja(-3, BOX_X)),
+                            uint(orgRingSlot(ivec3(-3, 12, 1)) & 255), 255u));
         }
         return;
     }
