@@ -379,6 +379,17 @@ void main() {
                 for (int dx = -nb; dx <= nb; dx++) {
                     // [DELTA] S5-B1 (2026-11-23): si el pre-pase vio que esta vecina no alcanza la
                     // seccion, no se recorre: sus emisores no aportan a NINGUNA muestra de aqui. (⌒‿⌒)
+                    // [DELTA] S5-V29 (INSTRUMENTO, 2026-11-23) **EL FILTRO DE VECINAS, ANTES DE
+                    // APLICARLO.** El bucle nunca llega a leer `count` para la vecina propia, asi que
+                    // algo lo salta antes: este marcador publica, para la vecina (0,0,0) de la seccion
+                    // de prueba, el bit 13 y las DOS palabras bajas de `vecinasOk`. Si sale 0x0, el
+                    // pre-pase no encendio NINGUNA vecina. (x_x)
+                    if (pc.filtrar == 8 && sec.x == -3 && sec.y == 12 && sec.z == 1
+                            && dx == 0 && dy == 0 && dz == 0) {
+                        imageStore(fieldA, orgTileTexel(0, 0, 0, 0),
+                                uvec4((vecinasOk & (1u << 13)) != 0u ? 1u : 0u,
+                                        vecinasOk & 255u, (vecinasOk >> 8u) & 255u, 255u));
+                    }
                     if (nb == 1) {
                         int d = (dy + 1) * 9 + (dz + 1) * 3 + (dx + 1);
                         if ((vecinasOk & (1u << uint(d))) == 0u) {
@@ -398,16 +409,7 @@ void main() {
                         continue;
                     }
                     uint count = min(emitters[nslot * EMITTER_UINTS], MAX_EMITTERS);
-                    // [DELTA] S5-V28 (INSTRUMENTO, 2026-11-23) **EL COUNT DEL BUCLE, ANTES DEL FOR.**
-                    // Si aqui sale 0 con la vecina propia y la seccion forzada, el bucle NO itera y
-                    // el marcador de antes de la guarda (que lee el mismo indice y da 1) estaria
-                    // midiendo otro dispatch. r = count, g = nslot & 255 (229 = 4837), b = nsec.x+64.
-                    if (pc.filtrar == 8 && sec.x == -3 && sec.y == 12 && sec.z == 1
-                            && dx == 0 && dy == 0 && dz == 0) {
-                        imageStore(fieldA, orgTileTexel(0, 0, 0, 0),
-                                uvec4(min(count, 255u), uint(nslot & 255u),
-                                        uint(nsec.x + 64) & 255u, 255u));
-                    }
+
                     for (uint e = 0u; e < count; e++) {
                         uint u0 = emitters[nslot * EMITTER_UINTS + 1u + e * 2u];
                         uint u1 = emitters[nslot * EMITTER_UINTS + 2u + e * 2u];
