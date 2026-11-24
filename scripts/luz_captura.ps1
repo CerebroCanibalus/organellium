@@ -1043,6 +1043,11 @@ elseif ($Escena -eq 'reemplazo') {
     # La fila del control positivo: 139 x 8 x 11 = 12.232 bloques.
     $Cmds += 'fill -8 199 35 130 206 45 minecraft:air;wait 2;'
     $Cmds += 'fill -8 198 35 130 198 45 minecraft:smooth_stone;wait 3;'
+    # LA FOTO DE CONTROL: la MISMA camara que `dentro8` con la plataforma VACIA (se toma ANTES de
+    # poner las antorchas). Da el SUELO SIN LUZ de esta escena, asi que el charco se juzga por
+    # COCIENTE y no por un umbral absoluto (landmine 16: sin control, una sonda compara cero con
+    # cero). Coste: una foto. (o_-)
+    $Cmds += 'tp @s 8.5 199 46 180 8;wait 30;organellium shot control;'
     $dentro = @(8, 40, 80, 120)
     foreach ($x in $dentro) { $Cmds += ('setblock ' + $x + ' 199 40 minecraft:torch;wait 1;') }
     # La sonda lee el ATLAS (independiente del shader): a 3 bloques de cada antorcha.
@@ -1055,6 +1060,7 @@ elseif ($Escena -eq 'reemplazo') {
     $sondas += [ordered]@{ x = 179; y = 199; z = 0; emisor = 176 }
     # Las fotos: una por antorcha de dentro (6 bloques al sur, mirando al norte) y la de fuera.
     $vistas = @()
+    $vistas += [ordered]@{ nombre = 'control'; x = 8.5; y = 199.0; z = 46.0; yaw = 180; pitch = 8 }
     foreach ($x in $dentro) {
         $vistas += [ordered]@{ nombre = ('dentro' + $x); x = ($x + 0.5); y = 199.0; z = 46.0;
             yaw = 180; pitch = 8 }
@@ -1065,6 +1071,8 @@ elseif ($Escena -eq 'reemplazo') {
             ';wait 30;organellium shot ' + $v.nombre + ';')
     }
     $medidas = @()
+    # el SUELO SIN LUZ: misma camara y mismo punto que `dentro8`, sin la antorcha
+    $medidas += [ordered]@{ vista = 'control'; x = 8.5; y = 199; z = 42.0; espera = 'control' }
     foreach ($x in $dentro) {
         $medidas += [ordered]@{ vista = ('dentro' + $x); x = ($x + 0.5); y = 199; z = 42.0;
             espera = 'charco' }

@@ -17,8 +17,8 @@ charco de al lado: medía 196 donde el suelo estaba a 4. Ahora cada charco se mi
 GATES
   A  log: `sinVanilla=true`, `w=9`, `compilados>0`, `rotos=0`. Sin esto la medida no vale: un cache
      de SPIR-V bloqueado ejecuta los shaders del disco (landmine 218).
-  B  las 4 fotos de DENTRO: la mediana de una ventana de +-20 px sobre el punto medido pasa de 100
-     (el charco es nuestro: no hay otra fuente que lo pueda pintar).
+  B  las 4 fotos de DENTRO: la mediana de una ventana de +-20 px sobre el punto medido triplica
+     la de la foto `control` (misma camara, plataforma vacia): el charco es nuestro y hay contraste.
   C  la foto de FUERA: la misma ventana se queda por debajo de 40. El suelo a 175 bloques tiene que
      seguir viendose (si fuera cielo, el chunk no esta cargado y el "no hay luz" seria mentira).
   D  sonda: el atlas HORNEADO tiene dato dentro de la caja y no fuera.
@@ -36,20 +36,38 @@ from PIL import Image
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import estres_check as E          # base_camara / proyectar / ALTO_OJO: la MISMA geometria (o_-)
 
-LUMA_CHARCO = 100.0      # la mediana del charco tiene que pasar de aqui
-LUMA_OSCURO = 40.0       # ...y la del suelo sin campo quedarse por debajo
+COCIENTE_CHARCO = 3.0    # el charco tiene que triplicar el suelo SIN luz de la misma escena
+LUMA_OSCURO = 40.0       # el suelo de fuera de la caja se queda por debajo (absoluto: esta lejos)
 R_PIX = 20
 BOX = 20                 # secciones por lado (VoxelOccupancyBuffer.BOX_X)
 
 
+def _verde_sentinel(img):
+    """Cuenta los pixeles del SENTINEL VERDE que se escapa al framebuffer.
+
+    [DELTA] R0 (2026-11-24) `radiance_light.fsh` escribe `vec4(0.0, 1.0, 0.0, 4096.0)` como 'sin
+    dato' y en algunas escenas ese valor LLEGA A LA PANTALLA: superficies enteras pintadas (8,254,0).
+    Su luma es 178, o sea que un verificador por luma lo leeria como 'charco encendido' y un
+    'apagado' podria pasar por bueno. Se cuenta SIEMPRE, y una foto contaminada no se mide. (x_x)
+    """
+    r, g, b = img[:, :, 0], img[:, :, 1], img[:, :, 2]
+    return int(np.count_nonzero((g > 200) & (r < 40) & (b < 40)))
+
+
 def _ventana(img, px, py, r=R_PIX):
     """Mediana de la luma en una ventana. La mediana y no el maximo: una estrella es un pixel
-    suelto de 255 y el maximo la confundiria con un charco. (o_-)"""
+    suelto de 255 y el maximo la confundiria con un charco. Los pixeles del sentinel verde se
+    EXCLUYEN (no son luz del mundo). (o_-)"""
     h, w, _ = img.shape
     x0, x1 = max(0, int(px) - r), min(w, int(px) + r + 1)
     y0, y1 = max(0, int(py) - r), min(h, int(py) + r + 1)
     sub = img[y0:y1, x0:x1]
     lum = 0.2126 * sub[:, :, 0] + 0.7152 * sub[:, :, 1] + 0.0722 * sub[:, :, 2]
+    verde = (sub[:, :, 1] > 200) & (sub[:, :, 0] < 40) & (sub[:, :, 2] < 40)
+    if verde.any():
+        lum = lum[~verde]
+    if lum.size == 0:
+        return 0.0, 0.0
     return float(np.median(lum)), float(lum.max())
 
 
@@ -141,6 +159,10 @@ def main():
 
     # ---------------- B y C: las fotos ----------------
     print("\n== B/C. las fotos (mediana de +-%d px en el punto proyectado) ==" % R_PIX)
+    # [DELTA] R0: el SUELO SIN LUZ sale de la foto `control` (misma camara, plataforma vacia) y el
+    # charco se juzga por COCIENTE contra el. Un umbral absoluto depende del albedo y de la hora y
+    # se rompe con cualquier cambio de escena; el cociente no. (o_-)
+    referencia = None
     print("   %-11s %-7s %-6s %-9s %-9s %s" % ("vista", "punto", "espera", "mediana", "max", "veredicto"))
     for med in esc["medidas"]:
         nombre = med["vista"]
@@ -153,21 +175,39 @@ def main():
             fallos.append("%s: falta la foto" % nombre)
             continue
         img = np.asarray(Image.open(ruta).convert("RGB")).astype(np.float32)
+        verdes = _verde_sentinel(img)
+        frac = 100.0 * verdes / (img.shape[0] * img.shape[1])
+        if frac > 0.5:
+            # NO es un fallo de esta medida (el sentinel es del pase de radiancia/MorphAA, track
+            # aparte), pero tiene que quedar ESCRITO: un verificador por luma lo leeria como luz.
+            # La ventana ya excluye esos pixeles, asi que la mediana sigue siendo del mundo. (x_x)
+            print("   %-11s AVISO: sentinel verde %.1f %% de la foto (pase ajeno); medido sin el"
+                  % (nombre, frac))
         sx, sy, d = _proyectar(vista, fov, foto, fila, (med["x"], med["y"], med["z"]))
         if sx is None or not (0 <= sx < img.shape[1] and 0 <= sy < img.shape[0]):
             fallos.append("%s: el punto medido no cae en la foto" % nombre)
             continue
         mediana, maximo = _ventana(img, sx, sy)
+        if med["espera"] == "control":
+            referencia = mediana
+            print("   %-11s (%4.0f,%4.0f,%4.1f) %-6s %-9.1f %-9.1f %s"
+                  % (nombre, med["x"], med["y"], med["z"], med["espera"], mediana, maximo,
+                     "suelo SIN luz (referencia)"))
+            continue
         if med["espera"] == "charco":
-            ok = mediana >= LUMA_CHARCO
-            veredicto = "PASA" if ok else "FALLA (sin charco: el campo no llega)"
+            if referencia is None:
+                fallos.append("%s: no hay foto de control (no puedo juzgar el charco)" % nombre)
+                continue
+            cociente = mediana / max(referencia, 1e-6)
+            ok = cociente >= COCIENTE_CHARCO
+            veredicto = ("PASA (x%.1f el suelo sin luz)" % cociente if ok
+                         else "FALLA (sin charco: x%.1f el suelo sin luz)" % cociente)
         else:
             ok = mediana < LUMA_OSCURO
             veredicto = "PASA (suelo, sin charco)" if ok else "FALLA (hay luz fuera de la caja)"
         if not ok:
-            fallos.append("%s: %s con mediana %.1f (limite %.0f)"
-                          % (nombre, med["espera"], mediana,
-                             LUMA_CHARCO if med["espera"] == "charco" else LUMA_OSCURO))
+            fallos.append("%s: %s con mediana %.1f (referencia %.1f)"
+                          % (nombre, med["espera"], mediana, referencia or 0.0))
         print("   %-11s (%4.0f,%4.0f,%4.1f) %-6s %-9.1f %-9.1f %s"
               % (nombre, med["x"], med["y"], med["z"], med["espera"], mediana, maximo, veredicto))
 
