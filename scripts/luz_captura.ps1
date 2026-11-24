@@ -168,8 +168,21 @@ Set-OpcionesPrueba -RunDir $run
 # [DELTA] S5-V3h (2026-11-23): EL FOV DEL ZOOM (si se pide). `Set-Opciones` es el mismo escritor sin
 # BOM que usa el resto: escribirlo a mano con `Set-Content -Encoding UTF8` tira el archivo entero. (o_-)
 if (-not [string]::IsNullOrWhiteSpace($Fov)) {
-    Set-Opciones -RunDir $run -Valores @{ fov = $Fov } -Etiqueta 'ZOOM'
-    Write-Host ('[opciones] fov=' + $Fov + ' (0.0 = 30 grados, 0.5 = 70)')
+    # [DELTA] S5-V7d (2026-11-23) **`options.txt` GUARDA GRADOS, NO UNA FRACCION.** Se escribia
+    # `fov:0.5` y el juego lo lee como 0,5 GRADOS (recortado a 30): la escala de la foto no cuadraba
+    # con ninguna cuenta y el verificador de la planicie derivaba 4,59 px/bloque cuando tocaba 7,71.
+    # Se acepta la fraccion 0..1 (0.0 = 30, 0.5 = 70, 1.0 = 110) y se escribe el valor en GRADOS. (x_x)
+    $pFov = 0.0
+    if ([double]::TryParse($Fov, [System.Globalization.NumberStyles]::Float,
+            [System.Globalization.CultureInfo]::InvariantCulture, [ref]$pFov)) {
+        $grados = [Math]::Round(30.0 + 80.0 * [Math]::Max(0.0, [Math]::Min(1.0, $pFov)), 1)
+        $txt = $grados.ToString([System.Globalization.CultureInfo]::InvariantCulture)
+        Set-Opciones -RunDir $run -Valores @{ fov = $txt } -Etiqueta ('ZOOM ' + $txt + ' grados')
+        Write-Host ('[opciones] fov=' + $Fov + ' -> ' + $txt + ' grados')
+    } else {
+        Set-Opciones -RunDir $run -Valores @{ fov = $Fov } -Etiqueta 'ZOOM (literal)'
+        Write-Host ('[opciones] fov=' + $Fov + ' (literal)')
+    }
 }
 
 # 4-ter) LAS CUATRO ESCENAS CANONICAS.
@@ -428,7 +441,11 @@ elseif ($Escena -eq 'planicie') {
     }
     # La camara, 100 bloques encima del suelo y a plomo: la rejilla cae alineada con la pantalla y
     # el verificador puede buscar el pico y extrapolar el periodo sin saber la matriz.
-    $Cmds += 'tp @s 0.5 300 0.5 0 90;wait 240'
+    # [DELTA] S5-V7b: `wait 1200` (40 s a 30 fps) y no 240. MEDIDO: con 8 s el barrido del anillo de
+    # emisores (4 slots/frame sobre 8000) todavia no habia llegado a 12 de las 16 antorchas y sus
+    # secciones ya estaban horneadas SIN emisores => tile valido y vacio => vanilla para siempre.
+    # Con 40 s se separa "es lento" de "no llega nunca".
+    $Cmds += 'tp @s 0.5 300 0.5 0 90;wait 1200'
     Write-Host '[captura] escena=planicie (16 antorchas aisladas en rejilla de 32: pozos nitidos y nada entre ellos)'
 }
 elseif ($Escena -eq 'l128') {
@@ -1189,7 +1206,12 @@ if (-not [string]::IsNullOrWhiteSpace($Sonda)) {
     $Cmds += 'wait 20;'
     foreach ($p in $Sonda.Split(';')) {
         if ([string]::IsNullOrWhiteSpace($p)) { continue }
-        $Cmds += ('organellium lumina sonda ' + $p.Trim() + ';wait 60;')
+        # [DELTA] S5-V7c (2026-11-23): LAS COMAS NO SON SEPARADORES DE ARGUMENTOS. El comando pide
+        # TRES enteros (`sonda <x> <y> <z>`), asi que `-48,201,16` se parseaba como `-48` y el resto
+        # era "trailing data": el error salia en el CHAT del cliente y la sonda NUNCA corria (por eso
+        # `luz_check.ps1` llevaba diciendo "sin lineas de sonda"). Se acepta la coma y el espacio. (x_x)
+        $xyz = ($p.Trim() -replace ',', ' ')
+        $Cmds += ('organellium lumina sonda ' + $xyz + ';wait 60;')
     }
     Write-Host ('[captura] sonda fija en ' + $Sonda + ' (lineas [sonda fija] en el log)')
 }
