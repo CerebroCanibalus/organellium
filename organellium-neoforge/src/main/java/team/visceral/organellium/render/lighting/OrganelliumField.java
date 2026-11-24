@@ -4319,8 +4319,9 @@ public static final int ATLAS_H_TOTAL = ATLAS_H;
                 new int[]{VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE,
                         VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,
                         VK_DESCRIPTOR_TYPE_STORAGE_IMAGE,
-                        // [DELTA] S5-V (2026-11-23): la validez de los slots (binding 5). (⌒‿⌒)
-                        VK_DESCRIPTOR_TYPE_STORAGE_BUFFER}, PUSH_SIZE);
+                        // [DELTA] S5-V34 (2026-11-24): el horneado ya NO bindea la validez
+                        // (era el 6o tipo). El shader no la declara y el sello de Java manda. (x_x)
+                }, PUSH_SIZE);
         // [DELTA] P2 (2026-10-20): EL SPLAT (la luz dinamica al mismo volumen). Los mismos 4 tipos:
         // A (se lee), B (se escribe), las fuentes (SSBO) y la ocupacion (SSBO).
         splatPipeline = new ComputePipeline("basic/field_splat/field_splat",
