@@ -354,14 +354,6 @@ void main() {
                         continue;
                     }
                     uint count = min(emitters[nslot * EMITTER_UINTS], MAX_EMITTERS);
-                    // [DELTA] S5-V15 (INSTRUMENTO TEMPORAL, 2026-11-23) **CENTINELA EN EL ALFA:**
-                    // si el bucle de MUESTRAS encuentra la lista de emisores de esta vecina, el
-                    // alfa del tile vale al menos 15 (la sonda lo publica como `nivel`). Si el
-                    // tile sale con alfa 0, la vecina se rechazo ANTES (guarda de caja o slot).
-                    // SE RETIRA en cuanto diga cual de las dos es. (x_x)
-                    if (count > 0u) {
-                        maxNivel = 15u;
-                    }
                     for (uint e = 0u; e < count; e++) {
                         uint u0 = emitters[nslot * EMITTER_UINTS + 1u + e * 2u];
                         uint u1 = emitters[nslot * EMITTER_UINTS + 2u + e * 2u];

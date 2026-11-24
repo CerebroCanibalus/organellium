@@ -1338,6 +1338,13 @@ public static final int ATLAS_H_TOTAL = ATLAS_H;
     private static int deferredCount;
     private static final boolean[] DEFERRED_MARCA = new boolean[SLOTS];
     /** 1 = diferir lo que esta detras (default; OFF es el brazo del A/B). */
+    /** [DELTA] S5-V16 (instrumento): publica cada despacho del horneado con su slot y su cuenta. (o_-) */
+    private static final boolean LOG_BAKES =
+            team.visceral.organellium.glue.config.OrganelliumFlags
+                    .getBoolean("organellium.light.field.logBakes", false);
+    /** Lineas de `[bake] dispatch` ya escritas (tope 400). (o_-) */
+    private static int logBakes;
+
     private static final boolean DIFERIR_ATRAS =
             !"false".equalsIgnoreCase(System.getProperty("organellium.light.field.diferirAtras", "true"));
     /**
@@ -4778,6 +4785,18 @@ public static final int ATLAS_H_TOTAL = ATLAS_H;
                             continue;          // no se hornea: ya esta
                         }
                     }
+                }
+
+                // [DELTA] S5-V16 (INSTRUMENTO, 2026-11-23) **QUE SECCION SE DESPACHA, CON SU SLOT Y SU
+                // CUENTA.** El centinela del shader cerro el binario: las 12 antorchas oscuras leen
+                // `count == 0` en la GPU y las 4 buenas no. Java dice `n1` en los 16 slots, asi que
+                // falta ver si el despacho va a OTRA seccion (la cola) o si va a la buena y el
+                // transporte del buffer miente. Acotado a 400 lineas; se retira con el diagnostico. (x_x)
+                if (LOG_BAKES && logBakes < 400) {
+                    logBakes++;
+                    int slotLog = VoxelOccupancyBuffer.ringSlot(wx, wy, wz);
+                    Initializer.LOGGER.info("[bake] dispatch sec=({},{},{}) slot={} n={}",
+                            wx, wy, wz, slotLog, SectionEmitters.count(slotLog));
                 }
 
                 // [DELTA] P2b-2: esta seccion se va a re-hornear => su tile puede cambiar ANTES de que
