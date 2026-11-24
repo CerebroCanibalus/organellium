@@ -1342,6 +1342,11 @@ public static final int ATLAS_H_TOTAL = ATLAS_H;
     private static final boolean LOG_BAKES =
             team.visceral.organellium.glue.config.OrganelliumFlags
                     .getBoolean("organellium.light.field.logBakes", false);
+    /** [DELTA] S5-V17 (instrumento): el horneado publica en el tile el slot y la cuenta que ve la GPU. (o_-) */
+    private static final boolean SONDA_SLOT =
+            team.visceral.organellium.glue.config.OrganelliumFlags
+                    .getBoolean("organellium.light.field.sondaSlot", false);
+
     /** Lineas de `[bake] dispatch` ya escritas (tope 3000). (o_-) */
     private static long bakesSinEmisores;
     /** Despachos hechos con la lista de emisores de la seccion VACIA. (x_x) */
@@ -4848,7 +4853,8 @@ public static final int ATLAS_H_TOTAL = ATLAS_H;
                 // [DELTA] S5-V9 (2026-11-23): 7 = INSTRUMENTO, escribe el contador de emisores que
                 // ve la GPU en el tile de la seccion (ver `field_bake.csh`). Lo enciende
                 // `organellium.light.field.sondaEmisores=true` (archivo del motor). (o_-)
-                PUSH.putInt(FILTRAR_VECINAS ? 1 : 0);
+                // [DELTA] S5-V17: 8 = el instrumento del slot y de la cuenta (ver `field_bake.csh`).
+                PUSH.putInt(SONDA_SLOT ? 8 : (FILTRAR_VECINAS ? 1 : 0));
                 PUSH.flip();
                 bakePipeline.pushConstants(cb, PUSH);
 

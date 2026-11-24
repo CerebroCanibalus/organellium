@@ -179,6 +179,22 @@ void main() {
     // [DELTA] F0: la seccion de MUNDO que se hornea y la origen de la CAJA (secciones de mundo).
     ivec3 sec = ivec3(pc.secX, pc.secY, pc.secZ);
     ivec3 org = ivec3(pc.orgX, pc.orgY, pc.orgZ);
+    // [DELTA] S5-V17 (INSTRUMENTO, 2026-11-23) **LO QUE LA GPU CREE, EN EL TILE DE LA PROPIA
+    // SECCION.** `filtrar == 8` (flag del motor) escribe en la muestra (0,0,0) de la seccion
+    // (-3,12,1): r = su slot & 255 (Java dice 4837 -> 229), g = la CUENTA que lee del buffer de
+    // emisores (Java dice 1), b = orgModCaja(sec.x, BOX_X) (5 = -3+20... 17 = floorMod). La sonda
+    // en el bloque (-48,192,16) lee ese texel: separa 'el slot que calcula la GPU' de 'el buffer
+    // que llega a la GPU', que son las dos unicas cosas que quedan. (x_x)
+    if (pc.filtrar == 8) {
+        if (sec.x == -3 && sec.y == 12 && sec.z == 1) {
+            int sT = orgRingSlot(sec);
+            uint cnt = emitters[uint(sT) * EMITTER_UINTS];
+            imageStore(fieldA, orgTileTexel(sT, 0, 0, 0),
+                    uvec4(uint(sT & 255), min(cnt, 255u), uint(orgModCaja(sec.x, BOX_X)), 255u));
+        }
+        return;
+    }
+
     ivec3 boxRel = sec - org;
     if (boxRel.x < 0 || boxRel.x >= BOX_X || boxRel.y < 0 || boxRel.y >= BOX_Y
             || boxRel.z < 0 || boxRel.z >= BOX_Z) {
