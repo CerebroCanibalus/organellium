@@ -15,7 +15,7 @@ el de 60). La primera version de esta escena hacia eso y el "punto de referencia
 charco de al lado: medía 196 donde el suelo estaba a 4. Ahora cada charco se mide a 6 bloques.
 
 GATES
-  A  log: `sinVanilla=true`, `w=10`, `compilados>0`, `rotos=0`. Sin esto la medida no vale: un cache
+  A  log: `sinVanilla=true`, `w=0.5`, `compilados>0`, `rotos=0`. Sin esto la medida no vale: un cache
      de SPIR-V bloqueado ejecuta los shaders del disco (landmine 218).
   B  las 4 fotos de DENTRO: la mediana de una ventana de +-20 px sobre el punto medido triplica
      la de la foto `control` (misma camara, plataforma vacia): el charco es nuestro y hay contraste.
@@ -117,12 +117,12 @@ def main():
 
     # ---------------- A: el instrumento y el binario ----------------
     print("\n== A. instrumento y binario ==")
-    m = re.search(r"sinVanilla=(\w+) => w=(\d+)", texto)
+    m = re.search(r"sinVanilla=(\w+) => w=([\d.]+)", texto)
     if m is None:
         fallos.append("A: no hay linea `sinVanilla=... => w=...`")
     else:
         print("  sinVanilla=%s => w=%s" % (m.group(1), m.group(2)))
-        if m.group(1) != "true" or m.group(2) != "10":
+        if m.group(1) != "true" or m.group(2) != "0.5":
             fallos.append("A: el instrumento no esta encendido (sinVanilla=%s w=%s)"
                           % (m.group(1), m.group(2)))
     sp = re.findall(r"\[spirv\] pedidos=\d+ aciertos=(\d+) compilados=(\d+) acierto=\d+% "
@@ -139,23 +139,39 @@ def main():
 
     # ---------------- D: el atlas horneado ----------------
     sondas = {}
-    for mm in re.finditer(r"\[sonda fija\] n=1 \((\d+),(-?\d+),(-?\d+)\).*?v=0x([0-9a-fA-F]+)",
-                          texto):
-        sondas[int(mm.group(1))] = mm.group(4).lower()
+    for mm in re.finditer(r"\[sonda fija\] n=1 \((\d+),(-?\d+),(-?\d+)\).*?v=0x([0-9a-fA-F]+)"
+                          r"(?:.*?nivel=(-?\d+))?", texto):
+        sondas[(int(mm.group(1)), int(mm.group(3)))] = (mm.group(4).lower(), mm.group(5))
     print("\n== D. atlas horneado (sonda n=1) ==")
+    niveles = {}
     for s in esc["sondas"]:
-        v = sondas.get(s["x"])
+        got = sondas.get((s["x"], s["z"]))
         ox, x0, x1 = _caja_de(vistas["fuera"]["x"])
         dentro = x0 <= s["x"] < x1
-        estado = "SIN LINEA" if v is None else ("0x" + v)
+        estado = "SIN LINEA" if got is None else ("0x" + got[0] + " nivel=" + str(got[1]))
         etiqueta = "dentro" if dentro else "FUERA"
-        print("  sonda x=%4d (%s, caja %d..%d)  v=%s" % (s["x"], etiqueta, x0, x1, estado))
-        if v is None:
-            fallos.append("D: x=%d sin linea de sonda" % s["x"])
-        elif dentro and v == "0":
-            fallos.append("D: x=%d dentro de la caja y el atlas no tiene dato" % s["x"])
+        print("  sonda (%4d,%4d) (%s)  v=%s" % (s["x"], s["z"], etiqueta, estado))
+        if got is None:
+            fallos.append("D: sonda (%d,%d) sin linea" % (s["x"], s["z"]))
+            continue
+        v, niv = got
+        niveles[(s["x"], s["z"])] = int(niv) if niv is not None else -1
+        if dentro and v == "0":
+            fallos.append("D: sonda (%d,%d) dentro de la caja y el atlas no tiene dato"
+                          % (s["x"], s["z"]))
         elif (not dentro) and v != "0":
-            fallos.append("D: x=%d fuera de la caja y el atlas TIENE dato" % s["x"])
+            fallos.append("D: sonda (%d,%d) fuera de la caja y el atlas TIENE dato"
+                          % (s["x"], s["z"]))
+    # [DELTA] R0: la SIMETRIA del atlas. Misma distancia a los dos lados del emisor (z=36 y z=44 con
+    # la antorcha en z=40): si el atlas difiere, el fallo es del HORNEADO. (x_o)
+    a, b = niveles.get((8, 36)), niveles.get((8, 44))
+    if a is not None and b is not None:
+        print("  SIMETRIA del atlas: nivel(z=36)=%d  nivel(z=44)=%d  diferencia=%d"
+              % (a, b, a - b))
+        if abs(a - b) > 2:
+            print("    -> el ATLAS ya viene asimetrico: el fallo esta en el HORNEADO")
+        else:
+            print("    -> el atlas es simetrico: el fallo esta en el MUESTREO del vertice")
 
     # ---------------- B y C: las fotos ----------------
     print("\n== B/C. las fotos (mediana de +-%d px en el punto proyectado) ==" % R_PIX)

@@ -4356,14 +4356,15 @@ public static final int ATLAS_H_TOTAL = ATLAS_H;
      *
      * @param enabled si el campo esta encendido (1) o apagado (0); los modos de debug mandan sobre eso
      */
-    private static int wInstrumento(boolean enabled) {
-        // [DELTA] R0 (2026-11-24) **EL REEMPLAZO ES EL MODO 10, NO EL 9.** El 9 caia en la cadena
-        // `if (u_OrgField.w > 7.5)` del instrumento de la COLA: la foto salia con el falso color de
-        // la cola (`mix(grisC, verde, colaC1)`), no con la composicion. Se leyo un "x6" que era la
-        // distancia entre dos pintados distintos, y el verde se atribuyo al pase de radiancia. Un
-        // modo NUEVO tiene que mirar la cadena entera antes de elegir su numero. (x_x)
+    private static float wInstrumento(boolean enabled) {
+        // [DELTA] R0 (2026-11-24) **EL REEMPLAZO NO ES UN MODO: ES `w = 0.5`.** La cadena de
+        // instrumentos del vertex es `if (w > 7.5) else if (w > 6.5) ... else if (w > 1.5)`: TODO
+        // valor por encima de 1,5 cae en un instrumento y NUNCA llega a la composicion. Se probo con
+        // 9 (cayo en la cola) y con 10 (en el color) y las dos fotos eran falso color. El unico
+        // valor que significa "encendido y normal" ademas de 1 es cualquier cosa en (0, 1.5].
+        // 0,5 no colisiona con nada: `w <= 0` es apagado, `w > 1.5` es instrumento. (x_x)
         if (sinVanilla) {
-            return 10;
+            return 0.5f;
         }
         if (colaDebug) {
             return 8;                        // el instrumento de la COLA (T9)

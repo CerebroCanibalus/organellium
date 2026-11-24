@@ -1058,6 +1058,13 @@ elseif ($Escena -eq 'reemplazo') {
     }
     $Cmds += 'organellium lumina sonda 179 199 0 6;wait 20;'
     $sondas += [ordered]@{ x = 179; y = 199; z = 0; emisor = 176 }
+    # EL CORTE DE LA SIMETRIA: la MISMA distancia a los dos lados de la antorcha de x=8 (z=36 y
+    # z=44, la antorcha esta en z=40). Si el ATLAS ya viene asimetrico, el fallo es del HORNEADO; si
+    # el atlas es simetrico y la foto no, es del MUESTREO del vertice. Dos comandos y se cierra. (o_-)
+    $Cmds += 'organellium lumina sonda 8 199 36 6;wait 20;'
+    $Cmds += 'organellium lumina sonda 8 199 44 6;wait 20;'
+    $sondas += [ordered]@{ x = 8; y = 199; z = 36; emisor = 8 }
+    $sondas += [ordered]@{ x = 8; y = 199; z = 44; emisor = 8 }
     # Las fotos: una por antorcha de dentro (6 bloques al sur, mirando al norte) y la de fuera.
     $vistas = @()
     $vistas += [ordered]@{ nombre = 'control'; x = 8.5; y = 199.0; z = 46.0; yaw = 180; pitch = 8 }
