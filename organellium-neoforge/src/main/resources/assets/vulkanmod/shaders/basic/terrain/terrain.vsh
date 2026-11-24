@@ -459,9 +459,17 @@ void main() {
         // que lo que se ve ES el pixel real, no otra rama. Es el instrumento que separa "vale 0,71"
         // de "vale 0". (x_x)
         if (u_OrgField.w > 0.2 && u_OrgField.w < 0.3) {
-            vec3 cieloC = Color.rgb * skyTerm;
-            vec3 propioC = brillo * tinte;
-            lightCol = vec3(dot(cieloC, ORG_LUM), dot(propioC, ORG_LUM), dot(total, ORG_LUM));
+            // [DELTA] R0 (2026-11-24) **EL SLOT QUE EL VERTICE MUESTREA, Y SU `rel`.** Es el
+            // ultimo eslabon: si el slot no es el que calcula la sonda, el dato existe y se lee de
+            // otra seccion (por eso la luz no depende del emisor y aparece un resplandor calido de
+            // una lava que esta a 150 bloques por debajo).
+            //   R = slot / 8000   (el de la seccion de ESTE vertice, el que el muestreo usa)
+            //   G = (rel.y) / 320  (el bloque dentro de la caja en Y)
+            //   B = (rel.z) / 320
+            vec3 relV = preWavePos - u_OrgField.xyz;
+            ivec3 secV = ivec3(floor(relV * (1.0 / 16.0))) + ivec3(u_OrgFieldSec.xyz);
+            lightCol = vec3(float(orgRingSlot(secV)) / 8000.0,
+                    relV.y / float(ORG_BOX_Y * 16), relV.z / float(ORG_BOX_Z * 16));
         }
 
         // [DELTA] LUMINA (2026-10-21): EL TINTE DEL BLOQUE.
