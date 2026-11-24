@@ -193,12 +193,15 @@ void main() {
     // horneado los VE y el fallo esta en el bucle de luz o en la oclusion. (o_-)
     if (pc.filtrar == 7) {
         int sSent = orgRingSlot(sec);
-        // [DELTA] S5-V9b: el instrumento publica lo que el SHADER VE en el push, no lo que la CPU
-        // cree que manda: r = orgX&255, g = orgY&255, b = orgZ&255, a = 255. Con org=(-10,8,-10) el
-        // valor esperado es 0xFFF608F6; si sale 0xFF000000 el org llega a CERO. (x_x)
-        uint cx = uint(pc.orgX) & 255u;
-        uint cy = uint(pc.orgY) & 255u;
-        uint cz = uint(pc.orgZ) & 255u;
+        // [DELTA] S5-V10b: el instrumento publica TRES cosas a la vez, porque cada una sola miente:
+        //   r = CONTADOR de emisores que ve la GPU para ESTA seccion (0 = el buffer no llego)
+        //   g = secX & 255   (confirma que la seccion llega entera, negativas incluidas)
+        //   b = orgX & 255   (confirma el origen de la caja)
+        // Con `int` en el push ya no hay conversion `int(uint)`: si el contador sale 0 aqui, el fallo
+        // esta en el TRANSPORTE del registro, no en el calculo. (x_x)
+        uint cSent = min(emitters[uint(sSent) * EMITTER_UINTS], MAX_EMITTERS);
+        uint cx = uint(pc.secX) & 255u;
+        uint cz = uint(pc.orgX) & 255u;
         int tXs = sSent % TILES_PER_ROW;
         int tYs = sSent / TILES_PER_ROW;
         for (uint s = gl_LocalInvocationID.x; s < SAMPLES_PER_SECTION; s += 64u) {
@@ -206,8 +209,8 @@ void main() {
             int lz = int((s >> uint(LATTICE_LOG)) & uint(LATTICE_MASK));
             int ly = int((s >> uint(2 * LATTICE_LOG)) & uint(LATTICE_MASK));
             ivec2 t = ivec2(tXs * TILE_W + ly * LATTICE + lx, tYs * TILE_H + lz);
-            imageStore(fieldA, t, uvec4(cx, cy, cz, 255u));
-            imageStore(fieldB, t, uvec4(cx, cy, cz, 255u));
+            imageStore(fieldA, t, uvec4(cSent, cx, cz, 255u));
+            imageStore(fieldB, t, uvec4(cSent, cx, cz, 255u));
         }
         return;
     }
