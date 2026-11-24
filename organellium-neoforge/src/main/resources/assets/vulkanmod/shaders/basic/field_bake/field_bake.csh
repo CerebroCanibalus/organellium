@@ -173,6 +173,28 @@ void main() {
             || boxRel.z < 0 || boxRel.z >= BOX_Z) {
         return;                       // la caja se movio entre el frame y este dispatch: ya no aplica
     }
+    // [DELTA] S5-V9 (INSTRUMENTO, 2026-11-23) **¿CUANTOS EMISORES VE LA GPU EN ESTA SECCION?**
+    //
+    // `filtrar == 7` (lo pone `organellium.light.field.sondaEmisores=true`) escribe el contador del
+    // registro de ESTA seccion en su tile (r = g = b = count, a = 255) y sale. La sonda del campo lee
+    // el tile en coordenadas de mundo, asi que el numero contesta sin ambiguedad lo que el codigo no:
+    // count = 0 => el buffer de emisores no llego a la GPU (o llego a otro slot); count > 0 => el
+    // horneado los VE y el fallo esta en el bucle de luz o en la oclusion. (o_-)
+    if (pc.filtrar == 7u) {
+        int sSent = orgRingSlot(sec);
+        uint cSent = min(emitters[uint(sSent) * EMITTER_UINTS], MAX_EMITTERS);
+        int tXs = sSent % TILES_PER_ROW;
+        int tYs = sSent / TILES_PER_ROW;
+        for (uint s = gl_LocalInvocationID.x; s < SAMPLES_PER_SECTION; s += 64u) {
+            int lx = int(s & uint(LATTICE_MASK));
+            int lz = int((s >> uint(LATTICE_LOG)) & uint(LATTICE_MASK));
+            int ly = int((s >> uint(2 * LATTICE_LOG)) & uint(LATTICE_MASK));
+            ivec2 t = ivec2(tXs * TILE_W + ly * LATTICE + lx, tYs * TILE_H + lz);
+            imageStore(fieldA, t, uvec4(cSent, cSent, cSent, 255u));
+            imageStore(fieldB, t, uvec4(cSent, cSent, cSent, 255u));
+        }
+        return;
+    }
     int range = int(pc.range);
     if (range < 4) {
         range = 4;

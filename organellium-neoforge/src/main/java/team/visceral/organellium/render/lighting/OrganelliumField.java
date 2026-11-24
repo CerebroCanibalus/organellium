@@ -1359,6 +1359,18 @@ public static final int ATLAS_H_TOTAL = ATLAS_H;
     private static final boolean FILTRAR_VECINAS =
             team.visceral.organellium.glue.config.OrganelliumFlags
                     .getBoolean("organellium.light.field.vecinas", true);
+    /**
+     * [DELTA] S5-V9 (2026-11-23) <b>EL INSTRUMENTO DE LOS EMISORES DEL HORNEADO.</b>
+     *
+     * <p>Con esto en {@code true} el horneado escribe en el tile de cada seccion el CONTADOR de
+     * emisores que ve la GPU (r = g = b = count) en vez de la luz. La sonda del campo, que lee el
+     * tile en coordenadas de mundo, contesta la unica pregunta que separa los dos mundos posibles:
+     * "el buffer de emisores no llego" (count 0) o "llego y el bucle de luz no lo usa" (count &gt; 0).
+     * (o_-)</p>
+     */
+    private static final boolean SONDA_EMISORES =
+            team.visceral.organellium.glue.config.OrganelliumFlags
+                    .getBoolean("organellium.light.field.sondaEmisores", false);
     /** Coseno del borde del cono trasero: -0,5 = 120 grados de apertura total. */
     private static final float COS_TRASERO = -0.5f;
     /** Al girar mas de ~25 grados se vuelcan las diferidas (cos 25 = 0,906). */
@@ -4774,7 +4786,10 @@ public static final int ATLAS_H_TOTAL = ATLAS_H;
                 PUSH.putInt(PENUMBRA_MODO);
                 // [DELTA] S5-B1: 1 = pre-pase de vecinas (default); 0 = el camino viejo (27 siempre).
                 // Va en el push para que el A/B sea UNA corrida y no un recompilado. (o_-)
-                PUSH.putInt(FILTRAR_VECINAS ? 1 : 0);
+                // [DELTA] S5-V9 (2026-11-23): 7 = INSTRUMENTO, escribe el contador de emisores que
+                // ve la GPU en el tile de la seccion (ver `field_bake.csh`). Lo enciende
+                // `organellium.light.field.sondaEmisores=true` (archivo del motor). (o_-)
+                PUSH.putInt(SONDA_EMISORES ? 7 : (FILTRAR_VECINAS ? 1 : 0));
                 PUSH.flip();
                 bakePipeline.pushConstants(cb, PUSH);
 
