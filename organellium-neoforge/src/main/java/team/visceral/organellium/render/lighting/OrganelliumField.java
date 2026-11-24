@@ -2038,8 +2038,9 @@ public static final int ATLAS_H_TOTAL = ATLAS_H;
                 // [DELTA] S5-V16b: cuantos despachos vieron la lista de emisores y cuantos no. Un
                 // `sinEmisores` alto con `emisores>0` en la caja es la firma de 'se horneo antes de
                 // que el registro llegara' (tile negro marcado valido para siempre). (x_x)
-                Initializer.LOGGER.info("[bake] conEmisores={} sinEmisores={}",
-                        bakesConEmisores, bakesSinEmisores);
+                Initializer.LOGGER.info("[bake] conEmisores={} sinEmisores={} filtrar={}",
+                        bakesConEmisores, bakesSinEmisores,
+                        SONDA_SLOT ? 8 : (FILTRAR_VECINAS ? 1 : 0));
                 // [DELTA] S5-V14 (2026-11-23): QUE SECCION CREE TENER CADA SLOT CON EMISORES. Es la
                 // unica forma de separar 'el dato esta en otro slot' de 'el dato no llego', que desde
                 // el atlas se ven IDENTICOS (tile a cero). (x_x)
