@@ -421,6 +421,17 @@ def main():
     if ult:
         print("  estado final: emisores=%s seccionesConEmisores=%s tilesValidos=%s pendientes=%s"
               " diferidas=%s" % ult[-1])
+    # [DELTA] S5-V39: LA PUERTA, CONTADA. `sinEmisores>0` significa que alguna seccion se horneo con
+    # su vecindad sin registrar: ahi el tile puede estar negro y el verificador tiene que saberlo
+    # antes de culpar al color. `esperaMax` dice cuanto espero la que mas (frames). (x_x)
+    puerta = re.findall(r"sinEmisores=(\d+) esperaMax=(\d+)", texto)
+    if puerta:
+        se, em = puerta[-1]
+        print("  puerta de emisores: sinEmisores=%s (horneadas a ciegas)  esperaMax=%s frames"
+              % (se, em))
+        if int(se) > 0:
+            print("  [AVISO] hubo %s secciones horneadas sin la vecindad registrada: si salen"
+                  " emisores apagados, la causa esta aqui y no en el color" % se)
     print("  'el horneado fallo': %d   sondas FUERA de la caja: %d" % (fallos, fuera))
     if fallos:
         print("  [FALLA] el pipeline del horneado no se creo o revento (landmine 224)")
