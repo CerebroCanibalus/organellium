@@ -173,8 +173,12 @@ vec3 orgTonoLuz(vec4 fld) {
 int orgModCaja(int v, int m) {
     // [DELTA] S5-L128: ver el comentario de `organellium_atlas.glsl`. Con BOX=20 el `& (BOX-1)`
     // COLISIONA; este es el modulo que comparten Java (`Math.floorMod`) y los dos includes. (x_x)
-    int r = v % m;
-    return r < 0 ? r + m : r;
+    // [DELTA] S5-V36 (2026-11-24): y NO se puede escribir como `v % m` + correccion de signo,
+    // porque en GLSL el `%` con un operando negativo es INDEFINIDO y el driver lo compila como
+    // resto sin signo (`-3 % 20` = 13). El multiplo grande hace el operando positivo y el resto
+    // queda bien definido. Medido y explicado en `organellium_atlas.glsl`. (x_x)
+    int t = v + m * 524288;
+    return t % m;
 }
 
 int orgRingSlot(ivec3 worldSec) {

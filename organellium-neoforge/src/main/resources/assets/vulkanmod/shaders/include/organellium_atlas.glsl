@@ -81,13 +81,28 @@ const int ORG_SLOT_WORDS = 256;
  *
  * <p>El anillo se despejaba con `& (BOX-1)`, que SOLO vale si la caja es potencia de dos. Con BOX=20
  * (el tamano que hace falta para que 128 bloques tengan calidad completa) ese AND COLISIONA: dos
- * secciones a 20 de distancia caen en el mismo tile y la luz se lee de otra seccion. `%` en GLSL
- * trunca hacia cero, asi que una seccion negativa daria un indice negativo: se corrige con `+ m`.
+ * secciones a 20 de distancia caen en el mismo tile y la luz se lee de otra seccion. OJO: `%` en
+ * GLSL es INDEFINIDO con un operando negativo (el driver lo compila como resto sin signo), asi que
+ * el modulo se calcula sumando un multiplo grande ANTES del `%` (ver `orgModCaja`).
  * ESPEJO en Java (`VoxelOccupancyBuffer.ringSlot`, `Math.floorMod`) y en `organellium_field.glsl`. (x_x)</p>
  */
 int orgModCaja(int v, int m) {
-    int r = v % m;
-    return r < 0 ? r + m : r;
+    // [DELTA] S5-V36 (2026-11-24) **EL `%` CON UN OPERANDO NEGATIVO ES INDEFINIDO EN GLSL.**
+    //
+    // MEDIDO: glslang/NVIDIA compilan `v % m` como resto SIN SIGNO, asi que `-3 % 20` da 13 y no
+    // -3. El `r < 0 ? r + m : r` de antes NUNCA corregia (13 no es negativo), y el slot de la
+    // seccion (-3,12,1) salia 4833 en vez de 4837: el horneado leia la lista de emisores de OTRA
+    // seccion. De ahi "solo las 4 secciones con x>0 y z>0 tienen luz" y los "parches de luz sin
+    // fuente". Lo cerro el instrumento que publicaba `orgRingSlot(sec) & 255`: 225 (4833) con la
+    // seccion en el push contra 229 (4837) con el literal (que el compilador pliega en constante y
+    // si resuelve bien). Mismo valor 4833 = ((12*20+1)*20) + 13, con 13 = 0xFFFFFFFD % 20.
+    //
+    // EL ARREGLO: sumar un multiplo GRANDE de `m` ANTES del modulo. `t = v + m * 524288` (2^19) es
+    // POSITIVO para cualquier seccion del mundo (el borde son 1.875.000 secciones y m <= 20), y
+    // `t % m` es un resto bien definido que coincide con el `Math.floorMod` de Java, que es el
+    // espejo que vigila `FieldTileIndexTest` / `RingModuloTest`. (x_x)
+    int t = v + m * 524288;
+    return t % m;
 }
 
 int orgRingSlot(ivec3 worldSec) {

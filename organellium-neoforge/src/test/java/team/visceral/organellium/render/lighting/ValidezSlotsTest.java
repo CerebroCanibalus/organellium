@@ -102,10 +102,16 @@ class ValidezSlotsTest {
                 "el bloom no puede leer emisores de un slot ajeno");
 
         String bake = leer("basic/field_bake/field_bake.csh");
-        assertTrue(bake.contains("#define ORG_VALIDEZ_BINDING 5"),
-                "field_bake usa el binding 5 (0..4 ya estaban)");
-        assertTrue(bake.contains("orgSlotValido(int(nslot), 2u)"),
-                "el horneado no puede leer emisores de un slot ajeno");
+        // [DELTA] S5-V34 (2026-11-24): EL HORNEADO YA NO ES CONSUMIDOR DE LA VALIDEZ. Lo era (binding
+        // 5) y esa puerta solo podia RESTAR luz en silencio: el sello de Java ya impide encolar una
+        // seccion cuyo dato es de otra. Se comprueba que NO la declara, y ademas que no queda el
+        // define huerfano (declarado y sin usar => glslang lo ELIMINA del SPIR-V y el numero de
+        // descriptores deja de cuadrar con el bind de Java: pipeline sin crear, campo muerto sin log).
+        assertFalse(bake.contains("#define ORG_VALIDEZ"),
+                "el horneado no declara el bloque de validez: si lo declara y no lo usa, la reflexion"
+                        + " del pipeline no cuadra con el bind de Java");
+        assertFalse(bake.contains("orgSlotValido"),
+                "el horneado no lee la validez de un slot: esa puerta restaba luz sin contador");
         assertFalse(bake.contains("#define ORG_OPACO_SIN_DATO"),
                 "el horneado NO usa la opacidad estricta: se quedaria negro sin rehornearse");
 

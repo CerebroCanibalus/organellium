@@ -154,8 +154,12 @@ layout (push_constant) uniform BakePush {
 // en el horneado: si una seccion se horneara mientras su rejilla no esta barrida, saldria NEGRA y no
 // se rehornearia sola. El horneado sigue con la politica de siempre; el que necesita la duda
 // resuelta es el que pinta cada frame (bloom y splat). (o_-)
-#define ORG_VALIDEZ_BINDING 5
-#define ORG_VALIDEZ
+// [DELTA] S5-V34 (2026-11-24): EL HORNEADO NO LEE EL BUFFER DE VALIDEZ. La validez existe
+// para el slot RECICLADO y su politica es "un no lo se no deja pasar luz", pero en el
+// horneado el sello de Java ya impide encolar una seccion cuyo dato es de otra: aqui solo
+// podia RESTAR luz, y en silencio. Ademas, declarado y sin usar, glslang lo elimina del
+// SPIR-V y el numero de descriptores deja de cuadrar con el bind de Java (pipeline sin
+// crear => campo muerto sin log). Sin el define, el include no declara el bloque. (x_x)
 #include "organellium_occlusion.glsl"
 // [DELTA] LUMINA 2.0 P10b-1 (2026-11-18): EL TINTE DEL CRISTAL. El albedo por bloque llega como 5o
 // descriptor (binding 4) y su alfa 254 marca las celdas de color: sin esto el cristal solo atenuaria,
@@ -179,9 +183,6 @@ void main() {
     // [DELTA] F0: la seccion de MUNDO que se hornea y la origen de la CAJA (secciones de mundo).
     ivec3 sec = ivec3(pc.secX, pc.secY, pc.secZ);
     ivec3 org = ivec3(pc.orgX, pc.orgY, pc.orgZ);
-    if ((pc.filtrar & 8u) != 0u && orgRingSlot(sec) == 0) {
-        return;                       // instrumento: deja libre el tile 0
-    }
     ivec3 boxRel = sec - org;
     if (boxRel.x < 0 || boxRel.x >= BOX_X || boxRel.y < 0 || boxRel.y >= BOX_Y
             || boxRel.z < 0 || boxRel.z >= BOX_Z) {
@@ -248,10 +249,10 @@ void main() {
     if (gl_LocalInvocationID.x == 0u) {
         // [DELTA] S5-B1: con `filtrar == 0` (el brazo viejo del A/B) todas las vecinas quedan
         // encendidas y el bucle recorre las 27, como antes del pre-pase. (o_-)
-        vecinasOk = ((pc.filtrar & 1u) == 0u || nb > 1) ? 0xFFFFFFFFu : 0u;
+        vecinasOk = (pc.filtrar == 0u || nb > 1) ? 0xFFFFFFFFu : 0u;
     }
     barrier();
-    if (nb == 1 && (pc.filtrar & 1u) != 0u) {
+    if (nb == 1 && pc.filtrar != 0u) {
         uint d = gl_LocalInvocationID.x;
         if (d < 27u) {
             int dx = int(d % 3u) - 1;
@@ -262,32 +263,30 @@ void main() {
             if (nrel.x >= 0 && nrel.x < BOX_X && nrel.y >= 0 && nrel.y < BOX_Y
                     && nrel.z >= 0 && nrel.z < BOX_Z) {
                 uint nslot = uint(orgRingSlot(nsec));
-                if (true) {          // [DELTA] S5-V34: la validez NO bloquea el horneado (ver abajo)
-                    uint count = min(emitters[nslot * EMITTER_UINTS], MAX_EMITTERS);
-                    ivec3 secMin = sec * 16;
-                    ivec3 secMax = secMin + 15;
-                    for (uint e = 0u; e < count; e++) {
-                        uint u0 = emitters[nslot * EMITTER_UINTS + 1u + e * 2u];
-                        uint u1 = emitters[nslot * EMITTER_UINTS + 2u + e * 2u];
-                        int level = int((u0 >> 12) & 15u);
-                        int reach = min(level, range);
-                        if (reach <= 0) {
-                            continue;
-                        }
-                        bool extendido = ((u1 >> 24) & 1u) != 0u;
-                        int dmin = 0;
-                        if (!extendido) {
-                            ivec3 ep = nsec * 16 + ivec3(int(u0 & 15u),
-                                    int((u0 >> 4) & 15u), int((u0 >> 8) & 15u));
-                            ivec3 dd = max(max(secMin - ep, ep - secMax), ivec3(0));
-                            dmin = int(sqrt(float(dd.x * dd.x + dd.y * dd.y + dd.z * dd.z)));
-                        }
-                        // Un extendido (lava/fuego) es conservador: su AABB puede estar mas cerca que
-                        // su punto y decodificarlo aqui seria duplicar la ley. Se deja pasar.
-                        if (dmin < reach) {
-                            atomicOr(vecinasOk, 1u << d);
-                            break;      // con UNA que alcance, la vecina entra
-                        }
+                uint count = min(emitters[nslot * EMITTER_UINTS], MAX_EMITTERS);
+                ivec3 secMin = sec * 16;
+                ivec3 secMax = secMin + 15;
+                for (uint e = 0u; e < count; e++) {
+                    uint u0 = emitters[nslot * EMITTER_UINTS + 1u + e * 2u];
+                    uint u1 = emitters[nslot * EMITTER_UINTS + 2u + e * 2u];
+                    int level = int((u0 >> 12) & 15u);
+                    int reach = min(level, range);
+                    if (reach <= 0) {
+                        continue;
+                    }
+                    bool extendido = ((u1 >> 24) & 1u) != 0u;
+                    int dmin = 0;
+                    if (!extendido) {
+                        ivec3 ep = nsec * 16 + ivec3(int(u0 & 15u),
+                                int((u0 >> 4) & 15u), int((u0 >> 8) & 15u));
+                        ivec3 dd = max(max(secMin - ep, ep - secMax), ivec3(0));
+                        dmin = int(sqrt(float(dd.x * dd.x + dd.y * dd.y + dd.z * dd.z)));
+                    }
+                    // Un extendido (lava/fuego) es conservador: su AABB puede estar mas cerca que
+                    // su punto y decodificarlo aqui seria duplicar la ley. Se deja pasar.
+                    if (dmin < reach) {
+                        atomicOr(vecinasOk, 1u << d);
+                        break;      // con UNA que alcance, la vecina entra
                     }
                 }
             }
@@ -442,15 +441,6 @@ void main() {
                             ivec3 d3 = blk - ep;
                             int d2 = d3.x * d3.x + d3.y * d3.y + d3.z * d3.z;   // `dot` entero no existe en GLSL 4.5
                             dist = int(sqrt(float(d2)));
-                        }
-                        // [DELTA] S5-V35 (INSTRUMENTO, 2026-11-24) **LO QUE VE EL BUCLE, EN LA
-                        // MUESTRA DEL BLOQUE DE LA ANTORCHA.** r = count, g = level, b = dist.
-                        // Sano: (1, 14, 0). Con el filtro de vecinas APAGADO (filtrar & 1 == 0). (x_x)
-                        if ((pc.filtrar & 8u) != 0u && sec.x == -3 && sec.y == 12 && sec.z == 1
-                                && dx == 0 && dy == 0 && dz == 0
-                                && lx == 0 && ly == 9 && lz == 0) {
-                            imageStore(fieldA, orgTileTexel(0, 0, 0, 0),
-                                    uvec4(min(count, 255u), uint(level), uint(min(dist, 255)), 255u));
                         }
                         if (dist >= reach) {
                             continue;

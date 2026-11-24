@@ -1359,10 +1359,6 @@ public static final int ATLAS_H_TOTAL = ATLAS_H;
     private static final boolean FILTRAR_VECINAS =
             team.visceral.organellium.glue.config.OrganelliumFlags
                     .getBoolean("organellium.light.field.vecinas", true);
-    /** [DELTA] S5-V35 (instrumento): el horneado publica lo que ve el bucle en el tile 0. (o_-) */
-    private static final boolean SONDA_SLOT =
-            team.visceral.organellium.glue.config.OrganelliumFlags
-                    .getBoolean("organellium.light.field.sondaBucle", false);
 
     /** Coseno del borde del cono trasero: -0,5 = 120 grados de apertura total. */
     private static final float COS_TRASERO = -0.5f;
@@ -4790,9 +4786,7 @@ public static final int ATLAS_H_TOTAL = ATLAS_H;
                 PUSH.putInt(PENUMBRA_MODO);
                 // [DELTA] S5-B1: 1 = pre-pase de vecinas (default); 0 = el camino viejo (27 siempre).
                 // Va en el push para que el A/B sea UNA corrida y no un recompilado. (o_-)
-                // [DELTA] S5-V35: bit 0 = filtro de vecinas, bit 3 = instrumento (9 = filtro ON,
-                // 8 = filtro APAGADO, los dos con marcador). (o_-)
-                PUSH.putInt(SONDA_SLOT ? (FILTRAR_VECINAS ? 9 : 8) : (FILTRAR_VECINAS ? 1 : 0));
+                PUSH.putInt(FILTRAR_VECINAS ? 1 : 0);
                 PUSH.flip();
                 bakePipeline.pushConstants(cb, PUSH);
 
@@ -4803,11 +4797,11 @@ public static final int ATLAS_H_TOTAL = ATLAS_H;
                         new ComputePipeline.BufferResource(occupancyBuffer.getId(), 0, VK_WHOLE_SIZE),
                         // [DELTA] P10b-1: el albedo (el tinte del cristal). Sin este binding el
                         // descriptor queda sin escribir y el dispatch es invalido en Vulkan.
-                        new ComputePipeline.StorageImageResource(albedoImage.getImageView()),
-                        // [DELTA] S5-V (2026-11-23): la validez (binding 5). Un slot reciclado no
-                        // aporta emisores: se acabo la luz de la seccion que salio. (⌒‿⌒)
-                        new ComputePipeline.BufferResource(ValidezSlots.buffer().getId(), 0,
-                                VK_WHOLE_SIZE));
+                        new ComputePipeline.StorageImageResource(albedoImage.getImageView()));
+                        // [DELTA] S5-V34 (2026-11-24): EL HORNEADO YA NO BINDEA LA VALIDEZ (era el
+                        // binding 5 y el ULTIMO de la lista). El shader dejo de declararla porque un
+                        // slot sin dato ya no puede restar luz: el sello de Java manda. La barrera de
+                        // `ValidezSlots` se queda (es gratis y la usan splat y bloom). (x_x)
                 bakePipeline.dispatch(cb, 1, 1, 1);
                 bakesTotal++;
                 bakesEsteFrame++;
