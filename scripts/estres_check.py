@@ -430,7 +430,7 @@ def main():
     dudas = re.findall(r"dudas=(\d+) reparadas=(\d+)", texto)
     if dudas:
         d, r = dudas[-1]
-        print("  escrituras sin chunk=%s  reparadas=%s" % (d, r))
+        print("  secciones sin dato (dudas abiertas)=%s  reparadas=%s" % (d, r))
         if int(d) > int(r):
             print("  [AVISO] %d secciones siguen SIN dato de emisores (no es un fallo de color)"
                   % (int(d) - int(r)))

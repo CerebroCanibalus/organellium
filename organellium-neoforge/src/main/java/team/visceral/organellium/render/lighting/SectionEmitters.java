@@ -321,6 +321,8 @@ public final class SectionEmitters {
     private static final boolean[] escritaSinChunk = new boolean[SECTIONS];
     /** [DELTA] S5-V40: secciones que se releyeron bien DESPUES de haberlas escrito sin chunk. */
     private static long reparadas;
+    /** [DELTA] S5-V41: dudas que siguen ABIERTAS (secciones sin dato de emisores). (x_x) */
+    private static long dudasAbiertas;
 
     /**
      * [DELTA] P10b-2 (2026-11-18): EL SELLO IMPOSIBLE. {@link #sectionStamp} empaqueta 21 bits por eje
@@ -340,7 +342,7 @@ public final class SectionEmitters {
      */
     /** [DELTA] S5-V40: las escrituras que fueron una DUDA y las que se repararon despues. (o_-) */
     public static long[] dudasYReparaciones() {
-        return new long[] {missingSections, reparadas};
+        return new long[] {dudasAbiertas, reparadas};
     }
 
     public static long sectionStamp(int sx, int sy, int sz) {
@@ -495,8 +497,18 @@ public final class SectionEmitters {
                     changed = true;
                 }
                 STAGING_I.put(base, 0);
+                if (!escritaSinChunk[rslot]) {
+                    dudasAbiertas++;
+                }
                 escritaSinChunk[rslot] = true;   // [DELTA] S5-V40: es una DUDA, no un dato
-                slotStamp[rslot] = sectionStamp(sx, sy, sz);
+                // [DELTA] S5-V41 (2026-11-24) **Y NO SE PONE EL SELLO.** Ponerlo dejaba la seccion
+                // "al dia" con una lista VACIA: el barrido no la volvia a mirar y la cola de
+                // reintento solo guarda 128 (`RETRY_MAX`), asi que las demas se PERDIAN con sello
+                // puesto. MEDIDO en `estres4`: `reparadas=4304` y aun asi la mitad de las secciones
+                // seguian con `v=0x0` (negras). Sin sello, el barrido la reintenta cada vuelta
+                // (125 frames con el presupuesto actual) hasta que el chunk este. Lo que queda: una
+                // seccion de un chunk que no carga se reintenta para siempre, y eso cuesta 1
+                // lectura fallida por vuelta del cursor, no un frame. (x_x)
                 // [DELTA] S5-V (2026-11-23): SIN CHUNK = SIN EMISORES, y el sello ya lo declara. No
                 // marcarlo dejaba el slot con sello valido y bit 0 PARA SIEMPRE (el barrido no lo
                 // vuelve a tocar): el bloom trataba la seccion como opaca y apagaba halos lejanos.
@@ -766,6 +778,7 @@ public final class SectionEmitters {
         if (changed || escritaSinChunk[rslot]) {
             if (escritaSinChunk[rslot]) {
                 reparadas++;
+                dudasAbiertas = Math.max(0, dudasAbiertas - 1);
                 escritaSinChunk[rslot] = false;
             }
             OrganelliumField.markDirtyAroundWorld(sx, sy, sz);
@@ -1022,6 +1035,7 @@ public final class SectionEmitters {
         }
         java.util.Arrays.fill(slotStamp, SELLO_INVALIDO);
         java.util.Arrays.fill(escritaSinChunk, false);
+        dudasAbiertas = 0;
         HASH_SECCION.clear();      // [DELTA] S5-A3: otro mundo, otra memoria de contenido (o_-)
         ValidezSlots.reiniciar();  // [DELTA] S5-V: ningun slot de emisores vale hasta releerse (x_x)
         lastOriginSx = Integer.MIN_VALUE;

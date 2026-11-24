@@ -65,6 +65,11 @@ function Set-OpcionesPrueba {
         'maxFps'               = '30'
         'soundCategory_master' = '0.0'
         'chatOpacity'          = '0.0'
+        # [DELTA] S5-V41 (2026-11-24, reportado por el General): `chatOpacity` apaga el TEXTO pero la
+        # CAJA del chat se sigue pintando (`textBackgroundOpacity`, 0,5 por defecto) y es un
+        # rectangulo semitransparente de ~1330x350 px FIJO en pantalla: oscurece el suelo que hay
+        # detras y el verificador lo lee como emisores apagados. Se apaga el fondo tambien. (x_x)
+        'textBackgroundOpacity' = '0.0'
     }
     Set-Opciones -RunDir $RunDir -Valores $v -Etiqueta 'maxFps=30 vsync=off pauseOnLostFocus=false sonido=0 chat invisible (BANCO)'
 }
