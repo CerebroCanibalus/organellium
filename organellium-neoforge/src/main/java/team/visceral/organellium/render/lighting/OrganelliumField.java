@@ -2110,7 +2110,7 @@ public static final int ATLAS_H_TOTAL = ATLAS_H;
                 volcarBuffer();
                 Initializer.LOGGER.info("[bake] conEmisores={} sinEmisores={} filtrar={}",
                         bakesConEmisores, bakesSinEmisores,
-                        SONDA_SLOT ? 8 : (FILTRAR_VECINAS ? 1 : 0));
+                        SONDA_SLOT ? (FILTRAR_VECINAS ? 9 : 8) : (FILTRAR_VECINAS ? 1 : 0));
                 // [DELTA] S5-V14 (2026-11-23): QUE SECCION CREE TENER CADA SLOT CON EMISORES. Es la
                 // unica forma de separar 'el dato esta en otro slot' de 'el dato no llego', que desde
                 // el atlas se ven IDENTICOS (tile a cero). (x_x)
@@ -4932,7 +4932,7 @@ public static final int ATLAS_H_TOTAL = ATLAS_H;
                 // [DELTA] S5-V32: bit 0 = filtro de vecinas, bit 3 = instrumento. Asi el marcador
                 // funciona con el filtro ENCENDIDO (9) y APAGADO (25), que es lo que hacia falta
                 // para separar 'lo corta el pre-pase' de 'lo corta la validez'. (o_-)
-                PUSH.putInt(SONDA_SLOT ? (FILTRAR_VECINAS ? 9 : 25) : (FILTRAR_VECINAS ? 1 : 0));
+                PUSH.putInt(SONDA_SLOT ? (FILTRAR_VECINAS ? 9 : 8) : (FILTRAR_VECINAS ? 1 : 0));
                 PUSH.flip();
                 bakePipeline.pushConstants(cb, PUSH);
 
