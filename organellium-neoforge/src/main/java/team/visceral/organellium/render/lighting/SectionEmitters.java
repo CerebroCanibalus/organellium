@@ -1460,8 +1460,16 @@ public final class SectionEmitters {
      * emisores estan en otro sitio" se ven IDENTICOS desde la sonda (tile a cero). (x_x)</p>
      */
     public static String volcadoSlots() {
+        // [DELTA] S5-V14 (2026-11-23) **SLOT, SECCION, EMISORES Y VALIDEZ, EN LA MISMA LINEA.**
+        //
+        // MEDIDO en la planicie: el horneado despacha las 49 secciones de la capa, la validez dice
+        // `emisores=8000` y el registro dice 16 secciones con emisores... y solo 4 tiles salen con
+        // luz. Sin la SECCION que el registro cree tener en cada slot no se puede separar 'el dato
+        // esta en otro slot' de 'el dato no llego': las dos cosas se ven igual desde el atlas
+        // (tile a cero). El sello SI sabe que seccion ocupa cada slot (`seccionDeSlot`). (x_x)
         StringBuilder b = new StringBuilder();
         int n = 0;
+        int[] sec = new int[3];
         for (int slot = 0; slot < SECTIONS; slot++) {
             int c = count(slot);
             if (c <= 0) {
@@ -1472,8 +1480,14 @@ public final class SectionEmitters {
                 break;
             }
             int u0 = packed(slot, 1);
-            b.append(" ").append(slot).append(":n").append(c)
-                    .append("/L").append((u0 >>> 12) & 15);
+            b.append(" ").append(slot).append("=(");
+            if (seccionDeSlot(slot, sec)) {
+                b.append(sec[0]).append(",").append(sec[1]).append(",").append(sec[2]);
+            } else {
+                b.append("? ? ?");
+            }
+            b.append(")n").append(c).append("/L").append((u0 >>> 12) & 15)
+                    .append("/v").append(ValidezSlots.bits(slot));
         }
         return n == 0 ? " (ninguno)" : b.toString();
     }

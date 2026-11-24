@@ -2019,6 +2019,11 @@ public static final int ATLAS_H_TOTAL = ATLAS_H;
                         ValidezSlots.stats(),
                         // [DELTA] S5-D2: los cambios de luz esperando a que la camara gire. (o_-)
                         deferredCount);
+                // [DELTA] S5-V14 (2026-11-23): QUE SECCION CREE TENER CADA SLOT CON EMISORES. Es la
+                // unica forma de separar 'el dato esta en otro slot' de 'el dato no llego', que desde
+                // el atlas se ven IDENTICOS (tile a cero). (x_x)
+                Initializer.LOGGER.info("[OrganelliumField] slotsConEmisores:{}",
+                        SectionEmitters.volcadoSlots());
             }
         } catch (Throwable t) {
             pipelineFailed = true;
