@@ -5937,6 +5937,9 @@ public static final int ATLAS_H_TOTAL = ATLAS_H;
                 // da texelesNoCero=0 y la sonda compara CERO CONTRA CERO => un gate trivialmente
                 // verdadero, que es peor que no tener gate. (o_o)
                 + " | " + SectionEmitters.stats()
+                // [DELTA] S5-V13: DONDE estan los emisores (slot:nivel). Sin esto, "no hay" y
+                // "estan en otro slot" se ven igual desde la sonda. (x_x)
+                + " slotsConEmisores:" + SectionEmitters.volcadoSlots()
                 // [DELTA] P6 (2026-10-20): EL ESTADO ACTUAL de los emisores (no el acumulado). Son los
                 // numeros que dicen si el near tier TIENE materia prima: sin emisores, el campo esta
                 // necesariamente negro (y con el, no hay luz de bloques, ni sombras de bloques, ni color).

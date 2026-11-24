@@ -1451,6 +1451,33 @@ public final class SectionEmitters {
         return staleInBox(ox, VoxelOccupancyBuffer.originSy(), VoxelOccupancyBuffer.originSz()) == 0;
     }
 
+    /**
+     * [DELTA] S5-V13 (2026-11-23) **DONDE ESTAN LOS EMISORES, SLOT A SLOT.**
+     *
+     * <p>MEDIDO en la planicie: el horneado despacha las 49 secciones de la capa y solo 4 tiles
+     * salen con luz; 12 quedan a cero. Con esto se ve si el registro tiene los emisores en el slot
+     * que el horneado consulta (`ringSlot`) o en otro: sin este volcado, "no hay emisores" y "los
+     * emisores estan en otro sitio" se ven IDENTICOS desde la sonda (tile a cero). (x_x)</p>
+     */
+    public static String volcadoSlots() {
+        StringBuilder b = new StringBuilder();
+        int n = 0;
+        for (int slot = 0; slot < SECTIONS; slot++) {
+            int c = count(slot);
+            if (c <= 0) {
+                continue;
+            }
+            if (n++ > 40) {
+                b.append(" ...");
+                break;
+            }
+            int u0 = packed(slot, 1);
+            b.append(" ").append(slot).append(":n").append(c)
+                    .append("/L").append((u0 >>> 12) & 15);
+        }
+        return n == 0 ? " (ninguno)" : b.toString();
+    }
+
     public static String stats() {
         return "emisores: slots=" + collected + " conEmisores=" + sectionsWithEmitters
                 + " emisoresTotales=" + emittersTotal + " tinteVistos=" + tinteVistos
