@@ -2108,7 +2108,8 @@ public static final int ATLAS_H_TOTAL = ATLAS_H;
                                 + "atlasEntero={} albedo={} cache={} bricks={} gi={} "
                                 + "horneadoMax={}@{}ms horneadoVentana={} presupuesto={}ms "
                                 + "prioridad={} jugadorEnLaCaja=({},{},{}) validez={} diferidas={} "
-                                + "sinEmisores={} esperaMax={} dudas={} reparadas={}",
+                                + "sinEmisores={} esperaMax={} dudas={} reparadas={} "
+                                + EstadoSeccion.stats(),
                         SectionEmitters.totalInBox(), SectionEmitters.sectionsWithEmittersInBox(),
                         staleSections(), tilesValidos(), bakes, queueCount,
                         invalidosEnCaja(), huerfanos(),
