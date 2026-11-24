@@ -1338,91 +1338,6 @@ public static final int ATLAS_H_TOTAL = ATLAS_H;
     private static int deferredCount;
     private static final boolean[] DEFERRED_MARCA = new boolean[SLOTS];
     /** 1 = diferir lo que esta detras (default; OFF es el brazo del A/B). */
-    /** [DELTA] S5-V16 (instrumento): publica cada despacho del horneado con su slot y su cuenta. (o_-) */
-    private static final boolean LOG_BAKES =
-            team.visceral.organellium.glue.config.OrganelliumFlags
-                    .getBoolean("organellium.light.field.logBakes", false);
-    /**
-     * [DELTA] S5-V20 (INSTRUMENTO, 2026-11-23) **LO QUE HAY EN EL BUFFER, LEIDO DESDE LA CPU.**
-     *
-     * <p>MEDIDO: el shader lee `count = 0` para el slot de una seccion que en el staging tiene 1.
-     * Quedan dos causas y solo dos: (a) la copia staging -> buffer no llega a ese offset, o (b) el
-     * shader lee OTRO buffer (el descriptor de binding 2 apunta a otro sitio). `view()` devuelve la
-     * memoria mapeada del buffer que se le pasa al descriptor: si aqui sale 1, la copia llego y el
-     * problema es el descriptor; si sale 0, la copia no llego. (x_x)</p>
-     */
-    private static final boolean VER_BUFFER =
-            team.visceral.organellium.glue.config.OrganelliumFlags
-                    .getBoolean("organellium.light.field.verBuffer", false);
-
-    /** [DELTA] S5-V20: vuelca el count del staging y el del buffer mapeado para la seccion de prueba. (x_x) */
-    private static void volcarBuffer() {
-        if (!VER_BUFFER || SECCION_FORZADA[0] == Integer.MIN_VALUE) {
-            return;
-        }
-        int slot = VoxelOccupancyBuffer.ringSlot(SECCION_FORZADA[0], SECCION_FORZADA[1],
-                SECCION_FORZADA[2]);
-        int idx = slot * SectionEmitters.UINTS_PER_SECTION;
-        int gpuCount = -1;
-        int gpuU0 = -1;
-        try {
-            java.nio.ByteBuffer v = SectionEmitters.buffer().view();
-            gpuCount = v.getInt(idx * Integer.BYTES);
-            gpuU0 = v.getInt((idx + 1) * Integer.BYTES);
-        } catch (Throwable e) {
-            gpuCount = -2;
-        }
-        // [DELTA] S5-V30 (2026-11-23): staging contra buffer mapeado, count Y u0. Si el staging
-        // tiene u0=0x0E90 y el buffer 0, la copia no llego a esa palabra; si los dos tienen 0, el
-        // staging estaba vacio en el momento de copiar (y el dump de 3 s despues ya no lo ve). (x_x)
-        Initializer.LOGGER.info("[buffer] slot={} staging=(n={} u0=0x{}) buffer=(n={} u0=0x{}) subidas={} bytes={}",
-                slot, SectionEmitters.count(slot),
-                Integer.toHexString(SectionEmitters.packed(slot, 1)),
-                gpuCount, Integer.toHexString(gpuU0), SectionEmitters.subidas(),
-                SectionEmitters.BYTES);
-    }
-
-    /**
-     * [DELTA] S5-V18 (INSTRUMENTO, 2026-11-23) **HORNEA ESTA SECCION TODOS LOS FRAMES.**
-     *
-     * <p>MEDIDO: con una caja de 8.000 secciones y ~2,4 horneados por frame, la cola tarda minutos
-     * en llegar a una seccion concreta y el banco solo vive 90 s => las 16 antorchas se despachan
-     * de forma PARCIAL y DISTINTA en cada corrida (10, 14...). Eso hace imposible comparar. Con
-     * `organellium.light.field.seccion=-3,12,1` la seccion entra en la cola cada frame y su tile se
-     * puede leer siempre. (x_x)</p>
-     */
-    private static final int[] SECCION_FORZADA = seccionForzada();
-
-    private static int[] seccionForzada() {
-        String v = team.visceral.organellium.glue.config.OrganelliumFlags
-                .get("organellium.light.field.seccion");
-        if (v == null || v.isBlank()) {
-            return new int[]{Integer.MIN_VALUE, 0, 0};
-        }
-        String[] p = v.trim().split(",");
-        if (p.length != 3) {
-            return new int[]{Integer.MIN_VALUE, 0, 0};
-        }
-        try {
-            return new int[]{Integer.parseInt(p[0].trim()), Integer.parseInt(p[1].trim()),
-                    Integer.parseInt(p[2].trim())};
-        } catch (NumberFormatException e) {
-            return new int[]{Integer.MIN_VALUE, 0, 0};
-        }
-    }
-
-    /** [DELTA] S5-V17 (instrumento): el horneado publica en el tile el slot y la cuenta que ve la GPU. (o_-) */
-    private static final boolean SONDA_SLOT =
-            team.visceral.organellium.glue.config.OrganelliumFlags
-                    .getBoolean("organellium.light.field.sondaSlot", false);
-
-    /** Lineas de `[bake] dispatch` ya escritas (tope 3000). (o_-) */
-    private static long bakesSinEmisores;
-    /** Despachos hechos con la lista de emisores de la seccion VACIA. (x_x) */
-    private static long bakesConEmisores;
-    /** Despachos hechos con la lista de emisores de la seccion NO vacia. (o_-) */
-    private static int logBakes;
-
     private static final boolean DIFERIR_ATRAS =
             !"false".equalsIgnoreCase(System.getProperty("organellium.light.field.diferirAtras", "true"));
     /**
@@ -1444,18 +1359,6 @@ public static final int ATLAS_H_TOTAL = ATLAS_H;
     private static final boolean FILTRAR_VECINAS =
             team.visceral.organellium.glue.config.OrganelliumFlags
                     .getBoolean("organellium.light.field.vecinas", true);
-    /**
-     * [DELTA] S5-V9 (2026-11-23) <b>EL INSTRUMENTO DE LOS EMISORES DEL HORNEADO.</b>
-     *
-     * <p>Con esto en {@code true} el horneado escribe en el tile de cada seccion el CONTADOR de
-     * emisores que ve la GPU (r = g = b = count) en vez de la luz. La sonda del campo, que lee el
-     * tile en coordenadas de mundo, contesta la unica pregunta que separa los dos mundos posibles:
-     * "el buffer de emisores no llego" (count 0) o "llego y el bucle de luz no lo usa" (count &gt; 0).
-     * (o_-)</p>
-     */
-    private static final boolean SONDA_EMISORES =
-            team.visceral.organellium.glue.config.OrganelliumFlags
-                    .getBoolean("organellium.light.field.sondaEmisores", false);
     /** Coseno del borde del cono trasero: -0,5 = 120 grados de apertura total. */
     private static final float COS_TRASERO = -0.5f;
     /** Al girar mas de ~25 grados se vuelcan las diferidas (cos 25 = 0,906). */
@@ -2104,18 +2007,6 @@ public static final int ATLAS_H_TOTAL = ATLAS_H;
                         ValidezSlots.stats(),
                         // [DELTA] S5-D2: los cambios de luz esperando a que la camara gire. (o_-)
                         deferredCount);
-                // [DELTA] S5-V16b: cuantos despachos vieron la lista de emisores y cuantos no. Un
-                // `sinEmisores` alto con `emisores>0` en la caja es la firma de 'se horneo antes de
-                // que el registro llegara' (tile negro marcado valido para siempre). (x_x)
-                volcarBuffer();
-                Initializer.LOGGER.info("[bake] conEmisores={} sinEmisores={} filtrar={}",
-                        bakesConEmisores, bakesSinEmisores,
-                        SONDA_SLOT ? (FILTRAR_VECINAS ? 9 : 8) : (FILTRAR_VECINAS ? 1 : 0));
-                // [DELTA] S5-V14 (2026-11-23): QUE SECCION CREE TENER CADA SLOT CON EMISORES. Es la
-                // unica forma de separar 'el dato esta en otro slot' de 'el dato no llego', que desde
-                // el atlas se ven IDENTICOS (tile a cero). (x_x)
-                Initializer.LOGGER.info("[OrganelliumField] slotsConEmisores:{}",
-                        SectionEmitters.volcadoSlots());
             }
         } catch (Throwable t) {
             pipelineFailed = true;
@@ -3845,9 +3736,6 @@ public static final int ATLAS_H_TOTAL = ATLAS_H;
                 // como si fueran luz. Las corridas siguientes los servian y las mediciones se
                 // contaminaban entre si: aparecio un tile con la firma de OTRA seccion, imposible de
                 // explicar. Con esto el instrumento mide y no deja rastro. (x_x)
-                if (SONDA_EMISORES) {
-                    continue;
-                }
                 // [DELTA] S4-quaterdecies: "guardada con esta clave" (el barrido no la repite). (o_-)
                 SLOT_SAVED_HASH[VoxelOccupancyBuffer.ringSlot(wx, wy, wz)] = hash;
                 final int fx = wx;
@@ -4231,8 +4119,8 @@ public static final int ATLAS_H_TOTAL = ATLAS_H;
                 terminosDebug, bricksDebug, colorDebug, colaDebug, wInstrumento(ENABLED));
         // [DELTA] S5-V11: los tres flags que se leen del ARCHIVO DEL MOTOR, en el log. Un
         // instrumento que no dice si esta encendido se confunde con un defecto (landmine 131). (o_-)
-        Initializer.LOGGER.info("[OrganelliumField] flags: sondaEmisores={} vecinas={} diferirAtras={}",
-                SONDA_EMISORES, FILTRAR_VECINAS, DIFERIR_ATRAS);
+        Initializer.LOGGER.info("[OrganelliumField] flags: vecinas={} diferirAtras={}",
+                FILTRAR_VECINAS, DIFERIR_ATRAS);
         return true;
     }
 
@@ -4660,10 +4548,6 @@ public static final int ATLAS_H_TOTAL = ATLAS_H;
         // [DELTA] P7-fix (2026-10-20): la lista de REINTENTO entra en la cola antes de hornear (si
         // quedo una seccion afuera porque la cola estaba llena, ahora tiene su turno).
         drainOverflow();
-        // [DELTA] S5-V18: la seccion de prueba, en la cola TODOS los frames (ver SECCION_FORZADA).
-        if (SECCION_FORZADA[0] != Integer.MIN_VALUE) {
-            encolarDirecto(SECCION_FORZADA[0], SECCION_FORZADA[1], SECCION_FORZADA[2]);
-        }
         if (pending() == 0) {
             bakesSkippedFrames++;
             return;
@@ -4876,30 +4760,6 @@ public static final int ATLAS_H_TOTAL = ATLAS_H;
                     }
                 }
 
-                // [DELTA] S5-V16 (INSTRUMENTO, 2026-11-23) **QUE SECCION SE DESPACHA, CON SU SLOT Y SU
-                // CUENTA.** El centinela del shader cerro el binario: las 12 antorchas oscuras leen
-                // `count == 0` en la GPU y las 4 buenas no. Java dice `n1` en los 16 slots, asi que
-                // falta ver si el despacho va a OTRA seccion (la cola) o si va a la buena y el
-                // transporte del buffer miente. Acotado a 400 lineas; se retira con el diagnostico. (x_x)
-                {
-                    int slotLog = VoxelOccupancyBuffer.ringSlot(wx, wy, wz);
-                    int nLog = SectionEmitters.count(slotLog);
-                    // [DELTA] S5-V16b (INSTRUMENTO, 2026-11-23): la pregunta es si la seccion se
-                    // despacha ANTES o DESPUES de que el registro tenga sus emisores. Un tile negro
-                    // marcado valido no se reintenta nunca: si `n=0` aqui y la seccion no vuelve a
-                    // la cola, su luz no existe jamas (y el atlas la da por buena). (x_x)
-                    if (nLog > 0) {
-                        bakesConEmisores++;
-                        if (LOG_BAKES && logBakes < 3000) {
-                            logBakes++;
-                            Initializer.LOGGER.info("[bake] dispatch sec=({},{},{}) slot={} n={}",
-                                    wx, wy, wz, slotLog, nLog);
-                        }
-                    } else {
-                        bakesSinEmisores++;
-                    }
-                }
-
                 // [DELTA] P2b-2: esta seccion se va a re-hornear => su tile puede cambiar ANTES de que
                 // su readback se lea. Sin esta cancelacion se guardaria el tile NUEVO con la clave
                 // VIEJA (luz equivocada al reabrir, sin un solo error). (x_x)
@@ -4925,14 +4785,7 @@ public static final int ATLAS_H_TOTAL = ATLAS_H;
                 PUSH.putInt(PENUMBRA_MODO);
                 // [DELTA] S5-B1: 1 = pre-pase de vecinas (default); 0 = el camino viejo (27 siempre).
                 // Va en el push para que el A/B sea UNA corrida y no un recompilado. (o_-)
-                // [DELTA] S5-V9 (2026-11-23): 7 = INSTRUMENTO, escribe el contador de emisores que
-                // ve la GPU en el tile de la seccion (ver `field_bake.csh`). Lo enciende
-                // `organellium.light.field.sondaEmisores=true` (archivo del motor). (o_-)
-                // [DELTA] S5-V17: 8 = el instrumento del slot y de la cuenta (ver `field_bake.csh`).
-                // [DELTA] S5-V32: bit 0 = filtro de vecinas, bit 3 = instrumento. Asi el marcador
-                // funciona con el filtro ENCENDIDO (9) y APAGADO (25), que es lo que hacia falta
-                // para separar 'lo corta el pre-pase' de 'lo corta la validez'. (o_-)
-                PUSH.putInt(SONDA_SLOT ? (FILTRAR_VECINAS ? 9 : 8) : (FILTRAR_VECINAS ? 1 : 0));
+                PUSH.putInt(FILTRAR_VECINAS ? 1 : 0);
                 PUSH.flip();
                 bakePipeline.pushConstants(cb, PUSH);
 
@@ -6066,9 +5919,6 @@ public static final int ATLAS_H_TOTAL = ATLAS_H;
                 // da texelesNoCero=0 y la sonda compara CERO CONTRA CERO => un gate trivialmente
                 // verdadero, que es peor que no tener gate. (o_o)
                 + " | " + SectionEmitters.stats()
-                // [DELTA] S5-V13: DONDE estan los emisores (slot:nivel). Sin esto, "no hay" y
-                // "estan en otro slot" se ven igual desde la sonda. (x_x)
-                + " slotsConEmisores:" + SectionEmitters.volcadoSlots()
                 // [DELTA] P6 (2026-10-20): EL ESTADO ACTUAL de los emisores (no el acumulado). Son los
                 // numeros que dicen si el near tier TIENE materia prima: sin emisores, el campo esta
                 // necesariamente negro (y con el, no hay luz de bloques, ni sombras de bloques, ni color).

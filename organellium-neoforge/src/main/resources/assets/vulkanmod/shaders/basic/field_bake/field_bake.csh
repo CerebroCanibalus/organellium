@@ -179,50 +179,6 @@ void main() {
     // [DELTA] F0: la seccion de MUNDO que se hornea y la origen de la CAJA (secciones de mundo).
     ivec3 sec = ivec3(pc.secX, pc.secY, pc.secZ);
     ivec3 org = ivec3(pc.orgX, pc.orgY, pc.orgZ);
-    // [DELTA] S5-V17 (INSTRUMENTO, 2026-11-23) **LO QUE LA GPU CREE, EN EL TILE DE LA PROPIA
-    // SECCION.** `filtrar == 8` (flag del motor) escribe en la muestra (0,0,0) de la seccion
-    // (-3,12,1): r = su slot & 255 (Java dice 4837 -> 229), g = la CUENTA que lee del buffer de
-    // emisores (Java dice 1), b = orgModCaja(sec.x, BOX_X) (5 = -3+20... 17 = floorMod). La sonda
-    // en el bloque (-48,192,16) lee ese texel: separa 'el slot que calcula la GPU' de 'el buffer
-    // que llega a la GPU', que son las dos unicas cosas que quedan. (x_x)
-    // [DELTA] S5-V19 (INSTRUMENTO, 2026-11-23) **UNA SECCION, UN NUMERO.** Solo la seccion de
-    // prueba escribe en el tile del slot 0 (bloque (0,320,0)): r = secX+64, g = secY+64,
-    // b = la CUENTA que la GPU lee para SU slot. Antes el marcador global lo pisaba el ultimo
-    // despacho del frame y el numero no era de la seccion que yo creia. (x_x)
-    // [DELTA] S5-V21 (INSTRUMENTO, 2026-11-23) **TRES OFFSETS DEL MISMO BUFFER, EN UNA LECTURA.**
-    // El host dice: slot 4837 -> 1, slot 4821 -> 1, slot 0 -> 0. Si el shader devuelve (1,1,0),
-    // el buffer LLEGA y el problema no es el transporte (y el 0 de V19 midio otra cosa). Si
-    // devuelve (0,0,0), no llega ninguno. Si devuelve (1,0,0), llega solo una PARTE. (x_x)
-    // [DELTA] S5-V22 (INSTRUMENTO, 2026-11-23) **EL SLOT QUE CALCULA EL SHADER.**
-    // r = orgRingSlot(sec) & 255 (Java dice 4837 -> 229), g = emitters[623973] (control: 1),
-    // b = emitters[orgRingSlot(sec) * 129] (la cuenta de SU slot). Si r=209 (4817) el shader esta
-    // truncando el modulo: 4817 = ((12*20)+1)*20 + (-3) sin floorMod. (x_x)
-    // [DELTA] S5-V23 (INSTRUMENTO, 2026-11-23) **LAS CONSTANTES QUE USA EL SHADER QUE CORRE.**
-    // r = BOX_X, g = orgModCaja(-3, BOX_X), b = orgRingSlot((-3,12,1)) & 255.
-    // Sano: (20, 17, 229). Si r=16, el binario es de la caja vieja. Si g=13, el modulo trunca. (x_x)
-    // [DELTA] S5-V24 (INSTRUMENTO, 2026-11-23) **LA GUARDA DE CAJA, CON SUS NUMEROS.**
-    // r = boxRel.x+64, g = boxRel.y+64, b = boxRel.z+64, con sec=(-3,12,1) y la org del push.
-    // Sano con org=(-11,8,-10): (72, 68, 75). Si sale (61,72,65) la org es (0,8,0) y la guarda
-    // RECHAZA toda seccion negativa (el 4 de 16). (x_x)
-    // [DELTA] S5-V25 (INSTRUMENTO, 2026-11-23) **u0, DE DONDE SALE `level`.**
-    // r = emitters[623973] (la cuenta, esperada 1), g = (u0 >> 12) & 255 (el NIVEL, esperado 14),
-    // b = u0 & 255 (la x local, esperada 0). Si g=0, `reach=min(level,range)=0` y el bucle salta
-    // las 4096 muestras => tile a cero con alfa 0 (lo medido). (x_x)
-    // [DELTA] S5-V26 (INSTRUMENTO, 2026-11-23) **EL CALCULO DEL BUCLE, CON LOS DATOS DEL EMISOR.**
-    // Para el bloque de la propia antorcha: r = dist, g = reach, b = i255. Sano: (0, 14, 198).
-    // Si dist sale enorme, `ep`/`blk` no coinciden; si reach=0, el nivel no llego; si i255=0 con
-    // dist<reach, la curva falla. (x_x)
-    // [DELTA] S5-V27 (INSTRUMENTO, 2026-11-23) **LO QUE VE EL BUCLE PRINCIPAL, NO EL MARCADOR.**
-    // El marcador (antes de la guarda) veia los datos bien; el bucle de muestras es otro camino.
-    // Para la seccion (-3,12,1) y la vecina propia, publica en el tile 0: r = count, g = level,
-    // b = dist. Sano: (1, 14, 0). Si count=0, la lectura del bucle difiere de la del marcador;
-    // si dist>0, `ep` no cae en el bloque de la antorcha. (x_x)
-    if (pc.filtrar == 8) {
-        if (orgRingSlot(sec) == 0) {
-            return;                   // instrumento: deja libre el tile 0 para el marcador
-        }
-    }
-
     ivec3 boxRel = sec - org;
     if (boxRel.x < 0 || boxRel.x >= BOX_X || boxRel.y < 0 || boxRel.y >= BOX_Y
             || boxRel.z < 0 || boxRel.z >= BOX_Z) {
@@ -289,10 +245,10 @@ void main() {
     if (gl_LocalInvocationID.x == 0u) {
         // [DELTA] S5-B1: con `filtrar == 0` (el brazo viejo del A/B) todas las vecinas quedan
         // encendidas y el bucle recorre las 27, como antes del pre-pase. (o_-)
-        vecinasOk = ((pc.filtrar & 1u) == 0u || nb > 1) ? 0xFFFFFFFFu : 0u;
+        vecinasOk = (pc.filtrar == 0u || nb > 1) ? 0xFFFFFFFFu : 0u;
     }
     barrier();
-    if (nb == 1 && (pc.filtrar & 1u) != 0u) {
+    if (nb == 1 && pc.filtrar != 0u) {
         uint d = gl_LocalInvocationID.x;
         if (d < 27u) {
             int dx = int(d % 3u) - 1;
@@ -379,7 +335,6 @@ void main() {
                 for (int dx = -nb; dx <= nb; dx++) {
                     // [DELTA] S5-B1 (2026-11-23): si el pre-pase vio que esta vecina no alcanza la
                     // seccion, no se recorre: sus emisores no aportan a NINGUNA muestra de aqui. (⌒‿⌒)
-
                     if (nb == 1) {
                         int d = (dy + 1) * 9 + (dz + 1) * 3 + (dx + 1);
                         if ((vecinasOk & (1u << uint(d))) == 0u) {
@@ -393,24 +348,12 @@ void main() {
                         continue;       // la seccion vecina esta FUERA de la caja: no hay dato
                     }
                     uint nslot = uint(orgRingSlot(nsec));
-                    // [DELTA] S5-V31 (INSTRUMENTO, 2026-11-23) **LA PUERTA DE VALIDEZ, CON SU
-                    // NUMERO.** Si `orgSlotValido` da 0, el bucle se salta la vecina sin leer sus
-                    // emisores: seria el buffer de 32 KB de la GPU el que manda, no el registro.
-                    // r = orgSlotValido(nslot,2u)?1:0, g = la cuenta CRUDA del buffer, b = nslot&255.
-                    if ((pc.filtrar & 8u) != 0u && sec.x == -3 && sec.y == 12 && sec.z == 1
-                            && dx == 0 && dy == 0 && dz == 0) {
-                        uint cruda = emitters[nslot * EMITTER_UINTS];
-                        imageStore(fieldA, orgTileTexel(0, 0, 0, 0),
-                                uvec4(orgSlotValido(int(nslot), 2u) ? 1u : 0u,
-                                        min(cruda, 255u), uint(nslot & 255u), 255u));
-                    }
                     // [DELTA] S5-V (2026-11-23): un slot reciclado no es la seccion que le toca; sus
                     // emisores son de la que SALIO de la caja => luz en el sitio equivocado. (x_x)
                     if (!orgSlotValido(int(nslot), 2u)) {
                         continue;
                     }
                     uint count = min(emitters[nslot * EMITTER_UINTS], MAX_EMITTERS);
-
                     for (uint e = 0u; e < count; e++) {
                         uint u0 = emitters[nslot * EMITTER_UINTS + 1u + e * 2u];
                         uint u1 = emitters[nslot * EMITTER_UINTS + 2u + e * 2u];
@@ -493,7 +436,6 @@ void main() {
                             int d2 = d3.x * d3.x + d3.y * d3.y + d3.z * d3.z;   // `dot` entero no existe en GLSL 4.5
                             dist = int(sqrt(float(d2)));
                         }
-
                         if (dist >= reach) {
                             continue;
                         }
