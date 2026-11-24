@@ -4134,6 +4134,10 @@ public static final int ATLAS_H_TOTAL = ATLAS_H;
         Initializer.LOGGER.info("[OrganelliumField] debug: campo={} sombra={} crudos={} terminos={} "
                         + "bricks={} color={} cola={} => w={}", debug, shadowDebug, nivelDebug,
                 terminosDebug, bricksDebug, colorDebug, colaDebug, wInstrumento(ENABLED));
+        // [DELTA] S5-V11: los tres flags que se leen del ARCHIVO DEL MOTOR, en el log. Un
+        // instrumento que no dice si esta encendido se confunde con un defecto (landmine 131). (o_-)
+        Initializer.LOGGER.info("[OrganelliumField] flags: sondaEmisores={} vecinas={} diferirAtras={}",
+                SONDA_EMISORES, FILTRAR_VECINAS, DIFERIR_ATRAS);
         return true;
     }
 
