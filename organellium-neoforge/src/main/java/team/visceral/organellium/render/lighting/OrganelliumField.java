@@ -1267,6 +1267,8 @@ public static final int ATLAS_H_TOTAL = ATLAS_H;
      * invalidado => NEGRO PARA SIEMPRE).
      */
     private static final int QUEUE_MAX = SLOTS * 2;
+    /** [DELTA] S5-V39: por encima de esto NO se ordena la cola (O(n^2) = 176 ms con 8000). (x_x) */
+    private static final int ORDEN_MAX = 512;
 
     /**
      * [DELTA] P3-fix (2026-10-20): QUE TILES DEL ATLAS TIENEN DATO VALIDO (uno por slot del anillo).
@@ -1303,6 +1305,96 @@ public static final int ATLAS_H_TOTAL = ATLAS_H;
     /** [DELTA] S5-V38 (2026-11-24): el frame en que cada slot espero por ultima vez. Ver `bake`. (x_x) */
     private static final long[] esperaFrame = new long[SLOTS];
     private static long bakeStamp;
+    /** [DELTA] S5-V39: secciones horneadas con la vecindad SIN registrar (la puerta, contada). */
+    private static int sinEmisores;
+    /** [DELTA] S5-V39: la espera mas larga que ha necesitado una seccion, en frames. */
+    private static int esperaMax;
+
+    /** Turnos de {@link #turnoEmisores}: se hornea, se espera y sigue la cola, o se corta el frame. */
+    static final int HORNEAR = 0;
+    /** La seccion espera al registro de emisores: se deja en el fondo y el resto de la cola sigue. */
+    static final int ESPERAR = 1;
+    /** Ya espero en ESTE frame: no hay otra seccion y el horneado del frame se corta. (o_-) */
+    static final int ESPERAR_CORTE = 2;
+
+    /**
+     * [DELTA] S5-V39 (2026-11-24): LA VECINDAD TIENE QUE ESTAR REGISTRADA, no solo la seccion.
+     *
+     * <p><b>LO QUE FALTABA</b>: el horneado de una seccion lee los EMISORES de sus 27 vecinas (el
+     * halo). Mirar solo el slot propio deja dos agujeros: (1) el halo aporta luz, asi que una vecina
+     * sin barrer deja el tile sin esa luz; (2) las vecinas pueden llegar antes o despues que la
+     * propia. MEDIDO en la escena `estres` con el gate del slot propio: 16 de 24 emisores apagados
+     * con `tilesValidos=8000`.</p>
+     *
+     * <p>Las vecinas FUERA de la caja no se esperan: de ahi no va a llegar dato nunca y el borde
+     * esperaria para siempre. (x_x)</p>
+     */
+    static boolean vecindadLista(int sx, int sy, int sz) {
+        int ox = VoxelOccupancyBuffer.originSx();
+        int oy = VoxelOccupancyBuffer.originSy();
+        int oz = VoxelOccupancyBuffer.originSz();
+        if (ox == Integer.MIN_VALUE) {
+            return true;                    // sin caja anclada no hay nada que esperar (ni slots)
+        }
+        for (int dy = -1; dy <= 1; dy++) {
+            int wy = sy + dy;
+            if (wy < oy || wy >= oy + VoxelOccupancyBuffer.BOX_Y) {
+                continue;
+            }
+            for (int dz = -1; dz <= 1; dz++) {
+                int wz = sz + dz;
+                if (wz < oz || wz >= oz + VoxelOccupancyBuffer.BOX_Z) {
+                    continue;
+                }
+                for (int dx = -1; dx <= 1; dx++) {
+                    int wx = sx + dx;
+                    if (wx < ox || wx >= ox + VoxelOccupancyBuffer.BOX_X) {
+                        continue;
+                    }
+                    if ((ValidezSlots.bits(VoxelOccupancyBuffer.ringSlot(wx, wy, wz))
+                            & ValidezSlots.BIT_EMISORES) == 0) {
+                        return false;
+                    }
+                }
+            }
+        }
+        return true;
+    }
+
+    /**
+     * [DELTA] S5-V38 (2026-11-24): que hacer con una seccion sacada de la cola cuyo registro de
+     * emisores todavia no esta marcado.
+     *
+     * <p><b>EL BUG QUE CIERRA</b> (medido en la escena `estres`: 23 de 33 luces apagadas y
+     * `tilesValidos=8000`): la cola es LIFO, asi que re-encolar la seccion que espera la dejaba
+     * ARRIBA otra vez, el bucle la volvia a sacar y las {@link #ESPERAS_EMISORES_MAX} esperas se
+     * gastaban en UN SOLO frame. La seccion se horneaba NEGRA con el registro vacio, su tile quedaba
+     * `BAKED=true` y no se reintentaba nunca. El tope tiene que contar FRAMES, que es lo que dice su
+     * javadoc ("240 vueltas"), no iteraciones del bucle. (x_x)</p>
+     *
+     * @param listo lo que diga {@link #vecindadLista} para esta seccion.
+     * @return {@link #HORNEAR}, {@link #ESPERAR} o {@link #ESPERAR_CORTE}.
+     */
+    static int turnoEmisores(int slot, boolean listo, long stamp) {
+        if (listo) {
+            esperasEmisores[slot] = 0;
+            return HORNEAR;
+        }
+        if (esperasEmisores[slot] >= ESPERAS_EMISORES_MAX) {
+            sinEmisores++;                  // se agoto la paciencia: se hornea a ciegas (y se cuenta)
+            return HORNEAR;
+        }
+        if (esperaFrame[slot] == stamp) {
+            return ESPERAR_CORTE;
+        }
+        esperaFrame[slot] = stamp;
+        esperasEmisores[slot]++;
+        if (esperasEmisores[slot] > esperaMax) {
+            esperaMax = esperasEmisores[slot];
+        }
+        return ESPERAR;
+    }
+
     private static final int[] BAKED_MASK = new int[MASK_INTS];
     private static final ByteBuffer BAKED_STAGING =
             ByteBuffer.allocateDirect(MASK_INTS * Integer.BYTES).order(ByteOrder.nativeOrder());
@@ -1729,6 +1821,12 @@ public static final int ATLAS_H_TOTAL = ATLAS_H;
             // el composito (los dos la necesitan). Va fuera del `if` del far tier porque el composito
             // la usa siempre.
             uploadBakedMask(cb);
+
+            // [DELTA] S5-V39 (2026-11-24): EL FAR TIER, MEDIDO APARTE. Corre dentro del tick y su
+            // gather son 8.192 celdas x 64 muestras: sin esta pieza, "el campo cuesta 75 ms" no
+            // distingue el horneado del gather (y son dos arreglos distintos). (x_x)
+            long tLejos = team.visceral.organellium.render.sonda.Perfil.t();
+
             if (OrganelliumFarField.ENABLED) {
                 // [DELTA] P5: el far tier ahora es un GATHER (no una difusion): se recalcula cuando
                 // cambia el near tier o la caja (no hace falta reset ni iteraciones).
@@ -1800,6 +1898,8 @@ public static final int ATLAS_H_TOTAL = ATLAS_H;
                     }
                 }
             }
+            team.visceral.organellium.render.sonda.Perfil.suma(
+                    team.visceral.organellium.render.sonda.Perfil.LEJOS, tLejos);
             // [DELTA] P2 (2026-10-20): EL SPLAT DE LA LUZ DINAMICA (despues del horneado: lee el campo
             // horneado y escribe el composito). Las fuentes se suben por transferencia y el compute las
             // lee; la barrera de la subida la pone el propio splat.
@@ -1968,7 +2068,8 @@ public static final int ATLAS_H_TOTAL = ATLAS_H;
                                 + " reboteRestante={} "
                                 + "atlasEntero={} albedo={} cache={} bricks={} gi={} "
                                 + "horneadoMax={}@{}ms horneadoVentana={} presupuesto={}ms "
-                                + "prioridad={} jugadorEnLaCaja=({},{},{}) validez={} diferidas={}",
+                                + "prioridad={} jugadorEnLaCaja=({},{},{}) validez={} diferidas={} "
+                                + "sinEmisores={} esperaMax={}",
                         SectionEmitters.totalInBox(), SectionEmitters.sectionsWithEmittersInBox(),
                         staleSections(), tilesValidos(), bakes, queueCount,
                         invalidosEnCaja(), huerfanos(),
@@ -2010,7 +2111,11 @@ public static final int ATLAS_H_TOTAL = ATLAS_H;
                         // un numero bajo con `tilesValidos` alto delata un slot reciclado. (o_-)
                         ValidezSlots.stats(),
                         // [DELTA] S5-D2: los cambios de luz esperando a que la camara gire. (o_-)
-                        deferredCount);
+                        deferredCount,
+                        // [DELTA] S5-V39: LA PUERTA, CONTADA (landmine 222: una puerta sin contador
+                        // es una puerta que miente). `sinEmisores>0` = se horneo con la vecindad sin
+                        // registrar (tile negro probable); `esperaMax` dice cuanto espero la que mas.
+                        sinEmisores, esperaMax);
             }
         } catch (Throwable t) {
             pipelineFailed = true;
@@ -2291,9 +2396,15 @@ public static final int ATLAS_H_TOTAL = ATLAS_H;
         for (int i = 0; i < SLOTS; i++) {
             order[i] = i;
         }
-        // Selection sort por distancia DESCENDENTE (n = 256 => 32K comparaciones: una vez cada
-        // varios segundos, 0,1 ms: irrelevante al lado del re-horneado que dispara).
-        for (int i = 0; i < SLOTS; i++) {
+        // [DELTA] S5-V39 (2026-11-24) **EL ORDEN ES UNA HEURISTICA, Y CON 8.000 SECCIONES CUESTA 176 ms.**
+        //
+        // MEDIDO en `estres` (`caja movida #1` => 8000 secciones sucias): el peor frame del arranque
+        // dio `campo=176 ms`. Este selection sort es O(n^2): con las 256 secciones de la caja vieja
+        // eran 32K comparaciones, pero SLOTS es 8000 => 32 MILLONES, y cada una con dos divisiones.
+        // Por encima de `ORDEN_MAX` no se ordena: la rafaga hornea la caja entera en ~62 frames y el
+        // "cerca primero" deja de notarse, mientras que el tiron si. (x_x)
+        int ordenar = (SLOTS <= ORDEN_MAX) ? SLOTS : 0;
+        for (int i = 0; i < ordenar; i++) {
             int best = i;
             int bestD = -1;
             for (int j = i; j < SLOTS; j++) {
@@ -2518,7 +2629,9 @@ public static final int ATLAS_H_TOTAL = ATLAS_H;
             }
         }
         // Selection sort por distancia DESCENDENTE (el LIFO saca primero lo mas cerca del jugador).
-        for (int i = 0; i < n; i++) {
+        // [DELTA] S5-V39: acotado por el mismo motivo que en `markDirtyAllSections` (O(n^2)). (o_-)
+        int ordenar = (n <= ORDEN_MAX) ? n : 0;
+        for (int i = 0; i < ordenar; i++) {
             int best = i;
             int bestD = -1;
             for (int j = i; j < n; j++) {
@@ -4728,13 +4841,8 @@ public static final int ATLAS_H_TOTAL = ATLAS_H;
                 // `esperaFrame` la cuenta UNA vez por frame, que es lo que significa "240 frames".
                 {
                     int slotEm = VoxelOccupancyBuffer.ringSlot(wx, wy, wz);
-                    if ((ValidezSlots.bits(slotEm) & ValidezSlots.BIT_EMISORES) == 0
-                            && esperasEmisores[slotEm] < ESPERAS_EMISORES_MAX) {
-                        boolean primeraVezEsteFrame = esperaFrame[slotEm] != bakeStamp;
-                        if (primeraVezEsteFrame) {
-                            esperaFrame[slotEm] = bakeStamp;
-                            esperasEmisores[slotEm]++;
-                        }
+                    int turno = turnoEmisores(slotEm, vecindadLista(wx, wy, wz), bakeStamp);
+                    if (turno != HORNEAR) {
                         synchronized (DIRTY_LOCK) {
                             if (queueCount > 0) {
                                 // al fondo: se intercambia con la de abajo (la mas lejana) y esa
@@ -4760,12 +4868,11 @@ public static final int ATLAS_H_TOTAL = ATLAS_H;
                                 DIRTY[slotEm] = true;
                             }
                         }
-                        if (primeraVezEsteFrame) {
+                        if (turno == ESPERAR) {
                             continue;       // el resto de la cola puede seguir en este frame
                         }
                         break;              // ya espero este frame y no hay otra: se corta aqui
                     }
-                    esperasEmisores[slotEm] = 0;
                 }
 
                 // [DELTA] LUMINA 2.0 P2b-1 (2026-11-19): **EL CACHE, EN EL INSTANTE EN QUE EL DATO ES VERDAD.**

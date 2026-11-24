@@ -1044,9 +1044,20 @@ public final class SectionEmitters {
             // frame. El orden del frame lo garantiza: `VulkanDynLightFeed` llama a este tick ANTES
             // que `OrganelliumField.tick`.
             //
-            // EL COSTO: 64-128 secciones x 4096 bloques (la paleta) = ~500.000 lecturas en un frame.
-            // Es un pico de CPU de unos pocos ms, UNA vez por movimiento de caja.
-            refreshStaleNow(level, originSx, originSy, originSz);
+            // [DELTA] S5-V39 (2026-11-24) **EL BARRIDO INSTANTANEO SE QUITA: MEDIA 75 ms.**
+            //
+            // MEDIDO en la escena `estres` con `organellium.perfil`: al mover la caja, el tick del
+            // campo saltaba a `campo=72..85 ms` (y 400 secciones por movimiento). El comentario de
+            // arriba decia "unos pocos ms"; son 400 x 4096 lecturas de paleta EN UN FRAME.
+            //
+            // POR QUE SE PUEDE QUITAR SIN PERDER NADA: la razon de ser era que los emisores de la
+            // capa que entra estuvieran ANTES del horneado. Eso ahora lo garantiza la PUERTA del
+            // horneado (`OrganelliumField.vecindadLista`): una seccion no se hornea hasta que su
+            // vecindad tiene el registro marcado, asi que no hace falta el atajo. El barrido de
+            // abajo (64-128 por frame) deja la capa lista en 3-6 frames y no bloquea el frame.
+            // 
+            // El coste real de esta poda: el borde de la caja tarda 3-6 frames mas en iluminarse.
+            // A cambio, un movimiento de caja deja de costar 75 ms de un tiron. (x_x)
         }
         int n = Math.max(1, Math.min(slotsPerFrame, SECTIONS));
         if (barridos == 0) {

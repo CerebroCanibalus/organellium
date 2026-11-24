@@ -49,8 +49,11 @@ public final class Perfil {
     public static final int ESCALERA = 3;
     public static final int HORNEADO = 4;
     public static final int TERRENO = 5;
-    public static final int N = 6;
-    private static final String[] NOMBRE = {"campo", "splat", "blur", "escalera", "horneado", "terreno"};
+    /** [DELTA] S5-V39 (2026-11-24): el FAR TIER, que corre DENTRO de `campo` y puede ser el tiron. */
+    public static final int LEJOS = 6;
+    public static final int N = 7;
+    private static final String[] NOMBRE = {"campo", "splat", "blur", "escalera", "horneado", "terreno",
+        "lejos"};
 
     /**
      * Histograma: 0,25 ms por bin hasta 1024 ms (lo que pase de ahi se cuenta aparte).
