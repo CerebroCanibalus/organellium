@@ -185,6 +185,17 @@ void main() {
     // (cada uno +64 para que los negativos se vean como valores pequenos), a = 255. (x_x)
     {
         int sSent = orgRingSlot(sec);
+        // [DELTA] S5-V10e: FIRMA de las secciones NEGATIVAS en el texel (0,0) del atlas. La seccion
+        // que posee ese texel (slot 0) NO escribe su tile, asi que lo que quede ahi es la ULTIMA
+        // seccion negativa despachada. Si (0,0) sigue a cero, ningun dispatch negativo ejecuta el
+        // shader. Se lee con la sonda en un bloque de la seccion (0,20,0): (0,320,0). (x_x)
+        if (pc.secX < 0) {
+            imageStore(fieldA, ivec2(0, 0), uvec4(uint(pc.secX + 64) & 255u,
+                    uint(pc.secZ + 64) & 255u, uint(pc.orgX + 64) & 255u, 255u));
+        }
+        if (sSent == 0) {
+            return;
+        }
         uint cx = uint(pc.secX + 64) & 255u;
         uint cz = uint(pc.secZ + 64) & 255u;
         uint ox = uint(pc.orgX + 64) & 255u;
