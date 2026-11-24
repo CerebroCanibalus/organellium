@@ -453,6 +453,16 @@ void main() {
         // despues pasa a gris al 4 %, cosa que `orgAcabado` haria y aqui no hace falta: `leyVanilla`
         // YA viene del lightmap con su acabado hecho).
         lightCol = min(total, vec3(1.0));
+        // [DELTA] R0 (2026-11-24) **LOS TRES SUMANDOS DEL PIXEL, EN LOS TRES CANALES.**
+        // R = el CIELO (Color * skyTerm), G = NUESTRO brillo (brillo * tinte), B = el total
+        // entregado. Se aplica AL FINAL de la composicion (dentro de la rama de `u_FieldSky`), asi
+        // que lo que se ve ES el pixel real, no otra rama. Es el instrumento que separa "vale 0,71"
+        // de "vale 0". (x_x)
+        if (u_OrgField.w > 0.2 && u_OrgField.w < 0.3) {
+            vec3 cieloC = Color.rgb * skyTerm;
+            vec3 propioC = brillo * tinte;
+            lightCol = vec3(dot(cieloC, ORG_LUM), dot(propioC, ORG_LUM), dot(total, ORG_LUM));
+        }
 
         // [DELTA] LUMINA (2026-10-21): EL TINTE DEL BLOQUE.
 //

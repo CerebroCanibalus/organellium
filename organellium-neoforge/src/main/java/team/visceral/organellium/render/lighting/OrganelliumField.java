@@ -495,6 +495,18 @@ public final class OrganelliumField {
     private static volatile boolean sinVanilla =
             "true".equalsIgnoreCase(flagString("organellium.light.sinVanilla"));
 
+    /**
+     * [DELTA] R0 (2026-11-24) **EL INSTRUMENTO DE LOS TRES TERMINOS DE LA COMPOSICION**, que es
+     * donde se decide el pixel: `R` = cielo, `G` = nuestro brillo, `B` = el total que se entrega.
+     *
+     * <p>POR QUE HIZO FALTA: por separado, cada instrumento decia una cosa distinta. La sonda lee el
+     * ATLAS (Java) y el pixel lee la composicion; los crudos (`w=4`) leen `orgFieldMaskTerreno` y el
+     * `w=2` pinta otra rama. Sin ver los TRES sumandos del pixel, "el suelo esta a 0,71 con y sin
+     * antorcha" no dice cual de los tres vale 0,71 ni cual vale 0. (x_x)</p>
+     */
+    private static volatile boolean terminosComp =
+            "true".equalsIgnoreCase(flagString("organellium.light.terminosComp"));
+
     /** Enciende/apaga el modo debug DEL CAMPO en vivo (instrumento de juego). */
     public static void setDebug(boolean on) {
         debug = on;
@@ -4334,8 +4346,9 @@ public static final int ATLAS_H_TOTAL = ATLAS_H;
         // conclusion "cobertura 0 %" era falsa en las dos. Un instrumento cuyo modo no se puede
         // verificar no es un instrumento.
         Initializer.LOGGER.info("[OrganelliumField] debug: campo={} sombra={} crudos={} terminos={} "
-                        + "bricks={} color={} cola={} sinVanilla={} => w={}", debug, shadowDebug,
+                        + "bricks={} color={} cola={} sinVanilla={} terminosComp={} => w={}", debug, shadowDebug,
                 nivelDebug, terminosDebug, bricksDebug, colorDebug, colaDebug, sinVanilla,
+                terminosComp,
                 wInstrumento(ENABLED));
         // [DELTA] S5-V11: los tres flags que se leen del ARCHIVO DEL MOTOR, en el log. Un
         // instrumento que no dice si esta encendido se confunde con un defecto (landmine 131). (o_-)
@@ -4365,6 +4378,11 @@ public static final int ATLAS_H_TOTAL = ATLAS_H;
         // 0,5 no colisiona con nada: `w <= 0` es apagado, `w > 1.5` es instrumento. (x_x)
         if (sinVanilla) {
             return 0.5f;
+        }
+        // [DELTA] R0: los tres terminos de la composicion. 0,25 esta en (0, 1.5] => la composicion
+        // corre igual y el instrumento se aplica AL FINAL, dentro de esa rama. (o_-)
+        if (terminosComp) {
+            return 0.25f;
         }
         if (colaDebug) {
             return 8;                        // el instrumento de la COLA (T9)
