@@ -1035,56 +1035,61 @@ elseif ($Escena -eq 'reemplazo') {
     $Cmds = ('gamerule sendCommandFeedback false;gamerule doDaylightCycle false;' +
         'gamerule randomTickSpeed 0;gamerule doMobSpawning false;' +
         'time set midnight;weather clear;gamemode spectator;wait 20;')
-    # Pasillo del control negativo: 199 x 8 x 11 = 17.512 bloques (el tope de /fill es 32.768 y lo
-    # rechaza EN SILENCIO: landmine 178). La plataforma va en 198, la superficie es y=199.
-    $Cmds += 'fill -8 199 -5 190 206 5 minecraft:air;wait 2;'
-    $Cmds += 'fill -8 198 -5 190 198 5 minecraft:smooth_stone;wait 3;'
-    $Cmds += 'setblock 176 199 0 minecraft:torch;wait 1;'
+    # [DELTA] R0 (2026-11-24) **LA PLATAFORMA VA EN EL AIRE (y=298), NO DENTRO DE LA COLINA.**
+    # MEDIDO: a y=198 el mundo genera una cueva con LAVA 4-6 bloques por debajo y el vertice ya trae
+    # nivel de bloque 14,6 / 13,5 / 11,5 / 9,4 SIN ninguna antorcha: el suelo salia plano, la antorcha
+    # no podia anadir nada (la lava ya saturaba el maximo) y el 'control sin emisores' no era un
+    # control. A 100 bloques mas arriba no hay terreno debajo. (x_x)
+    # Pasillo del control negativo: 299 x 8 x 11 = 17.512 bloques (el tope de /fill es 32.768 y lo
+    # rechaza EN SILENCIO: landmine 178). La plataforma va en 298, la superficie es y=299 (AL AIRE: abajo hay lava).
+    $Cmds += 'fill -8 299 -5 190 306 5 minecraft:air;wait 2;'
+    $Cmds += 'fill -8 298 -5 190 298 5 minecraft:smooth_stone;wait 3;'
+    $Cmds += 'setblock 176 299 0 minecraft:torch;wait 1;'
     # La fila del control positivo: 139 x 8 x 11 = 12.232 bloques.
-    $Cmds += 'fill -8 199 35 130 206 45 minecraft:air;wait 2;'
-    $Cmds += 'fill -8 198 35 130 198 45 minecraft:smooth_stone;wait 3;'
+    $Cmds += 'fill -8 299 35 130 306 45 minecraft:air;wait 2;'
+    $Cmds += 'fill -8 298 35 130 298 45 minecraft:smooth_stone;wait 3;'
     # LA FOTO DE CONTROL: la MISMA camara que `dentro8` con la plataforma VACIA (se toma ANTES de
     # poner las antorchas). Da el SUELO SIN LUZ de esta escena, asi que el charco se juzga por
     # COCIENTE y no por un umbral absoluto (landmine 16: sin control, una sonda compara cero con
     # cero). Coste: una foto. (o_-)
-    $Cmds += 'tp @s 8.5 199 46 180 8;wait 30;organellium shot control;'
+    $Cmds += 'tp @s 8.5 299 46 180 8;wait 30;organellium shot control;'
     $dentro = @(8, 40, 80, 120)
-    foreach ($x in $dentro) { $Cmds += ('setblock ' + $x + ' 199 40 minecraft:torch;wait 1;') }
+    foreach ($x in $dentro) { $Cmds += ('setblock ' + $x + ' 299 40 minecraft:torch;wait 1;') }
     # La sonda lee el ATLAS (independiente del shader): a 3 bloques de cada antorcha.
     $sondas = @()
     foreach ($x in $dentro) {
-        $Cmds += ('organellium lumina sonda ' + $x + ' 199 43 6;wait 20;')
-        $sondas += [ordered]@{ x = $x; y = 199; z = 43; emisor = $x }
+        $Cmds += ('organellium lumina sonda ' + $x + ' 299 43 6;wait 20;')
+        $sondas += [ordered]@{ x = $x; y = 299; z = 43; emisor = $x }
     }
-    $Cmds += 'organellium lumina sonda 179 199 0 6;wait 20;'
-    $sondas += [ordered]@{ x = 179; y = 199; z = 0; emisor = 176 }
+    $Cmds += 'organellium lumina sonda 179 299 0 6;wait 20;'
+    $sondas += [ordered]@{ x = 179; y = 299; z = 0; emisor = 176 }
     # EL CORTE DE LA SIMETRIA: la MISMA distancia a los dos lados de la antorcha de x=8 (z=36 y
     # z=44, la antorcha esta en z=40). Si el ATLAS ya viene asimetrico, el fallo es del HORNEADO; si
     # el atlas es simetrico y la foto no, es del MUESTREO del vertice. Dos comandos y se cierra. (o_-)
-    $Cmds += 'organellium lumina sonda 8 199 36 6;wait 20;'
-    $Cmds += 'organellium lumina sonda 8 199 44 6;wait 20;'
-    $sondas += [ordered]@{ x = 8; y = 199; z = 36; emisor = 8 }
-    $sondas += [ordered]@{ x = 8; y = 199; z = 44; emisor = 8 }
+    $Cmds += 'organellium lumina sonda 8 299 36 6;wait 20;'
+    $Cmds += 'organellium lumina sonda 8 299 44 6;wait 20;'
+    $sondas += [ordered]@{ x = 8; y = 299; z = 36; emisor = 8 }
+    $sondas += [ordered]@{ x = 8; y = 299; z = 44; emisor = 8 }
     # Las fotos: una por antorcha de dentro (6 bloques al sur, mirando al norte) y la de fuera.
     $vistas = @()
-    $vistas += [ordered]@{ nombre = 'control'; x = 8.5; y = 199.0; z = 46.0; yaw = 180; pitch = 8 }
+    $vistas += [ordered]@{ nombre = 'control'; x = 8.5; y = 299.0; z = 46.0; yaw = 180; pitch = 8 }
     foreach ($x in $dentro) {
-        $vistas += [ordered]@{ nombre = ('dentro' + $x); x = ($x + 0.5); y = 199.0; z = 46.0;
+        $vistas += [ordered]@{ nombre = ('dentro' + $x); x = ($x + 0.5); y = 299.0; z = 46.0;
             yaw = 180; pitch = 8 }
     }
-    $vistas += [ordered]@{ nombre = 'fuera'; x = 0.5; y = 199.0; z = 0.5; yaw = -90; pitch = 3 }
+    $vistas += [ordered]@{ nombre = 'fuera'; x = 0.5; y = 299.0; z = 0.5; yaw = -90; pitch = 3 }
     foreach ($v in $vistas) {
-        $Cmds += ('tp @s ' + $v.x + ' 199 ' + $v.z + ' ' + $v.yaw + ' ' + $v.pitch +
+        $Cmds += ('tp @s ' + $v.x + ' 299 ' + $v.z + ' ' + $v.yaw + ' ' + $v.pitch +
             ';wait 30;organellium shot ' + $v.nombre + ';')
     }
     $medidas = @()
     # el SUELO SIN LUZ: misma camara y mismo punto que `dentro8`, sin la antorcha
-    $medidas += [ordered]@{ vista = 'control'; x = 8.5; y = 199; z = 42.0; espera = 'control' }
+    $medidas += [ordered]@{ vista = 'control'; x = 8.5; y = 299; z = 42.0; espera = 'control' }
     foreach ($x in $dentro) {
-        $medidas += [ordered]@{ vista = ('dentro' + $x); x = ($x + 0.5); y = 199; z = 42.0;
+        $medidas += [ordered]@{ vista = ('dentro' + $x); x = ($x + 0.5); y = 299; z = 42.0;
             espera = 'charco' }
     }
-    $medidas += [ordered]@{ vista = 'fuera'; x = 176.5; y = 199; z = 2.5; espera = 'oscuro' }
+    $medidas += [ordered]@{ vista = 'fuera'; x = 176.5; y = 299; z = 2.5; espera = 'oscuro' }
 
     $ticksEscena = 0
     foreach ($paso in $Cmds.Split(';')) {
@@ -1097,8 +1102,8 @@ elseif ($Escena -eq 'reemplazo') {
         ' s a 20 tps (sin contar la carga)')
 
     $listaEmisores = @()
-    foreach ($x in $dentro) { $listaEmisores += [ordered]@{ x = $x; y = 199; z = 40 } }
-    $listaEmisores += [ordered]@{ x = 176; y = 199; z = 0 }
+    foreach ($x in $dentro) { $listaEmisores += [ordered]@{ x = $x; y = 299; z = 40 } }
+    $listaEmisores += [ordered]@{ x = 176; y = 299; z = 0 }
     $layout = [ordered]@{
         fov = 70.0
         foto = 1920
