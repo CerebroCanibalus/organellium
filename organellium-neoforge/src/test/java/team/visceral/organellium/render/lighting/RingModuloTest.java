@@ -127,4 +127,29 @@ class RingModuloTest {
                 "si el bake declara el bloque de validez y no lo usa, glslang lo elimina del SPIR-V"
                         + " y el numero de descriptores deja de cuadrar con el bind de Java");
     }
+
+    /**
+     * EL FAR TIER TAMBIEN HACE `worldCell % FAR_CELL_*` CON COORDENADAS DE MUNDO (negativas).
+     *
+     * <p>Hoy NO rompe porque 32, 8 y 32 son POTENCIAS DE DOS: el resto sin signo coincide con
+     * `Math.floorMod` (`-3 & 31 == 29 == floorMod(-3, 32)`). Pero si alguien cambia la rejilla del
+     * far tier a un tamano que no lo sea, el mismo `%` indefinido vuelve a direccionar celdas
+     * ajenas y el sintoma seria el mismo que el "4 de 16" del near tier. Esta puerta lo fija. (x_x)
+     */
+    @Test
+    void laRejillaDelFarTierSigueSiendoPotenciaDeDos() {
+        String far = leer("/assets/vulkanmod/shaders/include/organellium_far.glsl");
+        java.util.regex.Matcher m = java.util.regex.Pattern
+                .compile("const int (FAR_CELL_[XYZ]) = (\\d+);").matcher(far);
+        int vistos = 0;
+        while (m.find()) {
+            int n = Integer.parseInt(m.group(2));
+            vistos++;
+            assertEquals(0, n & (n - 1),
+                    m.group(1) + " = " + n + " NO es potencia de dos: `worldCell % " + n
+                            + "` con coordenada negativa es INDEFINIDO en GLSL y dejaria de coincidir"
+                            + " con floorMod. Usa la suma de `orgModCaja` o vuelve a una potencia de 2.");
+        }
+        assertEquals(3, vistos, "no encontre los tres FAR_CELL_* en organellium_far.glsl");
+    }
 }
