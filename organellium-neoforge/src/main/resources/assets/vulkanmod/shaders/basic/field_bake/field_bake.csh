@@ -261,6 +261,15 @@ void main() {
                 uint nslot = uint(orgRingSlot(nsec));
                 if (orgSlotValido(int(nslot), 2u)) {
                     uint count = min(emitters[nslot * EMITTER_UINTS], MAX_EMITTERS);
+                    // [DELTA] S5-V15 (INSTRUMENTO TEMPORAL, 2026-11-23) **CENTINELA EN EL ALFA:**
+                    // si el bucle ENCUENTRA la lista de emisores de esta vecina, el alfa del tile
+                    // vale al menos 15 (la sonda lo publica como `nivel`). Si el tile sale con
+                    // alfa 0, la vecina se rechazo ANTES (guarda de caja o slot): son las dos
+                    // unicas ramas que quedan y desde el atlas se ven identicas (tile a cero).
+                    // SE RETIRA en cuanto diga cual de las dos es. (x_x)
+                    if (count > 0u) {
+                        maxNivel = 15u;
+                    }
                     ivec3 secMin = sec * 16;
                     ivec3 secMax = secMin + 15;
                     for (uint e = 0u; e < count; e++) {
