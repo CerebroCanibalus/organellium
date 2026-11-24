@@ -179,31 +179,16 @@ void main() {
     // [DELTA] F0: la seccion de MUNDO que se hornea y la origen de la CAJA (secciones de mundo).
     ivec3 sec = ivec3(pc.secX, pc.secY, pc.secZ);
     ivec3 org = ivec3(pc.orgX, pc.orgY, pc.orgZ);
-    // [DELTA] S5-V10c (INSTRUMENTO, 2026-11-23): va ANTES de la guarda de caja. Con el instrumento
-    // detras no se podia ver el caso que falla (la guarda sale antes y el tile queda a cero): asi se
-    // leen las ENTRADAS del dispatch, que es lo unico que falta. r = secX, g = secZ, b = orgX
-    // (cada uno +64 para que los negativos se vean como valores pequenos), a = 255. (x_x)
-    {
+    // [DELTA] S5-V9 (INSTRUMENTO, 2026-11-23) **EL ALFABETO DEL HORNEADO.** Con
+    // `organellium.light.field.sondaEmisores=true` (archivo del motor) cada dispatch escribe en SU
+    // tile: r = secZ, g = secX (los dos +64 para que los negativos se lean pequenos), b = el SLOT
+    // que calcula el shader (sSent & 255). La sonda lee el tile en coordenadas de mundo, asi que
+    // comparar b contra su propio `slot` dice si los dos lados direccionan igual. (o_-)
+    if (pc.filtrar == 7) {
         int sSent = orgRingSlot(sec);
-        // [DELTA] S5-V10e: FIRMA de las secciones NEGATIVAS en el texel (0,0) del atlas. La seccion
-        // que posee ese texel (slot 0) NO escribe su tile, asi que lo que quede ahi es la ULTIMA
-        // seccion negativa despachada. Si (0,0) sigue a cero, ningun dispatch negativo ejecuta el
-        // shader. Se lee con la sonda en un bloque de la seccion (0,20,0): (0,320,0). (x_x)
-        if (pc.secX < 0) {
-            // [DELTA] S5-V10f: MICRO-TEST del shader que CORRE (no el que leo). r = orgModCaja(-1,20)
-            // (15 = binario VIEJO con mascara de 16; 19 = el floorMod bueno), g = orgModCaja(-5,20),
-            // b = orgRingSlot(-1,12,5) & 255 (esperado 4919&255 = 55 = 0x37). (x_x)
-            imageStore(fieldA, ivec2(0, 0), uvec4(uint(sSent & 255),
-                    uint(pc.secX + 64) & 255u, uint(pc.secZ + 64) & 255u, 255u));
-        }
-        if (sSent == 0) {
-            return;
-        }
         uint cx = uint(pc.secX + 64) & 255u;
         uint cz = uint(pc.secZ + 64) & 255u;
-        uint ox = uint(pc.orgX + 64) & 255u;
-        // [DELTA] S5-V10d: MARCA INCONDICIONAL. Si el tile de una seccion sigue a cero con esto, el
-        // dispatch NO SE EJECUTA (no es la guarda, ni el bucle, ni la sonda). (x_x)
+        uint ox = uint(sSent & 255);
         int tXs = sSent % TILES_PER_ROW;
         int tYs = sSent / TILES_PER_ROW;
         for (uint s = gl_LocalInvocationID.x; s < SAMPLES_PER_SECTION; s += 64u) {
@@ -211,8 +196,8 @@ void main() {
             int lz = int((s >> uint(LATTICE_LOG)) & uint(LATTICE_MASK));
             int ly = int((s >> uint(2 * LATTICE_LOG)) & uint(LATTICE_MASK));
             ivec2 t = ivec2(tXs * TILE_W + ly * LATTICE + lx, tYs * TILE_H + lz);
-            imageStore(fieldA, t, uvec4(cx, cz, ox, 255u));
-            imageStore(fieldB, t, uvec4(cx, cz, ox, 255u));
+            imageStore(fieldA, t, uvec4(cz, cx, ox, 255u));
+            imageStore(fieldB, t, uvec4(cz, cx, ox, 255u));
         }
         return;
     }
