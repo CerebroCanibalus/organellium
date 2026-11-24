@@ -193,13 +193,17 @@ void main() {
     // El host dice: slot 4837 -> 1, slot 4821 -> 1, slot 0 -> 0. Si el shader devuelve (1,1,0),
     // el buffer LLEGA y el problema no es el transporte (y el 0 de V19 midio otra cosa). Si
     // devuelve (0,0,0), no llega ninguno. Si devuelve (1,0,0), llega solo una PARTE. (x_x)
+    // [DELTA] S5-V22 (INSTRUMENTO, 2026-11-23) **EL SLOT QUE CALCULA EL SHADER.**
+    // r = orgRingSlot(sec) & 255 (Java dice 4837 -> 229), g = emitters[623973] (control: 1),
+    // b = emitters[orgRingSlot(sec) * 129] (la cuenta de SU slot). Si r=209 (4817) el shader esta
+    // truncando el modulo: 4817 = ((12*20)+1)*20 + (-3) sin floorMod. (x_x)
     if (pc.filtrar == 8) {
         if (sec.x == -3 && sec.y == 12 && sec.z == 1) {
-            uint a1 = emitters[623973u];
-            uint a2 = emitters[4821u * 129u];
-            uint a3 = emitters[0u];
+            int sT3 = orgRingSlot(sec);
+            uint ctrl = emitters[623973u];
+            uint propio = emitters[uint(sT3) * EMITTER_UINTS];
             imageStore(fieldA, orgTileTexel(0, 0, 0, 0),
-                    uvec4(min(a1, 255u), min(a2, 255u), min(a3, 255u), 255u));
+                    uvec4(uint(sT3 & 255), min(ctrl, 255u), min(propio, 255u), 255u));
         }
         return;
     }
