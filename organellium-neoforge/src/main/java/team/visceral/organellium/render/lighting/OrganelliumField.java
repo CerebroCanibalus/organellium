@@ -2555,7 +2555,20 @@ public static final int ATLAS_H_TOTAL = ATLAS_H;
                 // luz no se calcularia NUNCA (su tile se queda NEGRO PARA SIEMPRE).
                 removeQueueSlot(slot);
                 BAKED[slot] = false;
-                pushDirty(wx, wy, wz);
+                // [DELTA] S5-V6 (2026-11-23) **AQUI NO SE DIFIERE, Y ERA EL BUG DE "LA LUZ NO
+                // VUELVE".**
+                //
+                // Esta capa INVALIDA el tile (`BAKED = false`) porque el slot del anillo pasa a ser
+                // de OTRA seccion. Un tile invalidado NO es "luz vieja": el composito lo BORRA. Si
+                // ademas el rehorneado se aplaza (el cono trasero de S5-D2), la seccion se queda
+                // NEGRA hasta que la mires, y el bloque a tus PIES siempre esta detras de la mirada.
+                //
+                // MEDIDO en la partida del General: `caja movida #3` invalido 314 tiles
+                // (`mascara 8000 -> 7686`), `diferidas` paso de 0 a 118 y la mascara NO volvio; la
+                // sonda en el bloque del jugador dio `maxTileLuma 0,51 -> 0,00` y `autoridad 0,8 ->
+                // 0,0` en un segundo. El comentario de `pushDirty` ya decia que esta capa no pasa
+                // por el diferido; el codigo hacia lo contrario. (x_x)
+                encolarDirecto(wx, wy, wz);
             }        }
         return n;
     }

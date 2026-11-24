@@ -86,8 +86,20 @@ class SubidasOffsetsTest {
     void laSubidaDelAlbedoConservaSuContrato() throws Exception {
         String src = sinComentarios(Files.readString(CAMPO));
         unResetAntesDelBucle(src, "uploadBufferAlbedo",
-                "while (slot >= 0 && subidas < ALBEDO_UPLOADS_PER_FRAME)");
+                "for (int i = 0; i < ALBEDO_UPLOADS_PER_FRAME; i++)");
         assertTrue(src.contains("long offsetCopia = uploadBufferAlbedo.getUsedBytes()"),
                 "el albedo ya lo hacia bien: la puerta lo protege de una regresion");
+        // [DELTA] S5-V6 (2026-11-23): EL SLOT SE TOMA DENTRO DEL BUCLE, DESPUES DEL PRESUPUESTO.
+        // Tomarlo fuera (`int slot = tomarSucia(); while (slot >= 0 && ...)`) DESCARTA el que sobra:
+        // `tomarSucia` ya lo marca limpio y esa seccion no se sube NUNCA. MEDIDO en la partida del
+        // General: `albedo[sucias=6896]` de 8000, con la cola creciendo y sin censo. (x_x)
+        int iFor = src.indexOf("for (int i = 0; i < ALBEDO_UPLOADS_PER_FRAME; i++)");
+        int iToma = src.indexOf("int slot = SectionAlbedo.tomarSucia();");
+        assertTrue(iFor >= 0, "no encuentro el bucle del albedo: el contrato cambio");
+        assertTrue(iToma > iFor,
+                "el slot tiene que tomarse DENTRO del bucle: fuera, el que sobra se descarta sin subir");
+        assertTrue(src.contains("System.nanoTime() - t0Albedo > ALBEDO_NS"),
+                "el presupuesto tiene que ser por RELOJ: un tope por frame son 144/s a 18 fps contra "
+                        + "un productor de ~320/s (la cola crece hasta el tope del anillo)");
     }
 }
