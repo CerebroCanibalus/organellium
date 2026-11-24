@@ -208,12 +208,28 @@ void main() {
     // r = emitters[623973] (la cuenta, esperada 1), g = (u0 >> 12) & 255 (el NIVEL, esperado 14),
     // b = u0 & 255 (la x local, esperada 0). Si g=0, `reach=min(level,range)=0` y el bucle salta
     // las 4096 muestras => tile a cero con alfa 0 (lo medido). (x_x)
+    // [DELTA] S5-V26 (INSTRUMENTO, 2026-11-23) **EL CALCULO DEL BUCLE, CON LOS DATOS DEL EMISOR.**
+    // Para el bloque de la propia antorcha: r = dist, g = reach, b = i255. Sano: (0, 14, 198).
+    // Si dist sale enorme, `ep`/`blk` no coinciden; si reach=0, el nivel no llego; si i255=0 con
+    // dist<reach, la curva falla. (x_x)
     if (pc.filtrar == 8) {
         if (sec.x == -3 && sec.y == 12 && sec.z == 1) {
-            uint cnt = emitters[623973u];
-            uint u0 = emitters[623974u];
+            int sT = orgRingSlot(sec);
+            uint u0 = emitters[uint(sT) * EMITTER_UINTS + 1u];
+            ivec3 ep = sec * 16 + ivec3(int(u0 & 15u), int((u0 >> 4) & 15u), int((u0 >> 8) & 15u));
+            ivec3 blk = sec * 16 + ivec3(0, 9, 0);
+            ivec3 d3 = blk - ep;
+            int dist = int(sqrt(float(d3.x * d3.x + d3.y * d3.y + d3.z * d3.z)));
+            int level = int((u0 >> 12) & 15u);
+            int reach = min(level, pc.range);
+            uint i255 = 0u;
+            if (dist < reach) {
+                uint w = uint(reach - dist);
+                uint den = 60u - 3u * w;
+                i255 = (den == 0u) ? 0u : (w * 255u) / den;
+            }
             imageStore(fieldA, orgTileTexel(0, 0, 0, 0),
-                    uvec4(min(cnt, 255u), (u0 >> 12u) & 255u, u0 & 255u, 255u));
+                    uvec4(uint(min(dist, 255)), uint(reach), min(i255, 255u), 255u));
         }
         return;
     }
