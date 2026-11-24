@@ -193,9 +193,8 @@ void main() {
             // [DELTA] S5-V10f: MICRO-TEST del shader que CORRE (no el que leo). r = orgModCaja(-1,20)
             // (15 = binario VIEJO con mascara de 16; 19 = el floorMod bueno), g = orgModCaja(-5,20),
             // b = orgRingSlot(-1,12,5) & 255 (esperado 4919&255 = 55 = 0x37). (x_x)
-            imageStore(fieldA, ivec2(0, 0), uvec4(uint(orgModCaja(-1, 20)),
-                    uint(orgModCaja(-5, 20)),
-                    uint(orgRingSlot(ivec3(-1, 12, 5)) & 255), 255u));
+            imageStore(fieldA, ivec2(0, 0), uvec4(uint(sSent & 255),
+                    uint(pc.secX + 64) & 255u, uint(pc.secZ + 64) & 255u, 255u));
         }
         if (sSent == 0) {
             return;
