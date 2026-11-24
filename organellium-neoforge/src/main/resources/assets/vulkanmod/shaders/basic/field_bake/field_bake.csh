@@ -183,7 +183,7 @@ void main() {
     // detras no se podia ver el caso que falla (la guarda sale antes y el tile queda a cero): asi se
     // leen las ENTRADAS del dispatch, que es lo unico que falta. r = secX, g = secZ, b = orgX
     // (cada uno +64 para que los negativos se vean como valores pequenos), a = 255. (x_x)
-    if (pc.filtrar == 7) {
+    {
         int sSent = orgRingSlot(sec);
         uint cx = uint(pc.secX + 64) & 255u;
         uint cz = uint(pc.secZ + 64) & 255u;
