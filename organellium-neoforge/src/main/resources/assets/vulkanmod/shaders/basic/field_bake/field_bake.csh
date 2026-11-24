@@ -179,29 +179,15 @@ void main() {
     // [DELTA] F0: la seccion de MUNDO que se hornea y la origen de la CAJA (secciones de mundo).
     ivec3 sec = ivec3(pc.secX, pc.secY, pc.secZ);
     ivec3 org = ivec3(pc.orgX, pc.orgY, pc.orgZ);
-    ivec3 boxRel = sec - org;
-    if (boxRel.x < 0 || boxRel.x >= BOX_X || boxRel.y < 0 || boxRel.y >= BOX_Y
-            || boxRel.z < 0 || boxRel.z >= BOX_Z) {
-        return;                       // la caja se movio entre el frame y este dispatch: ya no aplica
-    }
-    // [DELTA] S5-V9 (INSTRUMENTO, 2026-11-23) **¿CUANTOS EMISORES VE LA GPU EN ESTA SECCION?**
-    //
-    // `filtrar == 7` (lo pone `organellium.light.field.sondaEmisores=true`) escribe el contador del
-    // registro de ESTA seccion en su tile (r = g = b = count, a = 255) y sale. La sonda del campo lee
-    // el tile en coordenadas de mundo, asi que el numero contesta sin ambiguedad lo que el codigo no:
-    // count = 0 => el buffer de emisores no llego a la GPU (o llego a otro slot); count > 0 => el
-    // horneado los VE y el fallo esta en el bucle de luz o en la oclusion. (o_-)
+    // [DELTA] S5-V10c (INSTRUMENTO, 2026-11-23): va ANTES de la guarda de caja. Con el instrumento
+    // detras no se podia ver el caso que falla (la guarda sale antes y el tile queda a cero): asi se
+    // leen las ENTRADAS del dispatch, que es lo unico que falta. r = secX, g = secZ, b = orgX
+    // (cada uno +64 para que los negativos se vean como valores pequenos), a = 255. (x_x)
     if (pc.filtrar == 7) {
         int sSent = orgRingSlot(sec);
-        // [DELTA] S5-V10b: el instrumento publica TRES cosas a la vez, porque cada una sola miente:
-        //   r = CONTADOR de emisores que ve la GPU para ESTA seccion (0 = el buffer no llego)
-        //   g = secX & 255   (confirma que la seccion llega entera, negativas incluidas)
-        //   b = orgX & 255   (confirma el origen de la caja)
-        // Con `int` en el push ya no hay conversion `int(uint)`: si el contador sale 0 aqui, el fallo
-        // esta en el TRANSPORTE del registro, no en el calculo. (x_x)
-        uint cSent = min(emitters[uint(sSent) * EMITTER_UINTS], MAX_EMITTERS);
-        uint cx = uint(pc.secX) & 255u;
-        uint cz = uint(pc.orgX) & 255u;
+        uint cx = uint(pc.secX + 64) & 255u;
+        uint cz = uint(pc.secZ + 64) & 255u;
+        uint ox = uint(pc.orgX + 64) & 255u;
         int tXs = sSent % TILES_PER_ROW;
         int tYs = sSent / TILES_PER_ROW;
         for (uint s = gl_LocalInvocationID.x; s < SAMPLES_PER_SECTION; s += 64u) {
@@ -209,10 +195,15 @@ void main() {
             int lz = int((s >> uint(LATTICE_LOG)) & uint(LATTICE_MASK));
             int ly = int((s >> uint(2 * LATTICE_LOG)) & uint(LATTICE_MASK));
             ivec2 t = ivec2(tXs * TILE_W + ly * LATTICE + lx, tYs * TILE_H + lz);
-            imageStore(fieldA, t, uvec4(cSent, cx, cz, 255u));
-            imageStore(fieldB, t, uvec4(cSent, cx, cz, 255u));
+            imageStore(fieldA, t, uvec4(cx, cz, ox, 255u));
+            imageStore(fieldB, t, uvec4(cx, cz, ox, 255u));
         }
         return;
+    }
+    ivec3 boxRel = sec - org;
+    if (boxRel.x < 0 || boxRel.x >= BOX_X || boxRel.y < 0 || boxRel.y >= BOX_Y
+            || boxRel.z < 0 || boxRel.z >= BOX_Z) {
+        return;                       // la caja se movio entre el frame y este dispatch: ya no aplica
     }
     int range = pc.range;
     if (range < 4) {
