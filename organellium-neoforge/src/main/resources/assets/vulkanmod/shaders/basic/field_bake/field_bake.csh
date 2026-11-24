@@ -113,22 +113,33 @@ layout (std430, binding = 3) readonly buffer OccupancyData {
 // encola el horneado y el dispatch => si el shader la deduciera, hornearia la seccion equivocada. Con
 // la caja explicita, el compute DESCARTA (return) la seccion que ya no esta en la caja.
 layout (push_constant) uniform BakePush {
-    uint secX;
-    uint secY;
-    uint secZ;
-    uint range;
-    uint orgX;
-    uint orgY;
-    uint orgZ;
-    uint pad;
+    // [DELTA] S5-V10 (2026-11-23) **LAS COORDENADAS SON `int`, NO `uint`.**
+    //
+    // El Java manda `putInt` (mismos 4 bytes) y aqui se hacia `int(pc.secX)`. Para una seccion
+    // NEGATIVA (p. ej. -3 = 0xFFFFFFFD) la conversion `int(uint)` es **INDEFINIDA en GLSL** cuando el
+    // valor no cabe en `int`: el driver puede devolver un numero enorme positivo. Entonces
+    // `boxRel = sec - org` se sale de la caja y el horneado DESCARTA la seccion en silencio.
+    //
+    // MEDIDO en la planicie de 16 antorchas: solo las 4 con `x>0, z>0` tenian tile
+    // (`maxTileLuma=0,51`); las otras 12 lo tenian a CERO y el instrumento de dispatch ni siquiera
+    // corria para ellas. Y como la caja se mueve con el jugador, el octante "positivo" se mueve con
+    // ella: la luz se apagaba por zonas SEGUN CAMINAS. Declarar `int` elimina la conversion. (x_x)
+    int secX;
+    int secY;
+    int secZ;
+    int range;
+    int orgX;
+    int orgY;
+    int orgZ;
+    int pad;
     // [DELTA] LUMINA 2.0 P3 (2026-11-18): 1 = la oclusion de cada emisor es el CONO de 5 rayos
     // (`orgTransmitenciaCono255`), 0 = la linea central sola (el camino de antes, para el A/B).
     // Va en el push constant y NO en una constante de compilacion para que el A/B sea una corrida y
     // no un recompilado (y para que el espejo de CPU sepa cual de los dos caminos comparar).
-    uint pad2;
+    int pad2;
     // [DELTA] S5-B1 (2026-11-23): 1 = pre-pase de vecinas (default); 0 = recorrer las 27 siempre
     // (el camino viejo, para el A/B en caliente sin recompilar). (o_-)
-    uint filtrar;
+    int filtrar;
 } pc;
 
 
@@ -166,8 +177,8 @@ shared uint vecinasOk;
 
 void main() {
     // [DELTA] F0: la seccion de MUNDO que se hornea y la origen de la CAJA (secciones de mundo).
-    ivec3 sec = ivec3(int(pc.secX), int(pc.secY), int(pc.secZ));
-    ivec3 org = ivec3(int(pc.orgX), int(pc.orgY), int(pc.orgZ));
+    ivec3 sec = ivec3(pc.secX, pc.secY, pc.secZ);
+    ivec3 org = ivec3(pc.orgX, pc.orgY, pc.orgZ);
     ivec3 boxRel = sec - org;
     if (boxRel.x < 0 || boxRel.x >= BOX_X || boxRel.y < 0 || boxRel.y >= BOX_Y
             || boxRel.z < 0 || boxRel.z >= BOX_Z) {
@@ -180,14 +191,14 @@ void main() {
     // el tile en coordenadas de mundo, asi que el numero contesta sin ambiguedad lo que el codigo no:
     // count = 0 => el buffer de emisores no llego a la GPU (o llego a otro slot); count > 0 => el
     // horneado los VE y el fallo esta en el bucle de luz o en la oclusion. (o_-)
-    if (pc.filtrar == 7u) {
+    if (pc.filtrar == 7) {
         int sSent = orgRingSlot(sec);
         // [DELTA] S5-V9b: el instrumento publica lo que el SHADER VE en el push, no lo que la CPU
         // cree que manda: r = orgX&255, g = orgY&255, b = orgZ&255, a = 255. Con org=(-10,8,-10) el
         // valor esperado es 0xFFF608F6; si sale 0xFF000000 el org llega a CERO. (x_x)
-        uint cx = uint(int(pc.orgX)) & 255u;
-        uint cy = uint(int(pc.orgY)) & 255u;
-        uint cz = uint(int(pc.orgZ)) & 255u;
+        uint cx = uint(pc.orgX) & 255u;
+        uint cy = uint(pc.orgY) & 255u;
+        uint cz = uint(pc.orgZ) & 255u;
         int tXs = sSent % TILES_PER_ROW;
         int tYs = sSent / TILES_PER_ROW;
         for (uint s = gl_LocalInvocationID.x; s < SAMPLES_PER_SECTION; s += 64u) {
@@ -200,7 +211,7 @@ void main() {
         }
         return;
     }
-    int range = int(pc.range);
+    int range = pc.range;
     if (range < 4) {
         range = 4;
     }
@@ -261,10 +272,10 @@ void main() {
     if (gl_LocalInvocationID.x == 0u) {
         // [DELTA] S5-B1: con `filtrar == 0` (el brazo viejo del A/B) todas las vecinas quedan
         // encendidas y el bucle recorre las 27, como antes del pre-pase. (o_-)
-        vecinasOk = (pc.filtrar == 0u || nb > 1) ? 0xFFFFFFFFu : 0u;
+        vecinasOk = (pc.filtrar == 0 || nb > 1) ? 0xFFFFFFFFu : 0u;
     }
     barrier();
-    if (nb == 1 && pc.filtrar != 0u) {
+    if (nb == 1 && pc.filtrar != 0) {
         uint d = gl_LocalInvocationID.x;
         if (d < 27u) {
             int dx = int(d % 3u) - 1;
@@ -516,10 +527,10 @@ void main() {
                         // SUB-BLOQUE y este campo tiene 1 muestra por bloque: dibujarla seria un
                         // engaño que se ve borroso. (o_-)
                         // `extendido` ya se leyo arriba (decide la distancia); aqui solo decide el cono.
-                        bool usaCono = (pc.pad2 >= 2u) || (pc.pad2 == 1u && extendido);
+                        bool usaCono = (pc.pad2 >= 2) || (pc.pad2 == 1 && extendido);
                         uint tr = usaCono
-                                ? orgTransmitenciaCono255(ep, blk, org, pc.pad != 0u)
-                                : orgTransmitencia255(ep, blk, org, pc.pad != 0u);
+                                ? orgTransmitenciaCono255(ep, blk, org, pc.pad != 0)
+                                : orgTransmitencia255(ep, blk, org, pc.pad != 0);
                         if (tr == 0u) {
                             continue;
                         }

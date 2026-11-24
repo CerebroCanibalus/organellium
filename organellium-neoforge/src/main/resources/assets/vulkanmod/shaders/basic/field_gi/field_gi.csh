@@ -49,9 +49,9 @@ layout (binding = 3, rgba8ui) writeonly uniform uimage2D giOut;
 #include "organellium_mask.glsl"
 
 layout (push_constant) uniform GiPush {
-    uint orgX;
-    uint orgY;
-    uint orgZ;
+    int orgX;
+    int orgY;
+    int orgZ;
     // El peso en punto fijo 0..255 (ESPEJO de `PaseLuz.REBOTE_FINO_K`, 255 = 1,00). 0 = apagado.
     uint k255;
     // [DELTA] LUMINA 2.0 P6-quater (2026-11-18): EL SALTO DE 4 BLOQUES (255 = 1,00; 0 = apagado: el
@@ -108,7 +108,7 @@ void main() {
     if (boxPos.x >= BOX_X || boxPos.y >= BOX_Y || boxPos.z >= BOX_Z) {
         return;
     }
-    ivec3 org = ivec3(int(pc.orgX), int(pc.orgY), int(pc.orgZ));
+    ivec3 org = ivec3(pc.orgX, pc.orgY, pc.orgZ);
     ivec3 sec = org + boxPos;                 // la seccion de MUNDO de esta celda
     int slot = orgRingSlot(sec);
     if (slot >= int(SLOTS)) {

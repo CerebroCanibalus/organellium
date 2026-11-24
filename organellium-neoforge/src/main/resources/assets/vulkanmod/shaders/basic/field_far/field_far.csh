@@ -48,9 +48,9 @@ layout (std430, binding = 2) readonly buffer EmitterData {
 // OJO: el bloque del push constant tiene que coincidir EXACTAMENTE con el espejo Java
 // (`OrganelliumFarField.PUSH`): 9 palabras = 36 bytes, en este orden.
 layout (push_constant) uniform FarPush {
-    uint orgSecX;
-    uint orgSecY;
-    uint orgSecZ;
+    int orgSecX;
+    int orgSecY;
+    int orgSecZ;
     float gain;      // la escala del form factor (el knob de "cuanta luz transportada se ve")
     uint reach;      // el alcance maximo en bloques
     uint nearReach;  // el alcance REAL del near tier (en bloques): el gather arranca donde el near acaba
@@ -90,7 +90,7 @@ void main() {
         return;
     }
     ivec3 cellPos = farCellOf(id);
-    ivec3 orgSec = ivec3(int(pc.orgSecX), int(pc.orgSecY), int(pc.orgSecZ));
+    ivec3 orgSec = ivec3(pc.orgSecX, pc.orgSecY, pc.orgSecZ);
     ivec3 orgCell = orgSec * 2;                    // la caja en celdas (2 celdas por seccion)
     ivec3 worldCell = orgCell + cellPos;
     int slot = farRingSlot(worldCell);

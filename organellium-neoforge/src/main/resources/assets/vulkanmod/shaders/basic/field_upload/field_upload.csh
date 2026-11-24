@@ -25,12 +25,12 @@ layout (std430, binding = 1) readonly buffer UploadData {
 
 // La seccion de MUNDO que se sube + la origen de la caja (para el anillo).
 layout (push_constant) uniform UploadPush {
-    uint secX;
-    uint secY;
-    uint secZ;
-    uint orgX;
-    uint orgY;
-    uint orgZ;
+    int secX;
+    int secY;
+    int secZ;
+    int orgX;
+    int orgY;
+    int orgZ;
     uint pad0;
     uint pad1;
     uint pad2;
@@ -58,11 +58,11 @@ void main() {
     if (s >= int(SAMPLES_PER_SECTION)) {
         return;
     }
-    ivec3 sec = ivec3(int(pc.secX), int(pc.secY), int(pc.secZ));
+    ivec3 sec = ivec3(pc.secX, pc.secY, pc.secZ);
     // [DELTA] P4: la seccion tiene que seguir SIENDO de la caja: si la caja se movio entre que se
     // marco sucia y la subida, el slot del anillo es de OTRA seccion => escribiria ahi y CORRUPTRIA
     // el atlas (el sintoma: "la luz aparece corrida").
-    ivec3 org = ivec3(int(pc.orgX), int(pc.orgY), int(pc.orgZ));
+    ivec3 org = ivec3(pc.orgX, pc.orgY, pc.orgZ);
     ivec3 rel = sec - org;
     if (rel.x < 0 || rel.x >= BOX_X || rel.y < 0 || rel.y >= BOX_Y || rel.z < 0 || rel.z >= BOX_Z) {
         return;

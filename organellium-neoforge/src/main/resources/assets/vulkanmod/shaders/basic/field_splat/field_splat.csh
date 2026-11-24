@@ -57,9 +57,9 @@ layout (binding = 4, rgba8) readonly uniform image2D farGather;
 
 // La caja (en secciones de MUNDO) + cuantas fuentes hay + el peso de la luz transportada.
 layout (push_constant) uniform SplatPush {
-    uint orgX;
-    uint orgY;
-    uint orgZ;
+    int orgX;
+    int orgY;
+    int orgZ;
     uint count;
     float kFar;
     // [DELTA] P7.4: el peso del REBOTE (float, no uint: el rebote es una fraccion).
@@ -156,7 +156,7 @@ void main() {
     if (boxPos.x >= BOX_X || boxPos.y >= BOX_Y || boxPos.z >= BOX_Z) {
         return;
     }
-    ivec3 org = ivec3(int(pc.orgX), int(pc.orgY), int(pc.orgZ));
+    ivec3 org = ivec3(pc.orgX, pc.orgY, pc.orgZ);
     ivec3 sec = org + boxPos;                 // la seccion de MUNDO de esta celda
     uint slot = uint(orgRingSlot(sec));
     if (slot >= SLOTS) {

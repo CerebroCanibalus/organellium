@@ -52,9 +52,9 @@ layout (std430, binding = 3) readonly buffer OccupancyData {
 };
 
 layout (push_constant) uniform ShadowPush {
-    uint orgSecX;
-    uint orgSecY;
-    uint orgSecZ;
+    int orgSecX;
+    int orgSecY;
+    int orgSecZ;
     uint range;       // el alcance del near tier (en bloques)
     uint count;       // cuantas entidades hay en el buffer
     float k;          // la atenuacion de la sombra (0 = sin sombra)
@@ -184,7 +184,7 @@ void marcarBloque(vec3 p, float amount) {
     int TILE = shadowTile();
     ivec3 b = ivec3(floor(p));
     ivec3 sec = ivec3(orgSectionOf(b.x), orgSectionOf(b.y), orgSectionOf(b.z));
-    ivec3 org = ivec3(int(pc.orgSecX), int(pc.orgSecY), int(pc.orgSecZ));
+    ivec3 org = ivec3(pc.orgSecX, pc.orgSecY, pc.orgSecZ);
     ivec3 rel = sec - org;
     if (rel.x < 0 || rel.x >= BOX_X || rel.y < 0 || rel.y >= BOX_Y
             || rel.z < 0 || rel.z >= BOX_Z) {
@@ -244,7 +244,7 @@ void main() {
     //    vanilla) y solo se hace el march de oclusion del MEJOR: antes se hacia un march por
     //    emisor (4000 pasos por entidad) => ahora 1.
     // ---------------------------------------------------------------------------------------
-    ivec3 org = ivec3(int(pc.orgSecX), int(pc.orgSecY), int(pc.orgSecZ));
+    ivec3 org = ivec3(pc.orgSecX, pc.orgSecY, pc.orgSecZ);
     int range = int(pc.range);
     if (range < 4) {
         range = 4;

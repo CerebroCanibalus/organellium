@@ -54,9 +54,9 @@ layout(std430, binding = 3) readonly buffer OccupancyData {
 };
 
 layout(push_constant) uniform BouncePush {
-    uint orgSecX;
-    uint orgSecY;
-    uint orgSecZ;
+    int orgSecX;
+    int orgSecY;
+    int orgSecZ;
     float weight;      // la atenuacion por salto y por cara
     uint pad0;
     uint pad1;
@@ -113,7 +113,7 @@ void main() {
         return;
     }
     ivec3 cellPos = farCellOf(id);
-    ivec3 orgSec = ivec3(int(pc.orgSecX), int(pc.orgSecY), int(pc.orgSecZ));
+    ivec3 orgSec = ivec3(pc.orgSecX, pc.orgSecY, pc.orgSecZ);
     ivec3 orgCell = orgSec * 2;                    // la caja en celdas (2 celdas por seccion)
     ivec3 worldCell = orgCell + cellPos;
     ivec3 minBlk = worldCell * 8;                  // la esquina de la celda, en bloques de mundo
