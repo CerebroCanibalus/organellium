@@ -131,15 +131,15 @@ layout (push_constant) uniform BakePush {
     int orgX;
     int orgY;
     int orgZ;
-    int pad;
+    uint pad;
     // [DELTA] LUMINA 2.0 P3 (2026-11-18): 1 = la oclusion de cada emisor es el CONO de 5 rayos
     // (`orgTransmitenciaCono255`), 0 = la linea central sola (el camino de antes, para el A/B).
     // Va en el push constant y NO en una constante de compilacion para que el A/B sea una corrida y
     // no un recompilado (y para que el espejo de CPU sepa cual de los dos caminos comparar).
-    int pad2;
+    uint pad2;
     // [DELTA] S5-B1 (2026-11-23): 1 = pre-pase de vecinas (default); 0 = recorrer las 27 siempre
     // (el camino viejo, para el A/B en caliente sin recompilar). (o_-)
-    int filtrar;
+    uint filtrar;
 } pc;
 
 
@@ -179,28 +179,6 @@ void main() {
     // [DELTA] F0: la seccion de MUNDO que se hornea y la origen de la CAJA (secciones de mundo).
     ivec3 sec = ivec3(pc.secX, pc.secY, pc.secZ);
     ivec3 org = ivec3(pc.orgX, pc.orgY, pc.orgZ);
-    // [DELTA] S5-V9 (INSTRUMENTO, 2026-11-23) **EL ALFABETO DEL HORNEADO.** Con
-    // `organellium.light.field.sondaEmisores=true` (archivo del motor) cada dispatch escribe en SU
-    // tile: r = secZ, g = secX (los dos +64 para que los negativos se lean pequenos), b = el SLOT
-    // que calcula el shader (sSent & 255). La sonda lee el tile en coordenadas de mundo, asi que
-    // comparar b contra su propio `slot` dice si los dos lados direccionan igual. (o_-)
-    if (pc.filtrar == 7) {
-        int sSent = orgRingSlot(sec);
-        uint cx = uint(pc.secX + 64) & 255u;
-        uint cz = uint(pc.secZ + 64) & 255u;
-        uint ox = uint(sSent & 255);
-        int tXs = sSent % TILES_PER_ROW;
-        int tYs = sSent / TILES_PER_ROW;
-        for (uint s = gl_LocalInvocationID.x; s < SAMPLES_PER_SECTION; s += 64u) {
-            int lx = int(s & uint(LATTICE_MASK));
-            int lz = int((s >> uint(LATTICE_LOG)) & uint(LATTICE_MASK));
-            int ly = int((s >> uint(2 * LATTICE_LOG)) & uint(LATTICE_MASK));
-            ivec2 t = ivec2(tXs * TILE_W + ly * LATTICE + lx, tYs * TILE_H + lz);
-            imageStore(fieldA, t, uvec4(cz, cx, ox, 255u));
-            imageStore(fieldB, t, uvec4(cz, cx, ox, 255u));
-        }
-        return;
-    }
     ivec3 boxRel = sec - org;
     if (boxRel.x < 0 || boxRel.x >= BOX_X || boxRel.y < 0 || boxRel.y >= BOX_Y
             || boxRel.z < 0 || boxRel.z >= BOX_Z) {
@@ -267,10 +245,10 @@ void main() {
     if (gl_LocalInvocationID.x == 0u) {
         // [DELTA] S5-B1: con `filtrar == 0` (el brazo viejo del A/B) todas las vecinas quedan
         // encendidas y el bucle recorre las 27, como antes del pre-pase. (o_-)
-        vecinasOk = (pc.filtrar == 0 || nb > 1) ? 0xFFFFFFFFu : 0u;
+        vecinasOk = (pc.filtrar == 0u || nb > 1) ? 0xFFFFFFFFu : 0u;
     }
     barrier();
-    if (nb == 1 && pc.filtrar != 0) {
+    if (nb == 1 && pc.filtrar != 0u) {
         uint d = gl_LocalInvocationID.x;
         if (d < 27u) {
             int dx = int(d % 3u) - 1;
@@ -522,10 +500,10 @@ void main() {
                         // SUB-BLOQUE y este campo tiene 1 muestra por bloque: dibujarla seria un
                         // engaño que se ve borroso. (o_-)
                         // `extendido` ya se leyo arriba (decide la distancia); aqui solo decide el cono.
-                        bool usaCono = (pc.pad2 >= 2) || (pc.pad2 == 1 && extendido);
+                        bool usaCono = (pc.pad2 >= 2u) || (pc.pad2 == 1u && extendido);
                         uint tr = usaCono
-                                ? orgTransmitenciaCono255(ep, blk, org, pc.pad != 0)
-                                : orgTransmitencia255(ep, blk, org, pc.pad != 0);
+                                ? orgTransmitenciaCono255(ep, blk, org, pc.pad != 0u)
+                                : orgTransmitencia255(ep, blk, org, pc.pad != 0u);
                         if (tr == 0u) {
                             continue;
                         }

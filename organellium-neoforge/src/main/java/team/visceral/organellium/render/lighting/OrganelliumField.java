@@ -1443,8 +1443,6 @@ public static final int ATLAS_H_TOTAL = ATLAS_H;
     }
 
     private static long bakesTotal;
-    /** [DELTA] S5-V9c (instrumento): cuantas lineas `[bake] dispatch` se han escrito (tope 200). (o_-) */
-    private static int logBake;
     private static long bakesSkippedFrames;
     /** [DELTA] 2026-10-19: cuantas veces se movio la caja (telemetria del ancla; ver `tick`). */
     private static long boxMoves;
@@ -4805,7 +4803,7 @@ public static final int ATLAS_H_TOTAL = ATLAS_H;
                 // [DELTA] S5-V9 (2026-11-23): 7 = INSTRUMENTO, escribe el contador de emisores que
                 // ve la GPU en el tile de la seccion (ver `field_bake.csh`). Lo enciende
                 // `organellium.light.field.sondaEmisores=true` (archivo del motor). (o_-)
-                PUSH.putInt(SONDA_EMISORES ? 7 : (FILTRAR_VECINAS ? 1 : 0));
+                PUSH.putInt(FILTRAR_VECINAS ? 1 : 0);
                 PUSH.flip();
                 bakePipeline.pushConstants(cb, PUSH);
 
@@ -4822,14 +4820,6 @@ public static final int ATLAS_H_TOTAL = ATLAS_H;
                         new ComputePipeline.BufferResource(ValidezSlots.buffer().getId(), 0,
                                 VK_WHOLE_SIZE));
                 bakePipeline.dispatch(cb, 1, 1, 1);
-                // [DELTA] S5-V9c (INSTRUMENTO, 2026-11-23): que secciones DESPACHA el horneado, en la
-                // capa de la plataforma (y=12, |x|,|z| <= 3). Es la unica forma de separar "no se
-                // encolo" de "se encolo y el compute la descarto": las dos se ven igual desde la
-                // sonda (tile vacio). Acotado a 200 lineas. (o_-)
-                if (wy == 12 && Math.abs(wx) <= 3 && Math.abs(wz) <= 3 && logBake < 200) {
-                    logBake++;
-                    Initializer.LOGGER.info("[bake] dispatch sec=({},{},{})", wx, wy, wz);
-                }
                 bakesTotal++;
                 bakesEsteFrame++;
                 // [DELTA] S5-C1 (2026-11-23): la rafaga se consume con los bakes, no con los frames:

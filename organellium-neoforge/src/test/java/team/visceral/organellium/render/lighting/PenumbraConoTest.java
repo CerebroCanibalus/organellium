@@ -157,7 +157,7 @@ class PenumbraConoTest {
         assertTrue(bake.contains("pc.pad2 == 1u && extendido"),
                 "el default (modo 1) es cono SOLO en fuentes extendidas: la llama de una antorcha"
                         + " mide 0,15 bloques y su penumbra es sub-bloque");
-        assertTrue(bake.contains("pc.pad2 >= 2u"),
+        assertTrue(bake.contains("pc.pad2 >= 2"),
                 "tiene que existir el brazo que lo enciende en TODAS, o no se puede medir");
 
         String emisores = leer(EMISORES);

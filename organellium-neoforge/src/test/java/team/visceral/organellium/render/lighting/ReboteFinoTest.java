@@ -387,7 +387,7 @@ class ReboteFinoTest {
             if (corchete > 0) {
                 int cierra = l.indexOf(']', corchete);
                 uints += Integer.parseInt(l.substring(corchete + 1, cierra).trim());
-            } else if (l.endsWith(";") && (l.startsWith("uint ") || l.startsWith("float "))) {
+            } else if (l.endsWith(";") && (l.startsWith("uint ") || l.startsWith("int ") || l.startsWith("float "))) {
                 uints++;
             }
         }
