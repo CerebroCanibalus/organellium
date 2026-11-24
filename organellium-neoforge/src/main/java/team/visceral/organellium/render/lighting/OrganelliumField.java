@@ -1342,7 +1342,11 @@ public static final int ATLAS_H_TOTAL = ATLAS_H;
     private static final boolean LOG_BAKES =
             team.visceral.organellium.glue.config.OrganelliumFlags
                     .getBoolean("organellium.light.field.logBakes", false);
-    /** Lineas de `[bake] dispatch` ya escritas (tope 400). (o_-) */
+    /** Lineas de `[bake] dispatch` ya escritas (tope 3000). (o_-) */
+    private static long bakesSinEmisores;
+    /** Despachos hechos con la lista de emisores de la seccion VACIA. (x_x) */
+    private static long bakesConEmisores;
+    /** Despachos hechos con la lista de emisores de la seccion NO vacia. (o_-) */
     private static int logBakes;
 
     private static final boolean DIFERIR_ATRAS =
@@ -2026,6 +2030,11 @@ public static final int ATLAS_H_TOTAL = ATLAS_H;
                         ValidezSlots.stats(),
                         // [DELTA] S5-D2: los cambios de luz esperando a que la camara gire. (o_-)
                         deferredCount);
+                // [DELTA] S5-V16b: cuantos despachos vieron la lista de emisores y cuantos no. Un
+                // `sinEmisores` alto con `emisores>0` en la caja es la firma de 'se horneo antes de
+                // que el registro llegara' (tile negro marcado valido para siempre). (x_x)
+                Initializer.LOGGER.info("[bake] conEmisores={} sinEmisores={}",
+                        bakesConEmisores, bakesSinEmisores);
                 // [DELTA] S5-V14 (2026-11-23): QUE SECCION CREE TENER CADA SLOT CON EMISORES. Es la
                 // unica forma de separar 'el dato esta en otro slot' de 'el dato no llego', que desde
                 // el atlas se ven IDENTICOS (tile a cero). (x_x)
@@ -4792,11 +4801,23 @@ public static final int ATLAS_H_TOTAL = ATLAS_H;
                 // `count == 0` en la GPU y las 4 buenas no. Java dice `n1` en los 16 slots, asi que
                 // falta ver si el despacho va a OTRA seccion (la cola) o si va a la buena y el
                 // transporte del buffer miente. Acotado a 400 lineas; se retira con el diagnostico. (x_x)
-                if (LOG_BAKES && logBakes < 400) {
-                    logBakes++;
+                {
                     int slotLog = VoxelOccupancyBuffer.ringSlot(wx, wy, wz);
-                    Initializer.LOGGER.info("[bake] dispatch sec=({},{},{}) slot={} n={}",
-                            wx, wy, wz, slotLog, SectionEmitters.count(slotLog));
+                    int nLog = SectionEmitters.count(slotLog);
+                    // [DELTA] S5-V16b (INSTRUMENTO, 2026-11-23): la pregunta es si la seccion se
+                    // despacha ANTES o DESPUES de que el registro tenga sus emisores. Un tile negro
+                    // marcado valido no se reintenta nunca: si `n=0` aqui y la seccion no vuelve a
+                    // la cola, su luz no existe jamas (y el atlas la da por buena). (x_x)
+                    if (nLog > 0) {
+                        bakesConEmisores++;
+                        if (LOG_BAKES && logBakes < 3000) {
+                            logBakes++;
+                            Initializer.LOGGER.info("[bake] dispatch sec=({},{},{}) slot={} n={}",
+                                    wx, wy, wz, slotLog, nLog);
+                        }
+                    } else {
+                        bakesSinEmisores++;
+                    }
                 }
 
                 // [DELTA] P2b-2: esta seccion se va a re-hornear => su tile puede cambiar ANTES de que
