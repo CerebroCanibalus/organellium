@@ -189,12 +189,17 @@ void main() {
     // prueba escribe en el tile del slot 0 (bloque (0,320,0)): r = secX+64, g = secY+64,
     // b = la CUENTA que la GPU lee para SU slot. Antes el marcador global lo pisaba el ultimo
     // despacho del frame y el numero no era de la seccion que yo creia. (x_x)
+    // [DELTA] S5-V21 (INSTRUMENTO, 2026-11-23) **TRES OFFSETS DEL MISMO BUFFER, EN UNA LECTURA.**
+    // El host dice: slot 4837 -> 1, slot 4821 -> 1, slot 0 -> 0. Si el shader devuelve (1,1,0),
+    // el buffer LLEGA y el problema no es el transporte (y el 0 de V19 midio otra cosa). Si
+    // devuelve (0,0,0), no llega ninguno. Si devuelve (1,0,0), llega solo una PARTE. (x_x)
     if (pc.filtrar == 8) {
         if (sec.x == -3 && sec.y == 12 && sec.z == 1) {
-            int sT2 = orgRingSlot(sec);
-            uint c2 = emitters[uint(sT2) * EMITTER_UINTS];
+            uint a1 = emitters[623973u];
+            uint a2 = emitters[4821u * 129u];
+            uint a3 = emitters[0u];
             imageStore(fieldA, orgTileTexel(0, 0, 0, 0),
-                    uvec4(uint(sec.x + 64) & 255u, uint(sec.y + 64) & 255u, min(c2, 255u), 255u));
+                    uvec4(min(a1, 255u), min(a2, 255u), min(a3, 255u), 255u));
         }
         return;
     }
