@@ -345,20 +345,6 @@ public final class SectionEmitters {
         return new long[] {dudasAbiertas, reparadas};
     }
 
-    /**
-     * [DELTA] S5-V44 (2026-11-24): FORZAR UNA RELECTURA de la seccion en el proximo barrido.
-     *
-     * <p>Se usa cuando un cambio de bloque se DESCARTA (la cola de pendientes esta llena): el dato
-     * del slot ya no es de fiar, asi que se invalida el sello y el barrido la vuelve a leer. Sin
-     * esto, el cambio se perdia para siempre y la seccion quedaba con el registro viejo. (x_x)</p>
-     */
-    public static void invalidarSello(int sx, int sy, int sz) {
-        int rslot = VoxelOccupancyBuffer.ringSlot(sx, sy, sz);
-        if (rslot >= 0 && rslot < SECTIONS) {
-            slotStamp[rslot] = SELLO_INVALIDO;
-        }
-    }
-
     public static long sectionStamp(int sx, int sy, int sz) {
         return ((long) (sx & 0x1FFFFF) << 42) | ((long) (sy & 0x1FFFFF) << 21) | (sz & 0x1FFFFF);
     }

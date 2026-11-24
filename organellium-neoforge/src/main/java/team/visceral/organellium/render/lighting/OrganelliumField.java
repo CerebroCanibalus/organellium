@@ -2189,8 +2189,24 @@ public static final int ATLAS_H_TOTAL = ATLAS_H;
                 // los emisores con `v=0x0`. Ahora el descarte INVALIDA el sello de emisores de esa
                 // seccion, asi que el barrido la relee (y su tile se rehornea por el camino de
                 // siempre). El coste es una relectura, que es lo que hacia falta. (x_x)
+                // [DELTA] S5-V45 (2026-11-24) **Y SE MARCA LA SECCION, NO EL BLOQUE.** MEDIDO en
+                // `estres7`: un `fill` de plataforma mete ~316.000 cambios y la cola drena 1.280/s,
+                // asi que `descartados=313.759`: el aluvion no deja pasar ni los `setblock` de las
+                // LUCES. Invalidar el sello de cada descartado (S5-V44) tampoco sirve: 313.000
+                // invalidaciones compiten con el barrido y lo ahogan. El volcado del coalescer ya
+                // tiene UNA entrada por slot: se apunta ahi (8.000 como mucho) y el refresco entra
+                // una vez por seccion, con guardia de caja. (x_x)
                 descartados++;
-                SectionEmitters.invalidarSello(x >> 4, y >> 4, z >> 4);
+                int sxD = x >> 4;
+                int syD = y >> 4;
+                int szD = z >> 4;
+                int slotD = VoxelOccupancyBuffer.ringSlot(sxD, syD, szD);
+                if (slotD >= 0 && slotD < VoxelOccupancyBuffer.SLOTS) {
+                    COAL_PEND[slotD] = true;
+                    COAL_POS[slotD * 3] = sxD;
+                    COAL_POS[slotD * 3 + 1] = syD;
+                    COAL_POS[slotD * 3 + 2] = szD;
+                }
             }
         }
     }
