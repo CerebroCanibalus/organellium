@@ -185,21 +185,16 @@ void main() {
     // emisores (Java dice 1), b = orgModCaja(sec.x, BOX_X) (5 = -3+20... 17 = floorMod). La sonda
     // en el bloque (-48,192,16) lee ese texel: separa 'el slot que calcula la GPU' de 'el buffer
     // que llega a la GPU', que son las dos unicas cosas que quedan. (x_x)
+    // [DELTA] S5-V19 (INSTRUMENTO, 2026-11-23) **UNA SECCION, UN NUMERO.** Solo la seccion de
+    // prueba escribe en el tile del slot 0 (bloque (0,320,0)): r = secX+64, g = secY+64,
+    // b = la CUENTA que la GPU lee para SU slot. Antes el marcador global lo pisaba el ultimo
+    // despacho del frame y el numero no era de la seccion que yo creia. (x_x)
     if (pc.filtrar == 8) {
-        int sT = orgRingSlot(sec);
-        // (a) MARCADOR GLOBAL en el tile del slot 0: lo escribe CADA despacho, asi que el que
-        //     quede es el ULTIMO. r = secX+64, g = secZ+64, b = la cuenta que la GPU lee para ESA
-        //     seccion. Si la sonda en (0,320,0) da 0x0, el flag no llego al shader. (x_x)
-        if (sT != 0) {
-            uint cG = emitters[uint(sT) * EMITTER_UINTS];
-            imageStore(fieldA, orgTileTexel(0, 0, 0, 0),
-                    uvec4(uint(sec.x + 64) & 255u, uint(sec.z + 64) & 255u, min(cG, 255u), 255u));
-        }
-        // (b) MARCADOR de la seccion (-3,12,1) en SU tile: slot & 255, cuenta, floorMod(secX).
         if (sec.x == -3 && sec.y == 12 && sec.z == 1) {
-            uint cnt = emitters[uint(sT) * EMITTER_UINTS];
-            imageStore(fieldA, orgTileTexel(sT, 0, 0, 0),
-                    uvec4(uint(sT & 255), min(cnt, 255u), uint(orgModCaja(sec.x, BOX_X)), 255u));
+            int sT2 = orgRingSlot(sec);
+            uint c2 = emitters[uint(sT2) * EMITTER_UINTS];
+            imageStore(fieldA, orgTileTexel(0, 0, 0, 0),
+                    uvec4(uint(sec.x + 64) & 255u, uint(sec.y + 64) & 255u, min(c2, 255u), 255u));
         }
         return;
     }
