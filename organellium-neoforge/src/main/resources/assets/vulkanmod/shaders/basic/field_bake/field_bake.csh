@@ -204,12 +204,16 @@ void main() {
     // r = boxRel.x+64, g = boxRel.y+64, b = boxRel.z+64, con sec=(-3,12,1) y la org del push.
     // Sano con org=(-11,8,-10): (72, 68, 75). Si sale (61,72,65) la org es (0,8,0) y la guarda
     // RECHAZA toda seccion negativa (el 4 de 16). (x_x)
+    // [DELTA] S5-V25 (INSTRUMENTO, 2026-11-23) **u0, DE DONDE SALE `level`.**
+    // r = emitters[623973] (la cuenta, esperada 1), g = (u0 >> 12) & 255 (el NIVEL, esperado 14),
+    // b = u0 & 255 (la x local, esperada 0). Si g=0, `reach=min(level,range)=0` y el bucle salta
+    // las 4096 muestras => tile a cero con alfa 0 (lo medido). (x_x)
     if (pc.filtrar == 8) {
         if (sec.x == -3 && sec.y == 12 && sec.z == 1) {
-            ivec3 br = sec - org;
+            uint cnt = emitters[623973u];
+            uint u0 = emitters[623974u];
             imageStore(fieldA, orgTileTexel(0, 0, 0, 0),
-                    uvec4(uint(br.x + 64) & 255u, uint(br.y + 64) & 255u,
-                            uint(br.z + 64) & 255u, 255u));
+                    uvec4(min(cnt, 255u), (u0 >> 12u) & 255u, u0 & 255u, 255u));
         }
         return;
     }
