@@ -23,6 +23,18 @@ param(
 
 $ErrorActionPreference = 'Stop'
 
+# [DELTA] S5-V5 (2026-11-23) **CENSO ANTES DEL `checkout`, Y NO DESPUES.** Medido hoy: lanzar este
+# script con un cliente vivo en el MISMO worktree hace `git checkout` debajo de el, el juego se cae
+# ("Stopping!" en el log del que estaba jugando) y el arranque nuevo se queda a medias. Se mata por
+# PID si el General lo pide; aqui solo se avisa y se para. (x_x)
+$vivos = Get-CimInstance Win32_Process -Filter "Name='java.exe'" |
+    Where-Object { $_.CommandLine -match 'organellium' }
+if ($vivos) {
+    Write-Host "CLIENTE VIVO:" -ForegroundColor Red
+    $vivos | ForEach-Object { Write-Host ("  PID " + $_.ProcessId) }
+    throw 'hay un java de organellium corriendo: cierralo antes de lanzar el cliente'
+}
+
 if (-not (Test-Path $Wt)) { throw ('no existe el worktree ' + $Wt) }
 
 # [DELTA] (2026-11-19) **`-Sha HEAD` ERA EL HEAD DEL WORKTREE, NO EL DEL REPO.** El `checkout` corre
