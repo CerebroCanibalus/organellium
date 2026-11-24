@@ -61,8 +61,14 @@ $ErrorActionPreference = 'Stop'
 
 # 1) CENSO: no se compila ni se toca build/ con un cliente vivo (deja el directorio a medias y mata
 #    al cliente con NoClassDefFoundError). Se mata por PID, jamas con killall.
+# [DELTA] (2026-11-24) **EL CENSO NO PUEDE CASAR LA RUTA.** Aqui ponia `-match 'organellium'`, y la
+# linea de comandos del LAUNCHER del gradle wrapper lleva la ruta del repo
+# (`...\gradle-wrapper.jar ... organellium`), asi que un wrapper zombi de una corrida anterior hacia
+# que el arnes se negara a arrancar ("CLIENTE VIVO: PID N") con CERO clientes vivos. Medido tres veces
+# en la misma sesion. Los marcadores del cliente son los de AGENTS: `fml.modFolders` o
+# `organellium.abrun`. (x_x)
 $vivos = Get-CimInstance Win32_Process -Filter "Name='java.exe'" |
-    Where-Object { $_.CommandLine -match 'organellium' }
+    Where-Object { $_.CommandLine -match 'fml\.modFolders|organellium\.abrun' }
 if ($vivos) {
     Write-Host "CLIENTE VIVO:" -ForegroundColor Red
     $vivos | ForEach-Object { Write-Host ("  PID " + $_.ProcessId) }
