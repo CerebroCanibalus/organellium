@@ -1081,8 +1081,11 @@ elseif ($Escena -eq 'reemplazo') {
     # [DELTA] R0 (2026-11-24): el CONTROL NEGATIVO (antorcha a 176 bloques, fuera de la caja) tambien
     # necesita su chunk cargado: `setblock` en un chunk sin cargar falla EN SILENCIO y entonces la
     # foto `fuera` mide "no hay antorcha" creyendo que mide "la caja no llega". Primero al sitio. (x_x)
-    $Cmds += 'tp @s 0.5 299 0.5 -90 3;wait 40;'
+    # el tp tiene que caer DENTRO de la distancia de carga: a 0.5 el chunk de x=176 no existe y el
+    # `setblock` fallaba en silencio (medido: la sonda de `fuera` daba 11,4 = sin antorcha)
+    $Cmds += 'tp @s 170.5 299 0.5 -90 3;wait 40;'
     $Cmds += 'setblock 176 299 0 minecraft:torch;wait 20;'
+    $Cmds += 'tp @s 0.5 299 0.5 -90 3;wait 20;'
     $dentro = @(8, 40, 80, 120)
     foreach ($x in $dentro) { $Cmds += ('setblock ' + $x + ' 299 40 minecraft:torch;wait 1;') }
     # La sonda lee el ATLAS (independiente del shader): a 3 bloques de cada antorcha.
