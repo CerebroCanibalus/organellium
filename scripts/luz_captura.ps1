@@ -1042,9 +1042,17 @@ elseif ($Escena -eq 'reemplazo') {
     # control. A 100 bloques mas arriba no hay terreno debajo. (x_x)
     # Pasillo del control negativo: 299 x 8 x 11 = 17.512 bloques (el tope de /fill es 32.768 y lo
     # rechaza EN SILENCIO: landmine 178). La plataforma va en 298, la superficie es y=299 (AL AIRE: abajo hay lava).
+    # [DELTA] R0 (2026-11-24) **EL JUGADOR VA AL SITIO ANTES DE LOS `fill`, NO DESPUES.**
+    #
+    # MEDIDO (r0t, mundo reusado con `-KeepSaves`): la foto de `control` seguia teniendo la antorcha
+    # aunque ya habia `wait 20` tras el shot. La antorcha era la de la CORRIDA ANTERIOR: `fill`
+    # sobre un chunk que no esta cargado FALLA EN SILENCIO (y `sendCommandFeedback false` lo
+    # esconde), y el jugador seguia en el spawn, a 40 bloques de la escena. Con el mundo fresco no
+    # se notaba porque no habia nada que borrar.
+    # Regla: primero el `tp` (carga los chunks), despues se construye, despues se mide. (x_x)
+    $Cmds += 'tp @s 8.5 299 46 180 8;wait 40;'
     $Cmds += 'fill -8 299 -5 190 306 5 minecraft:air;wait 2;'
     $Cmds += 'fill -8 298 -5 190 298 5 minecraft:smooth_stone;wait 3;'
-    $Cmds += 'setblock 176 299 0 minecraft:torch;wait 1;'
     # La fila del control positivo: 139 x 8 x 11 = 12.232 bloques.
     $Cmds += 'fill -8 299 35 130 306 45 minecraft:air;wait 2;'
     $Cmds += 'fill -8 298 35 130 298 45 minecraft:smooth_stone;wait 3;'
@@ -1052,7 +1060,29 @@ elseif ($Escena -eq 'reemplazo') {
     # poner las antorchas). Da el SUELO SIN LUZ de esta escena, asi que el charco se juzga por
     # COCIENTE y no por un umbral absoluto (landmine 16: sin control, una sonda compara cero con
     # cero). Coste: una foto. (o_-)
-    $Cmds += 'tp @s 8.5 299 46 180 8;wait 30;organellium shot control;'
+    # [DELTA] R0 (2026-11-24) **LA CAPTURA ES ASINCRONA: DESPUES DEL SHOT VA UN `wait`.**
+    # MEDIDO (7 corridas): `organellium shot X;` vuelve en el acto y la foto se toma unos
+    # frames despues, asi que el `setblock` que venia 1 tick mas tarde ENTRO EN LA FOTO DE
+    # CONTROL. Resultado: control == dentro8 en TODAS las corridas y se persiguio un
+    # 'ambiente plano' que era la antorcha de la foto siguiente (y antes de eso se culpo a
+    # una lava del mundo que tampoco era). La foto de control es el unico cero del banco:
+    # si entra el emisor, no hay control. (x_x)
+    # [DELTA] R0 (2026-11-24) **EL CONTROL SE GANA, NO SE ESPERA.** Dos cosas a la vez, porque las dos
+    # son ciertas y cada una sola no basta:
+    #  (1) BORRADO EXPLICITO de las celdas de las 4 antorchas: con la cantera (`-KeepSaves`) el mundo
+    #      trae las de la corrida anterior y no queremos depender de que el `fill` de aire las pille.
+    #  (2) `wait 120` DESPUES del disparo: los ficheros se escriben ~2,5-3 s despues de la peticion
+    #      (medido por sus fechas: control :14, dentro8 :17, fuera :27), asi que un `wait 20` (1 s)
+    #      dejaba que el `setblock` siguiente entrara en la foto. 20 s de escena por 6 s de espera
+    #      es barato comparado con siete corridas persiguiendo un fantasma. (x_x)
+    foreach ($x in @(8, 40, 80, 120)) { $Cmds += ('setblock ' + $x + ' 299 40 minecraft:air;wait 1;') }
+    $Cmds += 'setblock 176 299 0 minecraft:air;wait 1;'
+    $Cmds += 'tp @s 8.5 299 46 180 8;wait 40;organellium shot control;wait 120;'
+    # [DELTA] R0 (2026-11-24): el CONTROL NEGATIVO (antorcha a 176 bloques, fuera de la caja) tambien
+    # necesita su chunk cargado: `setblock` en un chunk sin cargar falla EN SILENCIO y entonces la
+    # foto `fuera` mide "no hay antorcha" creyendo que mide "la caja no llega". Primero al sitio. (x_x)
+    $Cmds += 'tp @s 0.5 299 0.5 -90 3;wait 40;'
+    $Cmds += 'setblock 176 299 0 minecraft:torch;wait 20;'
     $dentro = @(8, 40, 80, 120)
     foreach ($x in $dentro) { $Cmds += ('setblock ' + $x + ' 299 40 minecraft:torch;wait 1;') }
     # La sonda lee el ATLAS (independiente del shader): a 3 bloques de cada antorcha.
@@ -1080,7 +1110,7 @@ elseif ($Escena -eq 'reemplazo') {
     $vistas += [ordered]@{ nombre = 'fuera'; x = 0.5; y = 299.0; z = 0.5; yaw = -90; pitch = 3 }
     foreach ($v in $vistas) {
         $Cmds += ('tp @s ' + $v.x + ' 299 ' + $v.z + ' ' + $v.yaw + ' ' + $v.pitch +
-            ';wait 30;organellium shot ' + $v.nombre + ';')
+            ';wait 40;organellium shot ' + $v.nombre + ';wait 60;')   # el wait de la captura (3 s)
     }
     $medidas = @()
     # el SUELO SIN LUZ: misma camara y mismo punto que `dentro8`, sin la antorcha
@@ -1625,6 +1655,32 @@ if ((Test-Path $saves) -and -not $KeepSaves) {
     Move-Item $saves ($saves + '.bak-' + (Get-Date -Format 'HHmmss')) -Force
 }
 if ($KeepSaves) {
+    # [DELTA] (2026-11-24) **LA CANTERA: `-KeepSaves` NO PUEDE DEPENDER DE QUE EL MUNDO YA ESTE.**
+    #
+    # POR QUE: generar el spawn de un mundo FRESCO es la unica fase del arranque que se cuelga
+    # (`Preparing spawn area` al 87 %, todos los hilos en park y `getTickingGenerated()` clavado:
+    # el server espera 529 chunks ticking que nadie produce). El banco NO la necesita: sus escenas se
+    # construyen en el aire. Con un mundo ya generado (cantera) el arranque lee de disco y no pasa
+    # por el pipeline de generacion, asi que ese cuelgue no puede tocar una corrida del banco.
+    #
+    # Uso: `run/saves.cantera/<nombre-del-mundo>/` es el molde; si el mundo no esta en `saves`, se
+    # copia de ahi. La cantera se crea UNA vez a partir de un mundo que ya cargo bien.
+    $mundoCantera = Join-Path (Join-Path $run 'saves.cantera') 'organellium-bench-' 
+    $hay = $false
+    if (Test-Path $saves) {
+        $hay = (Get-ChildItem $saves -Directory -ErrorAction SilentlyContinue | Measure-Object).Count -gt 0
+    }
+    if (-not $hay) {
+        $molde = Get-ChildItem (Join-Path $run 'saves.cantera') -Directory -ErrorAction SilentlyContinue | Select-Object -First 1
+        if ($molde) {
+            if (-not (Test-Path $saves)) { New-Item -ItemType Directory -Force -Path $saves | Out-Null }
+            Copy-Item -Recurse -Force $molde.FullName (Join-Path $saves $molde.Name)
+            Remove-Item -Force (Join-Path (Join-Path $saves $molde.Name) 'session.lock') -ErrorAction SilentlyContinue
+            Write-Host ('[captura] mundo COPIADO de la cantera: ' + $molde.Name + ' (arranque sin generar spawn)')
+        } else {
+            Write-Host '[captura] AVISO: no hay cantera y no hay mundo; esta corrida GENERA el spawn (puede colgarse)'
+        }
+    }
     Write-Host '[captura] mundo CONSERVADO (para medir el cache entre dos corridas)'
 }
 
