@@ -212,26 +212,15 @@ void main() {
     // Para el bloque de la propia antorcha: r = dist, g = reach, b = i255. Sano: (0, 14, 198).
     // Si dist sale enorme, `ep`/`blk` no coinciden; si reach=0, el nivel no llego; si i255=0 con
     // dist<reach, la curva falla. (x_x)
+    // [DELTA] S5-V27 (INSTRUMENTO, 2026-11-23) **LO QUE VE EL BUCLE PRINCIPAL, NO EL MARCADOR.**
+    // El marcador (antes de la guarda) veia los datos bien; el bucle de muestras es otro camino.
+    // Para la seccion (-3,12,1) y la vecina propia, publica en el tile 0: r = count, g = level,
+    // b = dist. Sano: (1, 14, 0). Si count=0, la lectura del bucle difiere de la del marcador;
+    // si dist>0, `ep` no cae en el bloque de la antorcha. (x_x)
     if (pc.filtrar == 8) {
-        if (sec.x == -3 && sec.y == 12 && sec.z == 1) {
-            int sT = orgRingSlot(sec);
-            uint u0 = emitters[uint(sT) * EMITTER_UINTS + 1u];
-            ivec3 ep = sec * 16 + ivec3(int(u0 & 15u), int((u0 >> 4) & 15u), int((u0 >> 8) & 15u));
-            ivec3 blk = sec * 16 + ivec3(0, 9, 0);
-            ivec3 d3 = blk - ep;
-            int dist = int(sqrt(float(d3.x * d3.x + d3.y * d3.y + d3.z * d3.z)));
-            int level = int((u0 >> 12) & 15u);
-            int reach = min(level, pc.range);
-            uint i255 = 0u;
-            if (dist < reach) {
-                uint w = uint(reach - dist);
-                uint den = 60u - 3u * w;
-                i255 = (den == 0u) ? 0u : (w * 255u) / den;
-            }
-            imageStore(fieldA, orgTileTexel(0, 0, 0, 0),
-                    uvec4(uint(min(dist, 255)), uint(reach), min(i255, 255u), 255u));
+        if (orgRingSlot(sec) == 0) {
+            return;                   // instrumento: deja libre el tile 0 para el marcador
         }
-        return;
     }
 
     ivec3 boxRel = sec - org;
@@ -490,6 +479,12 @@ void main() {
                             ivec3 d3 = blk - ep;
                             int d2 = d3.x * d3.x + d3.y * d3.y + d3.z * d3.z;   // `dot` entero no existe en GLSL 4.5
                             dist = int(sqrt(float(d2)));
+                        }
+                        // [DELTA] S5-V27: lo que ve ESTE bucle, en el tile 0 (ver arriba). (x_x)
+                        if (pc.filtrar == 8 && sec.x == -3 && sec.y == 12 && sec.z == 1
+                                && dx == 0 && dy == 0 && dz == 0 && e == 0u) {
+                            imageStore(fieldA, orgTileTexel(0, 0, 0, 0),
+                                    uvec4(min(count, 255u), uint(level), uint(min(dist, 255)), 255u));
                         }
                         if (dist >= reach) {
                             continue;
