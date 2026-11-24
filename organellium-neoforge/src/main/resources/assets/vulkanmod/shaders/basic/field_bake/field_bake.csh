@@ -188,6 +188,8 @@ void main() {
         uint cx = uint(pc.secX + 64) & 255u;
         uint cz = uint(pc.secZ + 64) & 255u;
         uint ox = uint(pc.orgX + 64) & 255u;
+        // [DELTA] S5-V10d: MARCA INCONDICIONAL. Si el tile de una seccion sigue a cero con esto, el
+        // dispatch NO SE EJECUTA (no es la guarda, ni el bucle, ni la sonda). (x_x)
         int tXs = sSent % TILES_PER_ROW;
         int tYs = sSent / TILES_PER_ROW;
         for (uint s = gl_LocalInvocationID.x; s < SAMPLES_PER_SECTION; s += 64u) {
