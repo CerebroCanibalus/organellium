@@ -1357,7 +1357,8 @@ public static final int ATLAS_H_TOTAL = ATLAS_H;
      * `#define`. `false` = el camino viejo (recorre las 27 siempre). (o_-)</p>
      */
     private static final boolean FILTRAR_VECINAS =
-            !"false".equalsIgnoreCase(System.getProperty("organellium.light.field.vecinas", "true"));
+            team.visceral.organellium.glue.config.OrganelliumFlags
+                    .getBoolean("organellium.light.field.vecinas", true);
     /** Coseno del borde del cono trasero: -0,5 = 120 grados de apertura total. */
     private static final float COS_TRASERO = -0.5f;
     /** Al girar mas de ~25 grados se vuelcan las diferidas (cos 25 = 0,906). */
