@@ -1305,7 +1305,9 @@ public final class SectionEmitters {
     /** [DELTA] S5-A3: el registro por SECCION (ver `VoxelOccupancyBuffer.HASH_SECCION`). (o_-) */
     private static final java.util.HashMap<Long, Long> HASH_SECCION = new java.util.HashMap<>();
 
-    private static final int HASH_SECCION_MAX = 8192;
+    // [DELTA] S5-V4 (2026-11-23): el mismo tope que su espejo de la ocupacion, DERIVADO de la caja
+    // (era 8192 con 8000 secciones: se vaciaba entero y el hash de medio mundo era indecidible). (x_x)
+    private static final int HASH_SECCION_MAX = VoxelOccupancyBuffer.SLOTS * 2;
 
     /** El ByteBuffer listo para `recordCopyCmd` (posicion 0, limite = BYTES). */
     public static ByteBuffer staging() {

@@ -178,10 +178,54 @@ public final class OrganelliumBloom {
      * el espejo de la reja). Se arma aqui y la GPU solo hace el splat: un problema de indices menos,
      * y la lista es determinista. Coste: un recorrido de 8000 slots por frame (~50 us). (o_-)</p>
      */
-    private static final int[] LISTA_CPU = new int[LISTA_UINTS];
-    private static final java.nio.ByteBuffer LISTA_STAGING =
+    private static final int[] LISTA_CPU = new int[LISTA_UINTS];    private static final java.nio.ByteBuffer LISTA_STAGING =
             java.nio.ByteBuffer.allocateDirect(LISTA_BYTES).order(java.nio.ByteOrder.LITTLE_ENDIAN);
-    private static final VoxelOcclusion.Opacidad GRID = VoxelOccupancyBuffer::opacidadRel;
+    /**
+     * [DELTA] S5-V4 (2026-11-23) **LA OPACIDAD CON AUTORIDAD.**
+     *
+     * <p>{@link VoxelOccupancyBuffer#opacidadRel} devuelve NADA ("aire") cuando la seccion no tiene
+     * dato. Para el BLOOM eso es letal: al reabrir un mundo casi toda la caja esta sin barrer, todos
+     * los rayos pasan y los halos de las cuevas se pintan ENCIMA del suelo (medido en la partida del
+     * General: 2.939 emisores, `enAlcance=2078`). La politica del proyecto para los shaders es la
+     * contraria -"un no lo se NO deja pasar luz"- y aqui se aplica la misma: sin dato, la seccion
+     * TAPA. El fallo seguro es "no hay halo", no "el halo atraviesa el muro". (x_x)</p>
+     *
+     * <p>El memo por seccion es lo que lo hace gratis: el DDA cruza ~25 secciones por rayo, no 150.
+     * (o_-)</p>
+     */
+    private static final class OpacidadConAutoridad implements VoxelOcclusion.Opacidad {
+        private int sx = Integer.MIN_VALUE;
+        private int sy;
+        private int sz;
+        private boolean tapa;
+
+        @Override
+        public int opacidad(int bx, int by, int bz) {
+            int cx = bx >> 4;
+            int cy = by >> 4;
+            int cz = bz >> 4;
+            if (cx != sx || cy != sy || cz != sz) {
+                sx = cx;
+                sy = cy;
+                sz = cz;
+                int slot = VoxelOccupancyBuffer.ringSlot(cx, cy, cz);
+                tapa = !VoxelOccupancyBuffer.slotAlDia(slot, cx, cy, cz)
+                        || !VoxelOccupancyBuffer.slotConDato(slot);
+            }
+            return tapa ? VoxelOccupancy.OPACO : VoxelOccupancyBuffer.opacidadRel(bx, by, bz);
+        }
+    }
+
+    private static final OpacidadConAutoridad GRID = new OpacidadConAutoridad();
+
+    // [DELTA] S5-V4 (2026-11-23): el monticulo de los TOPE mas cercanos y los contadores que el
+    // log publica (`lista`/`marcha`/`sinDato`): son lo que separa "no hay emisores" de "el march
+    // los tira" y de "la caja no tiene dato". (o_-)
+    private static final long[] CAND = new long[TOPE];
+    private static int candN;
+    private static int ultEnAlcance;
+    private static int ultMarcha;
+    private static int ultSinDato;
     // [DELTA] S5-P0 (2026-11-22): DERIVADO. Era el literal 1024 ("16 x 4 x 16"): si la caja crece, el
     // bloom recorre solo las 1.024 primeras secciones y las demas no tienen halo, sin avisar. Es la
     // landmine 163 (el mismo 1024 cableado) por otra puerta. (x_x)
@@ -433,11 +477,26 @@ public final class OrganelliumBloom {
      * <p>Filtro EXACTO el de la ley de la luz: nivel > 0, dentro de `alcance` de la camara y con
      * linea de vista (`VoxelOcclusion.transmitencia`, el espejo Java de la rejilla). Se guarda
      * `rel` (posicion RELATIVA A LA CAMARA, que es el espacio del MVP), el color, el nivel y la
-     * visibilidad. El formato es el que lee `bloom_splat.csh`: 8 uints por emisor. (o_-)</p>
+     * visibilidad. El formato es el que lee `bloom_splat.csh`: 8 uints por emisor.</p>
+     *
+     * <p>[DELTA] S5-V4 (2026-11-23) <b>DOS DEFECTOS MEDIDOS EN LA PARTIDA DEL GENERAL</b> (2.939
+     * emisores, `enAlcance=2078`):</p>
+     *
+     * <ol>
+     *   <li>El march leia "sin dato = AIRE" y al reabrir el mundo casi toda la caja esta sin
+     *       barrer, asi que TODOS los rayos pasaban y los halos de las cuevas se pintaban encima
+     *       del suelo. Ahora la opacidad es {@link OpacidadConAutoridad}: sin dato, tapa.</li>
+     *   <li>El tope de 128 se llenaba en ORDEN DE ANILLO, no de distancia: los 128 halos eran los
+     *       que primero caian en el barrido, no los que se ven. Ahora se eligen los 128 MAS
+     *       CERCANOS (monticulo acotado) y el march se paga solo por esos. (o_-)</li>
+     * </ol>
      */
     private static void construirLista(Vec3 cam) {
         java.util.Arrays.fill(LISTA_CPU, 0);
         int n = 0;
+        int enAlcance = 0;
+        int marcha = 0;
+        int sinDato = 0;
         int ox = VoxelOccupancyBuffer.originSx();
         if (ox != Integer.MIN_VALUE) {
             int oy = VoxelOccupancyBuffer.originSy();
@@ -449,8 +508,10 @@ public final class OrganelliumBloom {
             int camY = (int) Math.floor(cam.y);
             int camZ = (int) Math.floor(cam.z);
             double a2 = (double) ALCANCE * ALCANCE;
-            boolean lleno = false;
-            for (int slot = 0; slot < VoxelOccupancyBuffer.SLOTS && !lleno; slot++) {
+
+            // (1) LOS MAS CERCANOS: monticulo MAXIMO acotado, clave = dist2 << 32 | slot << 6 | e.
+            candN = 0;
+            for (int slot = 0; slot < VoxelOccupancyBuffer.SLOTS; slot++) {
                 int c = SectionEmitters.count(slot);
                 if (c <= 0) {
                     continue;
@@ -467,8 +528,7 @@ public final class OrganelliumBloom {
                 int wz = oz + Math.floorMod(rz - oz, bz);
                 for (int e = 0; e < c; e++) {
                     int u0 = SectionEmitters.packed(slot, 1 + e * 2);
-                    int level = (u0 >>> 12) & 15;
-                    if (level <= 0) {
+                    if (((u0 >>> 12) & 15) == 0) {
                         continue;
                     }
                     int ex = wx * 16 + (u0 & 15);
@@ -477,28 +537,60 @@ public final class OrganelliumBloom {
                     double dx = ex + 0.5 - cam.x;
                     double dy = ey + 0.5 - cam.y;
                     double dz = ez + 0.5 - cam.z;
-                    if (dx * dx + dy * dy + dz * dz > a2) {
+                    double d2 = dx * dx + dy * dy + dz * dz;
+                    if (d2 > a2) {
                         continue;
                     }
-                    int tr = VoxelOcclusion.transmitencia(GRID, camX, camY, camZ, ex, ey, ez, ESTRICTA);
-                    if (tr == 0) {
-                        continue;
-                    }
-                    int b = 1 + n * ENTRADA_UINTS;
-                    LISTA_CPU[b] = Float.floatToIntBits((float) dx);
-                    LISTA_CPU[b + 1] = Float.floatToIntBits((float) dy);
-                    LISTA_CPU[b + 2] = Float.floatToIntBits((float) dz);
-                    LISTA_CPU[b + 3] = SectionEmitters.packed(slot, 2 + e * 2);
-                    LISTA_CPU[b + 4] = level;
-                    LISTA_CPU[b + 5] = Float.floatToIntBits(tr / 255.0f);
-                    n++;
-                    if (n >= TOPE) {
-                        lleno = true;
-                        break;
-                    }
+                    enAlcance++;
+                    ofrecerCandidato((((long) (int) d2) << 32) | ((long) slot << 6) | (long) e);
                 }
             }
+
+            // (2) EL MARCH, SOLO POR LOS ELEGIDOS (los 128 mas cercanos).
+            for (int i = 0; i < candN; i++) {
+                long clave = CAND[i];
+                int slot = (int) ((clave & 0xFFFFFFFFL) >>> 6);
+                int e = (int) (clave & 63L);
+                int c = SectionEmitters.count(slot);
+                if (e >= c) {
+                    continue;
+                }
+                int u0 = SectionEmitters.packed(slot, 1 + e * 2);
+                int level = (u0 >>> 12) & 15;
+                if (level <= 0) {
+                    continue;
+                }
+                int rx = Math.floorMod(slot, bx);
+                int rest = slot / bx;
+                int rz = Math.floorMod(rest, bz);
+                int ry = Math.floorMod(rest / bz, by);
+                int wx = ox + Math.floorMod(rx - ox, bx);
+                int wy = oy + Math.floorMod(ry - oy, by);
+                int wz = oz + Math.floorMod(rz - oz, bz);
+                int ex = wx * 16 + (u0 & 15);
+                int ey = wy * 16 + ((u0 >>> 4) & 15);
+                int ez = wz * 16 + ((u0 >>> 8) & 15);
+                if (!VoxelOccupancyBuffer.slotConDato(slot)) {
+                    sinDato++;
+                }
+                int tr = VoxelOcclusion.transmitencia(GRID, camX, camY, camZ, ex, ey, ez, ESTRICTA);
+                if (tr == 0) {
+                    continue;
+                }
+                marcha++;
+                int b = 1 + n * ENTRADA_UINTS;
+                LISTA_CPU[b] = Float.floatToIntBits((float) (ex + 0.5 - cam.x));
+                LISTA_CPU[b + 1] = Float.floatToIntBits((float) (ey + 0.5 - cam.y));
+                LISTA_CPU[b + 2] = Float.floatToIntBits((float) (ez + 0.5 - cam.z));
+                LISTA_CPU[b + 3] = SectionEmitters.packed(slot, 2 + e * 2);
+                LISTA_CPU[b + 4] = level;
+                LISTA_CPU[b + 5] = Float.floatToIntBits(tr / 255.0f);
+                n++;
+            }
         }
+        ultEnAlcance = enAlcance;
+        ultMarcha = marcha;
+        ultSinDato = sinDato;
         LISTA_CPU[0] = n;
         // La CENTINELA del instrumento (`forma = 4/5`): el ultimo uint del buffer no lo usa nadie.
         LISTA_CPU[LISTA_UINTS - 1] = 0xBEEF;
@@ -507,6 +599,52 @@ public final class OrganelliumBloom {
             LISTA_STAGING.putInt(LISTA_CPU[i]);
         }
         LISTA_STAGING.flip();
+    }
+
+    /**
+     * [DELTA] S5-V4: el monticulo MAXIMO de {@link #TOPE} claves (las mas cercanas ganan). Con
+     * 2.078 candidatos esto son ~14k comparaciones, contra las 128 lineas de vista que se pagaban
+     * antes por los emisores que cayeran primero. (o_-)
+     */
+    private static void ofrecerCandidato(long clave) {
+        if (candN < TOPE) {
+            int i = candN++;
+            CAND[i] = clave;
+            while (i > 0) {
+                int p = (i - 1) >> 1;
+                if (CAND[p] >= CAND[i]) {
+                    break;
+                }
+                long t = CAND[p];
+                CAND[p] = CAND[i];
+                CAND[i] = t;
+                i = p;
+            }
+            return;
+        }
+        if (clave >= CAND[0]) {
+            return;                       // mas lejos que el peor de los elegidos (o_-)
+        }
+        CAND[0] = clave;
+        int i = 0;
+        while (true) {
+            int l = 2 * i + 1;
+            int r = l + 1;
+            int m = i;
+            if (l < TOPE && CAND[l] > CAND[m]) {
+                m = l;
+            }
+            if (r < TOPE && CAND[r] > CAND[m]) {
+                m = r;
+            }
+            if (m == i) {
+                break;
+            }
+            long t = CAND[m];
+            CAND[m] = CAND[i];
+            CAND[i] = t;
+            i = m;
+        }
     }
 
     private static void dibujar(RenderLevelStageEvent event, Minecraft mc) {        int w = mc.getWindow().getWidth();
@@ -535,10 +673,12 @@ public final class OrganelliumBloom {
         camaraN++;
         if (camaraN % 60 == 1) {
             var ojo = mc.player == null ? null : mc.player.getEyePosition();
-            LOGGER.info("[bloom] camara: main=({}, {}, {}) ojo=({}, {}, {}) alcance={}b enCaja={} | {}",
+            LOGGER.info("[bloom] camara: main=({}, {}, {}) ojo=({}, {}, {}) alcance={}b enCaja={}"
+                            + " | lista={} marcha={} sinDato={} | {}",
                     cam.x, cam.y, cam.z,
                     ojo == null ? 0.0 : ojo.x, ojo == null ? 0.0 : ojo.y, ojo == null ? 0.0 : ojo.z,
-                    ALCANCE, SectionEmitters.totalInBox(), filtroLista(cam));
+                    ALCANCE, SectionEmitters.totalInBox(), LISTA_CPU[0], ultMarcha, ultSinDato,
+                    filtroLista(cam));
         }
         VkCommandBuffer cb = Renderer.getCommandBuffer();
 

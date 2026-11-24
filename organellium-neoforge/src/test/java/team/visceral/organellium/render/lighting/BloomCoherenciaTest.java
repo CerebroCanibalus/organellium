@@ -203,17 +203,26 @@ class BloomCoherenciaTest {
      */
     @Test
     void elHaloSeApagaConLaMismaOclusionQueLaLuz() throws Exception {
-        // [DELTA] S5-V3i (2026-11-23): la LISTA se arma en la CPU (landmine 208), asi que la puerta
-        // mira el Java: la MISMA ley de oclusion (`VoxelOcclusion.transmitencia`), la MISMA rejilla
-        // (`opacidadRel`) y el MISMO flag de estricta. El splat sigue leyendo y multiplicando `vis`.
+        // [DELTA] S5-V4 (2026-11-23): ademas de la MISMA ley y la MISMA rejilla, la lista tiene que
+        // tener AUTORIDAD sobre el dato. `opacidadRel` devuelve AIRE cuando la seccion no tiene dato;
+        // usada a secas, al reabrir un mundo casi toda la caja esta sin barrer y los halos de las
+        // cuevas se pintan encima del suelo (medido: 2.939 emisores, `enAlcance=2078`). La puerta
+        // exige las dos preguntas de la mascara: el slot es de ESTA seccion (`slotAlDia`) y su
+        // rejilla es DATO del mundo (`slotConDato`). (x_x)
         String splat = shader("basic/bloom_splat/bloom_splat.csh");
         assertTrue(splat.contains("lista[b + 5u]"), "el splat tiene que leer la visibilidad");
         assertTrue(splat.contains("* vis"), "y multiplicar el halo por ella");
         String java = leer(JAVA.resolve("OrganelliumBloom.java"));
         assertTrue(java.contains("VoxelOcclusion.transmitencia(GRID"),
                 "la lista tiene que usar la MISMA funcion de oclusion que la luz");
-        assertTrue(java.contains("VoxelOccupancyBuffer::opacidadRel"),
+        assertTrue(java.contains("VoxelOccupancyBuffer.opacidadRel("),
                 "y la MISMA rejilla de ocupacion");
+        assertTrue(java.contains("slotAlDia("),
+                "sin dato el slot puede ser de OTRA seccion: hay que preguntar por la identidad");
+        assertTrue(java.contains("slotConDato("),
+                "y por el DATO: 'no lo se' NO deja pasar luz (la politica de los shaders)");
+        assertTrue(java.contains("VoxelOccupancy.OPACO"),
+                "y sin dato la respuesta es TAPA (el fallo seguro es 'no hay halo')");
         assertTrue(java.contains("ESTRICTA"), "el MISMO flag de oclusion estricta");
     }
 

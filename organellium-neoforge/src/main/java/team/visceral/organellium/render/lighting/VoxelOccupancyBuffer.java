@@ -162,7 +162,16 @@ public final class VoxelOccupancyBuffer {
      */
     private static final java.util.HashMap<Long, Long> HASH_SECCION = new java.util.HashMap<>();
 
-    private static final int HASH_SECCION_MAX = 8192;
+    /**
+     * [DELTA] S5-V4 (2026-11-23) **EL TOPE DEL MAPA NO PUEDE SER MENOR QUE LA CAJA.**
+     *
+     * <p>Era 8192 con 8000 secciones en la caja y el halo pidiendo ademas las de fuera: se llenaba y
+     * se VACIABA entero cada pocas secciones, asi que el hash de medio mundo era indecidible. MEDIDO
+     * en la partida del General: `sinDato=7196` de 8000 y `hit=4.1%` del cache de disco (que sin
+     * hash no puede decidir y hornea otra vez). Se deriva de la caja (2x) para que agrandarla no
+     * vuelva a dejar el tope corto (landmine 175/186: el mismo numero en dos sitios). (x_x)</p>
+     */
+    private static final int HASH_SECCION_MAX = SLOTS * 2;
 
     /** [DELTA] S5-A3: apunta el hash de contenido de una seccion (o lo olvida si no hubo dato). (o_-) */
     private static void recordarHash(int sx, int sy, int sz, long h) {
@@ -239,6 +248,19 @@ public final class VoxelOccupancyBuffer {
     public static boolean slotAlDia(int rslot, int sx, int sy, int sz) {
         return rslot >= 0 && rslot < SLOTS
                 && slotStamp[rslot] == SectionEmitters.sectionStamp(sx, sy, sz);
+    }
+
+    /**
+     * [DELTA] S5-V4 (2026-11-23) <b>LA GRILLA DE ESTE SLOT, ?ES DATO DEL MUNDO O EL VACIO DE
+     * CORTESIA?</b>
+     *
+     * <p>{@code refreshSection} manda la seccion VACIA cuando el chunk no esta cargado (perder
+     * sombra es el error que se acepta y se diagnostica). Pero un consumidor que decide "?esto
+     * tapa?" no puede confundir ese vacio con aire medido: es la misma politica que la mascara de
+     * validez de la GPU, "un no lo se NO deja pasar luz". (x_x)</p>
+     */
+    public static boolean slotConDato(int rslot) {
+        return rslot >= 0 && rslot < SLOTS && slotDato[rslot];
     }
 
     /**
