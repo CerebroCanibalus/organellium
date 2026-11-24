@@ -459,17 +459,16 @@ void main() {
         // que lo que se ve ES el pixel real, no otra rama. Es el instrumento que separa "vale 0,71"
         // de "vale 0". (x_x)
         if (u_OrgField.w > 0.2 && u_OrgField.w < 0.3) {
-            // [DELTA] R0 (2026-11-24) **EL SLOT QUE EL VERTICE MUESTREA, Y SU `rel`.** Es el
-            // ultimo eslabon: si el slot no es el que calcula la sonda, el dato existe y se lee de
-            // otra seccion (por eso la luz no depende del emisor y aparece un resplandor calido de
-            // una lava que esta a 150 bloques por debajo).
-            //   R = slot / 8000   (el de la seccion de ESTE vertice, el que el muestreo usa)
-            //   G = (rel.y) / 320  (el bloque dentro de la caja en Y)
-            //   B = (rel.z) / 320
-            vec3 relV = preWavePos - u_OrgField.xyz;
-            ivec3 secV = ivec3(floor(relV * (1.0 / 16.0))) + ivec3(u_OrgFieldSec.xyz);
-            lightCol = vec3(float(orgRingSlot(secV)) / 8000.0,
-                    relV.y / float(ORG_BOX_Y * 16), relV.z / float(ORG_BOX_Z * 16));
+            // [DELTA] R0 (2026-11-24) **DONDE VIVEN LOS DOS NIVELES DE LUZ EN EL VERTICE.**
+            // Se pintan cuatro candidatos, cada uno normalizado a 0..1, para leerlos de la foto:
+            //   R = (UV2.x >> 4) & 15   -> el nivel de BLOQUE si UV2.x lo lleva en el nibble alto
+            //   G = (UV2.y >> 4) & 15   -> el nivel de CIELO si UV2.y lo lleva en el nibble alto
+            //   B = (Position.a >> 16) & 15 -> el cielo si el pack es (sky << 16) | block
+            // En un suelo a cielo abierto y a medianoche: bloque = 0 y cielo = 15. (x_x)
+            float r1 = float((int(UV2.x) >> 4) & 15) / 15.0;
+            float g1 = float((int(UV2.y) >> 4) & 15) / 15.0;
+            float b1 = float((int(Position.a) >> 16) & 15) / 15.0;
+            lightCol = vec3(r1, g1, b1);
         }
 
         // [DELTA] LUMINA (2026-10-21): EL TINTE DEL BLOQUE.
