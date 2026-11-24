@@ -1359,6 +1359,11 @@ public static final int ATLAS_H_TOTAL = ATLAS_H;
     private static final boolean FILTRAR_VECINAS =
             team.visceral.organellium.glue.config.OrganelliumFlags
                     .getBoolean("organellium.light.field.vecinas", true);
+    /** [DELTA] S5-V35 (instrumento): el horneado publica lo que ve el bucle en el tile 0. (o_-) */
+    private static final boolean SONDA_SLOT =
+            team.visceral.organellium.glue.config.OrganelliumFlags
+                    .getBoolean("organellium.light.field.sondaBucle", false);
+
     /** Coseno del borde del cono trasero: -0,5 = 120 grados de apertura total. */
     private static final float COS_TRASERO = -0.5f;
     /** Al girar mas de ~25 grados se vuelcan las diferidas (cos 25 = 0,906). */
@@ -4785,7 +4790,9 @@ public static final int ATLAS_H_TOTAL = ATLAS_H;
                 PUSH.putInt(PENUMBRA_MODO);
                 // [DELTA] S5-B1: 1 = pre-pase de vecinas (default); 0 = el camino viejo (27 siempre).
                 // Va en el push para que el A/B sea UNA corrida y no un recompilado. (o_-)
-                PUSH.putInt(FILTRAR_VECINAS ? 1 : 0);
+                // [DELTA] S5-V35: bit 0 = filtro de vecinas, bit 3 = instrumento (9 = filtro ON,
+                // 8 = filtro APAGADO, los dos con marcador). (o_-)
+                PUSH.putInt(SONDA_SLOT ? (FILTRAR_VECINAS ? 9 : 8) : (FILTRAR_VECINAS ? 1 : 0));
                 PUSH.flip();
                 bakePipeline.pushConstants(cb, PUSH);
 

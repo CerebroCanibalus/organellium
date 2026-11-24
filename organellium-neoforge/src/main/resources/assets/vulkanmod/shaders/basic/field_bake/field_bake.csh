@@ -179,6 +179,9 @@ void main() {
     // [DELTA] F0: la seccion de MUNDO que se hornea y la origen de la CAJA (secciones de mundo).
     ivec3 sec = ivec3(pc.secX, pc.secY, pc.secZ);
     ivec3 org = ivec3(pc.orgX, pc.orgY, pc.orgZ);
+    if ((pc.filtrar & 8u) != 0u && orgRingSlot(sec) == 0) {
+        return;                       // instrumento: deja libre el tile 0
+    }
     ivec3 boxRel = sec - org;
     if (boxRel.x < 0 || boxRel.x >= BOX_X || boxRel.y < 0 || boxRel.y >= BOX_Y
             || boxRel.z < 0 || boxRel.z >= BOX_Z) {
@@ -245,10 +248,10 @@ void main() {
     if (gl_LocalInvocationID.x == 0u) {
         // [DELTA] S5-B1: con `filtrar == 0` (el brazo viejo del A/B) todas las vecinas quedan
         // encendidas y el bucle recorre las 27, como antes del pre-pase. (o_-)
-        vecinasOk = (pc.filtrar == 0u || nb > 1) ? 0xFFFFFFFFu : 0u;
+        vecinasOk = ((pc.filtrar & 1u) == 0u || nb > 1) ? 0xFFFFFFFFu : 0u;
     }
     barrier();
-    if (nb == 1 && pc.filtrar != 0u) {
+    if (nb == 1 && (pc.filtrar & 1u) != 0u) {
         uint d = gl_LocalInvocationID.x;
         if (d < 27u) {
             int dx = int(d % 3u) - 1;
@@ -439,6 +442,15 @@ void main() {
                             ivec3 d3 = blk - ep;
                             int d2 = d3.x * d3.x + d3.y * d3.y + d3.z * d3.z;   // `dot` entero no existe en GLSL 4.5
                             dist = int(sqrt(float(d2)));
+                        }
+                        // [DELTA] S5-V35 (INSTRUMENTO, 2026-11-24) **LO QUE VE EL BUCLE, EN LA
+                        // MUESTRA DEL BLOQUE DE LA ANTORCHA.** r = count, g = level, b = dist.
+                        // Sano: (1, 14, 0). Con el filtro de vecinas APAGADO (filtrar & 1 == 0). (x_x)
+                        if ((pc.filtrar & 8u) != 0u && sec.x == -3 && sec.y == 12 && sec.z == 1
+                                && dx == 0 && dy == 0 && dz == 0
+                                && lx == 0 && ly == 9 && lz == 0) {
+                            imageStore(fieldA, orgTileTexel(0, 0, 0, 0),
+                                    uvec4(min(count, 255u), uint(level), uint(min(dist, 255)), 255u));
                         }
                         if (dist >= reach) {
                             continue;
