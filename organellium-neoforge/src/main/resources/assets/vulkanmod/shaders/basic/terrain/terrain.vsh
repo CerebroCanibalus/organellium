@@ -197,7 +197,7 @@ void main() {
         vec4 fldC = orgFieldMaskTerreno(preWavePos);
         float autC = smoothstep(0.0, 0.10, clamp(fldC.a, 0.0, 1.0));
         float colaC1 = 0.0;             // [DELTA] S3: la cola no existe
-        float vanC = dot(sample_lightmap2(Sampler2, Position.a).rgb, vec3(0.299, 0.587, 0.114));
+        float vanC = dot(sample_lightmap2(Sampler2, orgLuzUV2(uint(UV2.x), uint(UV2.y))).rgb, vec3(0.299, 0.587, 0.114));
         vec3 grisC = vec3(vanC * 0.6);
         float proC = clamp(dot(fldC.rgb, ORG_LUM) * ORG_LEY_GANANCIA, 0.0, 1.0);
         lightCol = (autC > 0.5)
@@ -211,7 +211,7 @@ void main() {
         // El fragment (w > 1.5) los pinta CRUDOS (sin textura ni tinte): lo que se ve ES el dato. (o_-)
         vec4 fldCrudo = orgFieldMaskTerreno(preWavePos);
         float lumaCruda = dot(fldCrudo.rgb, vec3(0.299, 0.587, 0.114));
-        float nivelVa = float(bitfieldExtract(uint(Position.a), 4, 4)) / 15.0;
+        float nivelVa = float(bitfieldExtract(uint(UV2.x), 4, 4)) / 15.0;
         lightCol = vec3(fldCrudo.a, lumaCruda, nivelVa);
     } else if (u_OrgField.w > 2.5) {
         // [DELTA] P8-bis (2026-10-21): EL MODO DEBUG DE LA SOMBRA: la MASCARA (1 = sin sombra;
@@ -222,7 +222,7 @@ void main() {
         vec4 fldDbg = orgFieldMaskTerreno(preWavePos);
         lightCol = fldDbg.rgb * 3.0 + vec3(0.0, 0.0, 0.2);
     } else if (u_FieldSky > 0.5) {
-        vec3 skyTerm = sample_lightmap_sky(Sampler2, Position.a).rgb;
+        vec3 skyTerm = sample_lightmap_sky(Sampler2, orgLuzUV2(uint(UV2.x), uint(UV2.y))).rgb;
         vec4 fld = orgFieldMaskTerreno(preWavePos);
         // [DELTA] (2026-11-15) LUMINA DISPERSA: SI EL BRICK DE ESTE BLOQUE ESTA AL DIA, SU LUZ MANDA.
         //
@@ -327,7 +327,7 @@ void main() {
         // normal y el modo 6 parece no hacer nada: costo una corrida).
         // El termino de BLOQUE de vanilla (el fallback fuera de la caja): `full - sky` es exactamente la
         // parte de bloque (la tabla es max(bloque, cielo) + ambiente => la diferencia es la de bloque).
-        vec3 full = sample_lightmap2(Sampler2, Position.a).rgb;
+        vec3 full = sample_lightmap2(Sampler2, orgLuzUV2(uint(UV2.x), uint(UV2.y))).rgb;
         vec3 blockTerm = max(vec3(0.0), full - skyTerm);
         // [DELTA] R0 (2026-11-24) **EL INSTRUMENTO DEL REEMPLAZO (`u_OrgField.w = 0.5`).**
         // Con `organellium.light.sinVanilla=true` la pata de BLOQUE de vanilla vale cero y el pixel
@@ -459,16 +459,11 @@ void main() {
         // que lo que se ve ES el pixel real, no otra rama. Es el instrumento que separa "vale 0,71"
         // de "vale 0". (x_x)
         if (u_OrgField.w > 0.2 && u_OrgField.w < 0.3) {
-            // [DELTA] R0 (2026-11-24) **DONDE VIVEN LOS DOS NIVELES DE LUZ EN EL VERTICE.**
-            // Se pintan cuatro candidatos, cada uno normalizado a 0..1, para leerlos de la foto:
-            //   R = (UV2.x >> 4) & 15   -> el nivel de BLOQUE si UV2.x lo lleva en el nibble alto
-            //   G = (UV2.y >> 4) & 15   -> el nivel de CIELO si UV2.y lo lleva en el nibble alto
-            //   B = (Position.a >> 16) & 15 -> el cielo si el pack es (sky << 16) | block
-            // En un suelo a cielo abierto y a medianoche: bloque = 0 y cielo = 15. (x_x)
-            float r1 = float((int(UV2.x) >> 4) & 15) / 15.0;
-            float g1 = float((int(UV2.y) >> 4) & 15) / 15.0;
-            float b1 = float((int(Position.a) >> 16) & 15) / 15.0;
-            lightCol = vec3(r1, g1, b1);
+            // [DELTA] R0 (2026-11-24): los TRES TERMINOS del pixel, crudos (el fragment los pinta tal
+            // cual para `w` en (0.2, 0.3)).   R = CIELO ? G = NUESTRO ? B = TOTAL entregado.
+            vec3 cieloC = Color.rgb * skyTerm;
+            vec3 propioC = brillo * tinte;
+            lightCol = vec3(dot(cieloC, ORG_LUM), dot(propioC, ORG_LUM), dot(total, ORG_LUM));
         }
 
         // [DELTA] LUMINA (2026-10-21): EL TINTE DEL BLOQUE.
@@ -498,7 +493,7 @@ void main() {
         // la sombra del sol no se aplica (el kill-switch deja el mundo como estaba).
         vSkyPart = Color.rgb * skyTerm;
     } else {
-        lightCol = Color.rgb * sample_lightmap2(Sampler2, Position.a).rgb;
+        lightCol = Color.rgb * sample_lightmap2(Sampler2, orgLuzUV2(uint(UV2.x), uint(UV2.y))).rgb;
     }
     // [DELTA] LUMINA 2.0 P2 (2026-11-18): EL INSTRUMENTO DE LA COBERTURA, AL FINAL.
     //

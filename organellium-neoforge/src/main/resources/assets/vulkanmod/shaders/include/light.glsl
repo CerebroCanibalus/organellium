@@ -27,6 +27,22 @@ vec4 sample_lightmap2(sampler2D lightMap, uint uv) {
     return texelFetch(lightMap, lm, 0);
 }
 
+// [DELTA] R0 (2026-11-24) **LA LUZ DEL VERTICE, EMPAQUETADA COMO LA ESPERAN LOS MUESTREOS.**
+//
+// MEDIDO en la escena `reemplazo` con el instrumento de packing (un suelo a cielo abierto de
+// medianoche): `UV2.x >> 4` da el nivel de BLOQUE (10,4 / 8,7 / 6,4 alrededor de una antorcha) y
+// `UV2.y >> 4` el de CIELO (15,0 a cielo abierto). `Position.a` NO lleva luz: sus bits 16..19
+// valen 15 SIEMPRE (es el peso del viento, `heightWeight`).
+//
+// Y el terreno muestreaba con `Position.a` => bits 4..7 = 0 y 12..15 = 0 => **siempre el texel
+// (0,0)**: el cielo del terreno era una constante oscura y el termino de bloque era CERO. Todo lo
+// que se veia lo ponia el campo, y por eso el campo parecia "sobrepuesto" a vanilla: era la unica
+// luz. Esta funcion reconstruye el par que `sample_lightmap2`/`sample_lightmap_sky` esperan
+// (bloque en bits 4..7, cielo en bits 12..15). (x_x)
+uint orgLuzUV2(uint uvx, uint uvy) {
+    return (uvx & 0xF0u) | (uvy << 8u);
+}
+
 // [DELTA] C2-fix (2026-10-19): LA COLUMNA DE CIELO -- el TERRENO no lee el eje de BLOQUE.
 //
 // POR QUE EXISTE: el nivel de bloque lo lleva el CAMPO DE IRRADIANCIA (que ademas tiene color,
