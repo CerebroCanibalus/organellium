@@ -1012,44 +1012,64 @@ elseif ($Escena -eq 'halos-tapado') {
 elseif ($Escena -eq 'reemplazo') {
     # =========== R0: QUE CUBRE EL CAMPO CUANDO VANILLA SE APAGA (2026-11-24) ===========
     #
-    # Con `organellium.light.sinVanilla=true` (u_OrgField.w = 9) la luz de BLOQUE de vanilla vale
-    # CERO en el pixel: la foto dice QUE CUBRE nuestro campo. Es la medida que dimensiona el trabajo
-    # del dueno unico (plan `docs/plans/luz-estado-unico.md`, seccion 8, paso 1 del orden).
+    # Con `organellium.light.sinVanilla=true` (u_OrgField.w = 9) la pata de BLOQUE de vanilla vale
+    # CERO en el pixel: un charco que se vea es NUESTRO. Es la medida que dimensiona el trabajo del
+    # dueno unico (plan `docs/plans/luz-estado-unico.md` 8, paso 1 del orden).
     #
-    #   - antorchas a 8, 40, 80, 120 y 156 bloques (DENTRO de la caja: 20 secciones centradas en la
-    #     seccion del jugador = bloques -160..159): el campo TIENE que pintar su charco;
-    #   - una antorcha a 176 (FUERA de la caja): CONTROL NEGATIVO. Si se enciende, la composicion NO
-    #     esta apagando vanilla y el instrumento miente.
+    # OJO AL MONTAJE (la primera version de esta escena estaba MAL y se tiro): mirando A LO LARGO de
+    # una fila de antorchas, todos los charcos caen en el MISMO rayo de la camara y se pisan (un
+    # charco de 15 bloques a 40 bloques son 290 px: tapa el de 60). Por eso:
+    #   - CONTROL POSITIVO: cuatro antorchas a 8/40/80/120 en una fila a z=40, y UNA FOTO POR
+    #     ANTORCHA con la camara 6 bloques al sur: el charco llena la ventana y no hay otra fuente.
+    #   - CONTROL NEGATIVO: un pasillo largo hacia +X con UNA sola antorcha a 176. Con la camara en
+    #     el origen la caja cubre las secciones -10..9 (bloques -160..159), asi que esa antorcha
+    #     queda FUERA, y a 175 bloques su charco serian 66 px: si se enciende, la composicion no
+    #     esta apagando vanilla. Nada mas en ese rayo (la fila de z=40 queda a 40 bloques del eje).
     #
-    # A MEDIANOCHE: de dia el cielo tapa el hueco y la medida miente (8.3 del plan). La niebla
-    # empieza a 0,70 x 256 = 179 bloques, asi que el control a 176 entra justo; con margen,
-    # `-ExtraD "-Dorganellium.fog.inicio=0.95"` (ya esta en la lista blanca del kts).
+    # A MEDIANOCHE: de dia el cielo tapa el hueco y la medida miente (8.3 del plan). La niebla se
+    # corre a 0,95 con `-ExtraD "-Dorganellium.fog.inicio=0.95"` para que los 175 bloques no
+    # caigan en la banda de niebla (0,70 x 256 = 179).
     #
-    # El verificador NO usa umbrales absolutos: cada charco se compara contra el SUELO SIN LUZ de
-    # la misma foto (el punto a 20 bloques de las dos antorchas vecinas). Una escena se juzga con su
-    # propio control (landmine 16). (o_-)
+    # El verificador mide la MEDIANA de una ventana de +-20 px sobre el punto proyectado (robusta a
+    # las estrellas, que son pixeles sueltos). (o_-)
     $Cmds = ('gamerule sendCommandFeedback false;gamerule doDaylightCycle false;' +
         'gamerule randomTickSpeed 0;gamerule doMobSpawning false;' +
         'time set midnight;weather clear;gamemode spectator;wait 20;')
-    # Pasillo de 195x8x11 = 17.160 bloques (el tope de /fill es 32.768 y lo rechaza EN SILENCIO:
-    # landmine 178). Plataforma en 198 => la superficie es y=199, que es donde se apoyan las
-    # antorchas y el plano que se proyecta en la foto.
-    $Cmds += 'fill -8 199 -5 186 206 5 minecraft:air;wait 2;'
-    $Cmds += 'fill -8 198 -5 186 198 5 minecraft:smooth_stone;wait 3;'
-    $lucesX = @(8, 40, 80, 120, 156, 176)
-    foreach ($x in $lucesX) {
-        $Cmds += ('setblock ' + $x + ' 199 0 minecraft:torch;wait 1;')
+    # Pasillo del control negativo: 199 x 8 x 11 = 17.512 bloques (el tope de /fill es 32.768 y lo
+    # rechaza EN SILENCIO: landmine 178). La plataforma va en 198, la superficie es y=199.
+    $Cmds += 'fill -8 199 -5 190 206 5 minecraft:air;wait 2;'
+    $Cmds += 'fill -8 198 -5 190 198 5 minecraft:smooth_stone;wait 3;'
+    $Cmds += 'setblock 176 199 0 minecraft:torch;wait 1;'
+    # La fila del control positivo: 139 x 8 x 11 = 12.232 bloques.
+    $Cmds += 'fill -8 199 35 130 206 45 minecraft:air;wait 2;'
+    $Cmds += 'fill -8 198 35 130 198 45 minecraft:smooth_stone;wait 3;'
+    $dentro = @(8, 40, 80, 120)
+    foreach ($x in $dentro) { $Cmds += ('setblock ' + $x + ' 199 40 minecraft:torch;wait 1;') }
+    # La sonda lee el ATLAS (independiente del shader): a 3 bloques de cada antorcha.
+    $sondas = @()
+    foreach ($x in $dentro) {
+        $Cmds += ('organellium lumina sonda ' + $x + ' 199 43 6;wait 20;')
+        $sondas += [ordered]@{ x = $x; y = 199; z = 43; emisor = $x }
     }
-    # La sonda lee el ATLAS (independiente del shader): dice si el campo HORNEADO tiene dato en cada
-    # charco. Un punto a 3 bloques de la antorcha, en el suelo.
-    foreach ($x in $lucesX) {
-        $Cmds += ('organellium lumina sonda ' + ($x + 3) + ' 199 3 6;wait 20;')
+    $Cmds += 'organellium lumina sonda 179 199 0 6;wait 20;'
+    $sondas += [ordered]@{ x = 179; y = 199; z = 0; emisor = 176 }
+    # Las fotos: una por antorcha de dentro (6 bloques al sur, mirando al norte) y la de fuera.
+    $vistas = @()
+    foreach ($x in $dentro) {
+        $vistas += [ordered]@{ nombre = ('dentro' + $x); x = ($x + 0.5); y = 199.0; z = 46.0;
+            yaw = 180; pitch = 8 }
     }
-    $Cmds += 'tp @s 0.5 199 0.5 -90 3;wait 40;organellium shot reemplazo;'
-    # Segunda foto: la camara 40 bloques al OESTE. La caja se mueve con el jugador, asi que ahora
-    # 156 y 176 caen FUERA: si el borde se mueve con el jugador, se ve aqui (es el defecto que el
-    # nivel grueso tiene que quitar).
-    $Cmds += 'tp @s -40.5 199 0.5 -90 3;wait 30;organellium shot borde;'
+    $vistas += [ordered]@{ nombre = 'fuera'; x = 0.5; y = 199.0; z = 0.5; yaw = -90; pitch = 3 }
+    foreach ($v in $vistas) {
+        $Cmds += ('tp @s ' + $v.x + ' 199 ' + $v.z + ' ' + $v.yaw + ' ' + $v.pitch +
+            ';wait 30;organellium shot ' + $v.nombre + ';')
+    }
+    $medidas = @()
+    foreach ($x in $dentro) {
+        $medidas += [ordered]@{ vista = ('dentro' + $x); x = ($x + 0.5); y = 199; z = 42.0;
+            espera = 'charco' }
+    }
+    $medidas += [ordered]@{ vista = 'fuera'; x = 176.5; y = 199; z = 2.5; espera = 'oscuro' }
 
     $ticksEscena = 0
     foreach ($paso in $Cmds.Split(';')) {
@@ -1062,26 +1082,23 @@ elseif ($Escena -eq 'reemplazo') {
         ' s a 20 tps (sin contar la carga)')
 
     $listaEmisores = @()
-    foreach ($x in $lucesX) { $listaEmisores += [ordered]@{ x = $x; y = 199; z = 0 } }
-    $puntos = @()
-    foreach ($x in $lucesX) { $puntos += [ordered]@{ x = $x; y = 199; z = 4; emisor = $x } }
-    $puntos += [ordered]@{ x = 60; y = 199; z = 4; emisor = -1 }
+    foreach ($x in $dentro) { $listaEmisores += [ordered]@{ x = $x; y = 199; z = 40 } }
+    $listaEmisores += [ordered]@{ x = 176; y = 199; z = 0 }
     $layout = [ordered]@{
-        camara = [ordered]@{ x = 0.5; y = 199.0; z = 0.5; pitch = 3.0; fov = 70.0;
-            foto = 1920; fila = 1080 }
-        vistas = @(
-            [ordered]@{ nombre = 'reemplazo'; yaw = -90; ojoX = 0.5 },
-            [ordered]@{ nombre = 'borde'; yaw = -90; ojoX = -40.5 }
-        )
+        fov = 70.0
+        foto = 1920
+        fila = 1080
+        vistas = $vistas
+        medidas = $medidas
         emisores = $listaEmisores
-        puntos = $puntos
+        sondas = $sondas
         ticks = $ticksEscena
     }
     $rutaJson = Join-Path $outdir 'escena.json'
     [System.IO.File]::WriteAllText($rutaJson, ($layout | ConvertTo-Json -Depth 8),
         (New-Object System.Text.UTF8Encoding($false)))
     Write-Host ('[captura] layout -> ' + $rutaJson)
-    Write-Host ('[captura] escena=reemplazo (6 antorchas: 5 dentro de la caja y 1 fuera, a medianoche)')
+    Write-Host ('[captura] escena=reemplazo (4 antorchas dentro con una foto cada una, 1 fuera)')
 }
 elseif ($Escena -eq 'noche') {
     # Meseta de 25x25 a medianoche. Cuatro antorchas (union de charcos), alma azul y linterna blanca,

@@ -97,6 +97,9 @@ public final class ValidezSlots {
      * 0,1 ms, y solo cuando el jugador cambia de seccion. (⌒‿⌒)</p>
      */
     public static void recalcular(int ox, int oy, int oz) {
+        // [DELTA] F0 (2026-11-24): la foto se toma ENTERA en cada recorrido, asi que el contador
+        // dice "de las 8.000, cuantas y por que" y no un acumulado que no se puede comparar. (o_-)
+        EstadoSeccion.reiniciar();
         for (int pos = 0; pos < SLOTS; pos++) {
             int x = pos % VoxelOccupancyBuffer.BOX_X;
             int rest = pos / VoxelOccupancyBuffer.BOX_X;
@@ -107,10 +110,14 @@ public final class ValidezSlots {
             int sz = oz + z;
             int slot = VoxelOccupancyBuffer.ringSlot(sx, sy, sz);
             int v = 0;
-            if (VoxelOccupancyBuffer.slotAlDia(slot, sx, sy, sz)) {
+            // [DELTA] F0 (2026-11-24): los dos bits salen de la PUERTA UNICA y el motivo se cuenta.
+            // La conducta es la misma: `tieneOcupacion` == slotAlDia + slotConDato, y el bit de
+            // emisores es el del sello. (o_-)
+            EstadoSeccion.contar(EstadoSeccion.estado(slot, sx, sy, sz));
+            if (EstadoSeccion.tieneOcupacion(slot, sx, sy, sz)) {
                 v |= BIT_OCUPACION;
             }
-            if (SectionEmitters.slotAlDia(slot, sx, sy, sz)) {
+            if (EstadoSeccion.tieneEmisores(slot, sx, sy, sz)) {
                 v |= BIT_EMISORES;
             }
             if (STAGING.get(slot) != v) {

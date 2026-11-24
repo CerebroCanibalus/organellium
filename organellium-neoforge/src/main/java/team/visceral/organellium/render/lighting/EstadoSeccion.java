@@ -1,0 +1,113 @@
+// [DELTA] F0 (2026-11-24)
+package team.visceral.organellium.render.lighting;
+
+/**
+ * [DELTA] F0 (2026-11-24) **UNA SOLA PUERTA PARA LA PREGUNTA "ESTA SECCION SIRVE?", Y UN CONTADOR
+ * POR CADA MOTIVO DEL "NO".**
+ *
+ * <p><b>POR QUE.</b> Hoy la misma pregunta la contestan cinco predicados con nombre
+ * ({@code VoxelOccupancyBuffer.slotAlDia}, {@code slotConDato}, {@code SectionEmitters.slotAlDia},
+ * {@code OrganelliumField.vecindadLista}, {@code BAKED}) y cada consumidor elige los suyos. Eso
+ * permite que dos consumidores discrepen sin que nadie lo note, y sobre todo: cuando un tile sale
+ * NEGRO no hay forma de saber POR QUE. La escena {@code estres} se cerro a ciegas seis corridas
+ * por eso (plan {@code docs/plans/luz-estado-unico.md} 0).</p>
+ *
+ * <p><b>QUE HACE.</b> Un unico {@link #estado} que devuelve el motivo, y {@link #contar} que lo
+ * apunta. Los contadores se reinician en cada {@link ValidezSlots#recalcular} (el recorrido de las
+ * 8.000 posiciones de la caja), asi que {@link #stats} es la FOTO del ultimo movimiento de la caja:
+ * de las 8.000, cuantas estan listas y cuantas no, y por que.</p>
+ *
+ * <p><b>QUE NO HACE (todavia).</b> No unifica el ALMACEN: cada verdad sigue en su clase. Eso es
+ * F1, y este contador es su linea de base: si F1 no baja {@code sinGrilla}/{@code sinEmisores} a 0
+ * con la caja quieta, F1 no ha arreglado nada. (x_x)</p>
+ */
+public final class EstadoSeccion {
+
+    /** La seccion tiene grilla, emisores y tile: el composito puede usarla. (o_-) */
+    public static final int LISTO = 0;
+    /** El anillo no le dio slot (fuera de la caja o anillo sin anclar). (o_-) */
+    public static final int SIN_SLOT = 1;
+    /** La grilla de ocupacion no esta leida, o se leyo sin chunk. (o_-) */
+    public static final int SIN_GRILLA = 2;
+    /** El registro de emisores no esta leido, o se leyo sin chunk. (o_-) */
+    public static final int SIN_EMISORES = 3;
+    /** Tiene dato pero su tile del atlas no esta horneado: el composito lo BORRA. (o_-) */
+    public static final int SIN_HORNEAR = 4;
+    /** Cuantos motivos hay (el tamano del array de cuentas). (o_-) */
+    public static final int N = 5;
+
+    private static final long[] CUENTA = new long[N];
+
+    private EstadoSeccion() {
+    }
+
+    /**
+     * El motivo por el que la seccion sirve o no. Se pregunta SIEMPRE por (slot, seccion): el slot
+     * solo no vale, porque el anillo lo RECICLA (landmine 169).
+     */
+    public static int estado(int slot, int sx, int sy, int sz) {
+        if (slot < 0 || slot >= VoxelOccupancyBuffer.SLOTS) {
+            return SIN_SLOT;
+        }
+        if (!tieneOcupacion(slot, sx, sy, sz)) {
+            return SIN_GRILLA;
+        }
+        if (!tieneEmisores(slot, sx, sy, sz)) {
+            return SIN_EMISORES;
+        }
+        if (!OrganelliumField.horneada(slot)) {
+            return SIN_HORNEAR;
+        }
+        return LISTO;
+    }
+
+    /** Sirve para el composito (las tres verdades y el tile). (o_-) */
+    public static boolean sirve(int slot, int sx, int sy, int sz) {
+        return estado(slot, sx, sy, sz) == LISTO;
+    }
+
+    /**
+     * La grilla de ocupacion de esa seccion es de ESA seccion y tiene dato. Distingue "no lo se" de
+     * "es aire": un "no lo se" NO deja pasar luz (landmine 209). (o_-)
+     */
+    public static boolean tieneOcupacion(int slot, int sx, int sy, int sz) {
+        return slot >= 0 && slot < VoxelOccupancyBuffer.SLOTS
+                && VoxelOccupancyBuffer.slotAlDia(slot, sx, sy, sz)
+                && VoxelOccupancyBuffer.slotConDato(slot);
+    }
+
+    /** El registro de emisores de esa seccion es de ESA seccion. (o_-) */
+    public static boolean tieneEmisores(int slot, int sx, int sy, int sz) {
+        return slot >= 0 && slot < VoxelOccupancyBuffer.SLOTS
+                && SectionEmitters.slotAlDia(slot, sx, sy, sz);
+    }
+
+    /** Apunta un motivo. Lo llama el recorrido de la caja, una vez por posicion. (o_-) */
+    public static void contar(int motivo) {
+        if (motivo >= 0 && motivo < N) {
+            CUENTA[motivo]++;
+        }
+    }
+
+    /** Nueva foto (al empezar un recorrido de la caja). (o_-) */
+    public static void reiniciar() {
+        java.util.Arrays.fill(CUENTA, 0L);
+    }
+
+    /** La foto del ultimo recorrido, en una linea. (o_-) */
+    public static String stats() {
+        long total = 0;
+        for (long c : CUENTA) {
+            total += c;
+        }
+        if (total == 0) {
+            return "estado: sin recorrido";
+        }
+        return "estado: listo=" + CUENTA[LISTO]
+                + " sinGrilla=" + CUENTA[SIN_GRILLA]
+                + " sinEmisores=" + CUENTA[SIN_EMISORES]
+                + " sinHornear=" + CUENTA[SIN_HORNEAR]
+                + " sinSlot=" + CUENTA[SIN_SLOT]
+                + " de " + total;
+    }
+}

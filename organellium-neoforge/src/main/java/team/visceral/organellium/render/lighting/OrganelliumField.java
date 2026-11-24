@@ -6139,6 +6139,15 @@ public static final int ATLAS_H_TOTAL = ATLAS_H;
                 + " sinGuardar=" + cacheDescartadas;
     }
 
+    /**
+     * [DELTA] F0 (2026-11-24): el tile del atlas de ese slot esta horneado. Es para
+     * {@link EstadoSeccion} (la puerta unica); el consumidor de fuera pregunta por el estado, no
+     * por el bit. (o_-)
+     */
+    static boolean horneada(int slot) {
+        return slot >= 0 && slot < VoxelOccupancyBuffer.SLOTS && BAKED[slot];
+    }
+
     public static String stats() {        return "campo: atlas=" + ATLAS_W + "x" + ATLAS_H + " muestras=" + TOTAL_SAMPLES
                 + " bytes=" + BYTES + " alcance=" + range() + " halo=" + halo()
                 + " horneados=" + bakes + " seccionesHorneadas=" + bakesTotal
@@ -6149,6 +6158,10 @@ public static final int ATLAS_H_TOTAL = ATLAS_H;
                 // [DELTA] S5-V (2026-11-23): la autoridad de los slots (ocupacion y emisores). Un
                 // `ocupacion` bajo con `tilesValidos` alto es el sintoma del slot reciclado. (o_-)
                 + " " + ValidezSlots.stats()
+                // [DELTA] F0 (2026-11-24): EL MOTIVO del "no". Si `sinGrilla`/`sinEmisores` no bajan
+                // a 0 con la caja quieta, el tile negro tiene nombre y apellido — deja de ser una
+                // teoria. (o_-)
+                + " " + EstadoSeccion.stats()
                 // [DELTA] S5-C1: la rafaga que queda de la capa que entro (0 = la cola va al techo
                 // estable). (o_-)
                 + " rafaga=" + rafagaRestante

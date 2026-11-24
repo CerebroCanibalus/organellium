@@ -209,8 +209,9 @@ public final class OrganelliumBloom {
                 sy = cy;
                 sz = cz;
                 int slot = VoxelOccupancyBuffer.ringSlot(cx, cy, cz);
-                tapa = !VoxelOccupancyBuffer.slotAlDia(slot, cx, cy, cz)
-                        || !VoxelOccupancyBuffer.slotConDato(slot);
+                // [DELTA] F0 (2026-11-24): la puerta unica. Antes eran dos predicados sueltos aqui
+                // y otros dos en `ValidezSlots`, que es como dos consumidores acaban discrepando. (o_-)
+                tapa = !EstadoSeccion.tieneOcupacion(slot, cx, cy, cz);
             }
             return tapa ? VoxelOccupancy.OPACO : VoxelOccupancyBuffer.opacidadRel(bx, by, bz);
         }

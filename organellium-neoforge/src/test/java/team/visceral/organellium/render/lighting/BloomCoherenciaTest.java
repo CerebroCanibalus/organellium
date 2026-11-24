@@ -217,9 +217,19 @@ class BloomCoherenciaTest {
                 "la lista tiene que usar la MISMA funcion de oclusion que la luz");
         assertTrue(java.contains("VoxelOccupancyBuffer.opacidadRel("),
                 "y la MISMA rejilla de ocupacion");
-        assertTrue(java.contains("slotAlDia("),
+        // [DELTA] F0 (2026-11-24): la puerta es UNA (`EstadoSeccion.tieneOcupacion`), y esta puerta
+        // vigila las dos cosas: que el bloom NO pregunte por su cuenta (dos consumidores con dos
+        // predicados acaban discrepando: esa era la mitad del "atlas en negro") y que la puerta
+        // unica siga preguntando por la IDENTIDAD y por el DATO. Si se muda la pregunta, se muda la
+        // vigilancia; lo que NO puede pasar es que la pregunta se pierda. (x_x)
+        assertTrue(java.contains("EstadoSeccion.tieneOcupacion("),
+                "el bloom pregunta por la puerta UNICA (identidad + dato), no por los bits sueltos");
+        assertFalse(java.contains("VoxelOccupancyBuffer.slotAlDia("),
+                "y NO pregunta por su cuenta: dos puertas acaban discrepando");
+        String puerta = leer(JAVA.resolve("EstadoSeccion.java"));
+        assertTrue(puerta.contains("VoxelOccupancyBuffer.slotAlDia("),
                 "sin dato el slot puede ser de OTRA seccion: hay que preguntar por la identidad");
-        assertTrue(java.contains("slotConDato("),
+        assertTrue(puerta.contains("VoxelOccupancyBuffer.slotConDato("),
                 "y por el DATO: 'no lo se' NO deja pasar luz (la politica de los shaders)");
         assertTrue(java.contains("VoxelOccupancy.OPACO"),
                 "y sin dato la respuesta es TAPA (el fallo seguro es 'no hay halo')");
