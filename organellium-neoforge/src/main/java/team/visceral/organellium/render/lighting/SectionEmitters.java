@@ -1069,7 +1069,12 @@ public final class SectionEmitters {
         // en tener sus emisores => el horneado de esa capa usaba los emisores de la seccion que
         // habia salido (luz filtrada) durante esos frames. Con el presupuesto adaptable (16) son 4.
         int stale = countStale(originSx, originSy, originSz);
-        int staleBudget = Math.max(n * 2, Math.min(16, stale));
+        // [DELTA] S5-V8 (2026-11-23): EL TOPE ERA 16 Y LA OCUPACION YA VA A 64. Medido en la
+        // planicie: con 16/frame una caja recien movida tarda 8000/16 = 500 frames en tener sus
+        // emisores, y hasta entonces el horneado de esas secciones no puede ser correcto (el fix de
+        // `esperasEmisores` lo espera, pero esperar 500 frames es "la luz no aparece"). Con 64 son
+        // 125 frames (4 s a 30 fps), el MISMO presupuesto que ya paga `VoxelOccupancyBuffer.tick`.
+        int staleBudget = Math.max(n * 2, Math.min(64, stale));
         while (done < staleBudget) {
             int pos = nextStaleSlot(originSx, originSy, originSz);
             if (pos < 0) {

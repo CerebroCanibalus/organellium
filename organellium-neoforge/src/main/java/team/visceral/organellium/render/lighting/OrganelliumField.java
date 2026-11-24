@@ -1282,7 +1282,24 @@ public static final int ATLAS_H_TOTAL = ATLAS_H;
      * aportan luz ni abren sus caras => la luz no se cuela por donde no hay dato.
      */
     private static final boolean[] BAKED = new boolean[SLOTS];
-    /** La mascara empaquetada (256 bits = 8 uints), que es lo que se sube a la GPU. */
+    /**
+     * [DELTA] S5-V8 (2026-11-23) **EL HORNEADO NO ESCRIBE UN TILE NEGRO Y LO DA POR BUENO.**
+     *
+     * <p>MEDIDO en la planicie (16 antorchas aisladas, 32 de separacion): 4 secciones salian con su
+     * pozo del campo y 12 con el tile COMPLETAMENTE VACIO (`maxTileLuma=0.00000`, sonda en
+     * coordenadas de mundo). El horneado habia corrido (`horneadas=12641` para una caja de 8000),
+     * pero esas secciones se hornearon ANTES de que el barrido de emisores escribiera su registro
+     * (van a 4-16 slots por frame sobre 8000). El tile queda a cero y BAKED=true: el composito lo
+     * lee, ve 0 y manda vanilla. Un tile valido y negro NO se reintenta nunca.</p>
+     *
+     * <p>La regla es la del proyecto -un "no lo se" se HORNEA- pero DESPUES: mientras el registro de
+     * emisores de la seccion no este marcado, la seccion vuelve al fondo de la cola. El tope de
+     * esperas evita que una seccion de un chunk que no carga nunca (sin emisores jamas) bloquee la
+     * cola: pasadas {@link #ESPERAS_EMISORES_MAX} vueltas se hornea igual, como antes. (x_x)</p>
+     */
+    private static final int[] esperasEmisores = new int[SLOTS];
+    /** Vueltas que una seccion puede esperar a que su registro de emisores este marcado. (o_-) */
+    private static final int ESPERAS_EMISORES_MAX = 240;    /** La mascara empaquetada (256 bits = 8 uints), que es lo que se sube a la GPU. */
     private static final int[] BAKED_MASK = new int[MASK_INTS];
     private static final ByteBuffer BAKED_STAGING =
             ByteBuffer.allocateDirect(MASK_INTS * Integer.BYTES).order(ByteOrder.nativeOrder());
@@ -4675,6 +4692,27 @@ public static final int ATLAS_H_TOTAL = ATLAS_H;
                     wy = QUEUE[queueCount * 3 + 1];
                     wz = QUEUE[queueCount * 3 + 2];
                     DIRTY[VoxelOccupancyBuffer.ringSlot(wx, wy, wz)] = false;
+                }
+
+                // [DELTA] S5-V8 (2026-11-23) **NO SE HORNEA CON EL REGISTRO DE EMISORES EN DUDA**
+                // (ver el javadoc de `esperasEmisores`). Un tile negro marcado como valido manda
+                // vanilla para siempre y no hay nada que lo reintente: medido, 12 de 16 antorchas.
+                {
+                    int slotEm = VoxelOccupancyBuffer.ringSlot(wx, wy, wz);
+                    if ((ValidezSlots.bits(slotEm) & ValidezSlots.BIT_EMISORES) == 0
+                            && esperasEmisores[slotEm] < ESPERAS_EMISORES_MAX) {
+                        esperasEmisores[slotEm]++;
+                        synchronized (DIRTY_LOCK) {
+                            if (queueCount < QUEUE_MAX) {
+                                QUEUE[queueCount * 3] = wx;
+                                QUEUE[queueCount * 3 + 1] = wy;
+                                QUEUE[queueCount * 3 + 2] = wz;
+                                queueCount++;
+                            }
+                        }
+                        continue;
+                    }
+                    esperasEmisores[slotEm] = 0;
                 }
 
                 // [DELTA] LUMINA 2.0 P2b-1 (2026-11-19): **EL CACHE, EN EL INSTANTE EN QUE EL DATO ES VERDAD.**
