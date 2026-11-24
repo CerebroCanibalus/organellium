@@ -1363,15 +1363,23 @@ public static final int ATLAS_H_TOTAL = ATLAS_H;
         int slot = VoxelOccupancyBuffer.ringSlot(SECCION_FORZADA[0], SECCION_FORZADA[1],
                 SECCION_FORZADA[2]);
         int idx = slot * SectionEmitters.UINTS_PER_SECTION;
-        int gpu = -1;
+        int gpuCount = -1;
+        int gpuU0 = -1;
         try {
-            gpu = SectionEmitters.buffer().view().getInt(idx * Integer.BYTES);
+            java.nio.ByteBuffer v = SectionEmitters.buffer().view();
+            gpuCount = v.getInt(idx * Integer.BYTES);
+            gpuU0 = v.getInt((idx + 1) * Integer.BYTES);
         } catch (Throwable e) {
-            gpu = -2;
+            gpuCount = -2;
         }
-        Initializer.LOGGER.info("[buffer] slot={} idx={} staging={} buffer={} size={} bytes={}",
-                slot, idx, SectionEmitters.count(slot), gpu,
-                SectionEmitters.buffer().getBufferSize(), SectionEmitters.BYTES);
+        // [DELTA] S5-V30 (2026-11-23): staging contra buffer mapeado, count Y u0. Si el staging
+        // tiene u0=0x0E90 y el buffer 0, la copia no llego a esa palabra; si los dos tienen 0, el
+        // staging estaba vacio en el momento de copiar (y el dump de 3 s despues ya no lo ve). (x_x)
+        Initializer.LOGGER.info("[buffer] slot={} staging=(n={} u0=0x{}) buffer=(n={} u0=0x{}) subidas={} bytes={}",
+                slot, SectionEmitters.count(slot),
+                Integer.toHexString(SectionEmitters.packed(slot, 1)),
+                gpuCount, Integer.toHexString(gpuU0), SectionEmitters.subidas(),
+                SectionEmitters.BYTES);
     }
 
     /**

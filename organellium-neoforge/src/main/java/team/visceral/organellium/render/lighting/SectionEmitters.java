@@ -1262,6 +1262,11 @@ public final class SectionEmitters {
         return STAGING_I.get(slot * UINTS_PER_SECTION);
     }
 
+    /** [DELTA] S5-V30: cuantas veces se subio el buffer (una por frame con cb). (o_-) */
+    public static long subidas() {
+        return uploads;
+    }
+
     public static StorageBuffer buffer() {
         if (buffer == null) {
             buffer = new StorageBuffer(BYTES, MemoryTypes.HOST_MEM);
