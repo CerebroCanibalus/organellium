@@ -1338,10 +1338,10 @@ elseif ($Escena -eq 'estres') {
     $sondas = @(
         @{ nombre = 'A'; x = $pA.x; y = 201; z = $pA.z; espera = @('calido', 'apagada', 'calido');
             nota = 'charco de la antorcha: se apaga al romperla y vuelve al reponerla (M1)' },
-        @{ nombre = 'C'; x = $pC.x; y = 201; z = $pC.z; espera = @('verde', 'rosa');
-            nota = 'charco del froglight verde: mismo nivel 15, cambio de bloque en el sitio (M2)' },
-        @{ nombre = 'D'; x = $pD.x; y = 201; z = $pD.z; espera = @('rosa');
-            nota = 'charco del pearlescent: el otro rosa, de otro anillo' },
+        @{ nombre = 'C'; x = $pC.x; y = 201; z = $pC.z; espera = @('verde', 'no-verde');
+            nota = 'charco del froglight verde: mismo nivel 15, cambio de bloque en el sitio (M2). La segunda lectura NO puede seguir siendo verde' },
+        @{ nombre = 'D'; x = $pD.x; y = 201; z = $pD.z; espera = @('blanco');
+            nota = 'charco del pearlescent: a croma 0,8 (el default) su rosa llega casi neutro; se espera PALIDO, no rosa, y lo que se vigila es que no sea el verde ni el cian de otro' },
         @{ nombre = 'E'; x = $eAme.x; y = 201; z = $eAme.z; espera = @('encendida'); sobreEmisor = $true;
             nivelEsperado = 5; nota = 'el BLOQUE de la amatista (nivel 5): el emisor debil tambien entra' },
         @{ nombre = 'N'; x = $eGlow.x; y = 201; z = $eGlow.z; espera = @('encendida'); sobreEmisor = $true;

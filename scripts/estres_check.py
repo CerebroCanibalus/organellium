@@ -42,24 +42,28 @@ VENTANA = 5                # medio lado de la ventana de muestreo del emisor, en
 
 # --------------------------------------------------------------------------- familias de color
 def familia(r, g, b):
-    """Familia del color de un texel del campo, por canal dominante.
+    """Familia del color de un texel del campo, por canal dominante RELATIVO.
 
-    Los cortes salen de como se comportan las texturas reales (el color de un emisor es el PROMEDIO
-    de su textura, normalizado a 1: `EmitterColor.of`): la antorcha da (255,158,31), el alma tira a
-    cian, el froglight verde a verde, el pearlescent a rosa con el azul por encima del verde y la
-    amatista a violeta con el azul mandando y el verde bajo. (x_x)
+    POR QUE RELATIVO: el campo guarda el color de la fuente ESCALADO por el nivel, asi que un emisor
+    de nivel 5 llega con los tres canales bajos (18,10,28) y comparar diferencias ABSOLUTAS lo
+    clasificaria como "blanco". Se normaliza al canal mas fuerte y se mira el MATIZ. (x_x)
+
+    Los cortes salen de como son las texturas reales (el color de un emisor es el PROMEDIO de su
+    textura normalizado a 1: `EmitterColor.of`): antorcha (255,158,31), alma y linterna marina con el
+    azul mandando y el verde alto (cian), froglight verde con el verde mandando, pearlescent rosa con
+    el azul por encima del verde y amatista violeta con el verde BAJO.
     """
     mx = max(r, g, b)
-    mn = min(r, g, b)
     if mx <= 12:
         return "apagada"
-    if mx - mn <= 26:
+    rn, gn, bn = r / mx, g / mx, b / mx
+    if mx - min(r, g, b) <= 0.18 * mx:
         return "blanco"
-    if g == mx and g >= r + 12 and g >= b + 12:
+    if gn == max(rn, gn, bn) and gn >= rn + 0.08 and gn >= bn + 0.08:
         return "verde"
-    if b == mx:
-        return "frio" if g >= 0.75 * b else "violeta"
-    if b > g and b >= 0.6 * r:
+    if bn == max(rn, gn, bn):
+        return "frio" if gn >= 0.75 else "violeta"
+    if bn > gn and bn >= 0.60:
         return "rosa"
     return "calido"
 
@@ -78,10 +82,20 @@ RX_SONDA = re.compile(
 
 
 def leer_sondas(texto):
-    """{ (x,y,z): [lectura, ...] } en el ORDEN del log (la serie de cada coordenada). (o_-)"""
+    """{ (x,y,z): [primera lectura de CADA sesion] } en el orden del log.
+
+    POR QUE SOLO LA PRIMERA: `sonda <x> <y> <z> [cadencia]` abre una SESION nueva (el contador `n`
+    vuelve a 1) y desde ahi publica una linea cada `cadencia` frames. Si se acumulan las tres
+    lecturas de una sesion y otra vez las tres de la siguiente, la "serie" queda con las tres de la
+    PRIMERA y las comparaciones salen todas iguales (medido: "no se apago, 0.266 contra 0.266",
+    cuando en realidad las lecturas posteriores si eran distintas). La primera de cada sesion ya
+    lleva la cadencia completa, que es lo que hace falta para que el cambio de bloque se vea. (x_x)
+    """
     serie = {}
     for m in RX_SONDA.finditer(texto):
         clave = (int(m.group(2)), int(m.group(3)), int(m.group(4)))
+        if int(m.group(1)) != 1:
+            continue
         serie.setdefault(clave, []).append({
             "n": int(m.group(1)),
             "v": int(m.group(8), 16),
@@ -178,7 +192,11 @@ def chequear_sondas(escena, serie):
             r = lect[i]
             rr, gg, bb = rgb_de_v(r["v"])
             fam = familia(rr, gg, bb)
-            bien = (r["luma"] >= 0.08) if quiero == "encendida" else (fam == quiero)
+            # OJO con el umbral: un emisor de NIVEL 5 legua a luma 0.051 (rgb 18,10,28) y uno apagado
+            # da 0.000 exacto, asi que 0.02 separa "hay luz" de "no hay luz" sin castigar al debil. (o_-)
+            bien = (r["luma"] >= 0.02) if quiero == "encendida" else (fam == quiero)
+            if quiero == "no-verde":
+                bien = fam != "verde" and fam != "apagada"
             lineas.append("    %d) rgb=(%3d,%3d,%3d) %-8s esperado %-9s %s | nivel=%d luma=%.3f "
                           "autoridad=%.3f maxTile=%.3f"
                           % (i + 1, rr, gg, bb, fam, quiero, "ok" if bien else "FALLA",
@@ -270,6 +288,11 @@ def chequear_fotos(escena, carpeta, confirmados):
         en_cuadre = tapados = 0
         apagados = []
         for e in emisores:
+            # LOS DE NIVEL BAJO NO SE JUZGAN EN LA FOTO: su textura es oscura (la amatista da luma 0.05
+            # en el campo y su bloque se ve a media luz aunque el tile este perfecto). Los mide la
+            # SONDA (E), que es exacta. En la foto se juzgan los de nivel >= 14. (x_x)
+            if e["nivel"] < 14:
+                continue
             sx, sy, dist = proyectar((e["x"] + 0.5, e["y"] + 0.5, e["z"] + 0.5), ojo,
                                      f, der, arriba, cam["fov"], w, h)
             if sx is None or not (0 <= sx < w and 0 <= sy < h):
@@ -325,9 +348,11 @@ def chequear_fotos(escena, carpeta, confirmados):
             lineas.append("      [FALLA] emisores apagados en esta vista")
         for k, v in r["det"].items():
             vistos[k] = max(vistos.get(k, 0.0), v)
-    faltan = [e for e in emisores if vistos.get((e["x"], e["y"], e["z"]), 0.0) < LUMA_ENCENDIDO]
-    lineas.append("  emisores encendidos en alguna vista: %d de %d"
-                  % (len(emisores) - len(faltan), len(emisores)))
+    medibles = [e for e in emisores if e["nivel"] >= 14]
+    faltan = [e for e in medibles if vistos.get((e["x"], e["y"], e["z"]), 0.0) < LUMA_ENCENDIDO]
+    lineas.append("  emisores encendidos en alguna vista: %d de %d (los %d de nivel < 14 los mide la"
+                  " sonda, no la foto)"
+                  % (len(medibles) - len(faltan), len(medibles), len(emisores) - len(medibles)))
     if faltan:
         ok = False
         lineas.append("  [FALLA] nunca se ven encendidos: %s"
@@ -355,8 +380,11 @@ def main():
         escena = json.load(fh)
     if log is None:
         limpia = carpeta.rstrip("/\\")
-        cand = os.path.join(os.path.dirname(limpia), os.path.basename(limpia) + ".log")
-        log = cand if os.path.exists(cand) else None
+        # el log vive en `<worktree>/build/<tag>.log` y las fotos en `<worktree>/build/shots/<tag>/`
+        padre = os.path.dirname(limpia)
+        cands = [os.path.join(os.path.dirname(padre), os.path.basename(limpia) + ".log"),
+                 os.path.join(padre, os.path.basename(limpia) + ".log")]
+        log = next((c for c in cands if os.path.exists(c)), None)
     if log is None or not os.path.exists(log):
         print("no encuentro el log de la corrida (pasa --log): %s" % log)
         return 2

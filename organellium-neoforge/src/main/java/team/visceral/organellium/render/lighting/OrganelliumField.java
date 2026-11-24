@@ -1300,6 +1300,9 @@ public static final int ATLAS_H_TOTAL = ATLAS_H;
     private static final int[] esperasEmisores = new int[SLOTS];
     /** Vueltas que una seccion puede esperar a que su registro de emisores este marcado. (o_-) */
     private static final int ESPERAS_EMISORES_MAX = 240;    /** La mascara empaquetada (256 bits = 8 uints), que es lo que se sube a la GPU. */
+    /** [DELTA] S5-V38 (2026-11-24): el frame en que cada slot espero por ultima vez. Ver `bake`. (x_x) */
+    private static final long[] esperaFrame = new long[SLOTS];
+    private static long bakeStamp;
     private static final int[] BAKED_MASK = new int[MASK_INTS];
     private static final ByteBuffer BAKED_STAGING =
             ByteBuffer.allocateDirect(MASK_INTS * Integer.BYTES).order(ByteOrder.nativeOrder());
@@ -4547,6 +4550,9 @@ public static final int ATLAS_H_TOTAL = ATLAS_H;
     }
 
     private static void bake(VkCommandBuffer cb, int range) {
+        // [DELTA] S5-V38 (2026-11-24): el sello del frame. Una seccion que espera al registro de
+        // emisores se cuenta UNA vez por frame (`esperaFrame`), no una vez por vuelta del bucle. (x_x)
+        bakeStamp++;
         // [DELTA] P7-fix (2026-10-20): la lista de REINTENTO entra en la cola antes de hornear (si
         // quedo una seccion afuera porque la cola estaba llena, ahora tiene su turno).
         drainOverflow();
@@ -4711,20 +4717,53 @@ public static final int ATLAS_H_TOTAL = ATLAS_H;
                 // [DELTA] S5-V8 (2026-11-23) **NO SE HORNEA CON EL REGISTRO DE EMISORES EN DUDA**
                 // (ver el javadoc de `esperasEmisores`). Un tile negro marcado como valido manda
                 // vanilla para siempre y no hay nada que lo reintente: medido, 12 de 16 antorchas.
+                //
+                // [DELTA] S5-V38 (2026-11-24) **Y EL REINTENTO NO SE CONSUME EN EL MISMO FRAME.**
+                // MEDIDO en la escena `estres` (33 luces, 23 apagadas y `tilesValidos=8000`): la cola
+                // es LIFO (`queueCount--` y se lee el ultimo), asi que re-encolar la seccion que espera
+                // la dejaba ARRIBA otra vez, el bucle la volvia a sacar y las 240 esperas de
+                // `ESPERAS_EMISORES_MAX` se gastaban en UN frame => se horneaba NEGRA con el registro
+                // todavia vacio y no se reintentaba nunca. Ahora la que espera se deja en el FONDO
+                // (cambio con la de abajo, O(1)) y se reintenta cuando el resto ya tuvo su turno; y
+                // `esperaFrame` la cuenta UNA vez por frame, que es lo que significa "240 frames".
                 {
                     int slotEm = VoxelOccupancyBuffer.ringSlot(wx, wy, wz);
                     if ((ValidezSlots.bits(slotEm) & ValidezSlots.BIT_EMISORES) == 0
                             && esperasEmisores[slotEm] < ESPERAS_EMISORES_MAX) {
-                        esperasEmisores[slotEm]++;
+                        boolean primeraVezEsteFrame = esperaFrame[slotEm] != bakeStamp;
+                        if (primeraVezEsteFrame) {
+                            esperaFrame[slotEm] = bakeStamp;
+                            esperasEmisores[slotEm]++;
+                        }
                         synchronized (DIRTY_LOCK) {
-                            if (queueCount < QUEUE_MAX) {
-                                QUEUE[queueCount * 3] = wx;
-                                QUEUE[queueCount * 3 + 1] = wy;
-                                QUEUE[queueCount * 3 + 2] = wz;
+                            if (queueCount > 0) {
+                                // al fondo: se intercambia con la de abajo (la mas lejana) y esa
+                                // sube a la cabeza; el orden de la cola es una heuristica, no un
+                                // contrato, asi que el intercambio no rompe nada. (o_-)
+                                int t0 = QUEUE[0];
+                                int t1 = QUEUE[1];
+                                int t2 = QUEUE[2];
+                                QUEUE[0] = wx;
+                                QUEUE[1] = wy;
+                                QUEUE[2] = wz;
+                                QUEUE[queueCount * 3] = t0;
+                                QUEUE[queueCount * 3 + 1] = t1;
+                                QUEUE[queueCount * 3 + 2] = t2;
                                 queueCount++;
+                                DIRTY[VoxelOccupancyBuffer.ringSlot(t0, t1, t2)] = true;
+                                DIRTY[slotEm] = true;
+                            } else if (queueCount < QUEUE_MAX) {
+                                QUEUE[0] = wx;
+                                QUEUE[1] = wy;
+                                QUEUE[2] = wz;
+                                queueCount++;
+                                DIRTY[slotEm] = true;
                             }
                         }
-                        continue;
+                        if (primeraVezEsteFrame) {
+                            continue;       // el resto de la cola puede seguir en este frame
+                        }
+                        break;              // ya espero este frame y no hay otra: se corta aqui
                     }
                     esperasEmisores[slotEm] = 0;
                 }
