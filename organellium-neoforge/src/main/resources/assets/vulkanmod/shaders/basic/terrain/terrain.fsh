@@ -217,6 +217,18 @@ void main() {
     // `-Dorganellium.light.field.debug=true`). Pinta la luz del campo CRUDA: separa "el campo NO LLEGA
     // al shader" de "llega y la composicion lo tapa". Los dos se ven IDENTICO (pantalla negra) y mandan
     // a buscar el bug al lugar equivocado -- costo 1 corrida aprenderlo.
+    // [DELTA] R0 (2026-11-24) **LOS INSTRUMENTOS DE `w` EN (0.2, 0.3) SE PINTAN CRUDOS.**
+    //
+    // POR QUE: el vertex los calcula (slot, rel, tres terminos...) pero el fragment los MULTIPLICA
+    // por el albedo y el tinte, asi que el numero que se lee en la foto no es el que se midio. Con
+    // esto se lee el valor tal cual (y se descarta el cutout, como el modo debug de siempre). (x_x)
+    if (u_OrgField.w > 0.2 && u_OrgField.w < 0.3) {
+        if (texture(Sampler0, texCoord0).a < AlphaCutout) {
+            discard;
+        }
+        fragColor = vec4(vertexColor.rgb, 1.0);
+        return;
+    }
     if (u_OrgField.w > 1.5) {
         // [DELTA] 2026-10-19 (noche): el valor del campo YA VINO DEL VERTEX (que es el camino que
         // aplica la luz) => se pinta tal cual. Antes el fragment VOLVIA a leer el campo por su cuenta
