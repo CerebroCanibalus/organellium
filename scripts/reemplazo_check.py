@@ -15,7 +15,7 @@ el de 60). La primera version de esta escena hacia eso y el "punto de referencia
 charco de al lado: medía 196 donde el suelo estaba a 4. Ahora cada charco se mide a 6 bloques.
 
 GATES
-  A  log: `sinVanilla=true`, `w=9`, `compilados>0`, `rotos=0`. Sin esto la medida no vale: un cache
+  A  log: `sinVanilla=true`, `w=10`, `compilados>0`, `rotos=0`. Sin esto la medida no vale: un cache
      de SPIR-V bloqueado ejecuta los shaders del disco (landmine 218).
   B  las 4 fotos de DENTRO: la mediana de una ventana de +-20 px sobre el punto medido triplica
      la de la foto `control` (misma camara, plataforma vacia): el charco es nuestro y hay contraste.
@@ -43,12 +43,12 @@ BOX = 20                 # secciones por lado (VoxelOccupancyBuffer.BOX_X)
 
 
 def _verde_sentinel(img):
-    """Cuenta los pixeles del SENTINEL VERDE que se escapa al framebuffer.
+    """Cuenta los pixeles del VERDE de instrumento (falso color) que aparece en la foto.
 
-    [DELTA] R0 (2026-11-24) `radiance_light.fsh` escribe `vec4(0.0, 1.0, 0.0, 4096.0)` como 'sin
-    dato' y en algunas escenas ese valor LLEGA A LA PANTALLA: superficies enteras pintadas (8,254,0).
-    Su luma es 178, o sea que un verificador por luma lo leeria como 'charco encendido' y un
-    'apagado' podria pasar por bueno. Se cuenta SIEMPRE, y una foto contaminada no se mide. (x_x)
+    [DELTA] R0 (2026-11-24, corregido) el verde NO era ajeno: era el instrumento de la COLA
+    (`mix(grisC, vec3(0,1,0), colaC1)`) entrando por un choque de numeros de modo (el 9 caia en la
+    cadena `> 7.5`). Sirve de recordatorio: una foto con verde de instrumento NO es una foto del
+    mundo, y su luma (178) se leeria como 'charco'. Se cuenta siempre y se mide excluyendolo. (x_x)
     """
     r, g, b = img[:, :, 0], img[:, :, 1], img[:, :, 2]
     return int(np.count_nonzero((g > 200) & (r < 40) & (b < 40)))
@@ -122,7 +122,7 @@ def main():
         fallos.append("A: no hay linea `sinVanilla=... => w=...`")
     else:
         print("  sinVanilla=%s => w=%s" % (m.group(1), m.group(2)))
-        if m.group(1) != "true" or m.group(2) != "9":
+        if m.group(1) != "true" or m.group(2) != "10":
             fallos.append("A: el instrumento no esta encendido (sinVanilla=%s w=%s)"
                           % (m.group(1), m.group(2)))
     sp = re.findall(r"\[spirv\] pedidos=\d+ aciertos=(\d+) compilados=(\d+) acierto=\d+% "

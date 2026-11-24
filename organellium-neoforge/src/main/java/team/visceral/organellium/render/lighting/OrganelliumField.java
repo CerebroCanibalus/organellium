@@ -4357,10 +4357,13 @@ public static final int ATLAS_H_TOTAL = ATLAS_H;
      * @param enabled si el campo esta encendido (1) o apagado (0); los modos de debug mandan sobre eso
      */
     private static int wInstrumento(boolean enabled) {
-        // [DELTA] R0 (2026-11-24): el instrumento del REEMPLAZO manda sobre los de color: no cambia
-        // lo que se pinta, cambia QUIEN pinta (se apaga la pata de vanilla en el pixel). (o_-)
+        // [DELTA] R0 (2026-11-24) **EL REEMPLAZO ES EL MODO 10, NO EL 9.** El 9 caia en la cadena
+        // `if (u_OrgField.w > 7.5)` del instrumento de la COLA: la foto salia con el falso color de
+        // la cola (`mix(grisC, verde, colaC1)`), no con la composicion. Se leyo un "x6" que era la
+        // distancia entre dos pintados distintos, y el verde se atribuyo al pase de radiancia. Un
+        // modo NUEVO tiene que mirar la cadena entera antes de elegir su numero. (x_x)
         if (sinVanilla) {
-            return 9;
+            return 10;
         }
         if (colaDebug) {
             return 8;                        // el instrumento de la COLA (T9)

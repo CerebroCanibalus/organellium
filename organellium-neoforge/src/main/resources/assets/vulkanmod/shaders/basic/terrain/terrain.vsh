@@ -129,7 +129,7 @@ void main() {
     // la vez, sin poder decir cual de los dos mentia (costo: horas).
     // AHORA: el vertex pinta el MISMO valor que aplica (el `fld` de la rama normal) y el fragment
     // lo muestra tal cual => lo que se ve ES la luz que se va a aplicar.
-    if (u_OrgField.w > 7.5) {
+    if (u_OrgField.w > 7.5 && u_OrgField.w < 9.5) {
         // [DELTA] LUMINA 2.0 (2026-11-19, T9) **EL INSTRUMENTO DE LA COLA: DONDE SE ROMPE EL CAMINO.**
         //
         // POR QUE EXISTE: la escalera corre (`[escalera] n=16 arbol maxI=102`), y sin embargo la ganancia
@@ -329,12 +329,12 @@ void main() {
         // parte de bloque (la tabla es max(bloque, cielo) + ambiente => la diferencia es la de bloque).
         vec3 full = sample_lightmap2(Sampler2, Position.a).rgb;
         vec3 blockTerm = max(vec3(0.0), full - skyTerm);
-        // [DELTA] R0 (2026-11-24) **EL INSTRUMENTO DEL REEMPLAZO (`u_OrgField.w = 9`).**
+        // [DELTA] R0 (2026-11-24) **EL INSTRUMENTO DEL REEMPLAZO (`u_OrgField.w = 10`).**
         // Con `organellium.light.sinVanilla=true` la pata de BLOQUE de vanilla vale cero y el pixel
         // solo recibe nuestro campo (+ el cielo): la foto dice QUE CUBRE. Se mide a MEDIANOCHE; de
         // dia el cielo tapa el hueco y la medida mentiria. Coste con el flag apagado: una
         // comparacion. Plan: `docs/plans/luz-estado-unico.md` 8. (o_-)
-        if (u_OrgField.w == 9.0) {
+        if (u_OrgField.w > 9.5) {
             blockTerm = vec3(0.0);
         }
         // [DELTA] (2026-11-17, noche 8) **AQUI ESTABA `room = 1 - skyTerm` Y YA NO.**

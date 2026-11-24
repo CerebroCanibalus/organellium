@@ -87,10 +87,10 @@ void main() {
         vec4 fld = orgFieldMaskTerreno(preWavePos);
         vec3 full = sample_lightmap2(Sampler2, Position.a).rgb;
         vec3 blockTerm = max(vec3(0.0), full - skyTerm);
-        // [DELTA] R0 (2026-11-24): el instrumento del reemplazo (`u_OrgField.w = 9`) tambien aqui:
+        // [DELTA] R0 (2026-11-24): el instrumento del reemplazo (`u_OrgField.w = 10`) tambien aqui:
         // son DOS shaders de terreno y un flag que solo llega a uno miente en la mitad de la
         // pantalla (el borde/LOD). Ver `terrain.vsh`. (o_-)
-        if (u_OrgField.w == 9.0) {
+        if (u_OrgField.w > 9.5) {
             blockTerm = vec3(0.0);
         }
         // [DELTA] (2026-11-16) LA LEY EN DOS PIEZAS (nucleo + cola). Ver `PaseLuz` y `terrain.vsh`.
