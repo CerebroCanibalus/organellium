@@ -1342,6 +1342,35 @@ public static final int ATLAS_H_TOTAL = ATLAS_H;
     private static final boolean LOG_BAKES =
             team.visceral.organellium.glue.config.OrganelliumFlags
                     .getBoolean("organellium.light.field.logBakes", false);
+    /**
+     * [DELTA] S5-V18 (INSTRUMENTO, 2026-11-23) **HORNEA ESTA SECCION TODOS LOS FRAMES.**
+     *
+     * <p>MEDIDO: con una caja de 8.000 secciones y ~2,4 horneados por frame, la cola tarda minutos
+     * en llegar a una seccion concreta y el banco solo vive 90 s => las 16 antorchas se despachan
+     * de forma PARCIAL y DISTINTA en cada corrida (10, 14...). Eso hace imposible comparar. Con
+     * `organellium.light.field.seccion=-3,12,1` la seccion entra en la cola cada frame y su tile se
+     * puede leer siempre. (x_x)</p>
+     */
+    private static final int[] SECCION_FORZADA = seccionForzada();
+
+    private static int[] seccionForzada() {
+        String v = team.visceral.organellium.glue.config.OrganelliumFlags
+                .get("organellium.light.field.seccion");
+        if (v == null || v.isBlank()) {
+            return new int[]{Integer.MIN_VALUE, 0, 0};
+        }
+        String[] p = v.trim().split(",");
+        if (p.length != 3) {
+            return new int[]{Integer.MIN_VALUE, 0, 0};
+        }
+        try {
+            return new int[]{Integer.parseInt(p[0].trim()), Integer.parseInt(p[1].trim()),
+                    Integer.parseInt(p[2].trim())};
+        } catch (NumberFormatException e) {
+            return new int[]{Integer.MIN_VALUE, 0, 0};
+        }
+    }
+
     /** [DELTA] S5-V17 (instrumento): el horneado publica en el tile el slot y la cuenta que ve la GPU. (o_-) */
     private static final boolean SONDA_SLOT =
             team.visceral.organellium.glue.config.OrganelliumFlags
@@ -4590,6 +4619,10 @@ public static final int ATLAS_H_TOTAL = ATLAS_H;
         // [DELTA] P7-fix (2026-10-20): la lista de REINTENTO entra en la cola antes de hornear (si
         // quedo una seccion afuera porque la cola estaba llena, ahora tiene su turno).
         drainOverflow();
+        // [DELTA] S5-V18: la seccion de prueba, en la cola TODOS los frames (ver SECCION_FORZADA).
+        if (SECCION_FORZADA[0] != Integer.MIN_VALUE) {
+            encolarDirecto(SECCION_FORZADA[0], SECCION_FORZADA[1], SECCION_FORZADA[2]);
+        }
         if (pending() == 0) {
             bakesSkippedFrames++;
             return;
