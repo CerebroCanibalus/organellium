@@ -52,6 +52,11 @@ function Set-Opciones {
 #   - `enableVsync:false`: con vsync, presentar una ventana minimizada puede BLOQUEAR el frame.
 #   - `maxFps:30`: el arnes cuenta en FRAMES (`wait=340`), asi que a 30 fps tarda mas; se acepta.
 #   - `soundCategory_master:0.0`: sin sonido.
+#   - `chatOpacity:0.0`: **EL CHAT NO SE PINTA EN LA FOTO.** MEDIDO el 24-11: la sonda contesta en el
+#     chat y esas 16 lineas blancas se contaban como "PARCHES sin fuente" del gate de la planicie
+#     (habia pixeles encendidos a 94 bloques de toda antorcha, el 5,07 % de los encendidos, todos
+#     glifos del texto). Con la opacidad a 0 el texto sigue existiendo (los comandos no cambian) y
+#     la foto solo tiene LUZ. (x_x)
 function Set-OpcionesPrueba {
     param([Parameter(Mandatory = $true)][string]$RunDir)
     $v = [ordered]@{
@@ -59,8 +64,9 @@ function Set-OpcionesPrueba {
         'enableVsync'          = 'false'
         'maxFps'               = '30'
         'soundCategory_master' = '0.0'
+        'chatOpacity'          = '0.0'
     }
-    Set-Opciones -RunDir $RunDir -Valores $v -Etiqueta 'maxFps=30 vsync=off pauseOnLostFocus=false sonido=0 (BANCO)'
+    Set-Opciones -RunDir $RunDir -Valores $v -Etiqueta 'maxFps=30 vsync=off pauseOnLostFocus=false sonido=0 chat invisible (BANCO)'
 }
 
 # EL CLIENTE DE JUEGO (el que prueba el General): 120 FPS y todo lo demas de vanilla.
