@@ -1343,6 +1343,38 @@ public static final int ATLAS_H_TOTAL = ATLAS_H;
             team.visceral.organellium.glue.config.OrganelliumFlags
                     .getBoolean("organellium.light.field.logBakes", false);
     /**
+     * [DELTA] S5-V20 (INSTRUMENTO, 2026-11-23) **LO QUE HAY EN EL BUFFER, LEIDO DESDE LA CPU.**
+     *
+     * <p>MEDIDO: el shader lee `count = 0` para el slot de una seccion que en el staging tiene 1.
+     * Quedan dos causas y solo dos: (a) la copia staging -> buffer no llega a ese offset, o (b) el
+     * shader lee OTRO buffer (el descriptor de binding 2 apunta a otro sitio). `view()` devuelve la
+     * memoria mapeada del buffer que se le pasa al descriptor: si aqui sale 1, la copia llego y el
+     * problema es el descriptor; si sale 0, la copia no llego. (x_x)</p>
+     */
+    private static final boolean VER_BUFFER =
+            team.visceral.organellium.glue.config.OrganelliumFlags
+                    .getBoolean("organellium.light.field.verBuffer", false);
+
+    /** [DELTA] S5-V20: vuelca el count del staging y el del buffer mapeado para la seccion de prueba. (x_x) */
+    private static void volcarBuffer() {
+        if (!VER_BUFFER || SECCION_FORZADA[0] == Integer.MIN_VALUE) {
+            return;
+        }
+        int slot = VoxelOccupancyBuffer.ringSlot(SECCION_FORZADA[0], SECCION_FORZADA[1],
+                SECCION_FORZADA[2]);
+        int idx = slot * SectionEmitters.UINTS_PER_SECTION;
+        int gpu = -1;
+        try {
+            gpu = SectionEmitters.buffer().view().getInt(idx * Integer.BYTES);
+        } catch (Throwable e) {
+            gpu = -2;
+        }
+        Initializer.LOGGER.info("[buffer] slot={} idx={} staging={} buffer={} size={} bytes={}",
+                slot, idx, SectionEmitters.count(slot), gpu,
+                SectionEmitters.buffer().getBufferSize(), SectionEmitters.BYTES);
+    }
+
+    /**
      * [DELTA] S5-V18 (INSTRUMENTO, 2026-11-23) **HORNEA ESTA SECCION TODOS LOS FRAMES.**
      *
      * <p>MEDIDO: con una caja de 8.000 secciones y ~2,4 horneados por frame, la cola tarda minutos
@@ -2067,6 +2099,7 @@ public static final int ATLAS_H_TOTAL = ATLAS_H;
                 // [DELTA] S5-V16b: cuantos despachos vieron la lista de emisores y cuantos no. Un
                 // `sinEmisores` alto con `emisores>0` en la caja es la firma de 'se horneo antes de
                 // que el registro llegara' (tile negro marcado valido para siempre). (x_x)
+                volcarBuffer();
                 Initializer.LOGGER.info("[bake] conEmisores={} sinEmisores={} filtrar={}",
                         bakesConEmisores, bakesSinEmisores,
                         SONDA_SLOT ? 8 : (FILTRAR_VECINAS ? 1 : 0));
