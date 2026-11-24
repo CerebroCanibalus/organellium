@@ -398,6 +398,39 @@ elseif ($Escena -eq 'dimension') {
         'execute in minecraft:overworld run tp @s 0 203 -4 0 28;wait 140;organellium shot dim3-vuelta')
     Write-Host '[captura] escena=dimension (misma sala en Overworld y Nether: G16/G19)'
 }
+elseif ($Escena -eq 'planicie') {
+    # ================== LA PLANICIE DE ANTORCHAS (2026-11-23, pedido del General) ==================
+    #
+    # QUE MIDE: 16 antorchas AISLADAS en una rejilla de 32 bloques sobre una plataforma sellada. Una
+    # antorcha alcanza 14 bloques, asi que con 32 de separacion cada pozo es un DISCO de 14 bloques
+    # rodeado de oscuridad. Cualquier luz entre los discos es un fallo, y se ve a ojo y se mide.
+    #
+    # POR QUE LA PLATAFORMA ES GRUESA (11 capas): el mundo tiene lava en cuevas. Con 11 bloques de
+    # piedra entre la superficie y las cuevas de arriba, cualquier luz que llegue al suelo tiene que
+    # HABER ATRAVESADO PIEDRA => si aparece, la oclusion esta rota (que es el defecto que se busca).
+    #
+    # POR QUE 32 Y NO 8: con 8 los pozos se solapan y "todo iluminado" no distingue "bien" de "velo".
+    # Con 32, el centro de cada celda esta a 16 de las cuatro antorchas: FUERA del alcance de todas.
+    #
+    # `/fill` topa en 32.768 bloques y lo rechaza EN SILENCIO (landmine 178): cada capa es 129 x 129
+    # = 16.641 => una capa por fill.
+    $Cmds = ('gamerule sendCommandFeedback false;gamerule doDaylightCycle false;' +
+        'gamerule randomTickSpeed 0;gamerule doFireTick false;' +
+        'time set midnight;weather clear;gamemode spectator;wait 20;')
+    for ($y = 190; $y -le 199; $y++) {
+        $Cmds += "fill -64 $y -64 64 $y 64 minecraft:stone;wait 2;"
+    }
+    $Cmds += 'fill -64 200 -64 64 200 64 minecraft:smooth_stone;wait 6;'
+    foreach ($tx in @(-48, -16, 16, 48)) {
+        foreach ($tz in @(-48, -16, 16, 48)) {
+            $Cmds += "setblock $tx 201 $tz minecraft:torch;wait 1;"
+        }
+    }
+    # La camara, 100 bloques encima del suelo y a plomo: la rejilla cae alineada con la pantalla y
+    # el verificador puede buscar el pico y extrapolar el periodo sin saber la matriz.
+    $Cmds += 'tp @s 0.5 300 0.5 0 90;wait 240'
+    Write-Host '[captura] escena=planicie (16 antorchas aisladas en rejilla de 32: pozos nitidos y nada entre ellos)'
+}
 elseif ($Escena -eq 'l128') {
     # ================== LA CALIDAD A 128 BLOQUES (2026-11-23) ==================
     #
