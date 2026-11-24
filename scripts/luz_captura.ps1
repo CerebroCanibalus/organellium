@@ -1109,6 +1109,14 @@ elseif ($Escena -eq 'reemplazo') {
     }
     $vistas += [ordered]@{ nombre = 'fuera'; x = 0.5; y = 299.0; z = 0.5; yaw = -90; pitch = 3 }
     foreach ($v in $vistas) {
+        # [DELTA] R0 (2026-11-24) **`control` NO SE FOTOGRAFIA EN EL BUCLE.** La lista `$vistas` lleva
+        # la vista `control` (misma camara que `dentro8`) porque el analisis la necesita para
+        # proyectar, pero si el bucle la dispara DESPUES de encender las antorchas, el fichero
+        # `control.png` se SOBRESCRIBE con la antorcha dentro y el cero del banco desaparece.
+        # MEDIDO en la linea de tiempo del log: `[Shot] control` a las 16:10:35 (el bueno) y otra vez
+        # a las 16:10:55 (el del bucle) => `control == dentro8` hasta el ultimo decimal en las SIETE
+        # corridas anteriores. El control se toma UNA vez, antes de encender nada. (x_x)
+        if ($v.nombre -eq 'control') { continue }
         $Cmds += ('tp @s ' + $v.x + ' 299 ' + $v.z + ' ' + $v.yaw + ' ' + $v.pitch +
             ';wait 40;organellium shot ' + $v.nombre + ';wait 60;')   # el wait de la captura (3 s)
     }
