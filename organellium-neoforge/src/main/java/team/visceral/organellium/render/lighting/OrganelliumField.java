@@ -4929,7 +4929,10 @@ public static final int ATLAS_H_TOTAL = ATLAS_H;
                 // ve la GPU en el tile de la seccion (ver `field_bake.csh`). Lo enciende
                 // `organellium.light.field.sondaEmisores=true` (archivo del motor). (o_-)
                 // [DELTA] S5-V17: 8 = el instrumento del slot y de la cuenta (ver `field_bake.csh`).
-                PUSH.putInt(SONDA_SLOT ? 8 : (FILTRAR_VECINAS ? 1 : 0));
+                // [DELTA] S5-V32: bit 0 = filtro de vecinas, bit 3 = instrumento. Asi el marcador
+                // funciona con el filtro ENCENDIDO (9) y APAGADO (25), que es lo que hacia falta
+                // para separar 'lo corta el pre-pase' de 'lo corta la validez'. (o_-)
+                PUSH.putInt(SONDA_SLOT ? (FILTRAR_VECINAS ? 9 : 25) : (FILTRAR_VECINAS ? 1 : 0));
                 PUSH.flip();
                 bakePipeline.pushConstants(cb, PUSH);
 

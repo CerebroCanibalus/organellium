@@ -289,10 +289,10 @@ void main() {
     if (gl_LocalInvocationID.x == 0u) {
         // [DELTA] S5-B1: con `filtrar == 0` (el brazo viejo del A/B) todas las vecinas quedan
         // encendidas y el bucle recorre las 27, como antes del pre-pase. (o_-)
-        vecinasOk = (pc.filtrar == 0u || nb > 1) ? 0xFFFFFFFFu : 0u;
+        vecinasOk = ((pc.filtrar & 1u) == 0u || nb > 1) ? 0xFFFFFFFFu : 0u;
     }
     barrier();
-    if (nb == 1 && pc.filtrar != 0u) {
+    if (nb == 1 && (pc.filtrar & 1u) != 0u) {
         uint d = gl_LocalInvocationID.x;
         if (d < 27u) {
             int dx = int(d % 3u) - 1;
@@ -397,7 +397,7 @@ void main() {
                     // NUMERO.** Si `orgSlotValido` da 0, el bucle se salta la vecina sin leer sus
                     // emisores: seria el buffer de 32 KB de la GPU el que manda, no el registro.
                     // r = orgSlotValido(nslot,2u)?1:0, g = la cuenta CRUDA del buffer, b = nslot&255.
-                    if (pc.filtrar == 8 && sec.x == -3 && sec.y == 12 && sec.z == 1
+                    if ((pc.filtrar & 8u) != 0u && sec.x == -3 && sec.y == 12 && sec.z == 1
                             && dx == 0 && dy == 0 && dz == 0) {
                         uint cruda = emitters[nslot * EMITTER_UINTS];
                         imageStore(fieldA, orgTileTexel(0, 0, 0, 0),
