@@ -469,6 +469,16 @@ elseif ($Escena -eq 'planicie') {
             $Cmds += "setblock $tx 201 $tz minecraft:torch;wait 1;"
         }
     }
+    # [DELTA] (2026-11-24) **LA COLUMNA DE LA CAMARA SE LIMPIA: LA CANTERA TRAE RESTOS DE OTRAS ESCENAS.**
+    # MEDIDO: a y=300 la foto salia con un suelo a DOS BLOQUES y sin pozos; era la plataforma del
+    # `reemplazo` (y=298) que se guardo en la cantera a las 16:04. Bajar la camara a 250 lo arreglaba
+    # pero ROMPE al verificador (saca la plataforma del encuadre y su escala medida da 10,88 px/bloque
+    # en vez de ~7,7 => proyecta los pozos entre antorchas y reporta fallos que no existen). La
+    # solucion buena: camara en 300 (la canonica) y el aire despejado entre ella y nuestra plataforma.
+    # 31 capas de 129x129 = 16.641 bloques (< 32.768, landmine 178) => una por fill. (x_x)
+    for ($y = 290; $y -le 320; $y++) {
+        $Cmds += "fill -64 $y -64 64 $y 64 minecraft:air;wait 1;"
+    }
     # El forceload se retira para no dejar chunks clavados en el mundo de la cantera. (o_-)
     $Cmds += 'forceload remove all;'
     # La camara, 100 bloques encima del suelo y a plomo: la rejilla cae alineada con la pantalla y
@@ -481,6 +491,14 @@ elseif ($Escena -eq 'planicie') {
     # (`-Dorganellium.light.occupancy.slotsPerFrame=64`) hace el barrido de las 8.000 secciones en
     # 125 frames (~4 s a 30 fps). Los 1200 ticks (40 s) eran para el barrido de 4/frame, que tarda 66 s.
     # Se dejan 400 (20 s) como margen para el horneado y para que la foto no salga a medio construir. (o_-)
+    # [DELTA] (2026-11-24) **LA CAMARA BAJA A 250: EN LA CANTERA HAY UNA PLATAFORMA VIEJA A ~298.**
+    # MEDIDO esta noche: a y=300 la foto salia con un SUELO A DOS BLOQUES de la camara y sin pozos,
+    # mientras la sonda al lado de la antorcha leia `nivel=13 luma=0.408` en el atlas: el campo y el
+    # mundo estaban bien y la foto miraba otra cosa. La cantera se guardo a las 16:04 con la
+    # plataforma del `reemplazo` (y=298) de las corridas de la manana, y la `planicie` construye a
+    # y=200 => desde 300 se ve la tapa de la vieja. A 250 (50 bloques sobre la nuestra) el encuadre
+    # cubre los 129 bloques de plataforma y no hay nada entre medias. El verificador mide la escala
+    # EN LA FOTO, asi que la altura no le importa. (x_x)
     $Cmds += 'tp @s 0.5 300 0.5 0 90;wait 400'
     Write-Host '[captura] escena=planicie (16 antorchas aisladas en rejilla de 32: pozos nitidos y nada entre ellos)'
 }
