@@ -448,7 +448,11 @@ elseif ($Escena -eq 'planicie') {
     # = 16.641 => una capa por fill.
     $Cmds = ('gamerule sendCommandFeedback false;gamerule doDaylightCycle false;' +
         'gamerule randomTickSpeed 0;gamerule doFireTick false;' +
-        'time set midnight;weather clear;gamemode spectator;' +
+        # [DELTA] D0 (2026-11-24): el RELOJ ES UN PARAMETRO (`-Daytime`, 18000 por defecto =
+        # medianoche). El banco de luz mide a medianoche porque de dia el cielo tapa los charcos,
+        # pero la puerta "el dia no se toca" necesita la MISMA escena a mediodia: con la hora
+        # cableada habia que inventar una escena nueva y comparar cosas distintas. (o_-)
+        "time set $Daytime;weather clear;gamemode spectator;" +
         # [DELTA] (2026-11-24) **FORCELOAD: LOS `fill` SON ABSOLUTOS Y EL CHUNK TIENE QUE ESTAR CARGADO.**
         #
         # MEDIDO esta noche: con la cantera (`-KeepSaves`) la corrida aplico los MISMOS 64 comandos que
@@ -1073,9 +1077,12 @@ elseif ($Escena -eq 'reemplazo') {
     #
     # El verificador mide la MEDIANA de una ventana de +-20 px sobre el punto proyectado (robusta a
     # las estrellas, que son pixeles sueltos). (o_-)
+    # [DELTA] D0 (2026-11-24): el RELOJ ES UN PARAMETRO (`-Daytime`, 18000 por defecto = medianoche).
+    # El par `d0-extrema`/`d0-vanilla` se mide a medianoche, pero la puerta "el dia no se toca" usa LA
+    # MISMA escena con `-Daytime 6000`, que es la unica forma de comparar lo mismo. (o_-)
     $Cmds = ('gamerule sendCommandFeedback false;gamerule doDaylightCycle false;' +
         'gamerule randomTickSpeed 0;gamerule doMobSpawning false;' +
-        'time set midnight;weather clear;gamemode spectator;wait 20;')
+        "time set $Daytime;weather clear;gamemode spectator;wait 20;")
     # [DELTA] R0 (2026-11-24) **LA PLATAFORMA VA EN EL AIRE (y=298), NO DENTRO DE LA COLINA.**
     # MEDIDO: a y=198 el mundo genera una cueva con LAVA 4-6 bloques por debajo y el vertice ya trae
     # nivel de bloque 14,6 / 13,5 / 11,5 / 9,4 SIN ninguna antorcha: el suelo salia plano, la antorcha
