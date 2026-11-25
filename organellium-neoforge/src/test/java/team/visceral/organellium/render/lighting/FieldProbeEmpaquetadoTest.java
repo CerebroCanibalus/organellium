@@ -120,11 +120,16 @@ class FieldProbeEmpaquetadoTest {
     void laComposicionNoDivideOtraVezPor255() throws IOException {
         for (Path p : new Path[]{TERRAIN, TERRAIN_FADE}) {
             String s = leer(p);
-            assertTrue(s.contains("float nivelN = clamp(fld.a, 0.0, 1.0);"),
-                    p.getFileName() + ": el nivel se lee de `fld.a` TAL CUAL (0..1); `fieldSample`"
-                            + " ya lo normalizo y dividir otra vez deja el charco a negro");
+            // [DELTA] R2 (2026-11-24): `nivelN` ya no existe (era la entrada de la rampa de autoridad).
+            // Lo que queda es `fld.a` como COBERTURA, y sigue siendo 0..1: se usa como umbral contra
+            // 0,5, no como nivel. Lo que no puede volver es la doble normalizacion. (o_-)
+            assertTrue(s.contains("if (fld.a >= 0.5)"),
+                    p.getFileName() + ": `fld.a` se lee TAL CUAL (0..1 y cobertura); `fieldSample` ya"
+                            + " lo normalizo y dividir otra vez deja el charco a negro");
             assertFalse(s.contains("15.0 / 255.0"),
                     p.getFileName() + ": `fld.a * 15/255` es el nivel falso que apago el mundo el 18-11");
+            assertFalse(s.contains("fld.a * 15.0"),
+                    p.getFileName() + ": `fld.a` multiplicado por 15 es la doble normalizacion otra vez");
         }
     }
 }

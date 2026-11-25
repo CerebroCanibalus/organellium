@@ -325,8 +325,10 @@ void main() {
         // EL INSTRUMENTO NO VA AQUI: la composicion de abajo SOBRESCRIBE `lightCol` (linea del
         // `min(total, 1)`). Se aplica al final, justo antes de `vertexColor` (si no, se pinta la luz
         // normal y el modo 6 parece no hacer nada: costo una corrida).
-        // El termino de BLOQUE de vanilla (el fallback fuera de la caja): `full - sky` es exactamente la
-        // parte de bloque (la tabla es max(bloque, cielo) + ambiente => la diferencia es la de bloque).
+        // El termino de BLOQUE de vanilla: `full - sky` es EXACTAMENTE la parte de bloque (la tabla es
+        // max(bloque, cielo) + ambiente, asi que la diferencia es la de bloque, con su acabado y su
+        // opcion de brillo ya aplicados). [DELTA] R2 (2026-11-24): ya NO es una tercera ley que se
+        // mezcla con la nuestra; se entrega TAL CUAL en las muestras donde el campo no manda. (o_-)
         vec3 full = sample_lightmap2(Sampler2, Position.a).rgb;
         vec3 blockTerm = max(vec3(0.0), full - skyTerm);
         // [DELTA] R0 (2026-11-24) **EL INSTRUMENTO DEL REEMPLAZO (`u_OrgField.w = 0.5`).**
@@ -337,102 +339,40 @@ void main() {
         if (u_OrgField.w > 0.25 && u_OrgField.w < 0.75) {
             blockTerm = vec3(0.0);
         }
-        // [DELTA] (2026-11-17, noche 8) **AQUI ESTABA `room = 1 - skyTerm` Y YA NO.**
+        // ============ [DELTA] R2 (2026-11-24) LA LUZ DE BLOQUE TIENE UN DUENO ============
         //
-        // MEDIDO (arnes, ON contra OFF en la misma escena): nuestro charco daba 0,721 donde vanilla
-        // 0,976, un 26 % menos EN EL CENTRO, y por debajo en todo el radio. La causa eran dos cosas y
-        // esta era la grande: `orgPropio` recortaba nuestro aporte a "lo que cabe hasta blanco"
-        // (`room = 1 - cielo`) y **vanilla no recorta: SUMA el cielo y satura al final**
-        // (`LightTexture.updateLightTexture`: `vector3f1.add(cielo)` y despues `clampColor`). Con la
-        // luna a 0,40 el recorte se comia el 40 % del charco. El comentario anterior -"el presupuesto
-        // que deja el CIELO"- describia una regla que NO es la de vanilla.
-        // Gate: `ComposicionCharcoTest` (el charco no entrega menos luz que el de vanilla). (x_x)
-        // [DELTA] (2026-11-16) LA LEY EN DOS PIEZAS (nucleo + cola). Ver `PaseLuz`.
+        // QUE HABIA AQUI: tres leyes y dos mezclas en el mismo pixel.
+        //   compuesto = suyo * (1 - autoridad) + propio      (autoridad = smoothstep(0, 0.10, fld.a))
+        //   brillo    = mix(suyo, compuesto, orgFieldFade(pos))
+        //   suyo      = (lightmap(bloque, cielo) - lightmap(0, cielo)) * tono
+        // Con `autoridad` cerca de 0 esa formula **SUMA** `propio` ENCIMA de la luz de vanilla, y el
+        // `fade` del borde volvia a mezclar las mismas dos cosas: es el "la luz se ve sobrepuesta" del
+        // reporte. Y obliga a que dos leyes coincidan en cada borde, en las mismas unidades y con el
+        // mismo acabado: de ahi la clase entera de las landmines 193/194/199/200/142.
         //
-        //   NUCLEO: el circulo de vanilla. La caja (1 muestra por bloque) donde llega, y el lightmap de
-        //           vanilla en el resto. La cola NO entra aqui: es de otra frecuencia.
-        //   COLA:   lo que pasa de `nivel` bloques. Se SUMA (es aditiva por fisica) y el kernel la acota
-        //           (`COLA_MAX`), asi que no puede pintar blanco.
+        // QUE HAY AHORA: UNA ley por muestra y un corte BINARIO. `fld.a` es la cobertura del horneado
+        // multiplicada por el `fade` del borde (ver `orgCampoGrad`), o sea: 1 donde un emisor alcanza
+        // esta muestra y estamos dentro de la caja. Ahi manda LUMINA (su color, su oclusion, su
+        // sombra) y vanilla no aporta NADA. Donde no llega (`< 0.5`: sin emisor que alcance, ultimos
+        // bloques del borde de la caja, o seccion sin dato) manda VANILLA, con su termino de bloque
+        // EXACTO (`Color.rgb * blockTerm`): sin `tono` nuestro, sin `fade` y sin sumar nada encima.
         //
-        // LA COMPOSICION ES `mix(vanillaTENIDO, propio, COBERTURA) + cola` (ver el bloque de abajo).
-        // El `mix` respeta la autoridad por muestra; la cobertura es 0 donde no hay emisor que alcance
-        // (o fuera de la caja) y ahi manda vanilla, que es exacta a 1 bloque y no se degrada.
-        vec4 colaLuz = vec4(1.0, 1.0, 1.0, 0.0);   // [DELTA] S3: sin cola (tono neutro)
-        // [DELTA] (2026-11-16, tarde) EL TONO: la luz de bloque de vanilla tenida con el COLOR de las
-        // fuentes que hay aqui. Es lo que mantiene el color a la distancia sin necesitar un campo fino
-        // hasta el horizonte: la FORMA y el detalle son de vanilla (1 bloque, exactos), el COLOR es
-        // nuestro. Y como el termino tenido es el mismo dentro y fuera de la caja, no hay costura.
-        vec3 tono = orgTinte(orgTonoLuz(fld), ORG_TONO_FUERZA);
-        // [DELTA] (2026-11-17, noche 8) **SIN RECORTE: VANILLA SUMA Y SATURA.** Aqui estaba
-        // `orgScaleToBudget(nucleo * ORG_GANANCIA, room)` y era el "el charco se ve apagado": recortaba
-        // el aporte a `1 - cielo` ANTES de sumarle el cielo, mientras vanilla suma los dos y deja que
-        // el `clampColor` del lightmap lo recorte al final. Medido en el arnes: de 0,721 a 0,976 el
-        // centro (vanilla), o sea que nos faltaba un 26 % SOLO por el recorte. (o_-)
-        // ============ [DELTA] LUMINA 2.0 P1 (2026-11-18) LA LEY MANDA ============
-        //
-        // El volumen aporta TRES cosas y ninguna es una magnitud inventada:
-        //   (1) el NIVEL del emisor dominante  -> `fld.a` (0..1 == nivel 0..15, ver `fieldSample`);
-        //   (2) su COLOR (el `tono`) y (3) su SOMBRA, que YA vienen aplicados en `fld.rgb` porque el
-        //       horneado escribe `curva(nivel/15) * transmitancia` (`i255` en `field_bake.csh`).
-        //
-        // UNIDADES (esto costo tres corridas): `fieldSample` YA devuelve el alfa normalizado a 0..1,
-        // o sea `nivel/15`. NO se divide otra vez por 255. La version que fallo hacia `fld.a*15/255`
-        // => nivel falso de 0,055 => `curva()` ~0,014 => el charco entero a negro (medido: max 0,292
-        // y el suelo PLANO a 0,125 con 43 shaders compilados y el cache de SPIR-V limpio). (x_x)
-        float nivelN = clamp(fld.a, 0.0, 1.0);                 // nivel/15 del emisor dominante
-        // LA AUTORIDAD ES CONTINUA: una rampa de dos niveles evita el canto de un bloque en el borde
-        // euclidiano del alcance (el "parche" con la forma del radio del emisor). En nivel 0, nada.
-        float autoridad = smoothstep(0.0, 0.10, nivelN);
-        // NUESTRA LUZ, en las MISMAS unidades que el TEXEL de vanilla (`orgPropio`: curva + ganancia
-        // 1,5 + acabado, menos el suelo). [DELTA] 2026-11-18: antes esto era
-        // `luma(fld.rgb) * 1.5`, o sea la tabla PURA: 2,9x menos que lo que vanilla renderiza en los
-        // niveles bajos (medido en `sala` con la GI apagada), y el motivo de que el charco muriera a
-        // 4-5 bloques. El COLOR ya viene dentro de `fld.rgb` (es el de la fuente dominante del
-        // horneado), asi que ahora se conserva el vector entero y no solo su luma.
-        vec3 propio = orgPropio(fld.rgb);
-        // LA SOMBRA DE LAS ENTIDADES: solo a nuestro aporte (el cielo no lo tapa un mob).
-        propio *= orgEntityShadow(preWavePos);
-        // LA LEY DE VANILLA LEIDA DEL VERTICE, SIN RECONSTRUIRLA: `blockTerm` es
-        // `lightmap(bloque,cielo) - lightmap(0,cielo)`, o sea EXACTAMENTE la parte de bloque del texel
-        // con su acabado y su opcion de brillo ya aplicados. Antes se reconstruia con
-        // `orgBloqueAmbar(curva(nivel) * 1,5)` y se dejaba fuera el acabado: con `autoridad = 0` el
-        // vertice NO daba lo que daba vanilla. Ahora `Color*skyTerm + blockTerm*tono` = vanilla al bit.
-        vec3 leyVanilla = blockTerm;
-        // EL AMBAR/COLOR SOLO DONDE NO HAY COLOR PROPIO: dentro del volumen manda el color de la
-        // FUENTE (una llama de alma es azul, y el ambar de vanilla la volveria violeta); fuera,
-        // `leyVanilla` es la tabla de vanilla tal cual, tenida con el tono de las fuentes de aqui.
-        vec3 brillo = mix(leyVanilla * tono, propio, autoridad);
-        // [DELTA] S5-P1a/P1b (2026-11-22) **LA COMPOSICION CONTINUA: NUESTRA LUZ SIEMPRE, VANILLA
-        // SOLO DONDE NO MANDAMOS, Y EL BORDE DE LA CAJA ENTREGA A VANILLA.**
-        //
-        // EL DEFECTO QUE CIERRA (medido en `halos` y en `lejos-*`): la cola del far tier tenia que
-        // GANAR el maximo Y RECLAMAR autoridad para verse, porque esta composicion SUSTITUYE la luz de
-        // vanilla. Con ese contrato una cola de 2/255 no se ve; subir la ganancia para que se vea
-        // vuelve a pintar el anillo alrededor del pozo (landmine 200); y bajar el umbral de autoridad
-        // (3/255) hace que la fuga del gather a traves de un muro reclame autoridad ENTERA y el REBOTE
-        // se pinte como luz directa: la sombra desaparece (landmine 195).
-        //
-        // LA FORMA (y el anillo que evita): la version anterior sumaba `propio` SOLO donde el alfa era
-        // exactamente 0. MEDIDO (A/B del charco cenital): eso dejaba un **anillo oscuro** en la
-        // transicion del alfa (donde `autoridad` pasa de 1 a 0 el `mix` recorta nuestro aporte y el
-        // sumando todavia no entra). Ahora el aporte propio NO se recorta en la transicion:
-        //
-        //     compuesto = suyo * (1 - autoridad) + propio
-        //     brillo    = mix(suyo, compuesto, fade)      // fade: 1 dentro de la caja, 0 en el borde
-        //
-        //   * donde mandamos (autoridad 1): `propio` (igual que antes, el pozo no se mueve);
-        //   * donde no hay emisor que alcance: `suyo + propio` (la cola se SUMA, sin umbral);
-        //   * en la transicion: el termino propio es el MISMO a los dos lados => no hay anillo;
-        //   * en el borde de la caja: `fade` entrega TODO a vanilla, asi que no hay doble cuenta ni
-        //     corte (el `fade` es `orgFieldFade`, la misma formula que el alfa del campo).
-        // El contenido de este RGB sin alfa es SOLO la luz directa del far tier (`field_splat.csh`),
-        // no el rebote ni la GI. (⌒‿⌒)
-        vec3 suyo = leyVanilla * tono;
-        vec3 compuesto = suyo * (1.0 - autoridad) + propio;
-        brillo = mix(suyo, compuesto, orgFieldFade(preWavePos));
-        // EL TINTE DEL BLOQUE, con la misma fuerza de siempre en el campo (50 %: al 100 % el agua se
-        // apagaba, ver el comentario de abajo) y al 100 % donde manda vanilla. Continuo en el borde.
-        vec3 tinte = mix(vec3(1.0), Color.rgb, mix(1.0, 0.5, autoridad));
+        // EL CIELO NO CAMBIA DE DUENO: sigue siendo `Color.rgb * skyTerm` de vanilla (hora, luna,
+        // tormenta, vision nocturna, ceguera, gamma), que es lo que hace que de dia el pixel sea
+        // identico a vanilla con o sin nuestro campo: la puerta de R2. (o_-)
+        vec3 cielo = Color.rgb * skyTerm;
+        vec3 aporte;   // la luz de bloque ENTREGADA: una sola ley por muestra. (o_-)
+        if (fld.a >= 0.5) {
+            // NUESTRO: la irradiancia del horneado (color de la fuente dominante + oclusion + sombra
+            // de entidades), tenida a MEDIA FUERZA con el color del bloque para que el agua y la
+            // hierba conserven su tinte (ver "EL TINTE DEL BLOQUE", mas abajo). (o_-)
+            vec3 propio = orgPropio(fld.rgb) * orgEntityShadow(preWavePos);
+            aporte = propio * mix(vec3(1.0), Color.rgb, 0.5);
+        } else {
+            // DE VANILLA: su parte de bloque, con el color del vertice UNA vez (como vanilla). (o_-)
+            aporte = Color.rgb * blockTerm;
+        }
+        vec3 total = cielo + aporte;
         // [DELTA] LUMINA 2.0 P1-fix (2026-11-18): **EL RECORTE VA AQUI, NO EN EL FRAMEBUFFER.**
         //
         // Vanilla recorta el LIGHTMAP a 1 (`clampColor` en `LightTexture.updateLightTexture`) y
@@ -441,30 +381,17 @@ void main() {
         // escena de 49 antorchas: luma media 0,717 contra 0,499 de vanilla (1,44x), y 24 % de la
         // plataforma saturada. El factor es exactamente el exceso, y por eso el defecto solo aparecia
         // con MUCHAS luces: con una, `lightCol` pasa de 1 en un charco pequeno.
-        // OJO: `tono` ya va dentro de `brillo` (en la pata de vanilla). Multiplicarlo otra vez aqui
-        // teñia dos veces nuestro aporte, que ya trae su color del horneado.
-        vec3 total = Color.rgb * skyTerm + brillo * tinte;
-        // [DELTA] LUMINA 2.0 (2026-11-19, T7) **LA COLA YA NO SE SUMA AQUI: VIAJA AL FRAGMENT CON SU
-        // DIRECCION.** Como escalar uniforme no podia sombrear nada (dos caras opuestas recibian lo
-        // mismo); en el fragment se aplica contra la normal geometrica del pixel y la cara que mira a
-        // la fuente se enciende. La magnitud ya lleva el `(1 - autoridad)` para que el traspaso a
-        // vanilla en el borde de la caja siga siendo continuo. (o_-)
         // `min` canal a canal es el MISMO `clampColor` de vanilla (que tambien recorta por canal y
-        // despues pasa a gris al 4 %, cosa que `orgAcabado` haria y aqui no hace falta: `leyVanilla`
-        // YA viene del lightmap con su acabado hecho).
+        // despues pasa a gris al 4 %). (o_-)
         lightCol = min(total, vec3(1.0));
         // [DELTA] R0 (2026-11-24) **LOS TRES SUMANDOS DEL PIXEL, EN LOS TRES CANALES.**
-        // R = el CIELO (Color * skyTerm), G = NUESTRO brillo (brillo * tinte), B = el total
-        // entregado. Se aplica AL FINAL de la composicion (dentro de la rama de `u_FieldSky`), asi
-        // que lo que se ve ES el pixel real, no otra rama. Es el instrumento que separa "vale 0,71"
-        // de "vale 0". (x_x)
+        // R = el CIELO (Color * skyTerm), G = el APORTE de bloque ENTREGADO (nuestro o de vanilla),
+        // B = el total entregado. Se aplica AL FINAL de la composicion (dentro de la rama de
+        // `u_FieldSky`), asi que lo que se ve ES el pixel real, no otra rama. (x_x)
         if (u_OrgField.w > 0.2 && u_OrgField.w < 0.3) {
-            // [DELTA] R0 (2026-11-24): los TRES TERMINOS del pixel, crudos (el fragment los pinta tal
-            // cual para `w` en (0.2, 0.3)).   R = CIELO ? G = NUESTRO ? B = TOTAL entregado.
-            vec3 cieloC = Color.rgb * skyTerm;
-            vec3 propioC = brillo * tinte;
-            lightCol = vec3(dot(cieloC, ORG_LUM), dot(propioC, ORG_LUM), dot(total, ORG_LUM));
+            lightCol = vec3(dot(cielo, ORG_LUM), dot(aporte, ORG_LUM), dot(total, ORG_LUM));
         }
+
 
         // [DELTA] LUMINA (2026-10-21): EL TINTE DEL BLOQUE.
 //

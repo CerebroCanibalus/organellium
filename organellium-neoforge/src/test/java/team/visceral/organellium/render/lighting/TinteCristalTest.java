@@ -237,13 +237,21 @@ class TinteCristalTest {
     @Test
     void elCieloNoSeTineYElTinteSoloTocaElTerminoDeBloque() throws Exception {
         String vsh = Files.readString(TERRAIN_VSH);
-        assertTrue(vsh.contains("Color.rgb * skyTerm + brillo * tinte"),
+        // [DELTA] R2 (2026-11-24): el cielo sale por su propia variable y se SUMA al aporte de bloque,
+        // asi que no hay ninguna forma de que lo alcance un tinte. Y el unico tinte que queda es el del
+        // bloque, aplicado DENTRO de la rama nuestra. (o_-)
+        assertTrue(vsh.contains("vec3 cielo = Color.rgb * skyTerm;"),
                 "el cielo se suma SIN tinte (si se tinera, una ventana de color cambiaria el mundo entero)");
+        assertTrue(vsh.contains("vec3 total = cielo + aporte;"),
+                "el total es CIELO + aporte de bloque, y el cielo viaja por su propia variable");
         assertFalse(vsh.contains("skyTerm * tinte"),
                 "el tinte NO puede multiplicar el termino de cielo");
         assertFalse(vsh.contains("Color.rgb * skyTerm *"),
                 "el cielo tampoco se tine por el otro lado");
-        assertTrue(vsh.contains("mix(leyVanilla * tono, propio, autoridad)"),
-                "la composicion sigue siendo un mix por autoridad: donde el campo manda, vanilla NO suma");
+        assertFalse(vsh.contains("cielo *"),
+                "el cielo no se multiplica por nada: entra tal cual en el total");
+        assertTrue(vsh.contains("aporte = propio * mix(vec3(1.0), Color.rgb, 0.5);"),
+                "el tinte del bloque solo toca NUESTRO aporte, y a media fuerza (al 100 % el agua se"
+                        + " apaga): es la rama donde manda el campo");
     }
 }

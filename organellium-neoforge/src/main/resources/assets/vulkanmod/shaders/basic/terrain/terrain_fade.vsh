@@ -85,6 +85,12 @@ void main() {
     if (u_FieldSky > 0.5) {
         vec3 skyTerm = sample_lightmap_sky(Sampler2, Position.a).rgb;
         vec4 fld = orgFieldMaskTerreno(preWavePos);
+        // El termino de BLOQUE de vanilla (ver `terrain.vsh`: alli esta el porque de cada pieza y de
+        // las unidades). [DELTA] R2 (2026-11-24): **LA LUZ DE BLOQUE TIENE UN DUENO.** `fld.a` es la
+        // cobertura del horneado por el `fade` del borde; a partir de 0,5 manda LUMINA (sin sumar
+        // nada de vanilla encima) y por debajo manda VANILLA con su termino de bloque EXACTO. Se van
+        // `autoridad`, `fade` como segunda mezcla, `compuesto` y el `tono` de la pata de vanilla: eran
+        // dos leyes que habia que hacer coincidir en cada borde. (o_-)
         vec3 full = sample_lightmap2(Sampler2, Position.a).rgb;
         vec3 blockTerm = max(vec3(0.0), full - skyTerm);
         // [DELTA] R0 (2026-11-24): el instrumento del reemplazo (`u_OrgField.w = 0.5`) tambien aqui:
@@ -93,67 +99,19 @@ void main() {
         if (u_OrgField.w > 0.25 && u_OrgField.w < 0.75) {
             blockTerm = vec3(0.0);
         }
-        // [DELTA] (2026-11-16) LA LEY EN DOS PIEZAS (nucleo + cola). Ver `PaseLuz` y `terrain.vsh`.
-        // La cola se SUMA (baja frecuencia, acotada por el kernel); el nucleo es la caja o, fuera de
-        // ella, el lightmap de vanilla. El `max` del final garantiza no quedar por debajo de vanilla.
-        // [DELTA] (2026-11-16, tarde) EL TONO mantiene el COLOR a la distancia (ver `terrain.vsh`).
-    vec4 colaLuz = vec4(1.0, 1.0, 1.0, 0.0);   // [DELTA] S3: sin cola
-    vec3 tono = orgTinte(orgTonoLuz(fld), ORG_TONO_FUERZA);
-        // [DELTA] P0 (2026-10-20): ESCALAR, NO RECORTAR (mismo cambio que terrain.vsh: el recorte por
-        // canal corria el HUE). Ver `orgScaleToBudget` en organellium_field.glsl.
-        // [DELTA] LUMINA 2.0 P1 (2026-11-18): LA MISMA composicion que `terrain.vsh` (alli esta el
-        // porque de cada linea y de las UNIDADES: `fld.a` YA es nivel/15, jamas se divide por 255).
-        float nivelN = clamp(fld.a, 0.0, 1.0);
-        float autoridad = smoothstep(0.0, 0.10, nivelN);
-        // LA MISMA composicion que `terrain.vsh` (alli esta el porque de cada pieza): `orgPropio` trae
-        // el acabado y `blockTerm` es la pata de vanilla LEIDA del vertice, no reconstruida.
-        vec3 propio = orgPropio(fld.rgb);
-        propio *= orgEntityShadow(preWavePos);
-        vec3 leyVanilla = blockTerm;
-        vec3 brillo = mix(leyVanilla * tono, propio, autoridad);
-        // [DELTA] S5-P1a/P1b (2026-11-22) **LA COMPOSICION CONTINUA: NUESTRA LUZ SIEMPRE, VANILLA
-        // SOLO DONDE NO MANDAMOS, Y EL BORDE DE LA CAJA ENTREGA A VANILLA.**
-        //
-        // EL DEFECTO QUE CIERRA (medido en `halos` y en `lejos-*`): la cola del far tier tenia que
-        // GANAR el maximo Y RECLAMAR autoridad para verse, porque esta composicion SUSTITUYE la luz de
-        // vanilla. Con ese contrato una cola de 2/255 no se ve; subir la ganancia para que se vea
-        // vuelve a pintar el anillo alrededor del pozo (landmine 200); y bajar el umbral de autoridad
-        // (3/255) hace que la fuga del gather a traves de un muro reclame autoridad ENTERA y el REBOTE
-        // se pinte como luz directa: la sombra desaparece (landmine 195).
-        //
-        // LA FORMA (y el anillo que evita): la version anterior sumaba `propio` SOLO donde el alfa era
-        // exactamente 0. MEDIDO (A/B del charco cenital): eso dejaba un **anillo oscuro** en la
-        // transicion del alfa (donde `autoridad` pasa de 1 a 0 el `mix` recorta nuestro aporte y el
-        // sumando todavia no entra). Ahora el aporte propio NO se recorta en la transicion:
-        //
-        //     compuesto = suyo * (1 - autoridad) + propio
-        //     brillo    = mix(suyo, compuesto, fade)      // fade: 1 dentro de la caja, 0 en el borde
-        //
-        //   * donde mandamos (autoridad 1): `propio` (igual que antes, el pozo no se mueve);
-        //   * donde no hay emisor que alcance: `suyo + propio` (la cola se SUMA, sin umbral);
-        //   * en la transicion: el termino propio es el MISMO a los dos lados => no hay anillo;
-        //   * en el borde de la caja: `fade` entrega TODO a vanilla, asi que no hay doble cuenta ni
-        //     corte (el `fade` es `orgFieldFade`, la misma formula que el alfa del campo).
-        // El contenido de este RGB sin alfa es SOLO la luz directa del far tier (`field_splat.csh`),
-        // no el rebote ni la GI. (⌒‿⌒)
-        vec3 suyo = leyVanilla * tono;
-        vec3 compuesto = suyo * (1.0 - autoridad) + propio;
-        brillo = mix(suyo, compuesto, orgFieldFade(preWavePos));
-        vec3 tinte = mix(vec3(1.0), Color.rgb, mix(1.0, 0.5, autoridad));
-        // [DELTA] LUMINA 2.0 P1-fix (2026-11-18): **EL RECORTE VA AQUI, NO EN EL FRAMEBUFFER.**
-        //
-        // Vanilla recorta el LIGHTMAP a 1 (`clampColor` en `LightTexture.updateLightTexture`) y
-        // despues el fragment multiplica por la textura. Nosotros devolviamos `lightCol` sin recortar,
-        // asi que la textura multiplicaba un 1,4 y el resultado salia un 40 % mas claro. MEDIDO en la
-        // escena de 49 antorchas: luma media 0,717 contra 0,499 de vanilla (1,44x), y 24 % de la
-        // plataforma saturada. El factor es exactamente el exceso, y por eso el defecto solo aparecia
-        // con MUCHAS luces: con una, `lightCol` pasa de 1 en un charco pequeno.
-        vec3 total = Color.rgb * skyTerm + brillo * tinte;
-        // [DELTA] T7: la cola viaja al FRAGMENT con su direccion (ver terrain.vsh / terrain.fsh).
-        // `min` canal a canal es el MISMO `clampColor` de vanilla (que tambien recorta por canal y
-        // despues pasa a gris al 4 %, cosa que `orgAcabado` haria y aqui no hace falta: `leyVanilla`
-        // YA viene del lightmap con su acabado hecho).
+        vec3 cielo = Color.rgb * skyTerm;
+        vec3 aporte;
+        if (fld.a >= 0.5) {
+            vec3 propio = orgPropio(fld.rgb) * orgEntityShadow(preWavePos);
+            aporte = propio * mix(vec3(1.0), Color.rgb, 0.5);
+        } else {
+            aporte = Color.rgb * blockTerm;
+        }
+        vec3 total = cielo + aporte;
+        // [DELTA] LUMINA 2.0 P1-fix (2026-11-18): el recorte de vanilla, aqui y no en el framebuffer
+        // (ver `terrain.vsh`: medido 1,44x en la escena de 49 antorchas). (o_-)
         lightCol = min(total, vec3(1.0));
+
 
         // [DELTA] F-SUN (2026-10-19): la parte de CIELO, suelta, para el fragment (ver terrain.vsh).
         vSkyPart = Color.rgb * skyTerm;
