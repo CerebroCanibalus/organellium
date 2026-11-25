@@ -225,4 +225,46 @@ class LeyTest {
         assertEquals(10, n, "son 10 las shaders de entidad que aplican el difuso (la emisiva, la alpha"
                 + " y el objeto de la mano no)");
     }
+
+    /**
+     * **R3: LA ENTIDAD ENTREGA UNA SOLA LEY, CON EL MISMO CORTE QUE EL TERRENO.**
+     *
+     * <p>Los 11 shaders de entidad que componen luz hacian `mix(vanilla*tono, nuestro, cobertura)`: en el
+     * borde de la caja (cobertura entre 0 y 1) las DOS leyes se sumaban, que es el "la luz se ve
+     * sobrepuesta" del reporte y la misma clase de defecto que R2 cerro en el terreno. Ahora el corte es
+     * BINARIO y con el MISMO umbral (`fld.a >= 0.5`): donde manda el campo se entrega nuestro termino
+     * (con el difuso por cara), donde no, la luz de bloque de vanilla TAL CUAL, sin `tono`.</p>
+     *
+     * <p>Se vigilan las dos formas del codigo: la explicita (`lightMapColor = ...`) y la del ayudante
+     * `orgLuzEntidad(...)` que comparten los cinco shaders con la luz en UNA funcion.</p>
+     */
+    @Test
+    void lasEntidadesEntreganUnaSolaLeyConElCorteDelTerreno() throws Exception {
+        String[] carpetas = {"rendertype_entity_cutout", "rendertype_entity_cutout_no_cull",
+                "rendertype_entity_cutout_no_cull_z_offset", "rendertype_entity_smooth_cutout",
+                "rendertype_entity_solid", "rendertype_entity_translucent",
+                "rendertype_entity_no_outline", "rendertype_entity_translucent_cull",
+                "rendertype_armor_cutout_no_cull", "rendertype_entity_decal",
+                "rendertype_item_entity_translucent_cull"};
+        int n = 0;
+        for (String c : carpetas) {
+            String ruta = "src/main/resources/assets/vulkanmod/shaders/minecraft/core/" + c + "/" + c + ".vsh";
+            String src = new String(java.nio.file.Files.readAllBytes(java.nio.file.Path.of(ruta)),
+                    java.nio.charset.StandardCharsets.UTF_8);
+            String codigo = src.replaceAll("(?m)//.*$", "");
+            assertTrue(codigo.contains(">= 0.5) ? "),
+                    c + ": falta el corte BINARIO por cobertura (`>= 0.5) ? ... : ...`)");
+            assertTrue(codigo.contains(": block") || codigo.contains(": orgBlock"),
+                    c + ": la rama de VANILLA tiene que entregar su luz de bloque TAL CUAL");
+            assertTrue(codigo.contains("propio") || codigo.contains("orgOwn"),
+                    c + ": la rama NUESTRA tiene que entregar el termino propio de la entidad");
+            assertFalse(codigo.contains("mix(block * tono"),
+                    c + ": vuelve la mezcla `mix(vanilla*tono, nuestro, cobertura)`: dos leyes a la vez");
+            assertFalse(codigo.contains("* cobertura"),
+                    c + ": la cobertura no puede MULTIPLICAR una de las dos leyes (eso es la rama)");
+            n++;
+        }
+        assertEquals(11, n, "son 11 los shaders de entidad que componen luz");
+        System.out.printf(Locale.ROOT, "[r3] %d shaders de entidad con UNA ley y corte binario%n", n);
+    }
 }

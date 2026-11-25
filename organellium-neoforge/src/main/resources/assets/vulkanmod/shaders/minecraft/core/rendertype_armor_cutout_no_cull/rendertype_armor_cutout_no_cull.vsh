@@ -44,14 +44,13 @@ vec4 orgLuzEntidad(vec3 camRelPos, ivec2 lightUV) {
     // [DELTA] (2026-11-14) EL FADE va a su propio varying (el alfa vuelve a 1.0, que es
     // el del modelo): lo usa el fragment para el GATE del sombreado por cara.
     v_OrgFade = fld.a;
-    // [DELTA] (2026-11-17, noche 3) **LA COBERTURA ES LA AUTORIDAD** (ver `terrain.vsh` y
-    // `organellium_field.glsl`): donde hay un emisor que alcanza esta muestra manda nuestro campo -con
-    // su color y SU SOMBRA, que el march de oclusion ya calculaba y el `max` tapaba-, y donde no, manda
-    // la luz de bloque de vanilla. La cola se sigue sumando aparte: es la que mantiene el color a la
-    // distancia y esta acotada por el kernel (0,12). Sin `orgHueco`: la rampa sobre la luz de vanilla
-    // era la que dejaba el anillo mas brillante que la fuente. (⌒‿⌒)
-    vec4 colaLuz = vec4(1.0, 1.0, 1.0, 0.0);
-    vec3 tono = orgTinte(orgTonoLuz(fld), ORG_TONO_FUERZA);
+    // [DELTA] R3 (2026-11-24) UNA LEY POR MUESTRA, CORTE BINARIO: el MISMO contrato que `terrain.vsh`
+    // desde R2. Donde la cobertura manda (`fld.a >= 0.5`) la entidad entrega NUESTRO campo (color,
+    // alcance, oclusion y SU sombra); donde no, la luz de bloque de vanilla TAL CUAL: sin `tono` y sin
+    // sumar nada encima. Antes era `mix(vanilla*tono, nuestro, cobertura)` y en el borde de la caja las
+    // dos leyes se sumaban, que es el "la luz se ve sobrepuesta" del reporte, con dos leyes que hay que
+    // hacer coincidir en unidades y acabado (landmines 193/194/199/200). El CIELO no cambia de dueno.
+    // (o_-)
     // [DELTA] LUMINA 2.0 P5 (2026-11-18): **EL DIFUSO POR CARA CONTRA EL EMISOR DOMINANTE.**
     //
     // El campo es la IRRADIANCIA de la entidad, y la irradiancia es plana: la cara que mira a la
@@ -65,8 +64,7 @@ vec4 orgLuzEntidad(vec3 camRelPos, ivec2 lightUV) {
     // entidades estan bugeadas de luz"). Y solo puede REDUCIR: el sesgo es 0,55 de ambiente, asi que
     // la cara que no ve la fuente se queda al 10 % y ninguna cara supera el 100 % (G8 intacta).
     vec3 propio = orgPropio(fld.rgb) * orgDifusoEntidad(camRelPos, Normal);
-    float cobertura = clamp(fld.a, 0.0, 1.0);
-    vec3 bloque = mix(block * tono, propio, cobertura);
+    vec3 bloque = (fld.a >= 0.5) ? propio : block;
     return vec4(sky + bloque, 1.0);
 }
 

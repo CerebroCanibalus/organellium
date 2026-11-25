@@ -69,13 +69,13 @@ void main() {
     // aqui; manda el lightmap de vanilla tal cual (ver `orgPlenaLuz`). (o_-)
     bool orgPlena = orgPlenaLuz(orgFull, orgSky);
     vec4 orgFld = orgPlena ? vec4(0.0) : orgFieldMaskCerca(Position.xyz);
-    // [DELTA] (2026-11-17, noche 3) **LA COBERTURA ES LA AUTORIDAD** (ver `terrain.vsh`): donde hay un
-    // emisor que alcanza esta muestra manda nuestro campo (color + SU sombra de oclusion) y donde no,
-    // la luz de bloque de vanilla. Antes era `max`, que no puede oscurecer => la entidad se quedaba sin
-    // la sombra que el suelo si tenia. La cola se suma aparte (el color a la distancia, acotado a 0,12).
-    // (⌒‿⌒)
-    vec4 orgColaLuz = vec4(1.0, 1.0, 1.0, 0.0);
-    vec3 orgTono = orgTinte(orgTonoLuz(orgFld), ORG_TONO_FUERZA);
+    // [DELTA] R3 (2026-11-24) UNA LEY POR MUESTRA, CORTE BINARIO: el MISMO contrato que `terrain.vsh`
+    // desde R2. Donde la cobertura manda (`fld.a >= 0.5`) la entidad entrega NUESTRO campo (color,
+    // alcance, oclusion y SU sombra); donde no, la luz de bloque de vanilla TAL CUAL: sin `tono` y sin
+    // sumar nada encima. Antes era `mix(vanilla*tono, nuestro, cobertura)` y en el borde de la caja las
+    // dos leyes se sumaban, que es el "la luz se ve sobrepuesta" del reporte, con dos leyes que hay que
+    // hacer coincidir en unidades y acabado (landmines 193/194/199/200). El CIELO no cambia de dueno.
+    // (o_-)
     // [DELTA] LUMINA 2.0 P5 (2026-11-18): **EL DIFUSO POR CARA CONTRA EL EMISOR DOMINANTE.**
     //
     // El campo es la IRRADIANCIA de la entidad, y la irradiancia es plana: la cara que mira a la
@@ -92,8 +92,8 @@ void main() {
     // [DELTA] (2026-11-14) EL FADE va a su propio varying: el alfa de este vec4 vuelve a
     // 1.0 (es el del modelo). Lo usa el fragment para el GATE del sombreado por cara.
     v_OrgFade = orgFld.a;
-    lightMapColor = vec4(orgSky + mix(orgBlock * orgTono, orgOwn, clamp(orgFld.a, 0.0, 1.0))
-           , 1.0);
+    vec3 orgAporte = (orgFld.a >= 0.5) ? orgOwn : orgBlock;
+    lightMapColor = vec4(orgSky + orgAporte, 1.0);
     overlayColor = texelFetch(Sampler1, UV1, 0);
     texCoord0 = UV0;
     v_FragViewPos = Position;
