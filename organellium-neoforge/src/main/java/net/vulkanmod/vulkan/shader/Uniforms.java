@@ -111,10 +111,27 @@ public class Uniforms {
         // un float del FragmentUbo. Va en ESTE mapa (no en el de vec4) porque el espejo Java lo declara
         // como `float` y std140 lo deja en un solo slot. Ver `PomScale`.
         vec1f_uniformMap.put("u_OrgPom", team.visceral.organellium.render.chunk.PomScale::value);
+        // [DELTA] D0 (2026-11-24): LAS CUATRO PERILLAS DE OSCURIDAD. Van en este mapa (no en el de
+        // vec4) porque el espejo Java las declara como `float` y std140 las deja en ranuras
+        // consecutivas al final del bloque del VERTICE del terreno (`TerrainPipelineBase.VertexUbo`).
+        // El valor sale de `Oscuridad.params()`, que lo resuelve UNA vez por dimension. (o_-)
+        vec1f_uniformMap.put("u_OrgNoche",
+                () -> team.visceral.organellium.render.lighting.Oscuridad.params().getFloat(0));
+        vec1f_uniformMap.put("u_OrgCuevas",
+                () -> team.visceral.organellium.render.lighting.Oscuridad.params().getFloat(4));
+        vec1f_uniformMap.put("u_OrgGamma",
+                () -> team.visceral.organellium.render.lighting.Oscuridad.params().getFloat(8));
+        vec1f_uniformMap.put("u_OrgOscuridad",
+                () -> team.visceral.organellium.render.lighting.Oscuridad.params().getFloat(12));
     // [DELTA] F-SUN (2026-10-19): 1 = la sombra del sol/luna (el CSM del vendor) se aplica en el
     // terreno; 0 = apagado. Lo lee el fragment (los dos shaders del terreno).
     vec1f_uniformMap.put("u_OrgSunShadow", team.visceral.organellium.render.lighting.SunShadow::value);
-        vec4f_uniformMap.put("FogColor", VRenderSystem::getShaderFogColor);
+        // [DELTA] (2026-10-30) LA NIEBLA DE VANILLA SE APAGA cuando la nuestra (en la GPU) esta
+        // encendida: si no, las dos se SUMAN (lo reporto el General: "no reemplaza la vanilla").
+        // POR QUE NO EL `ViewportEvent.RenderFog`: el pipeline Vulkan no llama a
+        // `FogRenderer.setupFog` => el evento de NeoForge nunca se dispara. El alfa del FogColor es
+        // el multiplicador de la niebla en todos los shaders del vendor => alfa 0 = sin niebla.
+        vec4f_uniformMap.put("FogColor", team.visceral.organellium.render.fog.Niebla::fogColorVendor);
         vec4f_uniformMap.put("ExternalLodModelOffsetAndYOffset", ExternalTerrainRenderBridge::getModelOffsetAndYOffset);
         vec4f_uniformMap.put("ExternalLodRenderParams", ExternalTerrainRenderBridge::getRenderParams);
         vec4f_uniformMap.put("ExternalLodFogColor", net.vulkanmod.api.CalderaBridge::getFogColor);
@@ -153,6 +170,16 @@ public class Uniforms {
         // y la linealizacion estandar no hace falta ninguna matriz.
         vec4f_uniformMap.put("NieblaRayo", team.visceral.organellium.render.fog.NieblaUniforms::rayo);
         vec4f_uniformMap.put("NieblaAB", team.visceral.organellium.render.fog.NieblaUniforms::ab);
+        // [DELTA] (2026-10-30) N3-SIMPLE: LA LUZ QUE IRRADIA LA NIEBLA (la fuerza y su alcance).
+        // OJO: TODO miembro nuevo del UBO de la niebla tiene que estar AQUI, por nombre: si no, el
+        // uniform llega con el supplier a null y el pase falla en el primer frame con
+        // "this.values is null" (el sintoma es "no hay niebla"). MEDIDO 30-10. (o_o)
+        vec4f_uniformMap.put("NieblaLuz", team.visceral.organellium.render.fog.NieblaUniforms::luz);
+        // [DELTA] (2026-11-01) FASE 3: EL SOL (la dispersion Henyey-Greenstein). TODO miembro
+        // nuevo del UBO tiene que estar aqui POR NOMBRE (landmine N18: si no, el uniform llega con
+        // el supplier a null y el pase falla en el primer frame con "this.values is null").
+        vec4f_uniformMap.put("NieblaSol", team.visceral.organellium.render.fog.NieblaUniforms::sol);
+        vec4f_uniformMap.put("NieblaSolColor", team.visceral.organellium.render.fog.NieblaUniforms::solColor);
 
         // [DELTA] L2-Vulkan (2026-10-19): LUZ DINAMICA/COLOREADA en el UBO de Vulkan. Los dos vec4
         // van AL FINAL del bloque `layout(binding = 1) uniform UBO` del fragment del terreno (y de

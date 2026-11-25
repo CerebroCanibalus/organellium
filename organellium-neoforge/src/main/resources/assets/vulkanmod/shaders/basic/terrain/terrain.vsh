@@ -29,6 +29,13 @@ layout (binding = 0) uniform UniformBufferObject {
     // de la muestra). Con esta origen (entera y exacta) no hace falta la camara => la luz no se corre un
     // bloque en el borde de seccion.
     vec4 u_OrgFieldSec;
+    // [DELTA] D0 (2026-11-24): LAS CUATRO PERILLAS DE OSCURIDAD, como `float` AL FINAL del bloque
+    // (std140 las apila en 128, 132, 136 y 140 => el bloque pasa de 128 a 144 bytes). Ver
+    // `Oscuridad.java` y `TerrainPipelineBase.VertexUbo`: los TRES lugares o ninguno. (o_-)
+    float u_OrgNoche;      // escala de la luz de cielo nocturna (0..1.5)
+    float u_OrgCuevas;     // fondo del ambiente donde no hay fuente (0..1)
+    float u_OrgGamma;      // curva del extremo oscuro (0.7..1.6)
+    float u_OrgOscuridad;  // 0 = identidad (ni se entra), 1 = aplicar
 };
 
 layout (push_constant) uniform pushConstant {
@@ -373,6 +380,31 @@ void main() {
             aporte = Color.rgb * blockTerm;
         }
         vec3 total = cielo + aporte;
+        // [DELTA] D0 (2026-11-24) LOS NIVELES DE OSCURIDAD (la ley esta en `Oscuridad.java`).
+        //
+        // QUE HACE: re-parametriza LA LEY QUE YA MANDA; no suma otra luz. Tres perillas:
+        //   noche  -> la parte de CIELO se multiplica por `noche` donde NO hay sol;
+        //   cuevas -> el fondo del ambiente (donde ningun emisor llega) se lleva a `cuevas`;
+        //   gamma  -> curva del extremo OSCURO, con el extremo brillante INTACTO.
+        // EL DETECTOR DE SOL ES LA PROPIA LUZ DE CIELO (`skyTerm` crudo): con el sol arriba vale ~1
+        // => factor 1,0 EXACTO y el dia no se toca ni con `extrema`. OJO: se usa `skyTerm` y NO
+        // `cielo`, porque `cielo` ya lleva el color del vertice (AO y tinte) y con AO alto un dia
+        // soleado se leeria como noche.
+        // CON `u_OrgOscuridad = 0` (preset `vanilla`) este bloque NO se ejecuta: identidad bit a bit,
+        // que es la puerta "vanilla => identico al lightCol de hoy".
+        // El exponente NO se aplica al vector: se calcula sobre la LUMA y se escala el vector por el
+        // cociente, asi el MATIZ no se mueve (landmine 142: un termino que se suma sobre luz
+        // saturada desatura por tono; y una potencia POR CANAL cambia la cromaticidad). (o_-)
+        if (u_OrgOscuridad > 0.5) {
+            float sol = smoothstep(0.55, 0.95, dot(skyTerm, ORG_LUM));
+            float fuente = smoothstep(0.0, 0.35, dot(aporte, ORG_LUM));
+            vec3 tOsc = cielo * mix(u_OrgNoche, 1.0, sol)
+                    + aporte * mix(u_OrgCuevas, 1.0, fuente);
+            float lum = dot(tOsc, ORG_LUM);
+            float lumOsc = mix(pow(max(lum, 0.0), u_OrgGamma), lum,
+                               smoothstep(0.35, 1.0, lum));
+            total = (lum > 1.0e-5) ? tOsc * (lumOsc / lum) : tOsc;
+        }
         // [DELTA] LUMINA 2.0 P1-fix (2026-11-18): **EL RECORTE VA AQUI, NO EN EL FRAMEBUFFER.**
         //
         // Vanilla recorta el LIGHTMAP a 1 (`clampColor` en `LightTexture.updateLightTexture`) y

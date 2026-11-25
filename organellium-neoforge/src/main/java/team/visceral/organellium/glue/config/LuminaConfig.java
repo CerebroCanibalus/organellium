@@ -88,6 +88,13 @@ public final class LuminaConfig {
      * El flag de desarrollo es `organellium.bloom` (archivo del motor / -D) y MANDA sobre este.
      */
     public static final String KEY_BLOOM3D = "organellium.lumina.bloom3d";
+    // [DELTA] D0 (2026-11-24): LAS PERILLAS DE OSCURIDAD. Las claves viven AQUI (este es el fichero
+    // que las documenta y el que decide el orden de prioridad) y `Oscuridad` las consume: una sola
+    // verdad sobre el nombre de cada clave. (o_-)
+    public static final String KEY_OSCURIDAD = "organellium.lumina.oscuridad";
+    public static final String KEY_OSCURIDAD_NOCHE = "organellium.lumina.oscuridad.noche";
+    public static final String KEY_OSCURIDAD_CUEVAS = "organellium.lumina.oscuridad.cuevas";
+    public static final String KEY_GAMMA = "organellium.lumina.gamma";
 
     /**
      * [DELTA] 2026-10-21: la resolucion por defecto. El General la subio a <b>2</b> (media) tras
@@ -334,8 +341,13 @@ public final class LuminaConfig {
      * El valor crudo: primero los <b>-D explicitos</b> de todas las claves (en orden), luego el
      * <b>archivo de iluminacion</b> (la clave nueva y la vieja) y por ultimo el <b>archivo del
      * motor</b> (la nueva y la vieja).
+     *
+     * <p>[DELTA] D0 (2026-11-24): paso de {@code private} a {@code public} porque las perillas de
+     * OSCURIDAD ({@link team.visceral.organellium.render.lighting.Oscuridad}) se resuelven con el
+     * MISMO orden de prioridad. Duplicar el lector seria una segunda verdad sobre que archivo manda
+     * (la clase de bug que este plan elimina). (o_-)</p>
      */
-    private static String value(String[] keys) {
+    public static String value(String[] keys) {
         for (String key : keys) {
             String v = System.getProperty(key);
             if (v != null) {
@@ -476,6 +488,32 @@ public final class LuminaConfig {
         // con el rebote encendido y el mundo un 125 % mas claro, sin que nadie lo pidiera.
         // Un default se escribe UNA vez: si no coincide con el del codigo, el del codigo no existe.
         sb.append(KEY_BOUNCE).append("=false\n");
+        // [DELTA] D0 (2026-11-24): LOS NIVELES DE OSCURIDAD. Default `vanilla` = IDENTIDAD (el shader
+        // ni entra), asi que una instalacion nueva ve exactamente lo de antes de D0. La tabla de
+        // presets y las tres perillas se explican aqui porque este archivo se escribe UNA vez (L110:
+        // subir un default no llega a una instalacion existente, pero la DOCUMENTACION si).
+        sb.append("\n");
+        sb.append("# ").append(KEY_OSCURIDAD).append(" = vanilla | suave | dura | extrema | personalizado\n");
+        sb.append("#     Niveles de oscuridad (noche y cuevas). `vanilla` = identidad (lo de antes).\n");
+        sb.append("#     El DIA no se toca con NINGUN preset: la oscuridad solo aparece cuando se\n");
+        sb.append("#     apaga el cielo. `personalizado` usa las tres claves de abajo.\n");
+        sb.append("#     Tabla: suave = 1.25 / 0.50 / 0.95 - dura = 0.60 / 0.15 / 1.15\n");
+        sb.append("#            extrema = 0.20 / 0.00 / 1.30.\n");
+        sb.append(KEY_OSCURIDAD).append("=vanilla\n");
+        sb.append("\n");
+        sb.append("# ").append(KEY_OSCURIDAD_NOCHE).append(" = 0.0 .. 1.5  ->  escala la luz de CIELO de la\n");
+        sb.append("#     noche. 0 = noche negra, 1 = vanilla, >1 mas suave. Con el sol arriba no hace nada.\n");
+        sb.append("# ").append(KEY_OSCURIDAD_CUEVAS).append(" = 0.0 .. 1.0  ->  el FONDO del ambiente donde\n");
+        sb.append("#     ninguna fuente ilumina. 0 = negro puro, 1 = vanilla. La luz de una fuente\n");
+        sb.append("#     (una antorcha, la lava) NO se reescala.\n");
+        sb.append("# ").append(KEY_GAMMA).append(" = 0.7 .. 1.6  ->  curva del extremo OSCURO.\n");
+        sb.append("#     1 = identidad; >1 hunde la penumbra; el dia y el centro de un charco no cambian.\n");
+        sb.append("#\n");
+        sb.append("# CADA DIMENSION puede tener su propia ambientacion: agregue el id de la dimension\n");
+        sb.append("# al final de la clave. Sin entrada, HEREDA el valor global.\n");
+        sb.append("#   ").append(KEY_OSCURIDAD_NOCHE).append(".minecraft:the_nether=0.0\n");
+        sb.append("#   ").append(KEY_OSCURIDAD_CUEVAS).append(".minecraft:the_nether=0.0\n");
+        sb.append("#   ").append(KEY_GAMMA).append(".minecraft:the_end=1.0\n");
         Path dir = path.getParent();
         if (dir != null) {
             Files.createDirectories(dir);

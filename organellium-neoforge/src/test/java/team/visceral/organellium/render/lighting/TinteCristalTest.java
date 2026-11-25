@@ -248,8 +248,11 @@ class TinteCristalTest {
                 "el tinte NO puede multiplicar el termino de cielo");
         assertFalse(vsh.contains("Color.rgb * skyTerm *"),
                 "el cielo tampoco se tine por el otro lado");
-        assertFalse(vsh.contains("cielo *"),
-                "el cielo no se multiplica por nada: entra tal cual en el total");
+        // [DELTA] D0 (2026-11-24): lo UNICO que puede escalar el cielo es la perilla de oscuridad
+        // nocturna (y con el sol arriba vale 1,0 exacto). Cualquier otro factor sobre `cielo` seria
+        // un tinte escondido. (o_-)
+        assertTrue(vsh.contains("cielo * mix(u_OrgNoche, 1.0, sol)"),
+                "el cielo solo se escala por la oscuridad NOCTURNA, y solo donde no hay sol");
         assertTrue(vsh.contains("aporte = propio * mix(vec3(1.0), Color.rgb, 0.5);"),
                 "el tinte del bloque solo toca NUESTRO aporte, y a media fuerza (al 100 % el agua se"
                         + " apaga): es la rama donde manda el campo");

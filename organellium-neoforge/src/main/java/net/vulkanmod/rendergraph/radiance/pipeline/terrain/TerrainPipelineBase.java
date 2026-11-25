@@ -51,6 +51,19 @@ abstract class TerrainPipelineBase {
         // tendria que deducirla de la camara => con dos camaras que difieren un instante, la luz se
         // correria un bloque en el borde de seccion.
         Vector4f u_OrgFieldSec;
+        // [DELTA] D0 (2026-11-24): LAS CUATRO PERILLAS DE OSCURIDAD, como CUATRO `float` AL FINAL del
+        // bloque (mismo patron que `u_FieldSky`: std140 las apila en 128, 132, 136 y 140 => el bloque
+        // pasa de 128 a 144 bytes). El GLSL de terrain.vsh / terrain_fade.vsh las declara IGUAL y AL
+        // FINAL, y los valores salen de `Oscuridad` por `Uniforms.vec1f_uniformMap` (los TRES lugares
+        // o ninguno: campo Java + entrada del mapa + miembro GLSL).
+        //
+        // POR QUE EL VERTICE Y NO EL FRAGMENT: la luz se compone en el vertice (smooth lighting de
+        // vanilla) y la oscuridad es un parametro de ESA composicion; aplicarla en el fragment seria
+        // una segunda ley sobre el color ya multiplicado por la textura.
+        float u_OrgNoche;      // escala de la luz de cielo nocturna (0..1.5)
+        float u_OrgCuevas;     // fondo del ambiente donde no hay fuente (0..1)
+        float u_OrgGamma;      // curva del extremo oscuro (0.7..1.6)
+        float u_OrgOscuridad;  // 0 = identidad (el shader ni entra), 1 = aplicar
     }
 
     @Ubo(stage = Stage.FRAGMENT, binding = 1)
