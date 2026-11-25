@@ -25,13 +25,24 @@ class EspejoUboTest {
 
     private static final Path TERRAIN_FSH = Path.of(
             "src/main/resources/assets/vulkanmod/shaders/basic/terrain/terrain.fsh");
+    // [DELTA] D0 (2026-11-24): el bloque del VERTICE, donde viven las perillas de oscuridad.
+    private static final Path TERRAIN_VSH = Path.of(
+            "src/main/resources/assets/vulkanmod/shaders/basic/terrain/terrain.vsh");
+    private static final Path TERRAIN_FADE_VSH = Path.of(
+            "src/main/resources/assets/vulkanmod/shaders/basic/terrain/terrain_fade.vsh");
 
     private static final String CLASE_ESPEJO =
             "net.vulkanmod.rendergraph.radiance.pipeline.terrain.TerrainPipelineBase$FragmentUbo";
+    private static final String CLASE_ESPEJO_VERTICE =
+            "net.vulkanmod.rendergraph.radiance.pipeline.terrain.TerrainPipelineBase$VertexUbo";
 
     /** (nombre, tipo glsl, elementos) de cada campo Java, en orden de declaracion. (o_-) */
     private static List<String[]> camposJava() throws Exception {
-        Class<?> c = Class.forName(CLASE_ESPEJO);
+        return camposJava(CLASE_ESPEJO);
+    }
+
+    private static List<String[]> camposJava(String clase) throws Exception {
+        Class<?> c = Class.forName(clase);
         List<String[]> lista = new ArrayList<>();
         for (Field f : c.getDeclaredFields()) {
             if (Modifier.isStatic(f.getModifiers())) {
@@ -125,14 +136,46 @@ class EspejoUboTest {
         System.out.println("[ubo] espejo OK: " + java.size() + " miembros, " + glsl.bytes() + " B");
     }
 
+    /**
+     * **[DELTA] D0 (2026-11-24): EL BLOQUE DEL VERTICE TAMBIEN SE COMPARA, Y EN LOS DOS SHADERS.**
+     *
+     * <p>Las perillas de oscuridad viajan en el UBO del VERTICE, y ese bloque lo declaran DOS ficheros
+     * (`terrain.vsh` y `terrain_fade.vsh`) contra UN espejo Java. Un miembro de mas o de menos en
+     * cualquiera de los tres lados no da error: da uniform basura (o corre el resto del bloque, y el
+     * MVP sale mal). Los offsets se fijan a mano: 128/132/136/140 y 144 B de total.</p>
+     */
+    @Test
+    void elEspejoDelVerticeCoincideEnLosDosShaders() throws Exception {
+        List<String[]> java = camposJava(CLASE_ESPEJO_VERTICE);
+        assertTrue(java.size() >= 8, "la reflexion no vio el VertexUbo: el test no probo nada");
+        for (Path p : new Path[] {TERRAIN_VSH, TERRAIN_FADE_VSH}) {
+            LayoutUbo glsl = LayoutUbo.desdeGlsl(Files.readString(p));
+            List<LayoutUbo.Campo> campos = glsl.campos();
+            assertEquals(java.size(), campos.size(), p.getFileName() + ": el GLSL declara "
+                    + campos.size() + " miembros y el Java " + java.size());
+            for (int i = 0; i < java.size(); i++) {
+                String[] j = java.get(i);
+                LayoutUbo.Campo g = campos.get(i);
+                assertEquals(j[0], g.nombre(),
+                        p.getFileName() + ": el miembro " + i + " no es el mismo (o esta en otro orden)");
+                comparar(j[0], j[1], Integer.parseInt(j[2]), g);
+            }
+            assertEquals(128, glsl.offsetDe("u_OrgNoche"), p.getFileName() + ": noche en 128");
+            assertEquals(132, glsl.offsetDe("u_OrgCuevas"), p.getFileName() + ": cuevas en 132");
+            assertEquals(136, glsl.offsetDe("u_OrgGamma"), p.getFileName() + ": gamma en 136");
+            assertEquals(140, glsl.offsetDe("u_OrgOscuridad"), p.getFileName() + ": el flag en 140");
+            assertEquals(144, glsl.bytes(), p.getFileName() + ": el bloque mide 144 B (128 + 4 floats)");
+        }
+        System.out.println("[ubo] espejo del VERTICE OK: " + java.size() + " miembros, 144 B, en los dos shaders");
+    }
+
     private static int alinear(int v) {
         return v % 16 == 0 ? v : v + (16 - v % 16);
     }
 
     /** Un miembro nuevo en el GLSL sin su pareja en Java: el test tiene que verlo. (o_-) */
     @Test
-    void unMiembroDeMasEnElGlslSeDetecta() throws Exception {
-        LayoutUbo glsl = LayoutUbo.desdeGlsl(Files.readString(TERRAIN_FSH));
+    void unMiembroDeMasEnElGlslSeDetecta() throws Exception {        LayoutUbo glsl = LayoutUbo.desdeGlsl(Files.readString(TERRAIN_FSH));
         assertTrue(glsl.campos().size() > 0);
         List<String[]> java = camposJava();
         assertTrue(java.size() > 0, "la reflexion no vio ningun campo: el test no probo nada");
