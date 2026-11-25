@@ -219,8 +219,34 @@ void main() {
                     // rectos y las esquinas se quedan cortas; la redondez no baja aunque la fuente sea
                     // el mismo cuadrado de 9x9. Es la MISMA ley que el horneado, ahora de verdad: un
                     // emisor emite en todas direcciones y su irradiancia cae con la distancia REAL.
-                    ivec3 d3 = center - ep;
-                    int dist = int(sqrt(float(dot(d3, d3))));
+                    // [DELTA] R1 (2026-11-24) **LA DISTANCIA ES DE VOLUMEN A VOLUMEN, NO DE CENTRO A PUNTO.**
+                    //
+                    // El horneado ya cambio el 23-11 (`field_bake.csh`, S5-P1): mide del punto a la CAJA del
+                    // emisor (0 dentro de la lava) porque la lava es un VOLUMEN y vanilla da 15 a todo su
+                    // interior. El far tier se quedo con `center - ep`, o sea centro de la CELDA de 8 contra el
+                    // representante del emisor, con dos defectos: (a) una celda pegada al emisor cuenta como si
+                    // estuviera a 8 bloques => el pozo empieza ya atenuado y el borde con el near tier (que es
+                    // por bloque) no casa: escalon en el cruce; (b) el radio efectivo cambia +-4 bloques segun
+                    // donde caiga la celda => la cola no es isotropa aunque la ley sea euclidea.
+                    // La ley pasa a ser LA MISMA del horneado: distancia entre la CAJA de la celda y la CAJA del
+                    // emisor, con la misma raiz entera. ESPEJO: `FarVolumenTest` (fija la FORMA de las dos
+                    // copias). (x_x)
+                    bool extendido = ((u1 >> 24) & 1u) != 0u;
+                    ivec3 cellMin = center - ivec3(4);
+                    ivec3 cellMax = center + ivec3(4);
+                    ivec3 boxMin = ep;
+                    ivec3 boxMax = ep;
+                    if (extendido) {
+                        uint aabb = (u0 >> 16u) & 0xFFFu;
+                        ivec3 base4 = ep & ivec3(~3);
+                        boxMin = base4 + ivec3(int(aabb & 3u), int((aabb >> 2u) & 3u),
+                                               int((aabb >> 4u) & 3u));
+                        boxMax = base4 + ivec3(int((aabb >> 6u) & 3u), int((aabb >> 8u) & 3u),
+                                               int((aabb >> 10u) & 3u));
+                    }
+                    ivec3 dd = max(max(boxMin - cellMax, cellMin - boxMax), ivec3(0));
+                    int d2 = dd.x * dd.x + dd.y * dd.y + dd.z * dd.z;
+                    int dist = int(sqrt(float(d2)));
                     if (float(dist) > reach) {
                         continue;               // fuera del alcance
                     }
