@@ -448,7 +448,18 @@ elseif ($Escena -eq 'planicie') {
     # = 16.641 => una capa por fill.
     $Cmds = ('gamerule sendCommandFeedback false;gamerule doDaylightCycle false;' +
         'gamerule randomTickSpeed 0;gamerule doFireTick false;' +
-        'time set midnight;weather clear;gamemode spectator;wait 20;')
+        'time set midnight;weather clear;gamemode spectator;' +
+        # [DELTA] (2026-11-24) **FORCELOAD: LOS `fill` SON ABSOLUTOS Y EL CHUNK TIENE QUE ESTAR CARGADO.**
+        #
+        # MEDIDO esta noche: con la cantera (`-KeepSaves`) la corrida aplico los MISMOS 64 comandos que
+        # la buena y la foto salio SIN antorchas ni pozos; la cuenta de emisores no hizo el escalon de
+        # las 16 antorchas (`0 -> 4 -> 13 -> 20`, los 20 son lava de la cantera) mientras la corrida
+        # buena hizo `0 -> 430 -> 41 -> 0 -> 8 -> 16`. La causa no es la luz: el `tp` de la escena va AL
+        # FINAL, asi que las 11 capas de `fill` y los 16 `setblock` se mandan con el jugador en la
+        # posicion GUARDADA del mundo de la cantera; si esa posicion no esta sobre (0,200,0) los chunks
+        # no estan cargados y `/fill`/`setblock` se RECHAZAN EN SILENCIO (landmine 178). Con un mundo
+        # fresco el jugador cae en el spawn y el fallo no se ve, por eso llevaba tres dias pasando.
+        'forceload add -80 -80 80 80;wait 20;')
     for ($y = 190; $y -le 199; $y++) {
         $Cmds += "fill -64 $y -64 64 $y 64 minecraft:stone;wait 2;"
     }
@@ -458,13 +469,19 @@ elseif ($Escena -eq 'planicie') {
             $Cmds += "setblock $tx 201 $tz minecraft:torch;wait 1;"
         }
     }
+    # El forceload se retira para no dejar chunks clavados en el mundo de la cantera. (o_-)
+    $Cmds += 'forceload remove all;'
     # La camara, 100 bloques encima del suelo y a plomo: la rejilla cae alineada con la pantalla y
     # el verificador puede buscar el pico y extrapolar el periodo sin saber la matriz.
     # [DELTA] S5-V7b: `wait 1200` (40 s a 30 fps) y no 240. MEDIDO: con 8 s el barrido del anillo de
     # emisores (4 slots/frame sobre 8000) todavia no habia llegado a 12 de las 16 antorchas y sus
     # secciones ya estaban horneadas SIN emisores => tile valido y vacio => vanilla para siempre.
     # Con 40 s se separa "es lento" de "no llega nunca".
-    $Cmds += 'tp @s 0.5 300 0.5 0 90;wait 1200'
+    # [DELTA] (2026-11-24) `wait 400` CON EL BARRIDO RAPIDO: la receta de corridas cortas de AGENTS
+    # (`-Dorganellium.light.occupancy.slotsPerFrame=64`) hace el barrido de las 8.000 secciones en
+    # 125 frames (~4 s a 30 fps). Los 1200 ticks (40 s) eran para el barrido de 4/frame, que tarda 66 s.
+    # Se dejan 400 (20 s) como margen para el horneado y para que la foto no salga a medio construir. (o_-)
+    $Cmds += 'tp @s 0.5 300 0.5 0 90;wait 400'
     Write-Host '[captura] escena=planicie (16 antorchas aisladas en rejilla de 32: pozos nitidos y nada entre ellos)'
 }
 elseif ($Escena -eq 'l128') {
