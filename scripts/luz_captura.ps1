@@ -1857,3 +1857,27 @@ if (Test-Path $carpeta) {
     Get-ChildItem $carpeta -Filter *.png | Sort-Object LastWriteTime |
         ForEach-Object { Write-Host ('png: ' + $_.FullName) -ForegroundColor Green }
 }
+
+# [DELTA] (2026-11-24) **SI EL CLIENTE MURIO, EL MUNDO SE TIRA: LA CORRIDA SIGUIENTE ARRANCA DE LA CANTERA.**
+#
+# POR QUE ESTO VIVE AQUI Y NO EN LA CABEZA DE QUIEN LANZA LA CORRIDA: cuando un cliente muere a mitad de
+# partida (crash del driver, `-1`, `-1073740791`) el mundo de `run/saves` queda ESCRITO A MEDIAS, y
+# `-KeepSaves` lo recicla tal cual. Medido el 24-11: con el mundo heredado de clientes muertos, TODAS las
+# escenas morian en `nvoglv64` en sitios distintos (`buildDrawBatchesInternal`, `transitionImageLayout`) y
+# parecia que el renderer estaba roto; con copia FRESCA de la cantera, CINCO corridas seguidas terminaron
+# (landmine 241). Automatizarlo quita el pie de la trampa.
+# OJO CON LA SENAL: el codigo de salida NO sirve (`exit value -1073740791` = 0xC0000409 lo dan TAMBIEN
+# las corridas buenas: el arnes mata al cliente a proposito, landmine 207). El marcador fiable es
+# `A fatal error`, que salio en 2 de 7 corridas y en esas 2 NO hubo foto. (x_x)
+$murio = Select-String -Path $log -Pattern 'A fatal error' -Quiet
+if ($murio -and $KeepSaves) {
+    $savesRun = Join-Path $run 'saves'
+    $caja = Join-Path $run 'saves-bak'
+    if (Test-Path $savesRun) {
+        New-Item -ItemType Directory -Force -Path $caja | Out-Null
+        Get-ChildItem $savesRun -Directory -ErrorAction SilentlyContinue | ForEach-Object {
+            Move-Item $_.FullName (Join-Path $caja ($_.Name + '.' + (Get-Date -Format 'HHmmss'))) -Force -ErrorAction SilentlyContinue
+        }
+    }
+    Write-Host '[captura] el cliente MURIO: mundo apartado en saves-bak (la proxima copia la cantera)' -ForegroundColor Yellow
+}
