@@ -44,24 +44,49 @@ public final class EstadoSeccion {
     /**
      * El motivo por el que la seccion sirve o no. Se pregunta SIEMPRE por (slot, seccion): el slot
      * solo no vale, porque el anillo lo RECICLA (landmine 169).
+     *
+     * <p><b>POR QUE LAS TRES PREGUNTAS SE HACEN A LA VEZ.</b> Antes esta cascada cortocircuitaba y
+     * por eso no habia forma de recorrerla sin un mundo vivo: para el caso "slot valido, grilla SI,
+     * emisores NO" hacia falta un atlas de verdad. Las tres preguntas que quedan
+     * ({@link #tieneOcupacion}, {@link #tieneEmisores}, {@code OrganelliumField.horneada}) son
+     * LECTURAS PURAS con guarda de rango, asi que evaluarlas las tres cuesta tres lecturas de array
+     * y permite que {@link #motivo} —la cascada, ya sin estado— sea la que decide. El valor devuelto
+     * es el mismo de antes; lo que cambia es que ahora se puede VERIFICAR (gate
+     * {@code EstadoSeccionTest}: los 16 combos). (o_-)
      */
     public static int estado(int slot, int sx, int sy, int sz) {
-        if (slot < 0 || slot >= VoxelOccupancyBuffer.SLOTS) {
+        return motivo(slot >= 0 && slot < VoxelOccupancyBuffer.SLOTS,
+                tieneOcupacion(slot, sx, sy, sz),
+                tieneEmisores(slot, sx, sy, sz),
+                OrganelliumField.horneada(slot));
+    }
+
+    /**
+     * LA CASCADA, SIN ESTADO. Prioridad documentada y fija: slot &gt; grilla &gt; emisores &gt;
+     * horneada. Es `static` de paquete porque su unico consumidor de prueba es el gate; la puerta de
+     * fuera es {@link #estado}. (o_-)
+     */
+    static int motivo(boolean slotValido, boolean grilla, boolean emisores, boolean horneada) {
+        if (!slotValido) {
             return SIN_SLOT;
         }
-        if (!tieneOcupacion(slot, sx, sy, sz)) {
+        if (!grilla) {
             return SIN_GRILLA;
         }
-        if (!tieneEmisores(slot, sx, sy, sz)) {
+        if (!emisores) {
             return SIN_EMISORES;
         }
-        if (!OrganelliumField.horneada(slot)) {
+        if (!horneada) {
             return SIN_HORNEAR;
         }
         return LISTO;
     }
 
-    /** Sirve para el composito (las tres verdades y el tile). (o_-) */
+    /**
+     * Sirve para el composito (las tres verdades y el tile). Es EXACTAMENTE "el motivo es LISTO", y
+     * el gate lo comprueba en los 16 combos: si alguien anade un motivo y olvida esta equivalencia,
+     * el contador diria "listo" mientras el composito borra el tile. (o_-)
+     */
     public static boolean sirve(int slot, int sx, int sy, int sz) {
         return estado(slot, sx, sy, sz) == LISTO;
     }
@@ -94,12 +119,29 @@ public final class EstadoSeccion {
         java.util.Arrays.fill(CUENTA, 0L);
     }
 
+    /** Cuantas posiciones se contaron en la ultima foto. (o_-) */
+    public static long total() {
+        long t = 0;
+        for (long c : CUENTA) {
+            t += c;
+        }
+        return t;
+    }
+
+    /**
+     * La foto cubre la caja ENTERA. El recorrido de {@link ValidezSlots#recalcular} pasa por las
+     * {@link VoxelOccupancyBuffer#SLOTS} posiciones sin salida temprana, asi que esto tiene que ser
+     * cierto SIEMPRE; si deja de serlo, el "de N" del log estaba describiendo media caja y cada
+     * porcentaje calculado sobre el se leia mal (landmine 80: un contador sin su condicion de
+     * lectura es un numero que miente). (o_-)
+     */
+    public static boolean fotoCompleta() {
+        return total() == VoxelOccupancyBuffer.SLOTS;
+    }
+
     /** La foto del ultimo recorrido, en una linea. (o_-) */
     public static String stats() {
-        long total = 0;
-        for (long c : CUENTA) {
-            total += c;
-        }
+        long total = total();
         if (total == 0) {
             return "estado: sin recorrido";
         }
@@ -108,6 +150,10 @@ public final class EstadoSeccion {
                 + " sinEmisores=" + CUENTA[SIN_EMISORES]
                 + " sinHornear=" + CUENTA[SIN_HORNEAR]
                 + " sinSlot=" + CUENTA[SIN_SLOT]
-                + " de " + total;
+                + " de " + total
+                // [DELTA] F0 (2026-11-24): si la foto NO es la caja entera se DICE, en vez de dejar
+                // un porcentaje que se calcula sobre un denominador que nadie comprobo. (o_-)
+                + (fotoCompleta() ? ""
+                        : " !! NO es la caja entera: se esperaba " + VoxelOccupancyBuffer.SLOTS);
     }
 }
