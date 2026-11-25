@@ -142,21 +142,29 @@ public final class Oscuridad {
     /**
      * LA LEY, EN UNA LINEA DE ARITMETICA (espejo exacto de lo que hace `terrain.vsh`).
      *
-     * <p>{@code sol} es la EXPOSICION DE CIELO (0..1): con el sol arriba vale 1 y el factor de noche
-     * es 1,0 exacto. {@code fuente} es la luma de la luz de bloque entregada: donde hay fuente
-     * (charco, lampara) el factor de cuevas es 1,0 exacto y la fuente NO se reescala.</p>
+     * <p>{@code sol} es la EXPOSICION DE CIELO (0..1): con el sol arriba vale 1 y los TRES factores
+     * valen 1,0 exacto (noche por su compuerta, cuevas y gamma por `dia = max(fuente, sol)`), asi que
+     * la ley devuelve `cielo + bloque` bit a bit. {@code fuente} es la luma de la luz de bloque
+     * entregada: donde hay fuente (charco, lampara) el factor de cuevas es 1,0 exacto y la fuente NO se
+     * reescala.</p>
      *
      * <p>El exponente `gamma` se mezcla con la identidad en el extremo BRILLANTE: con `total` cerca
      * de 1 (dia, centro del charco) devuelve `total` sin tocarlo, que es lo que hace que la puerta
      * "de dia identico" pase con CUALQUIER preset.</p>
      */
     static double luzDe(float noche, float cuevas, float gamma, double cielo, double bloque, double sol) {
-        double fNoche = mezcla(noche, 1.0, suave(0.55, 0.95, sol));
+        double fSol = suave(0.55, 0.95, sol);
+        double fNoche = mezcla(noche, 1.0, fSol);
         double fuente = suave(0.0, 0.35, bloque);
-        double fCuevas = mezcla(cuevas, 1.0, fuente);
+        // [DELTA] D0-fix (2026-11-24): `cuevas` y `gamma` tambien se apagan con el sol. Sin esto, con
+        // la aritmetica vieja y `extrema`, a mediodia (sol = 1): el anillo de un charco (bloque 0,1,
+        // factor 0,198) perdia 20,4/255 y `gamma` curvaba los medios tonos del cielo compuesto
+        // (0,6 -> 0,5429, -14,6/255). La compuerta es la MISMA para las tres: `max(fuente, fSol)`. (x_x)
+        double dia = Math.max(fuente, fSol);
+        double fCuevas = mezcla(cuevas, 1.0, dia);
         double total = Math.max(cielo * fNoche + bloque * fCuevas, 0.0);
         double curvo = Math.pow(total, gamma);
-        return mezcla(curvo, total, suave(0.35, 1.0, total));
+        return mezcla(curvo, total, Math.max(suave(0.35, 1.0, total), fSol));
     }
 
     /** Identidad EXACTA: es el preset `vanilla` y con el el shader ni entra en la rama. (o_-) */
@@ -243,7 +251,13 @@ public final class Oscuridad {
     /** Lee la configuracion de esa dimension y deja los cuatro floats en el buffer. (o_-) */
     private static void aplicar(String dim) {
         dimResuelta = dim;
+        // [DELTA] D0 (2026-11-24): si la clave no esta, el preset EFECTIVO es el default y el log tiene
+        // que decir eso (`preset=vanilla`), no `preset=null` (medido el 24-11: el log publicaba null y
+        // eso hace dudar de que la clave se haya leido). (o_-)
         String nombrePreset = LuminaConfig.value(new String[] {KEY_PRESET});
+        if (nombrePreset == null) {
+            nombrePreset = PRESET_POR_DEFECTO;
+        }
         float[] global = preset(nombrePreset);
         // Las tres claves numericas mandan sobre el preset (asi `personalizado` sirve de verdad). (o_-)
         global[0] = numero(LuminaConfig.value(new String[] {KEY_NOCHE}), global[0]);

@@ -386,6 +386,12 @@ void main() {
         //   noche  -> la parte de CIELO se multiplica por `noche` donde NO hay sol;
         //   cuevas -> el fondo del ambiente (donde ningun emisor llega) se lleva a `cuevas`;
         //   gamma  -> curva del extremo OSCURO, con el extremo brillante INTACTO.
+        // LAS TRES SE APAGAN CON EL SOL, no solo `noche`. Con la aritmetica VIEJA y `extrema`, a
+        // mediodia (sol = 1): `cuevas` solo miraba la luz de BLOQUE, asi que el ANILLO de un charco
+        // (bloque 0,1 => su factor era 0,198) perdia 20,4/255, y `gamma` curvaba los medios tonos del
+        // cielo compuesto (0,6 -> 0,5429, -14,6/255). Dos violaciones de "el dia no se toca" que una
+        // foto diurna habria destapado DESPUES de dar la ley por buena. Gate:
+        // `elDiaNoSeTocaConEmisoresAlLado`. La compuerta es UNA: `dia = max(fuente, sol)`.
         // EL DETECTOR DE SOL ES LA PROPIA LUZ DE CIELO (`skyTerm` crudo): con el sol arriba vale ~1
         // => factor 1,0 EXACTO y el dia no se toca ni con `extrema`. OJO: se usa `skyTerm` y NO
         // `cielo`, porque `cielo` ya lleva el color del vertice (AO y tinte) y con AO alto un dia
@@ -398,11 +404,12 @@ void main() {
         if (u_OrgOscuridad > 0.5) {
             float sol = smoothstep(0.55, 0.95, dot(skyTerm, ORG_LUM));
             float fuente = smoothstep(0.0, 0.35, dot(aporte, ORG_LUM));
+            float dia = max(fuente, sol);
             vec3 tOsc = cielo * mix(u_OrgNoche, 1.0, sol)
-                    + aporte * mix(u_OrgCuevas, 1.0, fuente);
+                    + aporte * mix(u_OrgCuevas, 1.0, dia);
             float lum = dot(tOsc, ORG_LUM);
             float lumOsc = mix(pow(max(lum, 0.0), u_OrgGamma), lum,
-                               smoothstep(0.35, 1.0, lum));
+                               max(smoothstep(0.35, 1.0, lum), sol));
             total = (lum > 1.0e-5) ? tOsc * (lumOsc / lum) : tOsc;
         }
         // [DELTA] LUMINA 2.0 P1-fix (2026-11-18): **EL RECORTE VA AQUI, NO EN EL FRAMEBUFFER.**

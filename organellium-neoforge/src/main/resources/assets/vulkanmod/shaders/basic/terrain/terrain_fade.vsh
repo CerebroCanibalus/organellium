@@ -121,6 +121,9 @@ void main() {
         //   noche  -> la parte de CIELO se multiplica por `noche` donde NO hay sol;
         //   cuevas -> el fondo del ambiente (donde ningun emisor llega) se lleva a `cuevas`;
         //   gamma  -> curva del extremo OSCURO, con el extremo brillante INTACTO.
+        // LAS TRES SE APAGAN CON EL SOL, no solo `noche` (ver `terrain.vsh`: con la aritmetica vieja y
+        // `extrema`, a mediodia el anillo de un charco perdia 20,4/255 y `gamma` curvaba los medios
+        // tonos del cielo 14,6/255). La compuerta es UNA y va en los DOS shaders: `dia = max(fuente, sol)`.
         // EL DETECTOR DE SOL ES LA PROPIA LUZ DE CIELO (`skyTerm` crudo): con el sol arriba vale ~1
         // => factor 1,0 EXACTO y el dia no se toca ni con `extrema`. OJO: se usa `skyTerm` y NO
         // `cielo`, porque `cielo` ya lleva el color del vertice (AO y tinte) y con AO alto un dia
@@ -133,11 +136,12 @@ void main() {
         if (u_OrgOscuridad > 0.5) {
             float sol = smoothstep(0.55, 0.95, dot(skyTerm, ORG_LUM));
             float fuente = smoothstep(0.0, 0.35, dot(aporte, ORG_LUM));
+            float dia = max(fuente, sol);
             vec3 tOsc = cielo * mix(u_OrgNoche, 1.0, sol)
-                    + aporte * mix(u_OrgCuevas, 1.0, fuente);
+                    + aporte * mix(u_OrgCuevas, 1.0, dia);
             float lum = dot(tOsc, ORG_LUM);
             float lumOsc = mix(pow(max(lum, 0.0), u_OrgGamma), lum,
-                               smoothstep(0.35, 1.0, lum));
+                               max(smoothstep(0.35, 1.0, lum), sol));
             total = (lum > 1.0e-5) ? tOsc * (lumOsc / lum) : tOsc;
         }
         // [DELTA] LUMINA 2.0 P1-fix (2026-11-18): el recorte de vanilla, aqui y no en el framebuffer

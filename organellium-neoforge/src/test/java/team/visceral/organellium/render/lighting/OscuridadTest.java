@@ -102,6 +102,63 @@ class OscuridadTest {
         System.out.printf(Locale.ROOT, "[oscuridad] peor desvio de dia: %.2f/255%n", peor * 255.0);
     }
 
+    /**
+     * **EL DIA NO SE TOCA NI CON UNA ANTORCHA AL LADO.** Este es el caso que la primera version de D0
+     * fallaba: `cuevas` solo miraba la luz de BLOQUE, asi que con `extrema` (cuevas = 0) el ANILLO de un
+     * charco a mediodia (luz de bloque < 0,35, donde `fuente` no llega a 1) se apagaba casi del todo
+     * (a bloque 0,1 su factor era 0,198 => -80 %), y `gamma` curvaba los medios tonos del cielo (0,6 ->
+     * 0,546 = 13,8/255). Las dos cosas violan "de dia identico" y solo se ven si la puerta mira un pixel
+     * de dia CON fuente o con el cielo compuesto por debajo de 1 (AO y tinte del vertice). Con la
+     * compuerta `dia = max(fuente, sol)` los tres factores valen 1,0 con `sol = 1` y la ley devuelve
+     * `cielo + bloque` EXACTO: es la puerta "de dia identico" del plan 9.4. (o_-)
+     */
+    @Test
+    void elDiaNoSeTocaConEmisoresAlLado() {
+        for (String nombre : new String[] {"suave", "dura", "extrema", "vanilla"}) {
+            float[] p = Oscuridad.preset(nombre);
+            // 0,6 es el caso de `gamma`: el detector de sol es `skyTerm` CRUDO, asi que con el sol
+            // arriba el cielo COMPUESTO (que lleva AO y tinte) puede valer 0,6 y gamma no puede tocarlo.
+            for (double cielo : new double[] {0.6, 0.9, 1.0, 1.3}) {
+                for (double bloque : new double[] {0.0, 0.2, 0.5, 1.0, 1.4}) {
+                    double out = Oscuridad.luzDe(p[0], p[1], p[2], cielo, bloque, 1.0);
+                    assertEquals(cielo + bloque, out, 1e-12, String.format(Locale.ROOT,
+                            "%s: de dia (cielo %.2f, fuente %.2f) la ley devuelve %.6f en vez de %.6f:"
+                                    + " cuevas o gamma se estan comiendo el dia",
+                            nombre, cielo, bloque, out, cielo + bloque));
+                }
+            }
+        }
+    }
+
+    /**
+     * **EL BLOQUE DE OSCURIDAD ES EL MISMO EN LOS DOS SHADERS.** Se copia en `terrain.vsh` y en
+     * `terrain_fade.vsh` (mitad cercana y mitad con niebla): si uno se arregla y el otro no, media
+     * pantalla cumple y la otra media miente, que es el peor sitio donde puede vivir un defecto.
+     * Ademas fija la FORMA del arreglo del dia (`dia = max(fuente, sol)`) en los dos. (o_-)
+     */
+    @Test
+    void elBloqueDeOscuridadEsElMismoEnLosDosShaders() throws Exception {
+        String a = bloqueOscuridad(leer(TERRENO));
+        String b = bloqueOscuridad(leer(FADE));
+        assertEquals(a, b, "el bloque de oscuridad tiene que ser identico en los dos shaders del terreno");
+        assertTrue(a.contains("float dia = max(fuente, sol);"),
+                "falta la compuerta del dia: `cuevas` y `gamma` volverian a comerse el mediodia");
+        assertTrue(a.contains("mix(u_OrgCuevas, 1.0, dia)"), "cuevas tiene que usar la compuerta del dia");
+        assertTrue(a.contains("max(smoothstep(0.35, 1.0, lum), sol)"),
+                "gamma tiene que mezclarse con la identidad tambien por el sol");
+    }
+
+    /** El texto del `if (u_OrgOscuridad > 0.5) { ... }`, con los saltos normalizados. (o_-) */
+    private static String bloqueOscuridad(String shader) {
+        String marca = "if (u_OrgOscuridad > 0.5) {";
+        int i = shader.indexOf(marca);
+        assertTrue(i >= 0, "no encuentro el bloque de oscuridad en el shader");
+        String cierre = "\n        }";
+        int j = shader.indexOf(cierre, i);
+        assertTrue(j > i, "no encuentro el cierre del bloque de oscuridad");
+        return shader.substring(i, j + cierre.length()).replace("\r\n", "\n");
+    }
+
     /** **`extrema` DEJA NEGRO LO QUE NINGUNA FUENTE ILUMINA** (gate del plan 9.4). (o_-) */
     @Test
     void extremaDejaNegroLaCuevaSinFuentes() {
