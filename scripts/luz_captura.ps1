@@ -1733,13 +1733,18 @@ elseif ($Escena -eq 'particula') {
     # en el aire (landmine 242) y la columna 290..310 se limpia para que no quede la plataforma de otra
     # escena delante. Primero el `tp`, despues los `fill` (landmine 178/241).
     #
-    # LAS PARTICULAS: `minecraft:dust` BLANCO con `scale:2` (sprite opaco, color 1,1,1 => el pixel mide
-    # la LUZ y no la textura) y `speed 0` (no se mueven: la posicion es la de la rafaga y no la de su
-    # animacion). OJO: `flame` NO sirve para esta medida, su `getLightColor` SUMA hasta 15 niveles con la
-    # edad (`FlameParticle:37-40`) => a media vida es full-bright y el cociente saldria 1,0 siempre.
-    # Se lanzan DOS rafagas con un tick de separacion (dos edades) justo antes de la foto, y el
-    # verificador mide el percentil 95 de la ventana: las particulas son lo unico claro de esa esquina.
-    # (o_-)
+    # LAS PARTICULAS: `minecraft:dust` BLANCO (sprite opaco, color 1,1,1 => el pixel mide la LUZ y no la
+    # textura) con `scale:4` (el maximo: cuadros de 0,3 bloques, que a 12,7 bloques son ~18 px) y
+    # `speed 0` (no se mueven: la posicion es la de la rafaga y no la de su animacion). OJO: `flame` NO
+    # sirve para esta medida, su `getLightColor` SUMA hasta 15 niveles con la edad
+    # (`FlameParticle:37-40`) => a media vida es full-bright y el cociente saldria 1,0 siempre.
+    #
+    # POR QUE UN CHORRO Y NO DOS RAFAGAS (medido el 30-11, `part-vanilla`): la foto CON NOMBRE se toma en
+    # el frame siguiente al comando y la del ARNES ~7 s despues (`-KeepSaves`... `wait=340 settle=60`),
+    # asi que un efecto de vida corta cae entre las dos: la primera lo pilla a edad 0 (y `dust` tiene
+    # `getQuadSize = 0` a edad 0: INVISIBLE) y la segunda cuando ya murio. Con el chorro (una tanda cada
+    # 5 ticks durante ~18 s) siempre hay particulas de edad 5..60 en las DOS capturas, y la medida no
+    # depende de acertarle al frame. (x_x)
     $Cmds = ('gamerule sendCommandFeedback false;gamerule doDaylightCycle false;' +
         'gamerule randomTickSpeed 0;gamerule doMobSpawning false;' +
         "time set $Daytime;weather clear;gamemode spectator;wait 20;")
@@ -1752,17 +1757,18 @@ elseif ($Escena -eq 'particula') {
     $Cmds += 'fill 7 299 -7 7 302 7 minecraft:smooth_stone;wait 2;'
     $Cmds += 'fill -7 303 -7 7 303 7 minecraft:smooth_stone;wait 3;'
     $Cmds += 'setblock 3 299 2 minecraft:torch;wait 10;'
-    # La sonda del sitio de la rafaga: si el campo NO tiene dato ahi, el verificador lo publica (es la
-    # premisa del montaje: la particula esta donde el campo manda o donde manda vanilla, y hay que saberlo).
+    # La sonda del sitio del chorro: si el campo NO tiene dato ahi, el verificador lo publica (es la
+    # premisa del montaje: la particula esta donde el campo manda o donde manda vanilla).
     $Cmds += 'organellium lumina sonda -5 300 -5 6;wait 20;'
-    $Cmds += 'particle minecraft:dust{color:[1.0,1.0,1.0],scale:2.0} -5 300.5 -5 0.9 0.9 0.9 0 120;wait 1;'
-    $Cmds += 'particle minecraft:dust{color:[1.0,1.0,1.0],scale:2.0} -5 300.5 -5 0.9 0.9 0.9 0 120;wait 1;'
-    $Cmds += 'organellium shot particula;wait 20;'
+    $chorro = 'particle minecraft:dust{color:[1.0,1.0,1.0],scale:4.0} -5 300.5 -5 0.7 0.7 0.7 0 40;wait 5;'
+    for ($k = 0; $k -lt 20; $k++) { $Cmds += $chorro }
+    $Cmds += 'organellium shot particula;wait 5;'
+    for ($k = 0; $k -lt 40; $k++) { $Cmds += $chorro }
 
     $vistas = @([ordered]@{ nombre = 'particula'; x = 0.5; y = 299.0; z = 6.5; yaw = 180; pitch = 20 })
-    # La ventana de la rafaga: 60 px de radio cubre el cubo de 1,8 bloques a 12,7 bloques de distancia.
+    # La ventana del chorro: 60 px de radio cubre el cubo de 1,4 bloques (spread 0,7) a 12,7 bloques.
     $medidas = @(
-        [ordered]@{ nombre = 'rafaga'; x = -5.0; y = 300.5; z = -5.0; radio = 60; que = 'la rafaga de particulas' })
+        [ordered]@{ nombre = 'rafaga'; x = -5.0; y = 300.5; z = -5.0; radio = 60; que = 'el chorro de particulas' })
     # El control duro: la PARED del fondo es TERRENO (la ley de D0, ya medida en `mob`: 0,64..0,74).
     $regiones = @(
         [ordered]@{ nombre = 'pared'; x = 1240; y = 200; ancho = 120; alto = 120
