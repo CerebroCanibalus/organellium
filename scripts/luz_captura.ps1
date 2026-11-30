@@ -1891,6 +1891,25 @@ while ($true) {
         }
         $ultimoTam = $tam
         $cpuPrevia = $cpu
+        # [DELTA] (2026-11-30) **EL WATCHDOG DEL MOD VENCE AL DETECTOR DE "AVANZA".**
+        # MEDIDO hoy: la corrida se quedo en `Preparing spawn area: 69 %` con el pool de chunks a cero y
+        # el arnes NO corto: el watchdog del mod (`[Watchdog] ATASCO EN EL SPAWN`) escribe una linea cada
+        # 30 s, asi que "el log crecio" y "gastamos CPU" seguian siendo ciertos y los dos heuristicos de
+        # arriba decian que avanzabamos. Espero los 12 minutos y hubo que matarlo a mano.
+        # La senal fiable la publica el propio mod: `ATASCO EN EL SPAWN: N ms sin avanzar con tick`.
+        # Con N >= 60 s no hay nada que esperar. (x_x)
+        if (Test-Path $cliLog) {
+            $atascoMod = $false
+            foreach ($lineaCola in (Get-Content $cliLog -Tail 30 -Encoding UTF8 -ErrorAction SilentlyContinue)) {
+                if ($lineaCola -match 'ATASCO EN EL SPAWN: (\d+) ms') {
+                    if ([int]$Matches[1] -ge 60000) { $atascoMod = $true }
+                }
+            }
+            if ($atascoMod) {
+                Write-Host '[captura] COLGADO: el watchdog del mod dice ATASCO EN EL SPAWN >= 60 s' -ForegroundColor Yellow
+                break
+            }
+        }
         if ($j -and $tam -gt 0 -and ((Get-Date) - $ultimoAvance).TotalSeconds -ge $paradaSeg) {
             Write-Host ("[captura] COLGADO: " + $paradaSeg + ' s sin escribir el log NI gastar CPU ' +
                 '(carga inicial; landmine 188)') -ForegroundColor Yellow
@@ -1902,6 +1921,19 @@ while ($true) {
         break
     }
     & taskkill /T /F /PID $proc.Id 2>$null | Out-Null
+    # [DELTA] (2026-11-30) EL MUNDO DE UNA CORRIDA COLGADA TAMBIEN SE APARTA. Un cliente que muere a
+    # mitad de `Preparing spawn area` deja la region a medio escribir, y el reintento cargaria ESE mundo
+    # (la landmine 241, que costo 10 corridas). El guard de `A fatal error` de abajo no lo ve porque aqui
+    # no hay crash: el cliente esta vivo y dormido. (x_x)
+    $savesColgado = Join-Path $run 'saves'
+    if (Test-Path $savesColgado) {
+        $cajaColgado = Join-Path $run 'saves-bak'
+        New-Item -ItemType Directory -Force -Path $cajaColgado | Out-Null
+        Get-ChildItem $savesColgado -Directory -ErrorAction SilentlyContinue | ForEach-Object {
+            Move-Item $_.FullName (Join-Path $cajaColgado ($_.Name + '.colgado-' + (Get-Date -Format 'HHmmss'))) -Force -ErrorAction SilentlyContinue
+        }
+        Write-Host '[captura] mundo a medias apartado en saves-bak' -ForegroundColor Yellow
+    }
     Write-Host ("[captura] ATASCADO: arbol del PID " + $proc.Id + ' matado (intento ' +
         $intento + '/2)') -ForegroundColor Yellow
     if ($intento -ge 2) {
