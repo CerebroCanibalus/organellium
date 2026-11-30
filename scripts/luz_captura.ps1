@@ -1624,8 +1624,84 @@ elseif ($Escena -eq 'estres') {
     Write-Host ('[captura] escena=estres (32 emisores, 22 pilares, 4 vistas, sonda de sombra; ' +
         $emisores.Count + ' luces)')
 }
+elseif ($Escena -eq 'mob') {
+    # ============ R3b: LA ENTIDAD OBEDECE LA MISMA LEY QUE EL SUELO (2026-11-24) ============
+    #
+    # QUE MIDE (gate 7 del plan `docs/plans/luz-estado-unico.md`): un mob junto a una antorcha tiene
+    # que apagarse con el preset de oscuridad IGUAL que el suelo que pisa. Antes de R3b los 11 shaders
+    # de entidad no llevaban el bloque de D0, asi que con `extrema` el SUELO se hundia y el mob se
+    # quedaba con la luz de siempre: el desacuerdo que `Oscuridad.java` declaraba.
+    #
+    # EL MONTAJE ES UNA SALA SELLADA EN EL AIRE (piso y=298, techo y=303): el CIELO dentro vale 0 y la
+    # UNICA fuente es la antorcha. Sin eso `noche` y `cuevas` se mezclan con el cielo y el cociente se
+    # diluye. El suelo va en el aire (no en la colina: landmine 242) y la columna 290..310 se limpia
+    # para que no quede la plataforma de otra escena delante de la camara.
+    #
+    # LA MEDIDA ES UN COCIENTE ENTRE DOS CORRIDAS (preset `vanilla` contra `extrema`, mundo fresco en
+    # cada brazo, misma camara, mismo sha): k = luma_extrema / luma_vanilla. El albedo de cada
+    # superficie se CANCELA en el cociente, asi que lo que queda es la LEY. Se mide el cuerpo del mob
+    # (oveja blanca, `NoAI` para que no se mueva) y un trozo de suelo a la MISMA distancia de la
+    # antorcha; las dos `sonda` del layout lo comprueban en el log (nivel del atlas, no del shader).
+    # La antorcha va a la derecha del encuadre: su humo sube lejos de la columna del mob (landmine 243).
+    # (o_-)
+    $Cmds = ('gamerule sendCommandFeedback false;gamerule doDaylightCycle false;' +
+        'gamerule randomTickSpeed 0;gamerule doMobSpawning false;' +
+        "time set $Daytime;weather clear;gamemode spectator;wait 20;")
+    # [DELTA] R3b (2026-11-24) **PRIMERO EL `tp`, DESPUES LOS `fill`**: un `fill` sobre un chunk sin
+    # cargar falla EN SILENCIO (landmine 178/241). La camara entra a la sala antes de construirla.
+    $Cmds += 'tp @s 0.5 299 6.5 180 20;wait 40;'
+    $Cmds += 'fill -7 290 -7 7 310 7 minecraft:air;wait 3;'
+    $Cmds += 'fill -7 298 -7 7 298 7 minecraft:smooth_stone;wait 3;'
+    $Cmds += 'fill -7 299 -7 7 302 -7 minecraft:smooth_stone;wait 2;'
+    $Cmds += 'fill -7 299 7 7 302 7 minecraft:smooth_stone;wait 2;'
+    $Cmds += 'fill -7 299 -7 -7 302 7 minecraft:smooth_stone;wait 2;'
+    $Cmds += 'fill 7 299 -7 7 302 7 minecraft:smooth_stone;wait 2;'
+    $Cmds += 'fill -7 303 -7 7 303 7 minecraft:smooth_stone;wait 3;'
+    $Cmds += 'setblock 3 299 2 minecraft:torch;wait 10;'
+    # La oveja: blanca, quieta y sin sonido. Se mata la de una corrida anterior (mundo reusado): sin
+    # esto la sala podria tener DOS ovejas y la ventana de medida caeria en la de detras. (x_x)
+    $Cmds += 'kill @e[type=minecraft:sheep];wait 2;'
+    $Cmds += 'summon minecraft:sheep 1.5 299 0.5 {NoAI:1b,Silent:1b,PersistenceRequired:1b,Color:0b};wait 10;'
+    # Las dos sondas: el bloque del mob y el del suelo que se mide. Si los dos niveles no coinciden,
+    # el cociente esta comparando dos puntos con distinta luz y la puerta lo tiene que decir.
+    $Cmds += 'organellium lumina sonda 1 299 0 6;wait 20;'
+    $Cmds += 'organellium lumina sonda 0 299 3 6;wait 20;'
+    $Cmds += 'tp @s 0.5 299 6.5 180 20;wait 60;organellium shot mob;wait 120;'
+
+    $vistas = @([ordered]@{ nombre = 'mob'; x = 0.5; y = 299.0; z = 6.5; yaw = 180; pitch = 20 })
+    $medidas = @(
+        [ordered]@{ nombre = 'mob'; x = 1.5; y = 299.6; z = 0.5; radio = 12; que = 'la entidad' },
+        [ordered]@{ nombre = 'suelo'; x = 0.5; y = 299.0; z = 3.0; radio = 12; que = 'el suelo al lado' })
+    $sondas = @(
+        [ordered]@{ x = 1; y = 299; z = 0; que = 'bloque del mob' },
+        [ordered]@{ x = 0; y = 299; z = 3; que = 'bloque del suelo medido' })
+
+    $ticksEscena = 0
+    foreach ($paso in $Cmds.Split(';')) {
+        if ([string]::IsNullOrWhiteSpace($paso)) { continue }
+        if ($paso.Trim() -match '^wait (\d+)$') { $ticksEscena += [int]$Matches[1] }
+        else { $ticksEscena += 1 }
+    }
+    Write-Host ('[captura] escena=mob: ' + $ticksEscena + ' ticks = ' +
+        [Math]::Round($ticksEscena / 20.0, 1) + ' s a 20 tps (sin contar la carga)')
+
+    $layout = [ordered]@{
+        fov = 70.0
+        foto = 1920
+        fila = 1080
+        vistas = $vistas
+        medidas = $medidas
+        sondas = $sondas
+        ticks = $ticksEscena
+    }
+    $rutaJson = Join-Path $outdir 'escena.json'
+    [System.IO.File]::WriteAllText($rutaJson, ($layout | ConvertTo-Json -Depth 8),
+        (New-Object System.Text.UTF8Encoding($false)))
+    Write-Host ('[captura] layout -> ' + $rutaJson)
+    Write-Host '[captura] escena=mob (sala sellada: una oveja junto a una antorcha; R3b por cociente entre presets)'
+}
 elseif ($Escena -ne 'ninguna') {
-    throw ("escena desconocida: '" + $Escena + "' (sala|pasillo|dinamica|dinamica64|noche|dimension|cristal|cueva|material|planicie|l128|gate128|estres|reemplazo|ninguna)")
+    throw ("escena desconocida: '" + $Escena + "' (sala|pasillo|dinamica|dinamica64|noche|dimension|cristal|cueva|material|planicie|l128|gate128|estres|reemplazo|mob|ninguna)")
 }
 
 # 4-ter-bis) LAS CUATRO MAGNITUDES, EN LA MISMA SESION. El equilibrio fisico de una sala de piedra es
