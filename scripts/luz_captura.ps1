@@ -1666,15 +1666,23 @@ elseif ($Escena -eq 'mob') {
     # el cociente esta comparando dos puntos con distinta luz y la puerta lo tiene que decir.
     $Cmds += 'organellium lumina sonda 1 299 0 6;wait 20;'
     $Cmds += 'organellium lumina sonda 0 299 3 6;wait 20;'
+    # [DELTA] R3b (2026-11-24) **EL CONTROL DURO: un punto del suelo en la ZONA OSCURA.**
+    # MEDIDO en la primera corrida de la puerta: junto a la antorcha el suelo solo pierde 4,9 % con
+    # `extrema` (esta a nivel 11 y ahi la ley apenas muerde), y eso es demasiado fino para decir "la
+    # ley esta entrando en esta sala". El sitio lejos de la antorcha es donde `cuevas = 0` tiene que
+    # hundir el ambiente: si k_oscuro no baja, la puerta no da veredicto sobre el mob.
+    $Cmds += 'organellium lumina sonda -3 299 -4 6;wait 20;'
     $Cmds += 'tp @s 0.5 299 6.5 180 20;wait 60;organellium shot mob;wait 120;'
 
     $vistas = @([ordered]@{ nombre = 'mob'; x = 0.5; y = 299.0; z = 6.5; yaw = 180; pitch = 20 })
     $medidas = @(
         [ordered]@{ nombre = 'mob'; x = 1.5; y = 299.6; z = 0.5; radio = 12; que = 'la entidad' },
-        [ordered]@{ nombre = 'suelo'; x = 0.5; y = 299.0; z = 3.0; radio = 12; que = 'el suelo al lado' })
+        [ordered]@{ nombre = 'suelo'; x = 0.5; y = 299.0; z = 3.0; radio = 12; que = 'el suelo al lado' },
+        [ordered]@{ nombre = 'oscuro'; x = -3.0; y = 299.0; z = -4.0; radio = 8; que = 'el suelo lejos de la antorcha' })
     $sondas = @(
         [ordered]@{ x = 1; y = 299; z = 0; que = 'bloque del mob' },
-        [ordered]@{ x = 0; y = 299; z = 3; que = 'bloque del suelo medido' })
+        [ordered]@{ x = 0; y = 299; z = 3; que = 'bloque del suelo medido' },
+        [ordered]@{ x = -3; y = 299; z = -4; que = 'bloque oscuro' })
 
     $ticksEscena = 0
     foreach ($paso in $Cmds.Split(';')) {
