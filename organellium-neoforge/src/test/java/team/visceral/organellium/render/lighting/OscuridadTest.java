@@ -260,6 +260,95 @@ class OscuridadTest {
         }
     }
 
+    /**
+     * **[DELTA] R3b (2026-11-24): LA MISMA LEY EN LAS ENTIDADES QUE EN EL TERRENO.**
+     *
+     * <p>Los 11 shaders de entidad que componen luz (6 con `lightMapColor = ...` y 5 con el ayudante
+     * `orgLuzEntidad(...)`) llevan ahora el bloque de oscuridad de D0, y lo llevan COPIADO. Copiar una
+     * ley en 13 ficheros es exactamente como un defecto se queda en la mitad de la pantalla: si uno se
+     * arregla y los otros no, un mob junto a una antorcha y el suelo que pisa se apagan distinto, y hoy
+     * ninguna foto lo veria (la escena `mob` mide UNA entidad).</p>
+     *
+     * <p>La puerta extrae las SIETE lineas de la ley de cada fichero, quita la indentacion y normaliza
+     * SOLO los nombres de los operandos (el terreno usa `skyTerm`/`cielo`/`aporte`/`tOsc`; la forma
+     * explicita `orgSky`/`orgAporte`/`orgOsc`; el ayudante `sky`/`bloque`/`osc`). Aritmetica igual,
+     * nombres distintos: si alguien toca la ley en un solo sitio, aqui sale.</p>
+     */
+    @Test
+    void elBloqueDeOscuridadEsElMismoEnLasEntidadesQueEnElTerreno() throws Exception {
+        String canonica = leyNormalizada(leer(TERRENO), true);
+        assertEquals(canonica, leyNormalizada(leer(FADE), true), "terrain_fade.vsh se separo de terrain.vsh");
+        assertTrue(canonica.contains("float dia = max(fuente, sol);"),
+                "falta la compuerta del dia en la ley canonica");
+        int n = 0;
+        for (String c : ENTIDADES) {
+            String src = leer(entidad(c));
+            assertEquals(1, contar(src, "u_OrgOscuridad > 0.5"),
+                    c + ": el bloque de oscuridad tiene que estar UNA vez");
+            assertEquals(1, contar(src, "float u_OrgOscuridad;"),
+                    c + ": el miembro del UBO tiene que estar UNA vez");
+            assertEquals(canonica, leyNormalizada(src, false),
+                    c + ": la ley de oscuridad no es la del terreno (un mob y el suelo que pisa se"
+                            + " apagarian distinto)");
+            n++;
+        }
+        assertEquals(11, n, "son 11 los shaders de entidad que componen luz");
+        System.out.printf(Locale.ROOT,
+                "[oscuridad] la MISMA ley en %d shaders de entidad y en los 2 del terreno%n", n);
+    }
+
+    /** Los 11 shaders de entidad con composicion de luz, por carpeta. (o_-) */
+    private static final String[] ENTIDADES = {"rendertype_entity_cutout", "rendertype_entity_cutout_no_cull",
+            "rendertype_entity_cutout_no_cull_z_offset", "rendertype_entity_smooth_cutout",
+            "rendertype_entity_solid", "rendertype_entity_translucent", "rendertype_entity_no_outline",
+            "rendertype_entity_translucent_cull", "rendertype_armor_cutout_no_cull",
+            "rendertype_entity_decal", "rendertype_item_entity_translucent_cull"};
+
+    private static Path entidad(String carpeta) {
+        return Path.of("src/main/resources/assets/vulkanmod/shaders/minecraft/core/" + carpeta + "/"
+                + carpeta + ".vsh");
+    }
+
+    /**
+     * Las SIETE lineas de la ley (`float sol = ...` hasta el cierre de `lumOsc`), sin indentacion y con
+     * los operandos normalizados. Es la forma que comparten terreno y entidades. (o_-)
+     */
+    private static String leyNormalizada(String shader, boolean terreno) {
+        StringBuilder sb = new StringBuilder();
+        boolean dentro = false;
+        for (String l : shader.replace("\r\n", "\n").split("\n")) {
+            if (!dentro && l.contains("float sol = smoothstep(0.55, 0.95, dot(")) {
+                dentro = true;
+            }
+            if (!dentro) {
+                continue;
+            }
+            sb.append(l.trim()).append('\n');
+            if (l.contains("max(smoothstep(0.35, 1.0, lum), sol));")) {
+                break;
+            }
+        }
+        String ley = sb.toString();
+        assertTrue(ley.length() > 0, "no encuentro la ley de oscuridad en el shader");
+        if (terreno) {
+            return ley.replace("skyTerm", "S").replace("cielo", "S")
+                    .replace("tOsc", "O").replace("aporte", "A");
+        }
+        return ley.replace("orgSky", "S").replace("orgAporte", "A").replace("orgOsc", "O")
+                .replace("sky", "S").replace("bloque", "A").replace("osc", "O");
+    }
+
+    /** Cuantas veces aparece `aguja` en `texto` (sin solaparse). (o_-) */
+    private static int contar(String texto, String aguja) {
+        int n = 0;
+        int i = 0;
+        while ((i = texto.indexOf(aguja, i)) >= 0) {
+            n++;
+            i += aguja.length();
+        }
+        return n;
+    }
+
     private static String leer(Path p) throws Exception {
         return Files.readString(p);
     }

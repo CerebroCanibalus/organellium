@@ -19,6 +19,18 @@ layout(binding = 0) uniform UniformBufferObject {
    // que el terreno). std140: al final del bloque, 16-alineados.
    vec4 u_OrgField;
    vec4 u_OrgFieldSec;
+   // [DELTA] R3b (2026-11-24): LAS CUATRO PERILLAS DE OSCURIDAD (D0), como `float` AL FINAL del
+   // bloque (std140 las apila en 128, 132, 136 y 140 => el bloque pasa de 128 a 144 bytes), el MISMO
+   // idioma que el VERTICE del terreno. Entran POR NOMBRE desde `Uniforms.vec1f_uniformMap` (las
+   // claves ya existian: las monto D0 para el terreno), asi que aqui no hay nada que registrar.
+   // El espejo Java es el `VertexUbo` de su `rendergraph/core/pipeline/*Pipeline.java`.
+   // LOS DOS LADOS O NINGUNO: si el GLSL declara 144 B y el descriptor se sube con 128, el rango
+   // queda indefinido y el MVP sale basura. Gate: `OscuridadTest.elUboDeEntidadLlevaLaOscuridadAlFinal`.
+   // (o_-)
+   float u_OrgNoche;
+   float u_OrgCuevas;
+   float u_OrgGamma;
+   float u_OrgOscuridad;
 };
 
 layout(binding = 3) uniform sampler2D Sampler1;
@@ -94,6 +106,32 @@ void main() {
     v_OrgFade = orgFld.a;
     vec3 orgAporte = (orgFld.a >= 0.5) ? orgOwn : orgBlock;
     lightMapColor = vec4(orgSky + orgAporte, 1.0);
+    // [DELTA] R3b (2026-11-24) **LOS NIVELES DE OSCURIDAD (D0) TAMBIEN MANDAN EN LA ENTIDAD.**
+    //
+    // QUE HACE: re-parametriza la luz que esta entidad YA tiene (cielo + aporte); no suma nada. Es el
+    // MISMO bloque que `terrain.vsh`/`terrain_fade.vsh` y el espejo `Oscuridad.luzDe`, con las cuatro
+    // perillas al final del UBO del vertice. Sin esto un mob en una cueva con `extrema` se veia con la
+    // luz de siempre mientras el suelo estaba a negro: el desacuerdo que declaraba `Oscuridad.java`.
+    //
+    // LAS TRES SE APAGAN CON EL SOL (`dia = max(fuente, sol)`), no solo `noche`: con la aritmetica
+    // vieja, a mediodia `cuevas` mataba el anillo de un charco (-20,4/255) y `gamma` curvaba el cielo
+    // compuesto (-14,6/255). Gate: `OscuridadTest` (la misma ley en Java) y
+    // `elBloqueDeOscuridadEsElMismoEnLasEntidadesQueEnElTerreno` (las dos formas de este fichero).
+    //
+    // `orgPlena` (la GUI y lo full-bright) SALTA el bloque: esa luz no es del mundo.
+    // El exponente va sobre la LUMA y el vector se escala por el cociente: el MATIZ no se mueve
+    // (landmine 142). Con `u_OrgOscuridad = 0` (preset `vanilla`) el bloque NI SE EJECUTA. (o_-)
+    if (!orgPlena && u_OrgOscuridad > 0.5) {
+        float sol = smoothstep(0.55, 0.95, dot(orgSky, ORG_LUM));
+        float fuente = smoothstep(0.0, 0.35, dot(orgAporte, ORG_LUM));
+        float dia = max(fuente, sol);
+        vec3 orgOsc = orgSky * mix(u_OrgNoche, 1.0, sol)
+                + orgAporte * mix(u_OrgCuevas, 1.0, dia);
+        float lum = dot(orgOsc, ORG_LUM);
+        float lumOsc = mix(pow(max(lum, 0.0), u_OrgGamma), lum,
+                           max(smoothstep(0.35, 1.0, lum), sol));
+        lightMapColor = vec4((lum > 1.0e-5) ? orgOsc * (lumOsc / lum) : orgOsc, 1.0);
+    }
     overlayColor = texelFetch(Sampler1, UV1, 0);
     texCoord0 = UV0;
     v_FragViewPos = Position;

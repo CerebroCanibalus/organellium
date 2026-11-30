@@ -173,6 +173,72 @@ class EspejoUboTest {
         return v % 16 == 0 ? v : v + (16 - v % 16);
     }
 
+    // [DELTA] R3b (2026-11-24): los 11 pipelines de entidad y sus `.vsh`. El orden importa: clase Java
+    // y carpeta del shader van emparejados a mano (no hay forma barata de deducir el nombre del otro
+    // lado, y un emparejamiento mal hecho lo canta el propio test con el nombre del miembro). (o_-)
+    private static final String[] PIPELINES_ENTIDAD = {"EntityCutoutPipeline", "EntityCutoutNoCullPipeline",
+            "EntityCutoutNoCullZOffsetPipeline", "EntitySmoothCutoutPipeline", "EntitySolidPipeline",
+            "EntityTranslucentPipeline", "EntityNoOutlinePipeline", "EntityTranslucentCullPipeline",
+            "ArmorCutoutNoCullPipeline", "EntityDecalPipeline", "ItemEntityTranslucentCullPipeline"};
+    private static final String[] SHADERS_ENTIDAD = {"rendertype_entity_cutout", "rendertype_entity_cutout_no_cull",
+            "rendertype_entity_cutout_no_cull_z_offset", "rendertype_entity_smooth_cutout",
+            "rendertype_entity_solid", "rendertype_entity_translucent", "rendertype_entity_no_outline",
+            "rendertype_entity_translucent_cull", "rendertype_armor_cutout_no_cull",
+            "rendertype_entity_decal", "rendertype_item_entity_translucent_cull"};
+
+    /**
+     * **[DELTA] R3b (2026-11-24): EL UBO DEL VERTICE DE LAS ENTIDADES TAMBIEN LLEVA LA OSCURIDAD.**
+     *
+     * <p>Las cuatro perillas viajaban solo en el UBO del terreno, asi que un mob en una cueva con
+     * `extrema` se veia con la luz de siempre mientras el suelo estaba a negro (declarado en
+     * `Oscuridad.java`). Ahora van al final del UBO del VERTICE de los 11 pipelines de entidad, con el
+     * MISMO idioma (cuatro `float`: 128/132/136/140, bloque de 144 B).</p>
+     *
+     * <p>Se comparan los DOS lados de cada pareja (Java por reflexion, GLSL por `LayoutUbo`): nombres,
+     * tipos, orden y offsets. El caso que esto caza no da error de compilacion; da uniform basura y un
+     * `gl_Position` mal.</p>
+     */
+    @Test
+    void elUboDeEntidadLlevaLaOscuridadAlFinal() throws Exception {
+        String[] nombres = {"u_OrgNoche", "u_OrgCuevas", "u_OrgGamma", "u_OrgOscuridad"};
+        int n = 0;
+        for (int i = 0; i < PIPELINES_ENTIDAD.length; i++) {
+            String clase = "net.vulkanmod.rendergraph.core.pipeline." + PIPELINES_ENTIDAD[i] + "$VertexUbo";
+            List<String[]> java = camposJava(clase);
+            assertTrue(java.size() >= 7, clase + ": la reflexion no vio el VertexUbo (el test no probo nada)");
+            for (int k = 0; k < 4; k++) {
+                String[] j = java.get(java.size() - 4 + k);
+                assertEquals(nombres[k], j[0], clase + ": el miembro " + (java.size() - 4 + k)
+                        + " del VertexUbo no es el que toca (las perillas van al final)");
+                assertEquals("float", j[1], clase + ": `" + nombres[k] + "` tiene que ser un `float`");
+            }
+            Path vsh = entidad(SHADERS_ENTIDAD[i]);
+            LayoutUbo glsl = LayoutUbo.desdeGlsl(Files.readString(vsh));
+            assertEquals(java.size(), glsl.campos().size(), vsh.getFileName() + ": el GLSL declara "
+                    + glsl.campos().size() + " miembros y el Java " + java.size());
+            for (int k = 0; k < java.size(); k++) {
+                String[] j = java.get(k);
+                LayoutUbo.Campo g = glsl.campos().get(k);
+                assertEquals(j[0], g.nombre(),
+                        vsh.getFileName() + ": el miembro " + k + " no es el mismo (o esta en otro orden)");
+                comparar(j[0], j[1], Integer.parseInt(j[2]), g);
+            }
+            assertEquals(128, glsl.offsetDe("u_OrgNoche"), vsh.getFileName() + ": noche en 128");
+            assertEquals(132, glsl.offsetDe("u_OrgCuevas"), vsh.getFileName() + ": cuevas en 132");
+            assertEquals(136, glsl.offsetDe("u_OrgGamma"), vsh.getFileName() + ": gamma en 136");
+            assertEquals(140, glsl.offsetDe("u_OrgOscuridad"), vsh.getFileName() + ": el flag en 140");
+            assertEquals(144, glsl.bytes(), vsh.getFileName() + ": el bloque mide 144 B (128 + 4 floats)");
+            n++;
+        }
+        assertEquals(11, n, "son 11 los pipelines/shader de entidad con el UBO del vertice");
+        System.out.println("[ubo] espejo de ENTIDAD OK: " + n + " pipelines, 144 B, oscuridad al final");
+    }
+
+    private static Path entidad(String carpeta) {
+        return Path.of("src/main/resources/assets/vulkanmod/shaders/minecraft/core/" + carpeta + "/"
+                + carpeta + ".vsh");
+    }
+
     /** Un miembro nuevo en el GLSL sin su pareja en Java: el test tiene que verlo. (o_-) */
     @Test
     void unMiembroDeMasEnElGlslSeDetecta() throws Exception {        LayoutUbo glsl = LayoutUbo.desdeGlsl(Files.readString(TERRAIN_FSH));

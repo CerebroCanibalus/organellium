@@ -26,6 +26,19 @@ public final class EntityCutoutPipeline implements PipelineDefinition {
         // `Uniforms.vec4f_uniformMap` (igual que en `TerrainPipelineBase`).
         Vector4f u_OrgField;
         Vector4f u_OrgFieldSec;
+        // [DELTA] R3b (2026-11-24): LAS CUATRO PERILLAS DE OSCURIDAD, como CUATRO `float` AL FINAL
+        // (std140 las apila en 128, 132, 136 y 140 => el bloque pasa de 128 a 144 bytes). Es el mismo
+        // idioma que `TerrainPipelineBase.VertexUbo`: el GLSL del `.vsh` las declara IGUAL y AL FINAL,
+        // y el valor entra POR NOMBRE desde `Uniforms.vec1f_uniformMap` (las cuatro claves ya estan:
+        // las registro D0 para el terreno, asi que aqui no hay nada mas que hacer).
+        //
+        // POR QUE EL VERTICE: la luz de la entidad se compone ahi (`lightMapColor` o el retorno de
+        // `orgLuzEntidad`). Si estos campos faltan, el descriptor se sube con 128 B y el shader declara
+        // 144 => rango indefinido y `gl_Position` mal. Gate: `OscuridadTest.elUboDeEntidadLlevaLaOscuridadAlFinal`.
+        float u_OrgNoche;
+        float u_OrgCuevas;
+        float u_OrgGamma;
+        float u_OrgOscuridad;
     }
 
     @Ubo(stage = Stage.FRAGMENT, binding = 1)
