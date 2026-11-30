@@ -1693,12 +1693,23 @@ elseif ($Escena -eq 'mob') {
     Write-Host ('[captura] escena=mob: ' + $ticksEscena + ' ticks = ' +
         [Math]::Round($ticksEscena / 20.0, 1) + ' s a 20 tps (sin contar la carga)')
 
+    # [DELTA] R3b (2026-11-24) **EL CONTROL DURO ES LA PARED DEL FONDO, NO LA ZONA OSCURA.**
+    # MEDIDO: el suelo de la zona oscura ya vale 3/255 en `vanilla` (el acabado del campo aplasta el
+    # fondo) => alli se compara cero con cero. La PARED del fondo, en cambio, esta en 28..58 y con
+    # `extrema` se hunde a 0.64..0.74: es terreno (la ley de D0, ya existente) y por eso es el control
+    # bueno de "la perilla entro en esta sala". Se mide en PIXELES porque es un plano fijo: la camara
+    # y la ventana no cambian entre las dos corridas del par.
+    $regiones = @(
+        [ordered]@{ nombre = 'pared'; x = 1240; y = 200; ancho = 120; alto = 120
+            que = 'la pared del fondo (terreno): el control de que la ley entro en la sala' })
+
     $layout = [ordered]@{
         fov = 70.0
         foto = 1920
         fila = 1080
         vistas = $vistas
         medidas = $medidas
+        regiones = $regiones
         sondas = $sondas
         ticks = $ticksEscena
     }
