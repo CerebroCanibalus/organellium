@@ -1719,8 +1719,83 @@ elseif ($Escena -eq 'mob') {
     Write-Host ('[captura] layout -> ' + $rutaJson)
     Write-Host '[captura] escena=mob (sala sellada: una oveja junto a una antorcha; R3b por cociente entre presets)'
 }
+elseif ($Escena -eq 'particula') {
+    # ============ R3-particulas: LA PARTICULA OBEDECE LA MISMA LEY (2026-11-30) ============
+    #
+    # QUE MIDE: el ultimo cabo de R3. `particle.vsh` leia SOLO el lightmap de vanilla
+    # (`Color * texelFetch(Sampler2, UV2/16, 0)`), asi que una particula en una zona oscura con el preset
+    # `extrema` seguia brillando mientras el suelo ya estaba a negro. Ahora la particula compone igual que
+    # el terreno y las entidades: cielo + (nuestro campo si manda, vanilla de bloque si no) y el bloque
+    # de oscuridad de D0.
+    #
+    # MONTAJE: la MISMA sala sellada de la escena `mob` (piso y=298, techo y=303, paredes en el
+    # perimetro, UNA antorcha en 3,299,2) y sin mob: aqui lo unico que se mide son PARTICULAS. El suelo va
+    # en el aire (landmine 242) y la columna 290..310 se limpia para que no quede la plataforma de otra
+    # escena delante. Primero el `tp`, despues los `fill` (landmine 178/241).
+    #
+    # LAS PARTICULAS: `minecraft:dust` BLANCO con `scale:2` (sprite opaco, color 1,1,1 => el pixel mide
+    # la LUZ y no la textura) y `speed 0` (no se mueven: la posicion es la de la rafaga y no la de su
+    # animacion). OJO: `flame` NO sirve para esta medida, su `getLightColor` SUMA hasta 15 niveles con la
+    # edad (`FlameParticle:37-40`) => a media vida es full-bright y el cociente saldria 1,0 siempre.
+    # Se lanzan DOS rafagas con un tick de separacion (dos edades) justo antes de la foto, y el
+    # verificador mide el percentil 95 de la ventana: las particulas son lo unico claro de esa esquina.
+    # (o_-)
+    $Cmds = ('gamerule sendCommandFeedback false;gamerule doDaylightCycle false;' +
+        'gamerule randomTickSpeed 0;gamerule doMobSpawning false;' +
+        "time set $Daytime;weather clear;gamemode spectator;wait 20;")
+    $Cmds += 'tp @s 0.5 299 6.5 180 20;wait 40;'
+    $Cmds += 'fill -7 290 -7 7 310 7 minecraft:air;wait 3;'
+    $Cmds += 'fill -7 298 -7 7 298 7 minecraft:smooth_stone;wait 3;'
+    $Cmds += 'fill -7 299 -7 7 302 -7 minecraft:smooth_stone;wait 2;'
+    $Cmds += 'fill -7 299 7 7 302 7 minecraft:smooth_stone;wait 2;'
+    $Cmds += 'fill -7 299 -7 -7 302 7 minecraft:smooth_stone;wait 2;'
+    $Cmds += 'fill 7 299 -7 7 302 7 minecraft:smooth_stone;wait 2;'
+    $Cmds += 'fill -7 303 -7 7 303 7 minecraft:smooth_stone;wait 3;'
+    $Cmds += 'setblock 3 299 2 minecraft:torch;wait 10;'
+    # La sonda del sitio de la rafaga: si el campo NO tiene dato ahi, el verificador lo publica (es la
+    # premisa del montaje: la particula esta donde el campo manda o donde manda vanilla, y hay que saberlo).
+    $Cmds += 'organellium lumina sonda -5 300 -5 6;wait 20;'
+    $Cmds += 'particle minecraft:dust{color:[1.0,1.0,1.0],scale:2.0} -5 300.5 -5 0.9 0.9 0.9 0 120;wait 1;'
+    $Cmds += 'particle minecraft:dust{color:[1.0,1.0,1.0],scale:2.0} -5 300.5 -5 0.9 0.9 0.9 0 120;wait 1;'
+    $Cmds += 'organellium shot particula;wait 20;'
+
+    $vistas = @([ordered]@{ nombre = 'particula'; x = 0.5; y = 299.0; z = 6.5; yaw = 180; pitch = 20 })
+    # La ventana de la rafaga: 60 px de radio cubre el cubo de 1,8 bloques a 12,7 bloques de distancia.
+    $medidas = @(
+        [ordered]@{ nombre = 'rafaga'; x = -5.0; y = 300.5; z = -5.0; radio = 60; que = 'la rafaga de particulas' })
+    # El control duro: la PARED del fondo es TERRENO (la ley de D0, ya medida en `mob`: 0,64..0,74).
+    $regiones = @(
+        [ordered]@{ nombre = 'pared'; x = 1240; y = 200; ancho = 120; alto = 120
+            que = 'la pared del fondo (terreno): el control de que la ley entro en la sala' })
+    $sondas = @([ordered]@{ x = -5; y = 300; z = -5; que = 'bloque de la rafaga' })
+
+    $ticksEscena = 0
+    foreach ($paso in $Cmds.Split(';')) {
+        if ([string]::IsNullOrWhiteSpace($paso)) { continue }
+        if ($paso.Trim() -match '^wait (\d+)$') { $ticksEscena += [int]$Matches[1] }
+        else { $ticksEscena += 1 }
+    }
+    Write-Host ('[captura] escena=particula: ' + $ticksEscena + ' ticks = ' +
+        [Math]::Round($ticksEscena / 20.0, 1) + ' s a 20 tps (sin contar la carga)')
+
+    $layout = [ordered]@{
+        fov = 70.0
+        foto = 1920
+        fila = 1080
+        vistas = $vistas
+        medidas = $medidas
+        regiones = $regiones
+        sondas = $sondas
+        ticks = $ticksEscena
+    }
+    $rutaJson = Join-Path $outdir 'escena.json'
+    [System.IO.File]::WriteAllText($rutaJson, ($layout | ConvertTo-Json -Depth 8),
+        (New-Object System.Text.UTF8Encoding($false)))
+    Write-Host ('[captura] layout -> ' + $rutaJson)
+    Write-Host '[captura] escena=particula (sala sellada: rafaga de dust en la zona oscura; R3 por cociente entre presets)'
+}
 elseif ($Escena -ne 'ninguna') {
-    throw ("escena desconocida: '" + $Escena + "' (sala|pasillo|dinamica|dinamica64|noche|dimension|cristal|cueva|material|planicie|l128|gate128|estres|reemplazo|mob|ninguna)")
+    throw ("escena desconocida: '" + $Escena + "' (sala|pasillo|dinamica|dinamica64|noche|dimension|cristal|cueva|material|planicie|l128|gate128|estres|reemplazo|mob|particula|ninguna)")
 }
 
 # 4-ter-bis) LAS CUATRO MAGNITUDES, EN LA MISMA SESION. El equilibrio fisico de una sala de piedra es
