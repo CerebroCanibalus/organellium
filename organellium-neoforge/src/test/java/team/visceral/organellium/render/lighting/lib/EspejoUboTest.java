@@ -239,6 +239,50 @@ class EspejoUboTest {
                 + carpeta + ".vsh");
     }
 
+    /**
+     * **[DELTA] R3-particulas (2026-11-30): LA PARTICULA TAMBIEN LLEVA EL CAMPO Y LA OSCURIDAD.**
+     *
+     * <p>Hasta hoy `particle.vsh` leia SOLO el lightmap de vanilla, asi que una particula en una cueva
+     * con el preset `extrema` seguia brillando con la luz de siempre mientras el suelo y los mobs ya se
+     * apagaban. Su UBO del vertice pasa de 64 a 112 B: MVP (0..64) + `u_OrgField` (64) +
+     * `u_OrgFieldSec` (80) + cuatro `float` (96/100/104/108).</p>
+     *
+     * <p>La particula NO tiene `Light0_Direction`/`Light1_Direction` (no se sombrea con `mix_light`),
+     * asi que su bloque es MAS CORTO que el de una entidad (144 B): dos offsets distintos que solo se
+     * distinguen leyendo la declaracion. Un miembro de mas o de menos no da error de compilacion; da
+     * uniform basura y una particula que se va a la nada.</p>
+     */
+    @Test
+    void elUboDeParticulaLlevaElCampoYLaOscuridad() throws Exception {
+        List<String[]> java = camposJava("net.vulkanmod.rendergraph.core.pipeline.ParticlePipeline$VertexUbo");
+        assertEquals(7, java.size(), "el VertexUbo de la particula tiene que tener 7 miembros (MVP + 2 vec4"
+                + " + 4 floats): si falta uno, el descriptor y el shader no cuadran");
+        String[] nombres = {"MVP", "u_OrgField", "u_OrgFieldSec", "u_OrgNoche", "u_OrgCuevas", "u_OrgGamma",
+                "u_OrgOscuridad"};
+        for (int k = 0; k < nombres.length; k++) {
+            assertEquals(nombres[k], java.get(k)[0], "el miembro " + k + " del VertexUbo no es el que toca");
+        }
+        Path vsh = Path.of("src/main/resources/assets/vulkanmod/shaders/minecraft/core/particle/particle.vsh");
+        LayoutUbo glsl = LayoutUbo.desdeGlsl(Files.readString(vsh));
+        assertEquals(java.size(), glsl.campos().size(), vsh.getFileName() + ": el GLSL declara "
+                + glsl.campos().size() + " miembros y el Java " + java.size());
+        for (int k = 0; k < java.size(); k++) {
+            String[] j = java.get(k);
+            LayoutUbo.Campo g = glsl.campos().get(k);
+            assertEquals(j[0], g.nombre(), vsh.getFileName() + ": el miembro " + k + " no es el mismo (o esta"
+                    + " en otro orden)");
+            comparar(j[0], j[1], Integer.parseInt(j[2]), g);
+        }
+        assertEquals(64, glsl.offsetDe("u_OrgField"), vsh.getFileName() + ": el campo en 64 (tras MVP)");
+        assertEquals(80, glsl.offsetDe("u_OrgFieldSec"), vsh.getFileName() + ": la seccion en 80");
+        assertEquals(96, glsl.offsetDe("u_OrgNoche"), vsh.getFileName() + ": noche en 96");
+        assertEquals(100, glsl.offsetDe("u_OrgCuevas"), vsh.getFileName() + ": cuevas en 100");
+        assertEquals(104, glsl.offsetDe("u_OrgGamma"), vsh.getFileName() + ": gamma en 104");
+        assertEquals(108, glsl.offsetDe("u_OrgOscuridad"), vsh.getFileName() + ": el flag en 108");
+        assertEquals(112, glsl.bytes(), vsh.getFileName() + ": el bloque mide 112 B (64 + 2 vec4 + 4 floats)");
+        System.out.println("[ubo] espejo de PARTICULA OK: 7 miembros, 112 B, campo y oscuridad al final");
+    }
+
     /** Un miembro nuevo en el GLSL sin su pareja en Java: el test tiene que verlo. (o_-) */
     @Test
     void unMiembroDeMasEnElGlslSeDetecta() throws Exception {        LayoutUbo glsl = LayoutUbo.desdeGlsl(Files.readString(TERRAIN_FSH));

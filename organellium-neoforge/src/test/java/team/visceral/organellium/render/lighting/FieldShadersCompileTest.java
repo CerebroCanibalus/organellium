@@ -171,6 +171,23 @@ class FieldShadersCompileTest {
         }
     }
 
+    /**
+     * **[DELTA] R3-particulas (2026-11-30): LA PARTICULA COMPILA CON EL CAMPO.**
+     *
+     * <p>`particle.vsh` ahora incluye `organellium_field.glsl` (que arrastra `organellium_ley.glsl`) y
+     * declara `usampler2D Sampler6`: dos formas nuevas de romper el shader que NO se ven hasta abrir el
+     * cliente. El sintoma seria peor que una particula negra: el pipeline `particle` no se crea y el
+     * pase de particulas se queda mudo (landmine 119).</p>
+     */
+    @Test
+    void particleShaderCompilesToSpirv() {
+        assumeWindows();
+        compile("/assets/vulkanmod/shaders/minecraft/core/particle/particle.vsh",
+                SPIRVUtils.ShaderKind.VERTEX_SHADER);
+        compile("/assets/vulkanmod/shaders/minecraft/core/particle/particle.fsh",
+                SPIRVUtils.ShaderKind.FRAGMENT_SHADER);
+    }
+
     private static void compile(String path, SPIRVUtils.ShaderKind kind) {
         SPIRVUtils.SPIRV spirv = SPIRVUtils.compileShaderAbsoluteFile(path, kind);
         assertNotNull(spirv, "sin SPIR-V: " + path);

@@ -304,6 +304,34 @@ class OscuridadTest {
             "rendertype_entity_translucent_cull", "rendertype_armor_cutout_no_cull",
             "rendertype_entity_decal", "rendertype_item_entity_translucent_cull"};
 
+    /**
+     * **[DELTA] R3-particulas (2026-11-30): LA PARTICULA OBEDECE LA MISMA LEY QUE EL RESTO.**
+     *
+     * <p>El ultimo cabo de R3. Hasta hoy `particle.vsh` leia SOLO el lightmap de vanilla, asi que una
+     * particula en una cueva con `extrema` seguia brillando mientras el suelo y los mobs ya se apagaban.
+     * Ahora lleva el MISMO bloque de siete lineas que el terreno y las entidades, con las cuatro perillas
+     * en su UBO del vertice.</p>
+     *
+     * <p>Se vigilan las dos cosas que pueden faltar sin dar error: el bloque de la ley (una vez) y el
+     * miembro del UBO (una vez). El tercer cabo, la composicion (corte binario, `orgPropio`, plena luz),
+     * lo vigila `LeyTest.laParticulaEntregaUnaSolaLeyConElCorteDelTerreno`.</p>
+     */
+    @Test
+    void laParticulaObedeceLaLeyDelTerreno() throws Exception {
+        String canonica = leyNormalizada(leer(TERRENO), true);
+        String src = leer(entidad("particle"));
+        assertEquals(1, contar(src, "u_OrgOscuridad > 0.5"),
+                "particle.vsh: el bloque de oscuridad tiene que estar UNA vez");
+        assertEquals(1, contar(src, "float u_OrgOscuridad;"),
+                "particle.vsh: el miembro del UBO tiene que estar UNA vez");
+        assertEquals(canonica, leyNormalizada(src, false),
+                "particle.vsh: la ley de oscuridad no es la del terreno (una particula en una cueva se"
+                        + " apagaria distinto que el suelo que la rodea)");
+        assertTrue(src.contains("fld.a >= 0.5"),
+                "particle.vsh: falta el corte binario del campo a vanilla (el MISMO que R2/R3a)");
+        System.out.println("[oscuridad] la PARTICULA entrega la misma ley que el terreno y las entidades");
+    }
+
     private static Path entidad(String carpeta) {
         return Path.of("src/main/resources/assets/vulkanmod/shaders/minecraft/core/" + carpeta + "/"
                 + carpeta + ".vsh");
@@ -334,8 +362,11 @@ class OscuridadTest {
             return ley.replace("skyTerm", "S").replace("cielo", "S")
                     .replace("tOsc", "O").replace("aporte", "A");
         }
+        // [DELTA] R3-particulas (2026-11-30): `aporte` es el nombre del termino de bloque en la
+        // PARTICULA (`orgAporte` en la forma explicita de entidad ya se sustituye antes; el ayudante usa
+        // `bloque`). Se normaliza junto a los demas: es el mismo termino con otro nombre. (o_-)
         return ley.replace("orgSky", "S").replace("orgAporte", "A").replace("orgOsc", "O")
-                .replace("sky", "S").replace("bloque", "A").replace("osc", "O");
+                .replace("sky", "S").replace("bloque", "A").replace("aporte", "A").replace("osc", "O");
     }
 
     /** Cuantas veces aparece `aguja` en `texto` (sin solaparse). (o_-) */

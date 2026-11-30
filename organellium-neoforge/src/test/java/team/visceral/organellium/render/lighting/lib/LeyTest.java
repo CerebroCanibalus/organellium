@@ -267,4 +267,35 @@ class LeyTest {
         assertEquals(11, n, "son 11 los shaders de entidad que componen luz");
         System.out.printf(Locale.ROOT, "[r3] %d shaders de entidad con UNA ley y corte binario%n", n);
     }
+
+    /**
+     * **[DELTA] R3-particulas (2026-11-30): LA PARTICULA ENTREGA UNA SOLA LEY, CON EL MISMO CORTE.**
+     *
+     * <p>El shader de particulas tambien escribe la luz en el VERTICE (`vertexColor` en vez de
+     * `lightMapColor`), asi que es donde se cuela una segunda ley sin que nadie lo note: si multiplica
+     * el campo por la cobertura o mezcla vanilla con `tono`, el humo de una antorcha y el suelo que pisa
+     * se apagan distinto.</p>
+     *
+     * <p>Se vigila lo mismo que en las entidades: corte BINARIO por cobertura, la rama de vanilla TAL
+     * CUAL, el termino propio en la rama nuestra, y que la cobertura no MULTIPLIQUE ninguna de las dos.
+     * Los comentarios se quitan antes de mirar (landmine 240).</p>
+     */
+    @Test
+    void laParticulaEntregaUnaSolaLeyConElCorteDelTerreno() throws Exception {
+        String ruta = "src/main/resources/assets/vulkanmod/shaders/minecraft/core/particle/particle.vsh";
+        String src = new String(java.nio.file.Files.readAllBytes(java.nio.file.Path.of(ruta)),
+                java.nio.charset.StandardCharsets.UTF_8);
+        String codigo = src.replaceAll("(?m)//.*$", "");
+        assertTrue(codigo.contains(">= 0.5) ? "),
+                "particle.vsh: falta el corte BINARIO por cobertura (`>= 0.5) ? ... : ...`)");
+        assertTrue(codigo.contains(": bloque"),
+                "particle.vsh: la rama de VANILLA tiene que entregar su luz de bloque TAL CUAL");
+        assertTrue(codigo.contains("? propio"),
+                "particle.vsh: la rama NUESTRA tiene que entregar `orgPropio(fld.rgb)`");
+        assertFalse(codigo.contains("* cobertura"),
+                "particle.vsh: la cobertura no puede MULTIPLICAR una de las dos leyes (eso es la rama)");
+        assertTrue(codigo.contains("orgPlenaLuz"),
+                "particle.vsh: falta el gate de PLENA LUZ (lo full-bright no lleva campo)");
+        System.out.println("[r3] la particula entrega UNA ley con el corte del terreno");
+    }
 }
