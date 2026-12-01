@@ -27,6 +27,11 @@ layout (binding = 0) uniform UniformBufferObject {
     float u_OrgCuevas;     // fondo del ambiente donde no hay fuente (0..1)
     float u_OrgGamma;      // curva del extremo oscuro (0.7..1.6)
     float u_OrgOscuridad;  // 0 = identidad (ni se entra), 1 = aplicar
+    // [DELTA] LUMINA (2026-11-30): CUANTOS TAPS LEE EL VERTICE (x = 8/4/1; yzw libres). Ver
+    // terrain.vsh: AL FINAL del bloque como `vec4` (144) y mismo espejo Java
+    // `TerrainPipelineBase.VertexUbo`. Los CUATRO shaders del terreno o ninguno, o la luz cambiaria
+    // segun el camino que se dibuja. (o_-)
+    vec4 u_OrgTaps;
 };
 
 layout (push_constant) uniform pushConstant {
@@ -42,6 +47,9 @@ layout (binding = 6) uniform usampler2D Sampler6;
 // lo resuelve el NOMBRE `Sampler10`).
 layout (binding = 10) uniform sampler2D Sampler10;
 
+// [DELTA] LUMINA (2026-11-30): los taps del vertice. Ver terrain.vsh: los CUATRO shaders del terreno o
+// ninguno (el fragment no lo activa porque su UBO de binding 1 no declara `u_OrgTaps`).
+#define ORG_TAPS_VERTICE
 // [DELTA] C2c (2026-10-19): muestreo del campo (despues del UBO: usa `u_OrgField` y `Sampler6`).
 #include "organellium_field.glsl"
 #include "organellium_ley.glsl"

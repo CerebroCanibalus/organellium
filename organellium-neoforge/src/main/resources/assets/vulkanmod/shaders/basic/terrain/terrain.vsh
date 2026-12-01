@@ -36,6 +36,10 @@ layout (binding = 0) uniform UniformBufferObject {
     float u_OrgCuevas;     // fondo del ambiente donde no hay fuente (0..1)
     float u_OrgGamma;      // curva del extremo oscuro (0.7..1.6)
     float u_OrgOscuridad;  // 0 = identidad (ni se entra), 1 = aplicar
+    // [DELTA] LUMINA (2026-11-30): CUANTOS TAPS LEE EL VERTICE (x = 8 = identidad, 4, 1; yzw libres).
+    // AL FINAL del bloque como `vec4` (cae en 144; el bloque pasa de 144 a 160 en los DOS lados: ver
+    // el comentario del espejo Java `TerrainPipelineBase.VertexUbo`). (o_-)
+    vec4 u_OrgTaps;
 };
 
 layout (push_constant) uniform pushConstant {
@@ -55,6 +59,9 @@ layout (binding = 6) uniform usampler2D Sampler6;
 // El slot 10 estaba libre (5 = la grilla de ocupacion, 6 = el campo, 7/8/9 = las cascadas del sol).
 layout (binding = 10) uniform sampler2D Sampler10;
 
+// [DELTA] LUMINA (2026-11-30): EL MUESTREO DEL CAMPO SE PUEDE LEER CON MENOS TAPS (`u_OrgTaps`). Solo
+// el VERTICE del terreno (que es quien paga los 8 texeles por vertice); el fragment lo deja en 8.
+#define ORG_TAPS_VERTICE
 // [DELTA] C2c (2026-10-19): el muestreo del campo (compartido con el fragment). Va DESPUES del UBO
 // porque usa `u_OrgField` y `Sampler6`.
 #include "organellium_field.glsl"

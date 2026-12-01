@@ -142,12 +142,15 @@ class EspejoUboTest {
      * <p>Las perillas de oscuridad viajan en el UBO del VERTICE, y ese bloque lo declaran DOS ficheros
      * (`terrain.vsh` y `terrain_fade.vsh`) contra UN espejo Java. Un miembro de mas o de menos en
      * cualquiera de los tres lados no da error: da uniform basura (o corre el resto del bloque, y el
-     * MVP sale mal). Los offsets se fijan a mano: 128/132/136/140 y 144 B de total.</p>
+     * MVP sale mal). Los offsets se fijan a mano: 128/132/136/140, los taps en 144 y 160 B de total
+     * (los 144 + el `vec4` de 16; con un `float` suelto el bloque declarado mediria 160 y el buffer
+     * de Java 148 = DOS tamanos para el mismo bloque, que es la landmine que este test existe para
+     * cazar).</p>
      */
     @Test
     void elEspejoDelVerticeCoincideEnLosDosShaders() throws Exception {
         List<String[]> java = camposJava(CLASE_ESPEJO_VERTICE);
-        assertTrue(java.size() >= 8, "la reflexion no vio el VertexUbo: el test no probo nada");
+        assertTrue(java.size() >= 9, "la reflexion no vio el VertexUbo: el test no probo nada");
         for (Path p : new Path[] {TERRAIN_VSH, TERRAIN_FADE_VSH}) {
             LayoutUbo glsl = LayoutUbo.desdeGlsl(Files.readString(p));
             List<LayoutUbo.Campo> campos = glsl.campos();
@@ -164,9 +167,10 @@ class EspejoUboTest {
             assertEquals(132, glsl.offsetDe("u_OrgCuevas"), p.getFileName() + ": cuevas en 132");
             assertEquals(136, glsl.offsetDe("u_OrgGamma"), p.getFileName() + ": gamma en 136");
             assertEquals(140, glsl.offsetDe("u_OrgOscuridad"), p.getFileName() + ": el flag en 140");
-            assertEquals(144, glsl.bytes(), p.getFileName() + ": el bloque mide 144 B (128 + 4 floats)");
+            assertEquals(144, glsl.offsetDe("u_OrgTaps"), p.getFileName() + ": los taps en 144");
+            assertEquals(160, glsl.bytes(), p.getFileName() + ": el bloque mide 160 B (144 + un vec4)");
         }
-        System.out.println("[ubo] espejo del VERTICE OK: " + java.size() + " miembros, 144 B, en los dos shaders");
+        System.out.println("[ubo] espejo del VERTICE OK: " + java.size() + " miembros, 160 B, en los dos shaders");
     }
 
     private static int alinear(int v) {

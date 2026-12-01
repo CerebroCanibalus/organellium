@@ -64,6 +64,18 @@ abstract class TerrainPipelineBase {
         float u_OrgCuevas;     // fondo del ambiente donde no hay fuente (0..1)
         float u_OrgGamma;      // curva del extremo oscuro (0.7..1.6)
         float u_OrgOscuridad;  // 0 = identidad (el shader ni entra), 1 = aplicar
+        // [DELTA] LUMINA (2026-11-30): **CUANTOS TAPS LEE EL VERTICE DEL TERRENO** (x = 8, 4 o 1;
+        // yzw libres). Va AL FINAL como `vec4` y no como `float` a proposito: std140 redondea el
+        // bloque a multiplo de 16 (un float en 144 dejaria el bloque declarado en 160 B mientras el
+        // buffer de Java mide 148 => dos tamanos para el mismo bloque). Con el vec4 cae en 144 y el
+        // bloque pasa de 144 a 160 en LOS DOS lados, sin relleno implicito. El GLSL de terrain.vsh /
+        // terrain_fade.vsh lo declara IGUAL y AL FINAL, y el valor sale de `OrganelliumField.tapsBuf()`
+        // por `Uniforms.vec4f_uniformMap`.
+        //
+        // POR QUE EXISTE: MEDIDO en el A/B sin tope de fps (`lagA..lagF`) el campo cuesta +10,00 ms
+        // por frame y es TODO trabajo por vertice; con la rejilla centrada (`fr = 0,5`) los 8 corners
+        // pesan 0,125, asi que ninguno cae en el `continue` de peso cero. 8 = identidad bit a bit.
+        Vector4f u_OrgTaps;
     }
 
     @Ubo(stage = Stage.FRAGMENT, binding = 1)

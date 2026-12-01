@@ -384,6 +384,30 @@ vec4 orgCampoGrad(vec3 blockWorld, out vec3 grad, bool conGradiente) {
     // pesos valian 0 y el campo se leia NEAREST (escalones de un bloque). `rel - l` es `fract(rel)`
     // (la `l` ya salio de un floor) y con STEP = 2 sigue dando la fraccion dentro de la celda.
     vec3 fr = clamp((relMuestra - vec3(s0 * FIELD_SAMPLE_STEP)) / float(FIELD_SAMPLE_STEP), 0.0, 1.0);
+    // [DELTA] LUMINA (2026-11-30): **CUANTOS TAPS SE LEEN** (`organellium.light.field.taps`).
+    //
+    // POR QUE EXISTE (MEDIDO, A/B sin tope de fps en `organellium-luz/build/lagA..lagF`): el campo
+    // cuesta +10,00 ms por frame y es TODO trabajo por vertice del terreno -mirando al cielo el frame
+    // vale 3,38 ms, igual que con el campo apagado, y `splat`/`blur`/horneado valen 0-. Con la rejilla
+    // centrada (`rel - 0.5`, P5-bis) `fr` vale 0,5 en los tres ejes, asi que los 8 corners pesan 0,125
+    // y NINGUNO cae en el `continue` de peso cero: el vertice paga 8 `texelFetch` contra un atlas de
+    // 131 MB. Ajustar `fr` a 0/1 colapsa los pesos a UN corner y los otros 7 mueren ANTES del fetch.
+    //
+    // 8 = trilineal (IDENTIDAD: el `if` no se ejecuta, ni un pixel cambia). 4 = nearest en Y (las
+    // caras horizontales son las que mas se ven y su interpolacion vive en el plano XZ). 1 = nearest
+    // en los tres ejes.
+    //
+    // SOLO con `conGradiente == false`: la DERIVADA de las entidades (`orgDireccionEmisor`) necesita
+    // los 8 corners con su peso real, y las entidades son pocas. (x_x)
+#ifdef ORG_TAPS_VERTICE
+    if (!conGradiente && u_OrgTaps.x < 7.5) {
+        fr.y = step(0.5, fr.y);
+        if (u_OrgTaps.x < 3.5) {
+            fr.x = step(0.5, fr.x);
+            fr.z = step(0.5, fr.z);
+        }
+    }
+#endif
     // La seccion de MUNDO de la caja (exacta: la CPU la pasa en secciones, no en bloques).
     ivec3 originSec = ivec3(u_OrgFieldSec.xyz);
     vec3 light = vec3(0.0);

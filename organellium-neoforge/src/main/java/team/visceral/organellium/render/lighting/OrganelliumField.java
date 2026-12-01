@@ -1502,6 +1502,42 @@ public static final int ATLAS_H_TOTAL = ATLAS_H;
             team.visceral.organellium.glue.config.OrganelliumFlags
                     .getBoolean("organellium.light.field.vecinas", true);
 
+    /**
+     * [DELTA] LUMINA (2026-11-30): **CUANTOS TAPS LEE EL VERTICE DEL TERRENO** (8, 4 o 1).
+     *
+     * <p><b>POR QUE EXISTE</b>: el A/B sin tope de fps (`lagA..lagF`) cerro que el campo cuesta
+     * +10,00 ms por frame y que TODO es trabajo por vertice del terreno: mirando al CIELO el frame
+     * vale 3,38 ms (igual que con el campo apagado) y `splat`/`blur`/horneado valen ~0. El muestreo
+     * son 8 `texelFetch` por vertice contra un atlas de 131 MB, y con la rejilla centrada
+     * (`rel - 0.5`) `fr` vale 0,5 en los tres ejes => los 8 corners pesan y NINGUNO se salta.</p>
+     *
+     * <p>8 = trilineal (IDENTIDAD bit a bit: el shader ni entra al `if`). 4 = nearest en Y. 1 =
+     * nearest en los tres ejes. Se normaliza a esos tres valores para que un numero raro del archivo
+     * no deje el muestreo a medias. Lo lee `Uniforms.vec1f_uniformMap` por nombre (`u_OrgTaps`) y el
+     * shader solo lo usa con `conGradiente == false` (entidades intactas). (o_-)</p>
+     */
+    private static final int TAPS = normalizaTaps(
+            team.visceral.organellium.glue.config.OrganelliumFlags
+                    .getInt("organellium.light.field.taps", 8));
+
+    /**
+     * [DELTA] LUMINA (2026-11-30): el `vec4` de `u_OrgTaps` que viaja en el UBO del VERTICE del
+     * terreno. Se escribe UNA vez (el valor es de arranque, no por frame) y se publica como
+     * `MappedBuffer` porque `Uniforms.vec4f_uniformMap` resuelve vec4 por buffer mapeado. (o_-)
+     */
+    private static final MappedBuffer TAPS_BUF = tapsBufInicial();
+
+    private static MappedBuffer tapsBufInicial() {
+        MappedBuffer b = new MappedBuffer(4 * Float.BYTES);
+        // OJO: `putFloat(i, v)` toma `i` como OFFSET EN BYTES, no como indice de float (el bug que
+        // dejo el vec4 con basura en `setOrigin`): 0, 4, 8, 12. (o_O)
+        b.putFloat(0, (float) TAPS);
+        b.putFloat(4, 0.0f);
+        b.putFloat(8, 0.0f);
+        b.putFloat(12, 0.0f);
+        return b;
+    }
+
     /** Coseno del borde del cono trasero: -0,5 = 120 grados de apertura total. */
     private static final float COS_TRASERO = -0.5f;
     /** Al girar mas de ~25 grados se vuelcan las diferidas (cos 25 = 0,906). */
@@ -4501,6 +4537,30 @@ public static final int ATLAS_H_TOTAL = ATLAS_H;
     }
 
     /**
+     * [DELTA] LUMINA (2026-11-30): el flag de los taps, REDONDEADO a los valores que el shader
+     * entiende (8, 4 o 1). Un 6 del archivo dejaria el muestreo "casi" en 4 sin decir cual, y el log
+     * publicaria un numero que no es el que corre. (o_-)
+     */
+    private static int normalizaTaps(int v) {
+        if (v <= 2) {
+            return 1;
+        }
+        return v <= 6 ? 4 : 8;
+    }
+
+    /**
+     * [DELTA] LUMINA (2026-11-30): cuantos taps lee el vertice del terreno, como `vec4` (x = taps;
+     * yzw libres). `Uniforms` lo resuelve por NOMBRE (`u_OrgTaps`) al construir el pipeline.
+     *
+     * <p>Va como `vec4` y no como `float` porque std140 redondea el bloque a multiplo de 16: un
+     * `float` suelto dejaria el bloque DECLARADO en 160 B con el buffer de Java en 148 (dos tamanos
+     * para el mismo bloque). (o_-)</p>
+     */
+    public static MappedBuffer tapsBuf() {
+        return TAPS_BUF;
+    }
+
+    /**
      * Publica el origen de la caja (en BLOQUES, relativo a la camara) + el flag de habilitado.
      *
      * <p>La conversion a relativo-a-camara se hace ACA y no en el shader porque {@code worldPos} del
@@ -4581,9 +4641,9 @@ public static final int ATLAS_H_TOTAL = ATLAS_H;
                 lastLoggedZ = qz;
                 Initializer.LOGGER.info("[OrganelliumField] u_OrgField = ({}, {}, {}) w={} "
                                 + "(caja en secciones ({}, {}, {}); origen de mundo ({}, {}, {}) "
-                                + "menos camara ({}, {}, {}))",
+                                + "menos camara ({}, {}, {})) taps={}",
                         ORG.getFloat(0), ORG.getFloat(4), ORG.getFloat(8), ORG.getFloat(12),
-                        qx, qy, qz, originBlockX, originBlockY, originBlockZ, camX, camY, camZ);
+                        qx, qy, qz, originBlockX, originBlockY, originBlockZ, camX, camY, camZ, TAPS);
             }
         }
     }

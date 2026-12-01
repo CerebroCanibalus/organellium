@@ -123,6 +123,12 @@ public class Uniforms {
                 () -> team.visceral.organellium.render.lighting.Oscuridad.params().getFloat(8));
         vec1f_uniformMap.put("u_OrgOscuridad",
                 () -> team.visceral.organellium.render.lighting.Oscuridad.params().getFloat(12));
+        // [DELTA] LUMINA (2026-11-30): CUANTOS TAPS LEE EL VERTICE DEL TERRENO (x = 8 identidad, 4, 1).
+        // Va en el mapa de vec4 (espejo Java `Vector4f u_OrgTaps`) y lo leen SOLO terrain.vsh y
+        // terrain_fade.vsh (`ORG_TAPS_VERTICE`): las entidades necesitan los 8 corners para la
+        // derivada y la niebla quiere el muestreo suave. (o_-)
+        vec4f_uniformMap.put("u_OrgTaps",
+                team.visceral.organellium.render.lighting.OrganelliumField::tapsBuf);
     // [DELTA] F-SUN (2026-10-19): 1 = la sombra del sol/luna (el CSM del vendor) se aplica en el
     // terreno; 0 = apagado. Lo lee el fragment (los dos shaders del terreno).
     vec1f_uniformMap.put("u_OrgSunShadow", team.visceral.organellium.render.lighting.SunShadow::value);
