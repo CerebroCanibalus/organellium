@@ -55,6 +55,11 @@ layout (binding = 6) uniform usampler2D Sampler6;
 // El slot 10 estaba libre (5 = la grilla de ocupacion, 6 = el campo, 7/8/9 = las cascadas del sol).
 layout (binding = 10) uniform sampler2D Sampler10;
 
+// [DELTA] LUMINA (2026-11-30): EL MUESTREO SALTA LOS BLOQUES SOLIDOS (landmine 254). Declara la
+// grilla de ocupacion (la MISMA textura que ya usa el fragment) y activa la regla del include. Los
+// cuatro shaders del terreno o ninguno: si solo uno la tiene, la luz cambia segun el camino.
+layout (binding = 5) uniform usampler2D Sampler5;
+#define ORG_SAMPLING_SALTA_SOLIDOS
 // [DELTA] C2c (2026-10-19): el muestreo del campo (compartido con el fragment). Va DESPUES del UBO
 // porque usa `u_OrgField` y `Sampler6`.
 #include "organellium_field.glsl"

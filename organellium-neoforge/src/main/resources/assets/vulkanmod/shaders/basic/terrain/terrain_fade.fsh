@@ -78,6 +78,9 @@ layout(binding = 9) uniform sampler2D Sampler9;
 // [DELTA] F-SUN (2026-10-19): el muestreo del CSM (compartido con `terrain.fsh`).
 #include "organellium_sun.glsl"
 
+// [DELTA] LUMINA (2026-11-30): el muestreo del CAMPO salta los bloques SOLIDOS (landmine 254). Los
+// cuatro shaders del terreno o ninguno.
+#define ORG_SAMPLING_SALTA_SOLIDOS
 // [DELTA] C2c (2026-10-19): el muestreo del CAMPO vive en `organellium_field.glsl` (compartido con el
 // vertex). El include va DESPUES del UBO porque usa `u_OrgField` y `Sampler6`.
 #include "organellium_field.glsl"

@@ -42,6 +42,10 @@ layout (binding = 6) uniform usampler2D Sampler6;
 // lo resuelve el NOMBRE `Sampler10`).
 layout (binding = 10) uniform sampler2D Sampler10;
 
+// [DELTA] LUMINA (2026-11-30): EL MUESTREO SALTA LOS BLOQUES SOLIDOS (landmine 254). Ver
+// `terrain.vsh`: los cuatro shaders del terreno o ninguno.
+layout (binding = 5) uniform usampler2D Sampler5;
+#define ORG_SAMPLING_SALTA_SOLIDOS
 // [DELTA] C2c (2026-10-19): muestreo del campo (despues del UBO: usa `u_OrgField` y `Sampler6`).
 #include "organellium_field.glsl"
 #include "organellium_ley.glsl"
