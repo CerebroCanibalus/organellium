@@ -349,7 +349,11 @@ void main() {
         // Con `organellium.light.sinVanilla=true` la pata de BLOQUE de vanilla vale cero y el pixel
         // solo recibe nuestro campo (+ el cielo): la foto dice QUE CUBRE. Se mide a MEDIANOCHE; de
         // dia el cielo tapa el hueco y la medida mentiria. Coste con el flag apagado: una
-        // comparacion. Plan: `docs/plans/luz-estado-unico.md` 8. (o_-)
+        // comparacion. Plan: `docs/plans/luz-estado-unico.md` 8.
+        // [DELTA] LUMINA (2026-12-01) OJO CON LA BANDA: en el ultimo tramo del alcance (nivel 3 y
+        // por debajo) el aporte es `peso * nuestro` porque el otro extremo de la mezcla es la ley de
+        // vanilla, que este instrumento acaba de poner a cero. O sea: con `sinVanilla` la cobertura
+        // medida cae en los 3 ultimos bloques del charco por construccion, no por un defecto. (o_-)
         if (u_OrgField.w > 0.25 && u_OrgField.w < 0.75) {
             blockTerm = vec3(0.0);
         }
@@ -386,14 +390,14 @@ void main() {
         // LA RAMA: `orgPropio` solo se calcula si HAY campo que componer. La composicion por vertice es
         // el coste conocido de LUMINA (~10 ms/frame medidos) y sumarle `orgPropio` a los vertices que
         // hoy ni la tocan (todo el mundo a oscuras) seria pagar por nada. (o_-)
+        // DE VANILLA: su parte de bloque, con el color del vertice UNA vez (como vanilla). (o_-)
         vec3 suyo = Color.rgb * blockTerm;
         vec3 aporte = suyo;   // la luz de bloque ENTREGADA: una sola cifra por muestra
         if (fld.a > 0.0) {
             // NUESTRO: la irradiancia del horneado (color de la fuente dominante + oclusion + sombra
             // de entidades), tenida a MEDIA FUERZA con el color del bloque para que el agua y la
-            // hierba conserven su tinte (ver "EL TINTE DEL BLOQUE", mas abajo). (o_-)
+            // hierba conserven su tinte (ver "EL TINTE DEL BLOQUE", mas abajo).
             vec3 propio = orgPropio(fld.rgb) * orgEntityShadow(preWavePos);
-            // DE VANILLA: su parte de bloque, con el color del vertice UNA vez (como vanilla). (o_-)
             aporte = mix(suyo, propio * mix(vec3(1.0), Color.rgb, 0.5), orgPesoDueno(fld.a));
         }
         vec3 total = cielo + aporte;
