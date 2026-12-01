@@ -88,3 +88,29 @@ function Set-OpcionesJuego {
     }
     Set-Opciones -RunDir $RunDir -Valores $v -Etiqueta 'maxFps=120 vsync=on sonido=on (JUEGO)'
 }
+
+# [DELTA] LUMINA PERF (2026-12-01) **EL BANCO SIN TOPE: PARA MEDIR CUANTO CUESTA UN FRAME.**
+#
+# POR QUE (pedido de la fase, P0): el A/B del 30-11 se hizo con el cliente a 120 fps y vsync on. Con
+# tope, el p50 del frame mide EL TOPE, no el coste: si el campo cuesta 3 ms y el frame cabe en 8,33,
+# los dos brazos salen identicos y se concluye "no cuesta" (o al reves: un pico se oculta). La tasa
+# solo dice la verdad cuando el cliente NO esta limitado (L1: si W es espera, acelerar no sube tasa).
+#
+# LO QUE SE APAGA Y POR QUE:
+#   - `maxFps:260`: techo alto pero FINITO. Sin tope el cliente puede ir a 1.500 fps, calentar la GPU
+#     y cambiar la frecuencia del reloj a mitad del A/B (eso si falsea).
+#   - `enableVsync:false`: vsync ata el frame a la pantalla (60/144 Hz) => mide el monitor.
+#   - `pauseOnLostFocus:false`: sin foco el cliente no se pausa (el banco corre minimizado).
+#   - sonido 0 y chat invisibles: los mismos motivos que en `Set-OpcionesPrueba` (nada de eso es luz).
+function Set-OpcionesPerfil {
+    param([Parameter(Mandatory = $true)][string]$RunDir)
+    $v = [ordered]@{
+        'pauseOnLostFocus'     = 'false'
+        'enableVsync'          = 'false'
+        'maxFps'               = '260'
+        'soundCategory_master' = '0.0'
+        'chatOpacity'          = '0.0'
+        'textBackgroundOpacity' = '0.0'
+    }
+    Set-Opciones -RunDir $RunDir -Valores $v -Etiqueta 'maxFps=260 vsync=off sonido=0 chat invisible (BANCO SIN TOPE)'
+}

@@ -33,6 +33,23 @@ param(
     # [string]$GameDir = ''  # reservado: el banco usa el gameDir por defecto del runClient (raiz)
     [switch]$SinCampo,
     [switch]$Ab,
+    # [DELTA] LUMINA PERF (2026-12-01): quita el tope de fps (260/vsync off) para que el p50 mida el
+    # COSTE del frame y no el techo del cliente. Sin esto el A/B es ciego (ver `Set-OpcionesPerfil`). (o_-)
+    [switch]$SinTope,
+    # [DELTA] LUMINA PERF (2026-12-01) **LA CAMARA, EN ABSOLUTAS PARA PODER PAREAR.**
+    # MEDIDO: con `~ ~8 ~` el punto de partida se ancla al spawn, y el spawn SUBE un bloque por brazo
+    # porque la plataforma del brazo anterior sigue ahi (82 -> 83 -> 84). Los tres brazos midieron
+    # escenas distintas con la misma etiqueta: eso no es un A/B. Con absolutas, los tres caen en el
+    # MISMO bloque aunque el mundo se reutilice. (x_x)
+    [string]$Cam = '~ ~8 ~ 0 -10',
+    # Los ticks de asentamiento (recoleccion de emisores + horneado). Medir antes es medir el arranque.
+    [int]$Settle = 80,
+    # [DELTA] LUMINA PERF (2026-12-01) **LOS FLAGS QUE `-D` NO PUEDE LLEVAR, POR ARCHIVO.**
+    # MEDIDO: `build.gradle.kts` reenvia a la JVM del juego SOLO una lista blanca de `-D`, y
+    # `organellium.perfil` y `organellium.light.field.taps` NO estan en ella => el brazo de `taps=1`
+    # corrio con `taps=8` y el medidor de frames no publico una sola linea (`publicaciones=0`).
+    # Formato de cada elemento: `clave=valor`. Se restaura el archivo al terminar el brazo. (x_x)
+    [string[]]$ExtraCfg = @(),
     [string[]]$Extra = @()
 )
 
@@ -43,6 +60,8 @@ $RepoRoot = Split-Path -Parent $ScriptRoot
 
 # La libreria del resumen (una sola aritmetica para el banco y para el master-test).
 . (Join-Path $ScriptRoot 'lib\perfil_resumen.ps1')
+# [DELTA] LUMINA PERF (2026-12-01): las opciones de cliente, para poder correr SIN TOPE (-SinTope).
+. (Join-Path $ScriptRoot 'lib\opciones_juego.ps1')
 
 # ---------------------------------------------------------------------------------------------
 # LA ESCENA: arena de 29x29 con luces de cuatro colores, lava, pared blanca y cuatro mobs.
@@ -147,10 +166,10 @@ function Write-RequestPerfil {
         'view=' + $View,
         'daytime=18000',
         'wait=120',
-        'settle=80',
+        "settle=$Settle",
         "sec=$Sec",
         'gamemode=spectator',
-        'cam=~ ~8 ~ 0 -10',
+        "cam=$Cam",
         "cmds=$Escena"
     )
     foreach ($p in $rutas) {
@@ -160,12 +179,48 @@ function Write-RequestPerfil {
     }
 }
 
+# [DELTA] LUMINA PERF (2026-12-01): escribe `clave=valor` en el properties del motor. El archivo lo
+# lee `EngineAutoConfig` AL ARRANCAR y aplica cada clave como system property si no hay `-D` explicito,
+# asi que esto SI llega a la JVM del juego (a diferencia de un `-D` que no este en la lista blanca del
+# build). Se escribe sin BOM: con BOM, la primera clave se lee como `\ufeffclave`. (o_-)
+function Set-FlagsArchivo {
+    param([string]$Path, [string[]]$Pares)
+    $lineas = @()
+    if (Test-Path $Path) { $lineas = @(Get-Content $Path -Encoding UTF8) }
+    foreach ($par in $Pares) {
+        $i = $par.IndexOf('=')
+        if ($i -le 0) { continue }
+        $k = $par.Substring(0, $i).Trim()
+        $v = $par.Substring($i + 1).Trim()
+        $pos = -1
+        for ($j = 0; $j -lt $lineas.Count; $j++) {
+            if ($lineas[$j] -match ('^' + [regex]::Escape($k) + '=')) { $pos = $j; break }
+        }
+        if ($pos -ge 0) { $lineas[$pos] = $k + '=' + $v } else { $lineas += ($k + '=' + $v) }
+    }
+    $utf8SinBom = New-Object System.Text.UTF8Encoding($false)
+    [System.IO.File]::WriteAllLines($Path, [string[]]$lineas, $utf8SinBom)
+}
+
 function Invoke-BrazoPerfil {
     param([string]$NombreArm, [bool]$CampoApagado)
 
     Write-Host ""
     Write-Host ("=== BRAZO {0} (campo {1}) ===" -f $NombreArm, $(if ($CampoApagado) { 'OFF' } else { 'ON' })) -ForegroundColor Cyan
     Assert-SinCliente
+    # [DELTA] LUMINA PERF (2026-12-01): el tope de fps se quita ANTES de lanzar (el juego reescribe
+    # `options.txt` al salir, asi que hacerlo despues no sirve de nada). (o_-)
+    if ($SinTope) {
+        Set-OpcionesPerfil -RunDir (Join-Path $RepoRoot 'organellium-neoforge\run')
+    }
+    # [DELTA] LUMINA PERF (2026-12-01): los flags que `-D` no puede llevar, al archivo del motor, con
+    # COPIA para dejarlo como estaba (el archivo es tambien el del jugador). (o_-)
+    $cfg = Join-Path $RepoRoot 'organellium-neoforge\run\config\organellium-engine.properties'
+    $cfgBak = if ($ExtraCfg.Count -gt 0 -and (Test-Path $cfg)) { [System.IO.File]::ReadAllText($cfg) } else { $null }
+    if ($ExtraCfg.Count -gt 0) {
+        Set-FlagsArchivo -Path $cfg -Pares $ExtraCfg
+        Write-Host ("[cfg] {0}" -f ($ExtraCfg -join ' ')) -ForegroundColor DarkGray
+    }
     Write-RequestPerfil -NombreArm $NombreArm
 
     $flags = @(
@@ -187,6 +242,17 @@ function Invoke-BrazoPerfil {
     Write-Host ("[INFO] flags: {0}" -f ($flags -join ' '))
 
     & (Join-Path $ScriptRoot 'lib\run_gradle_task.ps1') -Task runClient -TimeoutSec $timeoutSec -ExtraArgs $flags -NoConfigCache
+
+    # El archivo del motor vuelve a como estaba ANTES de leer el log (si se queda escrito, el cliente
+    # del General arrancaria con el medidor de perfil encendido y con los taps cambiados). (x_x)
+    if ($ExtraCfg.Count -gt 0) {
+        $utf8SinBom = New-Object System.Text.UTF8Encoding($false)
+        if ($null -ne $cfgBak) {
+            [System.IO.File]::WriteAllText($cfg, $cfgBak, $utf8SinBom)
+        } elseif (Test-Path $cfg) {
+            Remove-Item $cfg -Force
+        }
+    }
 
     # La salida del cliente va a `build\last-gradle.log` (run_gradle_task lo redirige para los run*).
     $log = Join-Path $RepoRoot 'build\last-gradle.log'
