@@ -340,6 +340,26 @@ public final class VoxelOccupancyBuffer {
     private static long picoNs;
     private static long picoSecciones;
 
+    // [DELTA] LUMINA PERF (2026-12-01) **EL REINTENTO SIN FIN ES REAL, Y EL BACKOFF NO ES EL ARREGLO.**
+    //
+    // MEDIDO (q3-on8): `rejilla[secciones=64.0/frame pico=23.69ms@64]` y `chunks: pedidos=502510
+    // ausentes=412840` => el **82 %** de las secciones pedidas no tienen chunk (la caja es de 32x32
+    // columnas y el mundo solo tiene cargadas las de la vista). Esas 1.785 se escriben vacias, se
+    // sellan como sin dato y vuelven a la cola en el frame siguiente: `viejas` nunca baja de 64 y el
+    // regimen de 4 no se alcanza NUNCA. El pico de 23,69 ms es VOLUMEN, no espera.
+    //
+    // INTENTADO Y DESCARTADO CON NUMERO (q4-on8): una espera de 2 s por seccion antes de reintentar,
+    // para que la cola se vaciara sola. Resultado: `listo=0 sinGrilla=8000` DURANTE TODA LA CORRIDA
+    // (contra `listo=6141` del mismo brazo sin el cambio). El `rebuildCompleto` del arranque escribe
+    // las 8.000 cuando el mundo aun no tiene chunks, todas entran en espera, y el barrido de
+    // seguridad (4/frame) tarda 33 s en dar la vuelta: la caja se queda SIN OCLUSION (la luz
+    // atravesaria las paredes) y el fps no mejora (162 contra 169). Un arranque que se rompe no se
+    // paga con 0,5 ms.
+    //
+    // LO QUE HACE FALTA (siguiente intento, sin prisa): un bit por slot "su columna no esta cargada"
+    // alimentado por el evento de carga de chunk, para que el presupuesto no cuente esas secciones
+    // SIN que el arranque dependa de la espera. (x_x)
+
     /** Version del contenido de la grilla: cambia cuando cambia algun bit. (o_-) */
     public static long versionGrilla() {
         return versionGrilla;
@@ -676,6 +696,10 @@ public final class VoxelOccupancyBuffer {
             olvidarHash(wx, wy, wz);       // [DELTA] S5-A3: su hash apuntado ya no vale (o_-)
         }
         final boolean hayDato = VoxelOccupancy.copySection32(level, wx, wy, wz, SCRATCH);
+        // [DELTA] LUMINA PERF (2026-12-01): una seccion sin chunk entra en ESPERA (2 s) en vez de
+        // volver a la cola en el frame siguiente. Sin esto la caja (32x32 columnas) reintenta para
+        // siempre las que estan fuera de la vista y el presupuesto de recuperacion se queda en 64
+        // por frame (medido: 82 % de pedidos sin chunk). (x_x)
         if (!hayDato) {
             // Chunk ⊘cargado: se manda la seccion VACIA, ⊘se deja el contenido anterior. Motivo:
             // dejar lo anterior pone bloques fantasma de otro lado del mundo; el vacio solo pierde
