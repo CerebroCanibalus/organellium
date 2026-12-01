@@ -78,6 +78,9 @@ void main() {
 
     ivec2 a = p;
     ivec2 b = p;
+    // [DELTA] LUMINA (2026-11-30): el SEGUNDO anillo del kernel (+-2). Ver el comentario de `radio2`.
+    ivec2 a2 = p;
+    ivec2 b2 = p;
     // [DELTA] (2026-11-15) CONTACT HARDENING POR ENERGIA: EL RADIO DEPENDE DE LO QUE HAY AQUI.
     //
     // QUE HACE: con radio fijo (1 muestra = 1 bloque) la sombra se ablandaba IGUAL al lado de la
@@ -107,22 +110,47 @@ void main() {
     // lo mas suave que se puede pedir sin inventar datos. (x_x)
     int radio = 1;
 
+    // [DELTA] LUMINA (2026-11-30): **RADIO 2, KERNEL CONTIGUO 1/4/6/4/1, PEDIDO DEL GENERAL.**
+    //
+    // "necesitan mucha mas difuminacion de los bordes, practicamente puedes contar los bloques sobre
+    // los que iluminan". MEDIDO en la foto `lagK-plan8-fabrica` (planicie con gain=4, la config del
+    // juego): el perfil radial de un pozo cae 242 -> 78 en r=7 y **42 en r=8**, o sea 35 de luma en UN
+    // bloque. Con radio 1 la rampa del borde son 2 bloques y a 1 muestra/bloque el escalon se cuenta.
+    //
+    // Ahora los taps son CONTIGUOS (+-2) con los pesos binomiales 1/4/6/4/1 (suma 16). Contiguos y no
+    // "el de +-2 a secas": saltarse el vecino inmediato deja DIENTES en la penumbra -medido el
+    // 2026-11-17, "es muy caotico, en los bordes tiene mas intensidad de forma desorganizada"- y
+    // ademas el radio cambiaba a saltos, que se ve como anillos. Con las dos pasadas la rampa del
+    // borde pasa de 2 a 4 bloques.
+    //
+    // SIGUE SIENDO MONOTONO (`max` con el centro): el kernel solo puede SUBIR un texel, nunca bajarlo
+    // (el -56 % del pico era el reporte del 19-11) y el interior de la sombra sigue a 0. Coste: 5
+    // lecturas por pasada en vez de 3, y SOLO en los tiles de la mascara (el early-out va antes). (x_x)
+    int radio2 = 2;
+
     if (pc.axis == 0u) {
         // HORIZONTAL: los vecinos son lx +- radio DENTRO DE LA MISMA FILA (ly fijo).
         int l0 = max(lx - radio, 0);
         int l1 = min(lx + radio, LATTICE - 1);
         a.x = tileX * TILE_W + ly * LATTICE + l0;
         b.x = tileX * TILE_W + ly * LATTICE + l1;
+        a2.x = tileX * TILE_W + ly * LATTICE + max(lx - radio2, 0);
+        b2.x = tileX * TILE_W + ly * LATTICE + min(lx + radio2, LATTICE - 1);
     } else {
         // VERTICAL: los vecinos son lz +- radio DENTRO DEL MISMO TILE.
         int l0 = max(remY - radio, 0);
         int l1 = min(remY + radio, TILE_H - 1);
         a.y = tileY * TILE_H + l0;
         b.y = tileY * TILE_H + l1;
+        a2.y = tileY * TILE_H + max(remY - radio2, 0);
+        b2.y = tileY * TILE_H + min(remY + radio2, TILE_H - 1);
     }
 
     uvec4 va = imageLoad(srcField, a);
     uvec4 vb = imageLoad(srcField, b);
+    // [DELTA] LUMINA (2026-11-30): el anillo exterior del kernel (peso 1 de 16 cada uno).
+    uvec4 va2 = imageLoad(srcField, a2);
+    uvec4 vb2 = imageLoad(srcField, b2);
     // [DELTA] (2026-11-14) PESOS 4/1/1, NO UNA MEDIA PLANA. MEDIDO: con (1/3,1/3,1/3) el pico de una luz
     // COMPACTA (la antorcha en la mano, alcance de 4-6 bloques) perdia un tercio => "la luz se ve mucho
     // menos potente" (reportado). Con 4/1/1 el centro se queda con dos tercios y el borde se sigue
@@ -140,9 +168,13 @@ void main() {
     // vecinos: el borde de la sombra se sigue ablandando (el vecino oscuro sube igual que antes) y el
     // interior de la sombra sigue a 0 (ahi no hay vecino brillante que sumar). Es monotono: el blur
     // unicamente puede subir un texel, nunca bajarlo, asi que no hay halo negativo. (⌒‿⌒)
-    uint r = max(centro.r, (centro.r * 4u + va.r + vb.r) / 6u);
-    uint g = max(centro.g, (centro.g * 4u + va.g + vb.g) / 6u);
-    uint bch = max(centro.b, (centro.b * 4u + va.b + vb.b) / 6u);
+    // [DELTA] LUMINA (2026-11-30): KERNEL 1/4/6/4/1 (suma 16) en vez de 0/1/4/1/0. El centro lleva 6/16
+    // (antes 4/6 = 0,667; ahora 6/16 = 0,375 por pasada, pero el `max` de abajo conserva el pico) y el
+    // reparto llega a DOS bloques de distancia con los pesos del binomio, que es lo que convierte el
+    // escalon de 35 de luma en una rampa. Redondeo entero: el campo es de bytes.
+    uint r = max(centro.r, (va2.r + 4u * va.r + 6u * centro.r + 4u * vb.r + vb2.r + 8u) / 16u);
+    uint g = max(centro.g, (va2.g + 4u * va.g + 6u * centro.g + 4u * vb.g + vb2.g + 8u) / 16u);
+    uint bch = max(centro.b, (va2.b + 4u * va.b + 6u * centro.b + 4u * vb.b + vb2.b + 8u) / 16u);
     // El ALFA (la cobertura) NO se filtra: se copia el del centro.
     imageStore(dstField, p, uvec4(r, g, bch, centro.a));
 }

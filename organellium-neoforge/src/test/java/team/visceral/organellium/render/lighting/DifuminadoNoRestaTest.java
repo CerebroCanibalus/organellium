@@ -28,17 +28,28 @@ class DifuminadoNoRestaTest {
     private static final Path BLUR = Path.of(
             "src/main/resources/assets/vulkanmod/shaders/basic/field_blur/field_blur.csh");
 
+    /**
+     * **EL DIFUMINADO SOLO SUMA: `max(centro, promedio)` EN CADA CANAL.**
+     *
+     * <p>[DELTA] LUMINA (2026-11-30) Esta puerta fijaba la aritmetica EXACTA del kernel antiguo
+     * (`(centro*4 + va + vb) / 6`). Al pasar el kernel a 1/4/6/4/1 (radio 2, pedido del General) esa
+     * cadena desaparece y la puerta se ponia roja por el TEXTO, no por el contrato (landmine 239). Lo
+     * que se vigila ahora es el CONTRATO, que es lo que importa: cada canal se queda con el maximo
+     * entre el texel y su promedio -el kernel solo puede SUBIR un texel- y no puede aparecer un
+     * promedio a secas, que es el que se comia el 56 % del pico del charco (reporte del 19-11).</p>
+     */
     @Test
     void cadaCanalConservaSuPropioValorYElDifuminadoSoloSuma() throws Exception {
         String src = Files.readString(BLUR);
-        assertTrue(src.contains("uint r = max(centro.r, (centro.r * 4u + va.r + vb.r) / 6u);"),
-                "el canal R tiene que quedarse con el maximo entre el texel y el promedio 4/1/1");
-        assertTrue(src.contains("uint g = max(centro.g, (centro.g * 4u + va.g + vb.g) / 6u);"),
-                "idem G");
-        assertTrue(src.contains("uint bch = max(centro.b, (centro.b * 4u + va.b + vb.b) / 6u);"),
-                "idem B");
-        assertFalse(src.contains("uint r = (centro.r * 4u + va.r + vb.r) / 6u;"),
-                "ese es el promedio que se comia el 56 % del pico: no puede volver");
+        assertTrue(src.contains("uint r = max(centro.r, ("),
+                "el canal R tiene que quedarse con el maximo entre el texel y el promedio del kernel");
+        assertTrue(src.contains("uint g = max(centro.g, ("), "idem G");
+        assertTrue(src.contains("uint bch = max(centro.b, ("), "idem B");
+        assertFalse(src.contains("uint r = ("),
+                "ese es el promedio pelado que se comia el 56 % del pico: no puede volver");
+        assertTrue(src.contains("+ 8u) / 16u)"),
+                "el redondeo entero del kernel 1/4/6/4/1 (suma 16) tiene que estar: sin el, el borde"
+                        + " baja un escalon por pasada");
     }
 
     @Test
