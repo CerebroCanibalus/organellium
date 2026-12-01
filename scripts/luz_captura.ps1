@@ -1734,17 +1734,20 @@ elseif ($Escena -eq 'particula') {
     # escena delante. Primero el `tp`, despues los `fill` (landmine 178/241).
     #
     # LAS PARTICULAS: `minecraft:dust` BLANCO (sprite opaco, color 1,1,1 => el pixel mide la LUZ y no la
-    # textura) con `scale:4` (el maximo: cuadros de 0,3 bloques, que a 12,7 bloques son ~18 px) y
-    # `speed 0` (no se mueven: la posicion es la de la rafaga y no la de su animacion). OJO: `flame` NO
-    # sirve para esta medida, su `getLightColor` SUMA hasta 15 niveles con la edad
+    # textura) con `scale:4` (el maximo: cuadros de 0,3 bloques) y `speed 0` (no se mueven). OJO: `flame`
+    # NO sirve para esta medida, su `getLightColor` SUMA hasta 15 niveles con la edad
     # (`FlameParticle:37-40`) => a media vida es full-bright y el cociente saldria 1,0 siempre.
     #
-    # POR QUE UN CHORRO Y NO DOS RAFAGAS (medido el 30-11, `part-vanilla`): la foto CON NOMBRE se toma en
-    # el frame siguiente al comando y la del ARNES ~7 s despues (`-KeepSaves`... `wait=340 settle=60`),
-    # asi que un efecto de vida corta cae entre las dos: la primera lo pilla a edad 0 (y `dust` tiene
-    # `getQuadSize = 0` a edad 0: INVISIBLE) y la segunda cuando ya murio. Con el chorro (una tanda cada
-    # 5 ticks durante ~18 s) siempre hay particulas de edad 5..60 en las DOS capturas, y la medida no
-    # depende de acertarle al frame. (x_x)
+    # POR QUE DOS GRUPOS DE 30 Y NO UN CHORRO (medido el 30-11, `part-vanilla` y `part-vanilla2`):
+    #  (a) la foto CON NOMBRE se toma en el frame siguiente al comando (~1 s) y la del ARNES ~7 s
+    #      despues, asi que un efecto de vida corta tiene que estar VIVO en la primera;
+    #  (b) el culling del vendor (`ParticleEngineMixin.add`, `particleCulling=2` en
+    #      `vulkanmod_settings.json`) solo deja **64 particulas POR CLASE**: un chorro de 40 cada 5 ticks
+    #      llena el cupo con las PRIMERAS y el resto se descarta en silencio, y a la hora de la foto
+    #      quedan solo las viejas (que ademas se desvanecen con la edad: `setSpriteFromAge`). MEDIDO:
+    #      el chorro de 2.400 dejo **0 px > 10** en la ventana; las dos rafagas de 240 dejaron 540.
+    # Con 60 (2 grupos de 30, uno 10 ticks antes del disparo y otro justo antes) el cupo no se toca y hay
+    # particulas frescas en las dos edades posibles de la captura. (x_x)
     $Cmds = ('gamerule sendCommandFeedback false;gamerule doDaylightCycle false;' +
         'gamerule randomTickSpeed 0;gamerule doMobSpawning false;' +
         "time set $Daytime;weather clear;gamemode spectator;wait 20;")
@@ -1757,18 +1760,17 @@ elseif ($Escena -eq 'particula') {
     $Cmds += 'fill 7 299 -7 7 302 7 minecraft:smooth_stone;wait 2;'
     $Cmds += 'fill -7 303 -7 7 303 7 minecraft:smooth_stone;wait 3;'
     $Cmds += 'setblock 3 299 2 minecraft:torch;wait 10;'
-    # La sonda del sitio del chorro: si el campo NO tiene dato ahi, el verificador lo publica (es la
-    # premisa del montaje: la particula esta donde el campo manda o donde manda vanilla).
+    # La sonda del sitio: si el campo NO tiene dato ahi, el verificador lo publica (es la premisa).
     $Cmds += 'organellium lumina sonda -5 300 -5 6;wait 20;'
-    $chorro = 'particle minecraft:dust{color:[1.0,1.0,1.0],scale:4.0} -5 300.5 -5 0.7 0.7 0.7 0 40;wait 5;'
-    for ($k = 0; $k -lt 20; $k++) { $Cmds += $chorro }
-    $Cmds += 'organellium shot particula;wait 5;'
-    for ($k = 0; $k -lt 40; $k++) { $Cmds += $chorro }
+    $tanda = 'particle minecraft:dust{color:[1.0,1.0,1.0],scale:4.0} -5 300.5 -5 0.45 0.45 0.45 0 15;wait 1;'
+    $Cmds += ($tanda * 2) + 'wait 10;' + ($tanda * 2)
+    $Cmds += 'organellium shot particula;wait 20;'
 
     $vistas = @([ordered]@{ nombre = 'particula'; x = 0.5; y = 299.0; z = 6.5; yaw = 180; pitch = 20 })
-    # La ventana del chorro: 60 px de radio cubre el cubo de 1,4 bloques (spread 0,7) a 12,7 bloques.
+    # La ventana del grupo: 30 px de radio cubre el cubo de 0,9 bloques (spread 0,45) a 12,7 bloques, y
+    # al ser pequena el 95 % de los pixeles cae DENTRO de las particulas (no en el fondo oscuro).
     $medidas = @(
-        [ordered]@{ nombre = 'rafaga'; x = -5.0; y = 300.5; z = -5.0; radio = 60; que = 'el chorro de particulas' })
+        [ordered]@{ nombre = 'rafaga'; x = -5.0; y = 300.5; z = -5.0; radio = 30; que = 'el grupo de particulas' })
     # El control duro: la PARED del fondo es TERRENO (la ley de D0, ya medida en `mob`: 0,64..0,74).
     $regiones = @(
         [ordered]@{ nombre = 'pared'; x = 1240; y = 200; ancho = 120; alto = 120

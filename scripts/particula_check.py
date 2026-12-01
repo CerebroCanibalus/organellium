@@ -17,8 +17,12 @@ sea que el pixel mide la LUZ y no la textura; y `speed 0` la deja quieta, para q
 de su animacion.
 
 LAS PUERTAS:
-  1. HAY ALGO QUE MEDIR: p95 de vanilla >= 20. Si la rafaga no esta (o cae fuera de cuadro) el
-     verificador dice SIN MEDIDA y no da veredicto.
+  1. HAY ALGO QUE MEDIR: p95 de vanilla >= 10. Si el grupo no esta (o cae fuera de cuadro) el
+     verificador dice SIN MEDIDA y no da veredicto. OJO con el valor absoluto: en la esquina elegida la
+     luz de BLOQUE de vanilla es CERO (su propagacion es Manhattan, la nuestra euclidea) y lo que
+     ilumina la particula en el preset `vanilla` es el suelo de gris del lightmap (0,0995). Medido:
+     p95 ~14. En `extrema` ese termino es el que se hunde (`noche` * `gamma`), y por eso el cociente es
+     grande incluso con niveles bajos.
   2. LA PARTICULA SE APAGA: k <= 0.50. ANTES de este cambio valia 1,000 EXACTO (el shader no tenia ni el
      campo ni el bloque de oscuridad): es la senal que separa "R3-particulas funciona" de "no esta".
   3. CONTROL DURO: la PARED del fondo (TERRENO, la ley de D0) se hunde con k <= 0.80. Si no, la perilla
@@ -43,7 +47,7 @@ import estres_check as E          # base_camara / proyectar / ALTO_OJO: la MISMA
 
 K_PARTICULA_MAX = 0.50   # la particula TIENE que apagarse (antes de R3-particulas vale 1,000)
 K_PARED_MAX = 0.80       # control duro: la pared del fondo (terreno) se hunde de verdad
-P95_MIN_VANILLA = 20.0   # por debajo de esto no hay rafaga que medir (o esta fuera de cuadro)
+P95_MIN_VANILLA = 10.0   # por debajo de esto no hay grupo que medir (o esta fuera de cuadro)
 
 
 def luma(img):
