@@ -3502,7 +3502,12 @@ public static final int ATLAS_H_TOTAL = ATLAS_H;
             }
         }
         Initializer.LOGGER.info("[sonda fija] n={} ({},{},{}) slot={} texel=({},{}) v=0x{} nivel={} "
-                        + "luma={} fade={} autoridad={} salto={} maxSalto={} cambios={} maxTileLuma={} nivelDelMax={}",
+                        + "luma={} fade={} autoridad={} salto={} maxSalto={} cambios={} maxTileLuma={} nivelDelMax={} "
+                        // [DELTA] LUMINA (2026-11-30): LA REJILLA, EN LA MISMA LINEA. `grilla=self/abajo` es
+                        // lo que la CPU cree del staging (0..3: 0 aire, 3 cubo lleno). Separa "el atlas
+                        // pinta luz y el staging dice AIRE" (dato podrido) de "el staging dice piedra y el
+                        // atlas pinta luz igual" (ley del horneado). Sin esto, el fantasma no tiene bando.
+                        + "grilla={}/{}",
                 sondaFijaN, sondaFijaX, sondaFijaY, sondaFijaZ, slot, texelX, texelY,
                 Integer.toHexString(v), a * 15 / 255,
                 String.format(java.util.Locale.ROOT, "%.5f", luma),
@@ -3510,7 +3515,9 @@ public static final int ATLAS_H_TOTAL = ATLAS_H;
                 String.format(java.util.Locale.ROOT, "%.3f", (a / 255f) * fade),
                 String.format(java.util.Locale.ROOT, "%.5f", salto),
                 String.format(java.util.Locale.ROOT, "%.5f", sondaMaxSalto), sondaCambios,
-                String.format(java.util.Locale.ROOT, "%.5f", maxLuma255 / 255.0f), maxNivel);
+                String.format(java.util.Locale.ROOT, "%.5f", maxLuma255 / 255.0f), maxNivel,
+                VoxelOccupancyBuffer.opacidadRel(sondaFijaX, sondaFijaY, sondaFijaZ),
+                VoxelOccupancyBuffer.opacidadRel(sondaFijaX, sondaFijaY - 1, sondaFijaZ));
     }
 
     /**
