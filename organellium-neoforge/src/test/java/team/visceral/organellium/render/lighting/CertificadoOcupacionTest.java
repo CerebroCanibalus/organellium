@@ -49,6 +49,22 @@ class CertificadoOcupacionTest {
     }
 
     /**
+     * [DELTA] (2026-11-30) LA SEGUNDA MITAD: un tile horneado a ciegas tiene que tirarse cuando el
+     * dato llega, aunque el contenido sea el mismo. MEDIDO en `fantasma1`: `nivel=7` sobre una losa
+     * sellada porque "ceros de cortesia -> ceros de aire" no era un cambio. (x_x)
+     */
+    @Test
+    void elDatoQueLlegaTardeInvalidaElTile() {
+        assertTrue(VoxelOccupancyBuffer.invalidaTile(true, false, false), "cambio de contenido: si");
+        assertTrue(VoxelOccupancyBuffer.invalidaTile(false, true, false),
+                "llegar el dato donde no lo habia: si (es el fantasma)");
+        assertFalse(VoxelOccupancyBuffer.invalidaTile(false, false, false),
+                "seguir sin dato: no hay nada que rehacer");
+        assertFalse(VoxelOccupancyBuffer.invalidaTile(false, true, true),
+                "dato que ya estaba: no se rehace (seria un bucle)");
+    }
+
+    /**
      * El tope de la cache tiene que caber la CAJA ENTERA. Si se queda corto, el barrido no puede
      * dejar la caja al dia y se paga una pasada de lecturas del mundo por cada vuelta. (x_x)
      */

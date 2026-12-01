@@ -210,6 +210,13 @@ public final class VoxelOccupancyBuffer {
      */
     private static long certificadosSinDato;
 
+    /**
+     * [DELTA] LUMINA (2026-11-30): secciones cuyo dato llego DESPUES de haber pedido horneado
+     * (paso "no lo se -> lo se"). Cada una re-hornea su halo: es el contador que dice si el
+     * "horneado a ciegas" existe y cuanto. (x_x)
+     */
+    private static long datosLlegaron;
+
     /** [DELTA] LUMINA (2026-11-30): las certificaciones que se NEGARON (ver `certificadosSinDato`). (x_x) */
     public static long certificadosSinDato() {
         return certificadosSinDato;
@@ -222,6 +229,24 @@ public final class VoxelOccupancyBuffer {
      */
     public static long faltantes() {
         return missingSections;
+    }
+
+    /** [DELTA] LUMINA (2026-11-30): los "no lo se -> lo se" del paso del dato tardio. (x_x) */
+    public static long datosTardios() {
+        return datosLlegaron;
+    }
+
+    /**
+     * [DELTA] LUMINA (2026-11-30): <b>CUANDO UN TILE HORNEADO DEJA DE VALER.</b>
+     *
+     * <p>Dos motivos, y el segundo era el que faltaba: (1) el CONTENIDO cambio (una pared, una
+     * explosion: cambia la oclusion); (2) el dato LLEGO despues de haberse pedido el horneado. El
+     * caso (2) no se ve en el contenido -una seccion de AIRE pasa de ceros de cortesia a ceros de
+     * verdad-, asi que comparando solo contenido el tile horneado a ciegas se quedaba para siempre,
+     * con la luz que atraveso la piedra dentro. Gate: {@code CertificadoOcupacionTest}. (x_x)</p>
+     */
+    static boolean invalidaTile(boolean changed, boolean hayDato, boolean antesDato) {
+        return changed || (hayDato && !antesDato);
     }
 
     /** [DELTA] (2026-11-14) Hay cambios en el staging que la GPU todavia no tiene. (o_-) */
@@ -582,7 +607,19 @@ public final class VoxelOccupancyBuffer {
         }
         // [DELTA] S4-terdecies: y si el contenido es REAL (el chunk estaba cargado). Sin esto la
         // clave del cache no distingue "aire" de "no se" y sale uniforme para medio mundo. (x_x)
+        //
+        // [DELTA] LUMINA (2026-11-30) **EL DATO QUE LLEGA TARDE TIENE QUE TIRAR EL TILE VIEJO.** Un
+        // tile horneado mientras la rejilla NO se sabia (los ceros de cortesia) lleva luz que
+        // atraveso la piedra, y NO se rehacia nunca: el re-horneo de `changed` compara CONTENIDO, y
+        // "ceros -> ceros" no es un cambio (el chunk que llega con AIRE deja el staging igual). MEDIDO
+        // en la escena `fantasma1`: `nivel=7` y `luma=0.093` a UN bloque por encima de una losa
+        // sellada de dos bloques, con la unica antorcha DENTRO. Por eso el paso "no lo se -> lo se"
+        // marca sucio el halo igual que un cambio de solidez. (x_x)
+        final boolean antesDato = slotDato[rslotRefresh];
         slotDato[rslotRefresh] = hayDato;
+        if (hayDato && !antesDato) {
+            datosLlegaron++;
+        }
         // [DELTA] S5-A3: el hash de CONTENIDO de la seccion, por coordenada (sobrevive al anillo).
         // Sin dato no se apunta: "no se" no es "aire". (x_x)
         long hashContenido = OrganelliumFieldCache.HASH_INDECIDIBLE;
@@ -593,8 +630,10 @@ public final class VoxelOccupancyBuffer {
             }
         }
         recordarHash(wx, wy, wz, hashContenido);
-        if (changed) {
-            solidityChanges++;
+        if (invalidaTile(changed, hayDato, antesDato)) {
+            if (changed) {
+                solidityChanges++;
+            }
             // [DELTA] (2026-11-14) lo que cambio hay que subirlo (ver `tick`). (o_-)
             subidaPendiente = true;
             OrganelliumField.markDirtyAroundWorld(wx, wy, wz);

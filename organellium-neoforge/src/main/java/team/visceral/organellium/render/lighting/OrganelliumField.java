@@ -1332,6 +1332,11 @@ public static final int ATLAS_H_TOTAL = ATLAS_H;
     private static long bakeStamp;
     /** [DELTA] S5-V39: secciones horneadas con la vecindad SIN registrar (la puerta, contada). */
     private static int sinEmisores;
+    /**
+     * [DELTA] LUMINA (2026-11-30): secciones que se SACARON de la cola sin hornear porque su rejilla
+     * de ocupacion era la de cortesia. `>0` = el fantasma existia y esta puerta lo paro. (x_x)
+     */
+    private static int sinGrillaBake;
     /** [DELTA] S5-V39: la espera mas larga que ha necesitado una seccion, en frames. */
     private static int esperaMax;
 
@@ -2122,6 +2127,7 @@ public static final int ATLAS_H_TOTAL = ATLAS_H;
                                 + "horneadoMax={}@{}ms horneadoVentana={} presupuesto={}ms "
                                 + "prioridad={} jugadorEnLaCaja=({},{},{}) validez={} diferidas={} "
                                 + "sinEmisores={} esperaMax={} dudas={} reparadas={} "
+                                + "sinGrillaHornado={} datosTardios={} "
                                 + EstadoSeccion.stats(),
                         SectionEmitters.totalInBox(), SectionEmitters.sectionsWithEmittersInBox(),
                         staleSections(), tilesValidos(), bakes, queueCount,
@@ -2171,7 +2177,11 @@ public static final int ATLAS_H_TOTAL = ATLAS_H;
                         // [DELTA] S5-V39: LA PUERTA, CONTADA (landmine 222: una puerta sin contador
                         // es una puerta que miente). `sinEmisores>0` = se horneo con la vecindad sin
                         // registrar (tile negro probable); `esperaMax` dice cuanto espero la que mas.
-                        sinEmisores, esperaMax, dudas[0], dudas[1]);
+                        sinEmisores, esperaMax, dudas[0], dudas[1],
+                        // [DELTA] LUMINA (2026-11-30): las DOS puertas nuevas del fantasma. `sinGrilla`
+                        // = sacadas de la cola por no tener rejilla (no se horneo: vanilla), y
+                        // `datosTardios` = el dato llego despues y se re-horneo el halo. (x_x)
+                        sinGrillaBake, VoxelOccupancyBuffer.datosTardios());
             }
         } catch (Throwable t) {
             pipelineFailed = true;
@@ -4976,6 +4986,20 @@ public static final int ATLAS_H_TOTAL = ATLAS_H;
                 {
                     int slotEm = VoxelOccupancyBuffer.ringSlot(wx, wy, wz);
                     int turno = turnoEmisores(slotEm, vecindadLista(wx, wy, wz), bakeStamp);
+                    if (turno == HORNEAR && !EstadoSeccion.tieneOcupacion(slotEm, wx, wy, wz)) {
+                        // [DELTA] LUMINA (2026-11-30) **NO SE HORNEA A CIEGAS: ES EL FANTASMA.**
+                        //
+                        // MEDIDO en la escena `fantasma1` (30-11): con una losa maciza sellada y la
+                        // unica antorcha DENTRO, la sonda a UN bloque de la cara de arriba leia
+                        // `nivel=7 luma=0.093` = exactamente `14 - 7 bloques` de distancia a la
+                        // antorcha. La rejilla de esa seccion era todavia la de cortesia (ceros) y el
+                        // horneado la lee como AIRE => la luz atraviesa la piedra. La seccion sale de
+                        // la cola SIN hornear (el composito entrega vanilla: feo, pero no mentira) y
+                        // se re-encola sola cuando el dato llega, porque `refreshSection` marca sucio
+                        // el paso "no lo se -> lo se". Contador: `sinGrillaBake`. (x_x)
+                        sinGrillaBake++;
+                        continue;
+                    }
                     if (turno != HORNEAR) {
                         synchronized (DIRTY_LOCK) {
                             if (queueCount > 0) {
