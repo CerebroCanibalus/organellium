@@ -181,10 +181,57 @@ public final class VoxelOccupancyBuffer {
             return;
         }
         if (HASH_SECCION.size() >= HASH_SECCION_MAX && !HASH_SECCION.containsKey(k)) {
-            // Se pierde la memoria (=> indecidible => se hornea). Es el comportamiento viejo, no peor.
-            HASH_SECCION.clear();
+            // [DELTA] LUMINA (2026-12-01): PODAR LO QUE YA NO ESTA EN LA CAJA, no vaciar el mapa.
+            // Un `clear()` tiraba las 16.000 claves (las 8.000 utiles incluidas) y el cache de disco
+            // pasaba a "indecidible" para toda la caja en un frame. Lo que sobra son las secciones de
+            // las cajas ANTERIORES: se van por coordenada y lo util se queda. Si aun asi no cabe, se
+            // vacia (el comportamiento viejo, que nunca es peor). (x_x)
+            podarFueraDeCaja();
+            if (HASH_SECCION.size() >= HASH_SECCION_MAX) {
+                podaEntradas = -1;
+                HASH_SECCION.clear();
+            }
         }
         HASH_SECCION.put(k, h);
+    }
+
+    /**
+     * [DELTA] LUMINA (2026-12-01): tira las entradas cuya seccion quedo FUERA de la caja (con un
+     * margen de 1 seccion, que es el halo que el horneado todavia puede pedir).
+     *
+     * <p>Es O(n) y solo corre cuando el mapa esta lleno (cada ~8.000 secciones NUEVAS vistas, o sea
+     * cada varios minutos andando): no es un coste de frame. (o_-)</p>
+     */
+    private static void podarFueraDeCaja() {
+        if (originSx == Integer.MIN_VALUE) {
+            return;
+        }
+        int x0 = originSx - 1;
+        int y0 = originSy - 1;
+        int z0 = originSz - 1;
+        int x1 = originSx + BOX_X;
+        int y1 = originSy + BOX_Y;
+        int z1 = originSz + BOX_Z;
+        int antes = HASH_SECCION.size();
+        java.util.Iterator<java.util.Map.Entry<Long, Long>> it =
+                HASH_SECCION.entrySet().iterator();
+        while (it.hasNext()) {
+            long k = it.next().getKey();
+            int sx = net.minecraft.core.SectionPos.x(k);
+            int sy = net.minecraft.core.SectionPos.y(k);
+            int sz = net.minecraft.core.SectionPos.z(k);
+            if (sx < x0 || sx >= x1 || sy < y0 || sy >= y1 || sz < z0 || sz >= z1) {
+                it.remove();
+            }
+        }
+        podaEntradas = antes - HASH_SECCION.size();
+        podasHash++;
+    }
+
+    /** [DELTA] LUMINA (2026-12-01): los dos contadores del barrido y del mapa de hashes. (o_-) */
+    public static String medidor() {
+        return "reintentosGrilla=" + reintentosSinDato
+                + " podaHash=" + podasHash + " podaEntradas=" + podaEntradas;
     }
 
     /** [DELTA] S5-A3: el hash apuntado para una seccion (INDECIDIBLE si no se leyo). (o_-) */
@@ -209,6 +256,28 @@ public final class VoxelOccupancyBuffer {
      * numero de secciones que el horneado va a leer como AIRE. (x_x)
      */
     private static long certificadosSinDato;
+
+    /**
+     * [DELTA] LUMINA (2026-12-01): secciones refrescadas SIN chunk (rejilla de cortesia) que se dejan
+     * SIN SELLO a proposito para reintentarlas. Si este numero sube sin parar y `estado::sinGrilla`
+     * no baja, el mundo no tiene esos chunks (no es un bug del barrido). (x_x)
+     */
+    private static long reintentosSinDato;
+
+    /**
+     * [DELTA] LUMINA (2026-12-01): veces que el mapa de hashes se lleno y se PODARON las secciones
+     * fuera de la caja en vez de vaciarlo entero.
+     *
+     * <p>Antes: al llegar a {@code SLOTS*2} entradas se hacia {@code clear()} => las 8.000 claves del
+     * cache de disco del jugador se perdian DE GOLPE y todas sus consultas pasaban a indecidibles
+     * (medido: {@code indecSello=558.993} y {@code hit=18,4 %} en la partida del 01-12). Andando, el
+     * mapa se llenaba con las secciones que ya habian quedado atras y se vaciaba cada pocos minutos:
+     * es el "vuelve a hornear todo al entrar". (x_x)</p>
+     */
+    private static long podasHash;
+
+    /** Entradas que se tiraron en la ultima poda (0 = la poda no basto y hubo `clear`). (o_-) */
+    private static int podaEntradas;
 
     /**
      * [DELTA] LUMINA (2026-11-30): secciones cuyo dato llego DESPUES de haber pedido horneado
@@ -269,7 +338,16 @@ public final class VoxelOccupancyBuffer {
             originSy = oy;
             originSz = oz;
             dirty = true;
-            rebuildCursor = 0;
+            // [DELTA] LUMINA (2026-12-01) **EL BARRIDO DE SEGURIDAD NO SE REINICIA.**
+            //
+            // Aqui estaba `rebuildCursor = 0`, y era la mitad del defecto del fantasma y de la luz que
+            // "se queda atascada": el barrido round-robin avanza 4-8 secciones por frame sobre 8.000,
+            // o sea 1.000-2.000 frames para dar una vuelta (33-66 s a 30 fps). El jugador cruza una
+            // frontera de seccion cada 16 bloques (~3,7 s andando), asi que el cursor se ponia a cero
+            // MUCHO antes de llegar al final: el barrido solo recorria las primeras ~400 posiciones de
+            // la caja y las otras 7.600 no se releian NUNCA. Es el MISMO bug que `SectionEmitters`
+            // documento y cerro en P6 ("EL BARRIDO NO SE REINICIA"). Sin reinicio, el anillo conserva
+            // lo que sigue dentro y el cursor sigue donde iba. (x_x)
             return true;
         }
         return false;
@@ -585,7 +663,28 @@ public final class VoxelOccupancyBuffer {
         // seccion de mundo => el barrido no la tiene que volver a leer (hasta que la caja se mueva y
         // otra seccion le robe el slot).
         int rslotRefresh = ringSlot(wx, wy, wz);
-        slotStamp[rslotRefresh] = SectionEmitters.sectionStamp(wx, wy, wz);
+        // [DELTA] LUMINA (2026-12-01) **UN SELLO SOLO SE PONE CON DATO.**
+        //
+        // Aqui se ponia SIEMPRE, tambien cuando el chunk no estaba cargado (arriba se rellena la
+        // rejilla a CERO porque dejar la anterior inventa bloques de otro sitio). Consecuencia medida
+        // en la partida del 01-12 (`run-client.log`, 12:53:34): `certificadosSinDato=59.883`,
+        // `estado: listo=18 sinGrilla=7982 de 8000` y `sinGrillaHornado=46684` secciones sacadas de la
+        // cola del horneado. El sello decia "esta seccion esta al dia" con una rejilla de CERO, y
+        // `nextStaleSlot` no la volvia a mirar: la unica via de reintento era el round-robin cuyo
+        // cursor se reiniciaba en cada movimiento de caja. O sea: una seccion vista antes de que
+        // cargara su chunk se quedaba SIN GRILLA (y por tanto sin luz propia) hasta que la caja se
+        // moviera lo suficiente, que andando es nunca.
+        //
+        // Es el arreglo que `SectionEmitters.writeSlot` ya tenia desde S5-V41 (landmine 229): sin
+        // chunk NO se sella, y el barrido la reintenta cada vuelta hasta que el chunk llega. El coste
+        // es una lectura fallida de `getChunk` por vuelta y por seccion pendiente, no un frame. (x_x)
+        final boolean antesDato = slotDato[rslotRefresh];
+        if (hayDato) {
+            slotStamp[rslotRefresh] = SectionEmitters.sectionStamp(wx, wy, wz);
+        } else {
+            slotStamp[rslotRefresh] = SectionEmitters.SELLO_INVALIDO;
+            reintentosSinDato++;
+        }
         // [DELTA] S5-V (2026-11-23): este slot tiene la rejilla de SU seccion => la oclusion puede
         // fiarse de el. Hasta este instante el shader lo trataba como opaco ("no lo se"). (o_-)
         //
@@ -615,7 +714,9 @@ public final class VoxelOccupancyBuffer {
         // en la escena `fantasma1`: `nivel=7` y `luma=0.093` a UN bloque por encima de una losa
         // sellada de dos bloques, con la unica antorcha DENTRO. Por eso el paso "no lo se -> lo se"
         // marca sucio el halo igual que un cambio de solidez. (x_x)
-        final boolean antesDato = slotDato[rslotRefresh];
+        // [DELTA] LUMINA (2026-12-01): `antesDato` se lee ARRIBA, junto al sello: es la misma pregunta
+        // y las dos tienen que ver el valor anterior al `slotDato[rslot] = hayDato` de la linea de
+        // abajo. (o_-)
         slotDato[rslotRefresh] = hayDato;
         if (hayDato && !antesDato) {
             datosLlegaron++;

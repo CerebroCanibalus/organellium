@@ -1354,8 +1354,64 @@ public static final int ATLAS_H_TOTAL = ATLAS_H;
     static final boolean ESPERAR_GRILLA =
             team.visceral.organellium.glue.config.OrganelliumFlags.getBoolean(
                     "organellium.light.field.esperarGrilla", true);
-    /** [DELTA] S5-V39: la espera mas larga que ha necesitado una seccion, en frames. */
+    /** [DELTA] S5-V39: las esperas mas largas que ha necesitado una seccion, en frames. */
     private static int esperaMax;
+
+    /**
+     * [DELTA] LUMINA (2026-12-01) **EL DENOMINADOR DEL FANTASMA: cuantos tiles se hornearon con el
+     * HALO A CIEGAS.**
+     *
+     * <p>La puerta {@link #ESPERAR_GRILLA} mira la rejilla de la SECCION, y hasta hoy nadie miraba la
+     * de sus 26 VECINAS. Pero el march de oclusion del horneado las recorre, y `opacidadRel` devuelve
+     * 0 (aire) cuando una seccion no tiene dato: una seccion propia con rejilla buena rodeada de
+     * vecinas de cortesia hornea la luz ATRAVESANDO sus paredes, y eso se ve como luz donde no hay
+     * fuente (el reporte que nos persigue desde el principio). Sin este contador, "el fantasma no
+     * existe" y "el fantasma existe y no lo miramos" se ven igual en el log (landmine 222). (x_x)</p>
+     */
+    private static long haloDesconocido;
+
+    /** [DELTA] LUMINA (2026-12-01): el peor halo medido (0..26) en la ventana. (o_-) */
+    private static int haloPeor;
+
+    /**
+     * Cuantas de las 26 vecinas (fuera de la caja no cuentan: de ahi no va a llegar dato nunca) NO
+     * tienen rejilla certificada. 0 = el horneado de esta seccion se puede creer su oclusion. (o_-)
+     */
+    static int vecinosSinGrilla(int sx, int sy, int sz) {
+        int ox = VoxelOccupancyBuffer.originSx();
+        if (ox == Integer.MIN_VALUE) {
+            return 0;
+        }
+        int oy = VoxelOccupancyBuffer.originSy();
+        int oz = VoxelOccupancyBuffer.originSz();
+        int faltan = 0;
+        for (int dy = -1; dy <= 1; dy++) {
+            int wy = sy + dy;
+            if (wy < oy || wy >= oy + VoxelOccupancyBuffer.BOX_Y) {
+                continue;
+            }
+            for (int dz = -1; dz <= 1; dz++) {
+                int wz = sz + dz;
+                if (wz < oz || wz >= oz + VoxelOccupancyBuffer.BOX_Z) {
+                    continue;
+                }
+                for (int dx = -1; dx <= 1; dx++) {
+                    int wx = sx + dx;
+                    if (wx < ox || wx >= ox + VoxelOccupancyBuffer.BOX_X) {
+                        continue;
+                    }
+                    if ((dx | dy | dz) == 0) {
+                        continue;           // la propia: esa ya la exige ESPERAR_GRILLA (o_-)
+                    }
+                    int slot = VoxelOccupancyBuffer.ringSlot(wx, wy, wz);
+                    if (!EstadoSeccion.tieneOcupacion(slot, wx, wy, wz)) {
+                        faltan++;
+                    }
+                }
+            }
+        }
+        return faltan;
+    }
 
     /** Turnos de {@link #turnoEmisores}: se hornea, se espera y sigue la cola, o se corta el frame. */
     static final int HORNEAR = 0;
@@ -1827,6 +1883,10 @@ public static final int ATLAS_H_TOTAL = ATLAS_H;
             boolean originMoved = (sx != lastOriginSx || sy != lastOriginSy || sz != lastOriginSz);
             boolean rangeMoved = (range != lastRange);
             if (originMoved || rangeMoved) {
+                // [DELTA] LUMINA (2026-12-01): el COSTE DE MARCAR (`markDirty*` recorre la caja y
+                // consulta los sellos) va a su propia pieza del medidor. Es el candidato numero uno al
+                // tiron de "moverme entre chunks": se paga ENTERO en el frame en que la caja se mueve.
+                long tSucio = MedidorCampo.t();
                 // [DELTA] P2b-2 / S4-duodecies: LA CAJA SE MOVIO. Solo se cancelan los pendientes
                 // cuyo slot lo ocupa YA otra seccion (`cancelarPendientesReasignados`); los que
                 // siguen teniendo su tile se guardan, que por la mascara se tiraban TODOS. (x_x)
@@ -1853,6 +1913,7 @@ public static final int ATLAS_H_TOTAL = ATLAS_H;
                 // marcadas, no por frame: la rafaga dura exactamente lo que dura la capa. Una colada de
                 // lava NO pasa por aqui y se drena al techo estable. (⌒‿⌒)
                 rafagaRestante = Math.max(rafagaRestante, marked);
+                MedidorCampo.suma(MedidorCampo.SUCIO, tSucio);
                 // [DELTA] S5-D2 (2026-11-23): al mover la caja, las DIFERIDAS vuelven a la cola. Las
                 // que salieron de la caja se descartan en el bake (comprueba el AABB); no se queda
                 // nada colgado con coordenadas de la caja vieja. (o_-)
@@ -1890,8 +1951,9 @@ public static final int ATLAS_H_TOTAL = ATLAS_H;
             // [DELTA] S5-V40 (2026-11-24): EL CACHE, MEDIDO APARTE. `uploadCached` lee del DISCO
             // (32 KB por seccion) dentro del tick: si las rafagas de `campo=70..85 ms` son suyas,
             // el arreglo es de I/O y no de computo, y sin esta pieza no se distingue. (x_x)
-            long tCache = team.visceral.organellium.render.sonda.Perfil.t();
+            long tCache = MedidorCampo.t();
             uploadCached(cb);
+            MedidorCampo.suma(MedidorCampo.CACHE, tCache);
             team.visceral.organellium.render.sonda.Perfil.suma(
                     team.visceral.organellium.render.sonda.Perfil.CACHE, tCache);
         // [DELTA] F15 (2026-11-17, noche 9): EL ALBEDO (las secciones sucias, hasta 8 por frame).
@@ -1899,8 +1961,9 @@ public static final int ATLAS_H_TOTAL = ATLAS_H;
             // [DELTA] (2026-11-15) LA MASCARA DEL SPLAT: se limpia AQUI (antes de hornear) y la llenan
             // el horneado y la subida del cache; `splat` la usa para saltarse lo que no cambio.
             java.util.Arrays.fill(SPLAT_MASK, 0);
-            long tHorneado = team.visceral.organellium.render.sonda.Perfil.t();
+            long tHorneado = MedidorCampo.t();
             bake(cb, range);
+            MedidorCampo.suma(MedidorCampo.HORNEADO, tHorneado);
             team.visceral.organellium.render.sonda.Perfil.suma(
                     team.visceral.organellium.render.sonda.Perfil.HORNEADO, tHorneado);
             // [DELTA] P3 (2026-10-20): EL FAR TIER (el grafo de celdas con propagacion).
@@ -1932,7 +1995,7 @@ public static final int ATLAS_H_TOTAL = ATLAS_H;
             // [DELTA] S5-V39 (2026-11-24): EL FAR TIER, MEDIDO APARTE. Corre dentro del tick y su
             // gather son 8.192 celdas x 64 muestras: sin esta pieza, "el campo cuesta 75 ms" no
             // distingue el horneado del gather (y son dos arreglos distintos). (x_x)
-            long tLejos = team.visceral.organellium.render.sonda.Perfil.t();
+            long tLejos = MedidorCampo.t();
 
             if (OrganelliumFarField.ENABLED) {
                 // [DELTA] P5: el far tier ahora es un GATHER (no una difusion): se recalcula cuando
@@ -2007,6 +2070,7 @@ public static final int ATLAS_H_TOTAL = ATLAS_H;
             }
             team.visceral.organellium.render.sonda.Perfil.suma(
                     team.visceral.organellium.render.sonda.Perfil.LEJOS, tLejos);
+            MedidorCampo.suma(MedidorCampo.LEJOS, tLejos);
             // [DELTA] P2 (2026-10-20): EL SPLAT DE LA LUZ DINAMICA (despues del horneado: lee el campo
             // horneado y escribe el composito). Las fuentes se suben por transferencia y el compute las
             // lee; la barrera de la subida la pone el propio splat.
@@ -2065,13 +2129,15 @@ public static final int ATLAS_H_TOTAL = ATLAS_H;
                     mascaraCompleta();
                 }
                 lastSplatFirma = (dynSources == 0) ? lastSplatFirma : DynLightSplatSources.firma();
-                long tSplat = team.visceral.organellium.render.sonda.Perfil.t();
+                long tSplat = MedidorCampo.t();
                 splat(cb, dynSources);
+                MedidorCampo.suma(MedidorCampo.SPLAT, tSplat);
                 team.visceral.organellium.render.sonda.Perfil.suma(
                         team.visceral.organellium.render.sonda.Perfil.SPLAT, tSplat);
                 // [DELTA] (2026-11-14) EL DIFUMINADO DEL COMPOSITO: la sombra suave (y el borde del charco).
-                long tBlur = team.visceral.organellium.render.sonda.Perfil.t();
+                long tBlur = MedidorCampo.t();
                 blur(cb);
+                MedidorCampo.suma(MedidorCampo.BLUR, tBlur);
                 team.visceral.organellium.render.sonda.Perfil.suma(
                         team.visceral.organellium.render.sonda.Perfil.BLUR, tBlur);
             }
@@ -2181,6 +2247,11 @@ public static final int ATLAS_H_TOTAL = ATLAS_H;
                                 + "prioridad={} jugadorEnLaCaja=({},{},{}) validez={} diferidas={} "
                                 + "sinEmisores={} esperaMax={} dudas={} reparadas={} "
                                 + "sinGrillaHornado={} datosTardios={} "
+                                // [DELTA] LUMINA (2026-12-01): el halo a ciegas y los dos contadores del
+                                // barrido de la grilla. Van aqui porque es la linea que se lee cuando
+                                // hay luz rara: `haloDesconocido>0` es la unica prueba de que el
+                                // horneado tuvo que atravesar una pared. (x_x)
+                                + "haloDesconocido={} haloPeor={} {} "
                                 + EstadoSeccion.stats(),
                         SectionEmitters.totalInBox(), SectionEmitters.sectionsWithEmittersInBox(),
                         staleSections(), tilesValidos(), bakes, queueCount,
@@ -2234,7 +2305,8 @@ public static final int ATLAS_H_TOTAL = ATLAS_H;
                         // [DELTA] LUMINA (2026-11-30): las DOS puertas nuevas del fantasma. `sinGrilla`
                         // = sacadas de la cola por no tener rejilla (no se horneo: vanilla), y
                         // `datosTardios` = el dato llego despues y se re-horneo el halo. (x_x)
-                        sinGrillaBake, VoxelOccupancyBuffer.datosTardios());
+                        sinGrillaBake, VoxelOccupancyBuffer.datosTardios(),
+                        haloDesconocido, haloPeor, VoxelOccupancyBuffer.medidor());
             }
         } catch (Throwable t) {
             pipelineFailed = true;
@@ -5091,6 +5163,16 @@ public static final int ATLAS_H_TOTAL = ATLAS_H;
                         // el paso "no lo se -> lo se". Contador: `sinGrillaBake`. (x_x)
                         sinGrillaBake++;
                         continue;
+                    }
+                    // [DELTA] LUMINA (2026-12-01): la seccion se va a hornear. Se apunta si su HALO
+                    // estaba a ciegas (ver `haloDesconocido`): es el unico numero que dice si el tile
+                    // que se va a escribir puede tener luz que atraveso una pared. (x_x)
+                    int halo = vecinosSinGrilla(wx, wy, wz);
+                    if (halo > 0) {
+                        haloDesconocido++;
+                        if (halo > haloPeor) {
+                            haloPeor = halo;
+                        }
                     }
                     if (turno != HORNEAR) {
                         synchronized (DIRTY_LOCK) {

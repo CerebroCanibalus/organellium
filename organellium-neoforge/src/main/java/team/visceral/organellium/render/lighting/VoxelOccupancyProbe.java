@@ -372,21 +372,30 @@ public final class VoxelOccupancyProbe {
             anchorSx = sx;
             anchorSy = sy;
             anchorSz = sz;
+            // [DELTA] LUMINA (2026-12-01): CADA BARRIDO CON SU TIEMPO. El medidor del campo publica
+            // estas piezas: sin ellas, "el campo cuesta 70 ms" no dice si son las 4.096 lecturas de
+            // paleta de la grilla, el barrido de emisores o la subida. (o_-)
+            long tGrilla = MedidorCampo.t();
             VoxelOccupancyBuffer.tick(mc.level, sx, sy, sz, cb, SLOTS_PER_FRAME);
+            MedidorCampo.suma(MedidorCampo.GRILLA, tGrilla);
             // [DELTA] C1c (2026-10-19): los EMISORES por seccion, en el MISMO tick y DESPUES: comparten
             // el recorrido por seccion y el origen de la caja lo acaba de fijar `ensureAnchor`. El orden
             // importa -- antes del tick, la caja podria ser la vieja y los emisores quedarian corridos.
+            long tEmisores = MedidorCampo.t();
             SectionEmitters.tick(mc.level, VoxelOccupancyBuffer.originSx(), VoxelOccupancyBuffer.originSy(),
                     VoxelOccupancyBuffer.originSz(), cb, SLOTS_PER_FRAME);
+            MedidorCampo.suma(MedidorCampo.EMISORES, tEmisores);
             // [DELTA] S5-V (2026-11-23): la AUTORIDAD de los dos datos, a la GPU. Va DESPUES de los dos
             // ticks (cada uno marca sus bits al escribir) y ANTES del horneado/bloom del frame, que la
             // leen. Es una copia de 32 KB solo cuando algun bit cambio. (⌒‿⌒)
+            long tValidez = MedidorCampo.t();
             ValidezSlots.tick(cb);
             // [DELTA] L2 (2026-10-19): la MISMA grilla, ahora tambien como TEXTURA para el DDA del
             // fragment. No hay conversion: el staging (4 bytes por palabra) ES el contenido de la
             // textura R8G8B8A8_UINT (4 bytes por texel). El SSBO sirve al compute; el fragment del
             // terreno NO puede leer storage buffers (el camino grafico no los declara).
             VoxelOccupancyTexture.upload(VoxelOccupancyBuffer.staging());
+            MedidorCampo.suma(MedidorCampo.VALIDEZ, tValidez);
             Vec3 cam = mc.gameRenderer.getMainCamera().getPosition();
             VoxelOccupancyTexture.setOrigin(
                     VoxelOccupancyBuffer.originSx() * 16.0,

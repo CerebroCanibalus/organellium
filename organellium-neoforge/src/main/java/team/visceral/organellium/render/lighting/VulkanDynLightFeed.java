@@ -115,6 +115,12 @@ public final class VulkanDynLightFeed {
         // cuando la bindea (`Pipeline.DescriptorSets.needsUpdate` -> `image.readOnlyLayout()`).
         OrganelliumField.publishToShaders(net.vulkanmod.vulkan.Renderer.getCommandBuffer());
 
+        // [DELTA] LUMINA (2026-12-01): CERRAR EL MEDIDOR DEL CAMPO. Va AQUI porque este hook corre
+        // una vez por frame y ya han pasado los dos ticks (`VoxelOccupancyProbe` y
+        // `OrganelliumField`): la rebanada que se cierra es LUMINA entero. Su coste son dos
+        // `nanoTime` mas un punado de sumas (ver `MedidorCampo`). (o_-)
+        MedidorCampo.frame();
+
         // [DELTA] F-SUN (2026-10-19): las 3 CASCADAS del CSM del sol/luna -> slots 7/8/9. Va ACÁ
         // (una vez por frame, antes de dibujar el terreno) y NO en el pase de sombras: el pase corre
         // en FRAME_START (antes del render pass principal) y anidar render passes es ilegal en Vulkan.
