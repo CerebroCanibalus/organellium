@@ -50,10 +50,10 @@ class MuestreoSinSolidosTest {
     @Test
     void elIncludeSaltaLosCornersSolidos() throws IOException {
         String src = sinComentarios(INCLUDE);
-        assertTrue(src.contains("orgSolidoSmp"), "falta el predicado del bloque solido");
+        assertTrue(src.contains("orgBloqueSolidoEn"), "falta el predicado del bloque solido");
         assertTrue(src.contains("#ifdef ORG_SAMPLING_SALTA_SOLIDOS"),
                 "la regla tiene que estar guardada por el define (los demas shaders no bindean Sampler5)");
-        assertTrue(src.contains("if (orgSolidoSmp(smp))") && src.contains("continue;"),
+        assertTrue(src.contains("if (orgBloqueSolidoEn(cornerBlock))") && src.contains("continue;"),
                 "el corner solido se SALTA (sin el, se vuelve a leer la luz del bloque)");
         assertTrue(src.contains("light /= sumaPesos"),
                 "sin renormalizar, saltarse el corner apaga la cara en vez de cambiarla por el aire");
