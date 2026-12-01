@@ -276,6 +276,19 @@ public final class SectionEmitters {
     /** Frames cortados por el techo de tiempo (desde el ultimo reset). (o_-) */
     private static long cortes;
 
+    /** Secciones escritas SIN calcular el color del albedo (nadie lo usa). (o_-) */
+    private static long albedoSaltado;
+
+    /** Cuantas secciones se escribieron sin el color del albedo. Sin contador, el atajo es invisible. (o_-) */
+    public static long albedoSaltado() {
+        return albedoSaltado;
+    }
+
+    /** Cierra la ventana del contador de albedo saltado (la llama la telemetria al publicar). (o_-) */
+    public static void reiniciarAlbedoSaltado() {
+        albedoSaltado = 0;
+    }
+
     /** Cuantos frames se cortaron por el techo de tiempo. Sin esto, el techo es invisible. (o_-) */
     public static long cortes() {
         return cortes;
@@ -576,6 +589,12 @@ public final class SectionEmitters {
             // emision. Despues se eligen los MAX_PER_SECTION mejores: el volumen queda repartido en vez
             // de amontonado en un rincon, y un bloque de luz nuevo gana su celda.
             java.util.Arrays.fill(BUCKET_P0, 0);
+            // [DELTA] LUMINA PERF (2026-12-01): ¿alguien usa el COLOR del albedo? (ver el comentario
+            // de `getMapColor` mas abajo). Se lee por seccion: los dos flags cambian en caliente. (o_-)
+            final boolean albedoUtil = OrganelliumField.GI_ENABLED || OrganelliumField.BOUNCE_FINE_ENABLED;
+            if (!albedoUtil) {
+                albedoSaltado++;
+            }
             java.util.Arrays.fill(MEDIO_P0, 0);
             // [DELTA] S5-P1: el AABB de cada celda arranca "al reves" (min al maximo, max al minimo): el
             // primer bloque emisor de la celda lo pone en su sitio. (o_-)
@@ -604,12 +623,21 @@ public final class SectionEmitters {
                         if (x == 0 && y == 8 && z == 0) {
                             ctxBloque = state.getBlock().toString();
                         }
-                        MAP_POS.set(bx0 + x, by0 + y, bz0 + z);
-                        // [DELTA] P10b-1 (2026-11-18): el MISMO color, y ademas si TINE. La
-                        // condicion es `VoxelOccupancy.tineLaLuz` (cristal transparente con MapColor
-                        // propio) y viaja en el ALFA del albedo: 254 = tine, 255 = neutro.
-                        net.minecraft.world.level.material.MapColor mapa =
-                                state.getMapColor(level, MAP_POS);
+                        // [DELTA] LUMINA PERF (2026-12-01) **EL COLOR DE 4.096 BLOQUES, SOLO SI ALGUIEN LO USA.**
+                        //
+                        // MEDIDO (`t4-on`): `emisoresCortes=3` y pico `emisores=33,21 ms` => cortando
+                        // ENTRE secciones, UNA sola seccion se llevaba 33 ms. El recorrido son 4.096
+                        // bloques y por cada uno se pedia `getMapColor(level, pos)`, que consulta el
+                        // BIOMA. Ese color solo lo gastan el rebote fino y la GI; con los dos
+                        // apagados -`GI_ENABLED` y `BOUNCE_FINE_ENABLED` en false, que es como corre
+                        // hoy- se calculaba para NADIE. El TINTE se sigue calculando siempre: es
+                        // `indiceDeTinte`, que mira la clase del bloque y no el bioma, asi que el
+                        // cristal de color no pierde nada. (o_-)
+                        int col = 0x7F7F7F;                 // neutro: el mismo que `SectionAlbedo` usa para "sin color"
+                        if (albedoUtil) {
+                            MAP_POS.set(bx0 + x, by0 + y, bz0 + z);
+                            col = state.getMapColor(level, MAP_POS).col;
+                        }
                         // [DELTA] (2026-11-19) el INDICE del color de tinte (o -1). El color ya no
                         // se deduce del MapColor del bloque: para el cristal tenido ese MapColor es
                         // NONE y la condicion nunca se cumplia (era el bug de "el tinte no hace
@@ -627,7 +655,7 @@ public final class SectionEmitters {
                                     + "clase={} tinte={}", state.getBlock(),
                                     state.getBlock().getClass().getSimpleName(), tinte);
                         }
-                        SectionAlbedo.pon(rslot, x | (z << 4) | (y << 8), mapa.col, tinte);
+                        SectionAlbedo.pon(rslot, x | (z << 4) | (y << 8), col, tinte);
                         // [DELTA] LUMINA (2026-10-21): LAS REGLAS DE LORE.
                         //
                         // Hay bloques que DEBERIAN iluminar y vanilla no les da luz porque su estado no
