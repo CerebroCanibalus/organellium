@@ -39,6 +39,19 @@ void main() {
     vec2 h = 0.5 / vec2(textureSize(Sampler0, 0));
     float t = KawaseParams.z;
 
+    // [DELTA] S4-decies-quinquies (2026-11-21) **INSTRUMENTO: LA MUESTRA CRUDA DE `Sampler0`.**
+    //
+    // POR QUE: la piramide sale con el CIELO y sin el terreno (medido: un color plano igual a CINCO
+    // veces el color del cielo, y las estrellas como unicas manchas), o sea que la entrada de esta
+    // pasada no es la escena completa. Este modo escribe, sin media ni umbral, el texel que LEE
+    // `Sampler0`: si aqui sale el cielo y en el compuesto sale la escena, el bitmap que el descriptor
+    // de ESTA pasada tiene atado no es el que se bindea. Se enciende con `KawaseParams.x` (reservado)
+    // desde `org...bloom.debug=down`. (x_x)
+    if (KawaseParams.x > 0.5) {
+        fragColor = vec4(clamp(texture(Sampler0, texCoord).rgb, 0.0, 1.0), 1.0);
+        return;
+    }
+
     // Filtro dual de 5 taps: centro 0.5 + 4 esquinas a media texel 0.125 c/u (= 1.0).
     vec3 color = tap(texCoord, t) * 0.5;
     color += tap(texCoord + vec2(-h.x, -h.y), t) * 0.125;

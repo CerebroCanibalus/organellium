@@ -14,6 +14,7 @@ import team.visceral.organellium.render.bridge.cauce.metrics.ChunkLifecycleMetri
 import team.visceral.organellium.render.bridge.cauce.metrics.VertigoMetrics;
 import team.visceral.organellium.render.bridge.cauce.scheduler.VertigoConfig;
 import team.visceral.organellium.render.indirect.IndirectDrawConfig;
+import team.visceral.organellium.render.lighting.OrganelliumField;
 import team.visceral.organellium.render.profiling.RenderPipelineProfiler;
 import team.visceral.organellium.render.texture.TexturePipelineConfig;
 import team.visceral.cytoplasm.scheduler.concurrent.CheckedThreadLocalRandom;
@@ -61,6 +62,144 @@ public final class OrganelliumClientCommands {
                             ScreenshotCapture.grab(name);
                             ctx.getSource().sendSuccess(() -> Component.literal(
                                     "[Shot] " + ScreenshotCapture.resolve(name).getAbsolutePath()), false);
+                            return 1;
+                        })));
+
+        // [DELTA] LUMINA 2.0 P6-quater (2026-11-18): **EL INTERRUPTOR EN CALIENTE DE LA GI.**
+        //
+        // POR QUE EXISTE (landmine 138): la GI es un efecto de menos del 10 % y entre dos SESIONES no
+        // es atribuible -el estado del horneado pesa lo mismo que el efecto (medido: +26 % de luma y
+        // una pared de oliva a gris que no era GI)-. Con esto, el MISMO cliente enciende y apaga en la
+        // MISMA sesion: dos fotos, el mismo mundo, el mismo horneado, y la diferencia es la GI.
+        //
+        // Y es un comando de CLIENTE (`RegisterClientCommandsEvent`), asi que el arnes lo puede mandar
+        // por `-Cmds`: NeoForge lo intercepta en `ClientPacketListener.sendCommand` antes de firmarlo.
+        root.then(Commands.literal("lumina")
+                .then(Commands.literal("gi")
+                        .then(Commands.literal("on")
+                                .executes(ctx -> {
+                                    OrganelliumField.setBounce(true);
+                                    ctx.getSource().sendSuccess(() -> Component.literal(
+                                            "[LUMINA] GI ON (en caliente; sale de la proxima "
+                                                    + "recomposicion del composito)"), false);
+                                    return 1;
+                                }))
+                        .then(Commands.literal("off")
+                                .executes(ctx -> {
+                                    OrganelliumField.setBounce(false);
+                                    ctx.getSource().sendSuccess(() -> Component.literal(
+                                            "[LUMINA] GI OFF (en caliente; el composito se recompone "
+                                                    + "sin ella en el proximo frame)"), false);
+                                    return 1;
+                                })))
+                .then(Commands.literal("salto")
+                        .then(Commands.literal("on")
+                                .executes(ctx -> {
+                                    OrganelliumField.setSalto(true);
+                                    ctx.getSource().sendSuccess(() -> Component.literal(
+                                            "[LUMINA] salto de 4 bloques ON"), false);
+                                    return 1;
+                                }))
+                        .then(Commands.literal("off")
+                                .executes(ctx -> {
+                                    OrganelliumField.setSalto(false);
+                                    ctx.getSource().sendSuccess(() -> Component.literal(
+                                            "[LUMINA] salto de 4 bloques OFF (solo la difusion de "
+                                                    + "1 bloque: el camino de P6-bis)"), false);
+                                    return 1;
+                                })))
+                .then(Commands.literal("escala")
+                        .then(Commands.argument("pct", IntegerArgumentType.integer(0, 255))
+                                .executes(ctx -> {
+                                    int pct = IntegerArgumentType.getInteger(ctx, "pct");
+                                    OrganelliumField.setEscala(pct);
+                                    ctx.getSource().sendSuccess(() -> Component.literal(
+                                            "[LUMINA] escala de la GI = " + pct + " % (en caliente; "
+                                                    + "el equilibrio fisico es 100)"), false);
+                                    return 1;
+                                })))
+                // [DELTA] (2026-11-19, T2-A2) **LA SONDA DE UN BLOQUE FIJO: EL INSTRUMENTO DE G3.**
+                //
+                // G3 pide "sonda anclada a un bloque fijo, max abs(dLuma/dframe) = 0 con la camara
+                // moviendose". Una foto no puede medirlo (congela un frame) y el valor de un vertice
+                // cambia con la camara: lo que se mide es el CAMPO en un bloque del MUNDO, leido de
+                // la GPU cada N frames. La serie sale sola en el log (`[sonda fija]`), tres o cuatro
+                // numeros por linea, para que el parser no dependa de un orden largo (landmine 151).
+                .then(Commands.literal("sonda")
+                        // [DELTA] S5-V5 (2026-11-23): sin argumentos = el bloque donde estas. Pedirle
+                        // las coordenadas al jugador para una sonda es la forma de que la sonda no
+                        // se use, y sin sonda "no hay color" admite cinco culpables distintos. (o_-)
+                        .executes(ctx -> {
+                            var p = net.minecraft.client.Minecraft.getInstance().player;
+                            if (p == null) {
+                                ctx.getSource().sendFailure(Component.literal("[Luz] sin jugador"));
+                                return 0;
+                            }
+                            var b = p.blockPosition();
+                            String r = OrganelliumField.encenderSondaFija(b.getX(), b.getY(), b.getZ(), 20);
+                            ctx.getSource().sendSuccess(() -> Component.literal("[Luz] " + r), false);
+                            return 1;
+                        })
+                        .then(Commands.literal("off")
+                                .executes(ctx -> {
+                                    String r = OrganelliumField.apagarSondaFija();
+                                    ctx.getSource().sendSuccess(() -> Component.literal("[Luz] " + r),
+                                            false);
+                                    return 1;
+                                }))
+                        .then(Commands.literal("leer")
+                                .executes(ctx -> {
+                                    String r = OrganelliumField.sondaFijaResumen();
+                                    ctx.getSource().sendSuccess(() -> Component.literal("[Luz] " + r),
+                                            false);
+                                    return 1;
+                                }))
+                        .then(Commands.argument("x", IntegerArgumentType.integer())
+                                .then(Commands.argument("y", IntegerArgumentType.integer())
+                                        .then(Commands.argument("z", IntegerArgumentType.integer())
+                                                .executes(ctx -> {
+                                                    int x = IntegerArgumentType.getInteger(ctx, "x");
+                                                    int y = IntegerArgumentType.getInteger(ctx, "y");
+                                                    int z = IntegerArgumentType.getInteger(ctx, "z");
+                                                    String r = OrganelliumField
+                                                            .encenderSondaFija(x, y, z, 20);
+                                                    ctx.getSource().sendSuccess(
+                                                            () -> Component.literal("[Luz] " + r), false);
+                                                    return 1;
+                                                })
+                                                // [DELTA] S5-V37 (2026-11-24): **LA CADENCIA ES UN
+                                                // ARGUMENTO.** El banco de estres mide series CORTAS (una
+                                                // escena de < 60 s): con los 20 frames fijos, 6 puntos de
+                                                // sonda costaban 360 frames = 12 s, mas que las cuatro
+                                                // fotos. Con 6 frames, tres lecturas caben en 18. El valor
+                                                // EFECTIVO sigue saliendo en la respuesta, que es lo que
+                                                // pide el landmine 131 (sin el, "no hay color" y "la sonda
+                                                // no corre" son la misma foto). (o_-)
+                                                .then(Commands.argument("cadencia",
+                                                                IntegerArgumentType.integer(1, 240))
+                                                        .executes(ctx -> {
+                                                            int x = IntegerArgumentType.getInteger(ctx, "x");
+                                                            int y = IntegerArgumentType.getInteger(ctx, "y");
+                                                            int z = IntegerArgumentType.getInteger(ctx, "z");
+                                                            int cad = IntegerArgumentType
+                                                                    .getInteger(ctx, "cadencia");
+                                                            String r = OrganelliumField
+                                                                    .encenderSondaFija(x, y, z, cad);
+                                                            ctx.getSource().sendSuccess(
+                                                                    () -> Component.literal("[Luz] " + r),
+                                                                    false);
+                                                            return 1;
+                                                        }))))))
+                .then(Commands.literal("status")
+                        .executes(ctx -> {
+                            var b = new StringBuilder();
+                            b.append("[LUMINA] gi=").append(OrganelliumField.GI_ENABLED ? "on" : "off");
+                            b.append(" escala=").append(OrganelliumField.GI_ESCALA_PCT).append("%");
+                            b.append(" salto=")
+                                    .append(OrganelliumField.SALTO_ENABLED ? "4b" : "off");
+                            b.append(" K=").append(team.visceral.organellium.render.lighting.PaseLuz
+                                    .REBOTE_FINO_K).append("/255");
+                            ctx.getSource().sendSuccess(() -> Component.literal(b.toString()), false);
                             return 1;
                         })));
 
@@ -479,6 +618,65 @@ public final class OrganelliumClientCommands {
                                             .setDebug(false);
                                     ctx.getSource().sendSuccess(() -> Component.literal(
                                             "[Luz] modo debug del campo: OFF"), false);
+                                    return 1;
+                                })))
+                // [DELTA] (2026-11-19) EL TINTE DEL CRISTAL, EN CALIENTE.
+                //
+                // POR QUE UN COMANDO: el A/B se hacia con DOS ARRANQUES y el primero salia siempre
+                // mas oscuro (mundo recien creado, campo a medio hornear) => el "efecto" que se media
+                // era el orden de las corridas, no el tinte. Con esto las dos fotos se sacan de la
+                // MISMA sesion, con el mismo mundo caliente, y el A/B dura segundos en vez de dos
+                // minutos. Es lo que pide la landmine 138 para efectos finos. (o_-)
+                //
+                // NO basta con cambiar el flag: el color viaja en el alfa del albedo y el campo esta
+                // horneado, asi que se tira lo mismo que un cambio de mundo (`refrescar`).
+                .then(Commands.literal("tinte")
+                        .then(Commands.literal("on")
+                                .executes(ctx -> {
+                                    team.visceral.organellium.render.lighting.VoxelOccupancy
+                                            .setTinte(true);
+                                    team.visceral.organellium.render.lighting.ReseteoNivel
+                                            .refrescar("tinte=on");
+                                    ctx.getSource().sendSuccess(() -> Component.literal(
+                                            "[Luz] tinte del cristal: ON (el campo se rehornea)"),
+                                            false);
+                                    return 1;
+                                }))
+                        .then(Commands.literal("off")
+                                .executes(ctx -> {
+                                    team.visceral.organellium.render.lighting.VoxelOccupancy
+                                            .setTinte(false);
+                                    team.visceral.organellium.render.lighting.ReseteoNivel
+                                            .refrescar("tinte=off");
+                                    ctx.getSource().sendSuccess(() -> Component.literal(
+                                            "[Luz] tinte del cristal: OFF (el campo se rehornea)"),
+                                            false);
+                                    return 1;
+                                })))
+                // [DELTA] (2026-11-19, T3-l): LA SONDA DEL ALBEDO EN LA GPU. El array de host
+                // tiene las celdas tintadas y el campo sigue gris: esta lectura dice si el dato
+                // llego a la IMAGEN. Se paga 2 frames despues (no bloquea el frame del comando).
+                .then(Commands.literal("albedo")
+                        .executes(ctx -> {
+                            team.visceral.organellium.render.lighting.OrganelliumField
+                                    .pedirSondaAlbedo();
+                            ctx.getSource().sendSuccess(() -> Component.literal(
+                                    "[Luz] sonda del albedo pedida (se lee en 2 frames)"), false);
+                            return 1;
+                        })
+                        .then(Commands.literal("campo")
+                                .executes(ctx -> {
+                                    team.visceral.organellium.render.lighting.OrganelliumField
+                                            .pedirSondaCampo();
+                                    ctx.getSource().sendSuccess(() -> Component.literal(
+                                            "[Luz] sonda del CAMPO pedida (2 frames)"), false);
+                                    return 1;
+                                }))
+                        .then(Commands.literal("leer")
+                                .executes(ctx -> {
+                                    ctx.getSource().sendSuccess(() -> Component.literal(
+                                            "[Luz] " + team.visceral.organellium.render.lighting
+                                                    .OrganelliumField.albedoProbeResumen()), false);
                                     return 1;
                                 })))
                 .then(Commands.literal("info")

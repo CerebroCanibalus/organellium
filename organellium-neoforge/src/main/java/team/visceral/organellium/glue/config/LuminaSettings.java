@@ -22,9 +22,10 @@ public final class LuminaSettings {
     public static final String KEY_RESOLUTION = LuminaConfig.KEY_RESOLUTION;
     public static final String KEY_ENTITY_SHADOWS = LuminaConfig.KEY_ENTITY_SHADOWS;
     public static final String KEY_BLOCK_SHADOWS = LuminaConfig.KEY_BLOCK_SHADOWS;
+    public static final String KEY_BLOOM3D = LuminaConfig.KEY_BLOOM3D;
 
     public static final String[] KEYS = {
-            KEY_ENGINE, KEY_RESOLUTION, KEY_ENTITY_SHADOWS, KEY_BLOCK_SHADOWS
+            KEY_ENGINE, KEY_RESOLUTION, KEY_ENTITY_SHADOWS, KEY_BLOCK_SHADOWS, KEY_BLOOM3D
     };
 
     /** El motor LUMINA entero (OFF = la luz de vanilla). */
@@ -38,6 +39,9 @@ public final class LuminaSettings {
 
     /** La sombra que proyecta la geometria (el sol). */
     public boolean blockShadows;
+
+    /** [DELTA] 2026-11-22: el BLOOM de las luces ("Bloom 3D" en el menu). */
+    public boolean bloom3d;
 
     /** Fuente de lectura del archivo (para tests: inyectar Path). */
     @FunctionalInterface
@@ -55,6 +59,9 @@ public final class LuminaSettings {
         s.resolution = resolveResolution(fileSource);
         s.entityShadows = resolve(fileSource, KEY_ENTITY_SHADOWS, false);
         s.blockShadows = resolve(fileSource, KEY_BLOCK_SHADOWS, true);
+        // [DELTA] S5-V3 (2026-11-23): ON por defecto. El 23-11 se apago porque el halo de un emisor
+        // tapado se pintaba encima del terreno; el splat ya muestrea el depth y lo descarta. (⌒‿⌒)
+        s.bloom3d = resolve(fileSource, KEY_BLOOM3D, true);
         return s;
     }
 
@@ -99,6 +106,7 @@ public final class LuminaSettings {
             LuminaConfig.writeUserValue(KEY_RESOLUTION, Integer.toString(resolution));
             LuminaConfig.writeUserValue(KEY_ENTITY_SHADOWS, Boolean.toString(entityShadows));
             LuminaConfig.writeUserValue(KEY_BLOCK_SHADOWS, Boolean.toString(blockShadows));
+            LuminaConfig.writeUserValue(KEY_BLOOM3D, Boolean.toString(bloom3d));
         } catch (IOException e) {
             throw new RuntimeException("No pude escribir " + LuminaConfig.FILE_NAME, e);
         }

@@ -113,15 +113,35 @@ layout (std430, binding = 3) readonly buffer OccupancyData {
 // encola el horneado y el dispatch => si el shader la deduciera, hornearia la seccion equivocada. Con
 // la caja explicita, el compute DESCARTA (return) la seccion que ya no esta en la caja.
 layout (push_constant) uniform BakePush {
-    uint secX;
-    uint secY;
-    uint secZ;
-    uint range;
-    uint orgX;
-    uint orgY;
-    uint orgZ;
+    // [DELTA] S5-V10 (2026-11-23) **LAS COORDENADAS SON `int`, NO `uint`.**
+    //
+    // El Java manda `putInt` (mismos 4 bytes) y aqui se hacia `int(pc.secX)`. Para una seccion
+    // NEGATIVA (p. ej. -3 = 0xFFFFFFFD) la conversion `int(uint)` es **INDEFINIDA en GLSL** cuando el
+    // valor no cabe en `int`: el driver puede devolver un numero enorme positivo. Entonces
+    // `boxRel = sec - org` se sale de la caja y el horneado DESCARTA la seccion en silencio.
+    //
+    // MEDIDO en la planicie de 16 antorchas: solo las 4 con `x>0, z>0` tenian tile
+    // (`maxTileLuma=0,51`); las otras 12 lo tenian a CERO y el instrumento de dispatch ni siquiera
+    // corria para ellas. Y como la caja se mueve con el jugador, el octante "positivo" se mueve con
+    // ella: la luz se apagaba por zonas SEGUN CAMINAS. Declarar `int` elimina la conversion. (x_x)
+    int secX;
+    int secY;
+    int secZ;
+    int range;
+    int orgX;
+    int orgY;
+    int orgZ;
     uint pad;
+    // [DELTA] LUMINA 2.0 P3 (2026-11-18): 1 = la oclusion de cada emisor es el CONO de 5 rayos
+    // (`orgTransmitenciaCono255`), 0 = la linea central sola (el camino de antes, para el A/B).
+    // Va en el push constant y NO en una constante de compilacion para que el A/B sea una corrida y
+    // no un recompilado (y para que el espejo de CPU sepa cual de los dos caminos comparar).
+    uint pad2;
+    // [DELTA] S5-B1 (2026-11-23): 1 = pre-pase de vecinas (default); 0 = recorrer las 27 siempre
+    // (el camino viejo, para el A/B en caliente sin recompilar). (o_-)
+    uint filtrar;
 } pc;
+
 
 // [DELTA] P2 (2026-10-20): LA OCLUSION, EL ANILLO Y EL LAYOUT DEL ATLAS, en un include COMPARTIDO.
 //
@@ -129,25 +149,46 @@ layout (push_constant) uniform BakePush {
 // ocluir EXACTAMENTE igual que el horneado; si divergen, la luz de la antorcha en la mano se ve
 // distinta de la de la antorcha colocada. Y la sonda [FieldProbe] compara contra una referencia de
 // CPU (`VoxelOcclusion.occluded`): son tres copias que tienen que decir lo mismo.
+//
+// [DELTA] S5-V (2026-11-23): aqui SOLO se usa el bit 1 (emisores). La opacidad estricta NO se activa
+// en el horneado: si una seccion se horneara mientras su rejilla no esta barrida, saldria NEGRA y no
+// se rehornearia sola. El horneado sigue con la politica de siempre; el que necesita la duda
+// resuelta es el que pinta cada frame (bloom y splat). (o_-)
+// [DELTA] S5-V34 (2026-11-24): EL HORNEADO NO LEE EL BUFFER DE VALIDEZ. La validez existe
+// para el slot RECICLADO y su politica es "un no lo se no deja pasar luz", pero en el
+// horneado el sello de Java ya impide encolar una seccion cuyo dato es de otra: aqui solo
+// podia RESTAR luz, y en silencio. Ademas, declarado y sin usar, glslang lo elimina del
+// SPIR-V y el numero de descriptores deja de cuadrar con el bind de Java (pipeline sin
+// crear => campo muerto sin log). Sin el define, el include no declara el bloque. (x_x)
 #include "organellium_occlusion.glsl"
+// [DELTA] LUMINA 2.0 P10b-1 (2026-11-18): EL TINTE DEL CRISTAL. El albedo por bloque llega como 5o
+// descriptor (binding 4) y su alfa 254 marca las celdas de color: sin esto el cristal solo atenuaria,
+// que es lo que ya hace vanilla.
+#define ORG_ALBEDO_BINDING 4
+#include "organellium_tinte.glsl"
 
 // [DELTA] P4-fix (2026-10-20): EL TOPE DE EMISORES POR SECCION = 32 (era 8). Con 8, una seccion que
 // ya tenia 8 emisores no admitia mas => una antorcha nueva en esa seccion NUNCA entraba en la lista
 // => su luz no existia. El Java (SectionEmitters.MAX_PER_SECTION) y estas dos constantes tienen que
 // decir lo MISMO: 1 (count) + 2 x 32 = 65 uints por seccion.
-const uint EMITTER_UINTS = 65u;
-const uint MAX_EMITTERS = 32u;
+const uint EMITTER_UINTS = 129u;   // [DELTA] S5-P1: 1 + 2*64 (SectionEmitters: 32 puntuales + 32 extendidos)
+const uint MAX_EMITTERS = 64u;      // [DELTA] S5-P1: PUNTUAL_MAX + EXTENDIDO_MAX
+
+// [DELTA] S5-B1 (2026-11-23): el bitmask de vecinas que pueden alcanzar la seccion. Va a nivel
+// GLOBAL porque GLSL no admite `shared` en un ambito anidado (medido: `'shared' : not allowed in
+// nested scope`); el contenido se reinicia al principio de cada dispatch. (o_-)
+shared uint vecinasOk;
 
 void main() {
     // [DELTA] F0: la seccion de MUNDO que se hornea y la origen de la CAJA (secciones de mundo).
-    ivec3 sec = ivec3(int(pc.secX), int(pc.secY), int(pc.secZ));
-    ivec3 org = ivec3(int(pc.orgX), int(pc.orgY), int(pc.orgZ));
+    ivec3 sec = ivec3(pc.secX, pc.secY, pc.secZ);
+    ivec3 org = ivec3(pc.orgX, pc.orgY, pc.orgZ);
     ivec3 boxRel = sec - org;
     if (boxRel.x < 0 || boxRel.x >= BOX_X || boxRel.y < 0 || boxRel.y >= BOX_Y
             || boxRel.z < 0 || boxRel.z >= BOX_Z) {
         return;                       // la caja se movio entre el frame y este dispatch: ya no aplica
     }
-    int range = int(pc.range);
+    int range = pc.range;
     if (range < 4) {
         range = 4;
     }
@@ -190,21 +231,95 @@ void main() {
         return;
     }
 
-    // Las 512 muestras de ESTA seccion, repartidas entre los 64 hilos del grupo.
-    for (uint s = gl_LocalInvocationID.x; s < SAMPLES_PER_SECTION; s += 64u) {
-        int lx = int(s & 7u);
-        int lz = int((s >> 3) & 7u);
-        int ly = int((s >> 6) & 7u);
+    // [DELTA] S5-B1 (2026-11-23): EL PRE-PASE DE VECINAS. (⌒‿⌒)
+    //
+    // QUE ARREGLA: el bucle de muestras recorria las (2nb+1)^3 = 27 secciones vecinas POR CADA UNA
+    // de las 4.096 muestras, aunque 26 de ellas no tuvieran ningun emisor que alcanzara la seccion.
+    // Eso es trabajo que NO depende de cuantas luces hay: depende del tamano de la caja. MEDIDO en
+    // `y20.log`: 8.000 secciones y solo 335 con emisores (el 96 % sin emisor propio).
+    //
+    // COMO: UNA vez por dispatch (no por muestra), cada hilo prueba una vecina y anota en un bit si
+    // ALGUN emisor suyo puede alcanzar el AABB de ESTA seccion. El bucle de muestras recorre solo
+    // las vecinas marcadas. NO HAY TOPE y NO SE PIERDE NINGUN EMISOR: el criterio es exactamente el
+    // mismo `dist < reach` que usa el bucle, pero medido a la distancia MINIMA del emisor al AABB
+    // de la seccion (si esa distancia ya es >= reach, no puede alcanzar NINGUN bloque de aqui).
+    //
+    // CON nb > 1 (729 vecinas) no cabe en 32 bits: se dejan todas encendidas y no se filtra. El
+    // regimen normal es nb = 1 (range 15 => 27 vecinas). (o_-)
+    if (gl_LocalInvocationID.x == 0u) {
+        // [DELTA] S5-B1: con `filtrar == 0` (el brazo viejo del A/B) todas las vecinas quedan
+        // encendidas y el bucle recorre las 27, como antes del pre-pase. (o_-)
+        vecinasOk = (pc.filtrar == 0u || nb > 1) ? 0xFFFFFFFFu : 0u;
+    }
+    barrier();
+    if (nb == 1 && pc.filtrar != 0u) {
+        uint d = gl_LocalInvocationID.x;
+        if (d < 27u) {
+            int dx = int(d % 3u) - 1;
+            int dz = int((d / 3u) % 3u) - 1;
+            int dy = int(d / 9u) - 1;
+            ivec3 nsec = sec + ivec3(dx, dy, dz);
+            ivec3 nrel = nsec - org;
+            if (nrel.x >= 0 && nrel.x < BOX_X && nrel.y >= 0 && nrel.y < BOX_Y
+                    && nrel.z >= 0 && nrel.z < BOX_Z) {
+                uint nslot = uint(orgRingSlot(nsec));
+                uint count = min(emitters[nslot * EMITTER_UINTS], MAX_EMITTERS);
+                ivec3 secMin = sec * 16;
+                ivec3 secMax = secMin + 15;
+                for (uint e = 0u; e < count; e++) {
+                    uint u0 = emitters[nslot * EMITTER_UINTS + 1u + e * 2u];
+                    uint u1 = emitters[nslot * EMITTER_UINTS + 2u + e * 2u];
+                    int level = int((u0 >> 12) & 15u);
+                    int reach = min(level, range);
+                    if (reach <= 0) {
+                        continue;
+                    }
+                    bool extendido = ((u1 >> 24) & 1u) != 0u;
+                    int dmin = 0;
+                    if (!extendido) {
+                        ivec3 ep = nsec * 16 + ivec3(int(u0 & 15u),
+                                int((u0 >> 4) & 15u), int((u0 >> 8) & 15u));
+                        ivec3 dd = max(max(secMin - ep, ep - secMax), ivec3(0));
+                        dmin = int(sqrt(float(dd.x * dd.x + dd.y * dd.y + dd.z * dd.z)));
+                    }
+                    // Un extendido (lava/fuego) es conservador: su AABB puede estar mas cerca que
+                    // su punto y decodificarlo aqui seria duplicar la ley. Se deja pasar.
+                    if (dmin < reach) {
+                        atomicOr(vecinasOk, 1u << d);
+                        break;      // con UNA que alcance, la vecina entra
+                    }
+                }
+            }
+        }
+    }
+    barrier();
 
-        // La muestra cubre 2x2x2 bloques: se usa la esquina (el bloque de menor coordenada). El espacio
-        // es de MUNDO: la seccion que se hornea mas el indice de la muestra dentro de ella.
-        ivec3 blk = sec * 16 + ivec3(lx * 2, ly * 2, lz * 2);
+    // Las muestras de ESTA seccion, repartidas entre los 64 hilos del grupo.
+    for (uint s = gl_LocalInvocationID.x; s < SAMPLES_PER_SECTION; s += 64u) {
+        int lx = int(s & uint(LATTICE_MASK));
+        int lz = int((s >> uint(LATTICE_LOG)) & uint(LATTICE_MASK));
+        int ly = int((s >> uint(2 * LATTICE_LOG)) & uint(LATTICE_MASK));
+
+        // [DELTA] (2026-11-14) LA MUESTRA CUBRE `SAMPLE_STEP` BLOQUES (1 hoy): se usa la esquina (el
+        // bloque de menor coordenada). El espacio es de MUNDO: la seccion que se hornea mas el indice
+        // de la muestra dentro de ella.
+        ivec3 blk = sec * 16 + ivec3(lx, ly, lz) * SAMPLE_STEP;
 
         uint sumW = 0u;
         uint sumR = 0u;
         uint sumG = 0u;
         uint sumB = 0u;
         uint maxW = 0u;
+    // EL COLOR de la fuente que mas aporta (ver el comentario del bucle).
+    uint colMax = 0u;
+    // [DELTA] LUMINA 2.0 P10b-1 (2026-11-18): EL TINTE DEL CAMINO DE LA FUENTE QUE MANDA (1,1,1 =
+    // sin cristal). Se calcula solo cuando una fuente pasa a ser la que mas aporta.
+    vec3 tinteMax = vec3(1.0);
+    // [DELTA] LUMINA 2.0 P1 (2026-11-18): EL NIVEL SIN OCLUSION, que hasta hoy se calculaba (`w`
+    // abajo) y se TIRABA. Viaja en el ALFA del atlas: con el, la composicion del terreno sabe que
+    // brillo daria esta muestra SI no hubiera sombra (`curva(nivel/15)`, la tabla de vanilla) y el
+    // resto -la oscuridad- es lo que aporta el march de oclusion. Sin canal nuevo. (o_-)
+    uint maxNivel = 0u;
         // [DELTA] P8 (2026-10-21): LA COBERTURA DEL NEAR TIER (el alfa del atlas).
         // 1 = HAY un emisor dentro del alcance de esta MUESTRA (este la gobierna: su sombra es la
         // verdad, muestra a muestra). 0 = el near tier calla aqui (no hay emisor que alcance) =>
@@ -220,6 +335,14 @@ void main() {
         for (int dy = -nb; dy <= nb; dy++) {
             for (int dz = -nb; dz <= nb; dz++) {
                 for (int dx = -nb; dx <= nb; dx++) {
+                    // [DELTA] S5-B1 (2026-11-23): si el pre-pase vio que esta vecina no alcanza la
+                    // seccion, no se recorre: sus emisores no aportan a NINGUNA muestra de aqui. (⌒‿⌒)
+                    if (nb == 1) {
+                        int d = (dy + 1) * 9 + (dz + 1) * 3 + (dx + 1);
+                        if ((vecinasOk & (1u << uint(d))) == 0u) {
+                            continue;
+                        }
+                    }
                     ivec3 nsec = sec + ivec3(dx, dy, dz);
                     ivec3 nrel = nsec - org;
                     if (nrel.x < 0 || nrel.x >= BOX_X || nrel.y < 0 || nrel.y >= BOX_Y
@@ -227,6 +350,15 @@ void main() {
                         continue;       // la seccion vecina esta FUERA de la caja: no hay dato
                     }
                     uint nslot = uint(orgRingSlot(nsec));
+                    // [DELTA] S5-V34 (2026-11-24) **LA VALIDEZ NO BLOQUEA EL HORNEADO.**
+                    //
+                    // MEDIDO en la planicie: el registro tiene las 16 antorchas (slot, seccion, nivel 14,
+                    // validez 3 en el STAGING) y el buffer de emisores llega a la GPU con count=1 y
+                    // u0=0xE090; y aun asi solo 4 tiles salen con luz y `vecinasOk` queda a CERO, que es
+                    // lo que pasa cuando ESTA puerta dice que no. La validez es una optimizacion para el
+                    // slot RECICLADO, y el sello de Java ya impide encolar una seccion cuyo dato es de
+                    // otra: aqui solo puede restar luz, y en silencio (sin log, sin contador). (x_x)
+                    // Si vuelve a hacer falta, que sea con un contador que diga cuantas secciones corta.
                     uint count = min(emitters[nslot * EMITTER_UINTS], MAX_EMITTERS);
                     for (uint e = 0u; e < count; e++) {
                         uint u0 = emitters[nslot * EMITTER_UINTS + 1u + e * 2u];
@@ -235,6 +367,10 @@ void main() {
                                                     int((u0 >> 4) & 15u),
                                                     int((u0 >> 8) & 15u));
                         int level = int((u0 >> 12) & 15u);
+                        // [DELTA] S5-P1 (2026-11-23): la marca de fuente extendida se lee AQUI (antes que
+                        // la distancia) porque ahora decide COMO se mide: al VOLUMEN (AABB) si es medio,
+                        // al PUNTO si es puntual. Antes se leia mas abajo, solo para el cono. (o_-)
+                        bool extendido = ((u1 >> 24) & 1u) != 0u;
                         // [DELTA] P1 (2026-10-20): EL ALCANCE ES EL NIVEL DEL EMISOR (el de vanilla).
                         //
                         // Antes: `dist >= range` (el radio del jugador) y un falloff cuadratico. Ahora:
@@ -257,16 +393,86 @@ void main() {
                         // el suelo de abajo pero las paredes de al lado quedan a oscuras => el
                         // reporte del General "la lava ilumina parcialmente".
                         // ESPEJO EN JAVA: `OrganelliumField.referenceChecksum` (mismo max).
-                        int dist = max(abs(blk.x - ep.x), max(abs(blk.y - ep.y), abs(blk.z - ep.z)));                        if (dist >= reach) {
+                        // [DELTA] (2026-11-17, noche) **L1, EL DIAMANTE DE VANILLA, NO CHEBYSHEV.**
+                        //
+                        // Aqui estaba `max(|dx|,|dy|,|dz|)` (Chebyshev) y el charco salia un **CUADRADO
+                        // de borde recto**: medido en el arnes, dos antorchas sobre nieve producian una
+                        // banda rectangular de luz de 8-10 bloques de ancho con esquinas de 90 grados, que
+                        // es el "parche" que se ve en el juego. La afirmacion del comentario anterior -"en
+                        // vanilla la luz es un CUBO"- es FALSA: el motor de luz de Minecraft propaga a los
+                        // **6 vecinos de cara**, un paso = un nivel, luego la iso-superficie es un
+                        // OCTAEDRO: en un suelo llano, un DIAMANTE (|dx|+|dy|+|dz|). Con Chebyshev la luz
+                        // llegaba 14 bloques en diagonal cuando vanilla llega 7 => cuadrados.
+                        // Vanilla suaviza el resultado porque INTERPOLA el lightmap entre vertices; el
+                        // diamante duro no se ve, el cuadrado si. (x_x)
+                        //
+                        // ESPEJO EN JAVA: `OrganelliumField.referenceChecksum` (misma suma).
+                        // [DELTA] (2026-11-17, noche 5) **EUCLIDIANA, NO L1: EL CHARCO ES UN CIRCULO.**
+                        // Reporte: "en los bordes tiene mas intensidad de forma desorganizada y la
+                        // intensidad no es uniforme desde el centro... lo mas circular posible". Con L1
+                        // el brillo a la MISMA distancia real cambia hasta un 30 % segun la direccion.
+                        // La raiz es ENTERA (floor) para que el kernel y el espejo de CPU sigan
+                        // comparandose byte a byte en `[FieldProbe]`; `sqrt` de un entero <= 588 es
+                        // exacto en float. ESPEJO: `OrganelliumField.referenceChecksum`.
+                        // [DELTA] S5-P1 (2026-11-23): LA DISTANCIA DE UN MEDIO ES AL VOLUMEN, NO AL PUNTO.
+                        //
+                        // La lava es un VOLUMEN: vanilla da 15 a todo su interior y baja 1 por bloque
+                        // desde el BORDE del charco. Con la distancia al PUNTO (el representante de la
+                        // celda) el centro de una celda de 4^3 quedaba a ~3 bloques => nivel ~11, y el
+                        // lago se veia como rejilla de manchas (medido 22-11: alfa 147/255 = nivel 8,6
+                        // con lava de 15). El AABB del volumen viaja en la parte alta de `u0`
+                        // (SectionEmitters: 6 bits min + 6 bits max, coords 0..3 dentro de la celda).
+                        // La distancia es la del punto a la CAJA (0 dentro), con la MISMA raiz entera que
+                        // el resto para que la sonda [FieldProbe] siga comparando byte a byte. (⌒‿⌒)
+                        int dist;
+                        if (extendido) {
+                            uint aabb = (u0 >> 16u) & 0xFFFu;
+                            ivec3 base4 = ep & ivec3(~3);
+                            ivec3 boxMin = base4 + ivec3(int(aabb & 3u),
+                                                         int((aabb >> 2u) & 3u),
+                                                         int((aabb >> 4u) & 3u));
+                            ivec3 boxMax = base4 + ivec3(int((aabb >> 6u) & 3u),
+                                                         int((aabb >> 8u) & 3u),
+                                                         int((aabb >> 10u) & 3u));
+                            ivec3 dd = max(max(boxMin - blk, blk - boxMax), ivec3(0));
+                            int d2 = dd.x * dd.x + dd.y * dd.y + dd.z * dd.z;
+                            dist = int(sqrt(float(d2)));
+                        } else {
+                            ivec3 d3 = blk - ep;
+                            int d2 = d3.x * d3.x + d3.y * d3.y + d3.z * d3.z;   // `dot` entero no existe en GLSL 4.5
+                            dist = int(sqrt(float(d2)));
+                        }
+                        if (dist >= reach) {
                             continue;
                         }
                         // [DELTA] P8 (2026-10-21): la cobertura se marca aqui (el emisor esta en
                         // el alcance de esta muestra) y ANTES de la oclusion (ver la nota de `covered`).
                         covered = 1u;
-                        // [DELTA] P1 (2026-10-20): LA CURVA DE VANILLA: el nivel baja 1 por bloque =>
-                        // `i255 = (nivel - d) * 255 / nivel` (lineal, entera, determinista).
+                        // [DELTA] P1 (2026-10-20): LA CURVA DE VANILLA: el nivel baja 1 por bloque.
+                        //
+                        // [DELTA] (2026-11-17) **Y EL NIVEL NO ES EL BRILLO**: aqui se escribia
+                        // `w * 255 / reach`, o sea una rampa LINEAL en nivel, y el shader la usaba como
+                        // BRILLO. La de vanilla no es lineal: su lightmap convierte nivel -> brillo con
+                        // `notGamma(x) = x / (4 - 3x)` (`LightTexture` de Minecraft). MEDIDO en el arnes
+                        // (2 antorchas sobre nieve, punto a 10 bloques): nuestro campo daba 0,27 lineal y
+                        // vanilla 0,08 => el charco se veia **casi 3x mas grande y mas cremoso** de lo que
+                        // debe. Con la misma curva: `255*w / (4*reach - 3*w)`. (x_x)
+                        //
+                        // [DELTA] (2026-11-17, noche 4) **EL DENOMINADOR ES 15, NO `reach`.** La fuente de
+                        // vanilla (`build/_extract/.../LightTexture.java`) dice:
+                        //     float f = nivel / 15.0F;  float f1 = f / (4.0F - 3.0F * f);
+                        // o sea `notGamma(nivel/15)`. Con `4*reach - 3*w` el denominador era el NIVEL DEL
+                        // EMISOR (14 para una antorcha) y el resultado salia ~15 % mas brillante que la
+                        // tabla de vanilla. MEDIDO con el arnes (perfil RADIAL alrededor de una antorcha,
+                        // ON - OFF en luma): el charco de 5 bloques estaba 0,109 MAS OSCURO que vanilla y
+                        // a 1 bloque 0,027. Con 60 (=4*15) la curva es EXACTAMENTE la de vanilla.
+                        // ESPEJO EXACTO: `OrganelliumField.referenceChecksum`.
                         uint w = uint(reach - dist);
-                        uint i255 = w * 255u / uint(reach);
+                        uint den = 60u - 3u * w;            // 4*15 - 3*w (w <= 15 => den >= 15)
+                        if (den == 0u) {
+                            continue;
+                        }
+                        uint i255 = (w * 255u) / den;
                         if (i255 == 0u) {
                             continue;
                         }
@@ -283,14 +489,60 @@ void main() {
                         // llega a su superficie, y un muro de verdad (una celda solida en medio del
                         // camino) sigue tapando => no se cuela luz por las paredes.
                         // ESPEJO: `VoxelOcclusion.occluded` (Java) con los MISMOS extremos.
-                        if (occluded(ep, blk, org, pc.pad != 0u)) {
+                        // [DELTA] (2026-11-14) LA TRANSMITANCIA, NO EL BOOLEANO. ESPEJO de
+                        // `OrganelliumField.referenceChecksum`: el producto es entero (0..255) y se
+                        // aplica DESPUES del falloff. Un cubo lleno devuelve 0 (la luz muere); una
+                        // losa devuelve 128 (la mitad); una capa de nieve, casi todo. (o_O)
+                        // el nivel SE GUARDA ANTES de la transmitancia: es el "sin sombra" (o_-)
+                        maxNivel = max(maxNivel, w);
+                        // [DELTA] LUMINA 2.0 P3 (2026-11-18): LA PENUMBRA, Y DONDE ES CIERTA.
+                        //
+                        // `pc.pad2`: 0 = nunca (A/B), 1 = solo FUENTES EXTENDIDAS (el default), 2 =
+                        // todas (el experimento que hay que poder medir).
+                        //
+                        // La marca del bit 24 de `u1` la pone el CPU para lava y fuego: son un MEDIO
+                        // CONTINUO, su tamano es de bloques, y un cono de un bloque es su penumbra de
+                        // verdad. La llama de una antorcha mide ~0,15 bloques => su penumbra es
+                        // SUB-BLOQUE y este campo tiene 1 muestra por bloque: dibujarla seria un
+                        // engaño que se ve borroso. (o_-)
+                        // `extendido` ya se leyo arriba (decide la distancia); aqui solo decide el cono.
+                        bool usaCono = (pc.pad2 >= 2u) || (pc.pad2 == 1u && extendido);
+                        uint tr = usaCono
+                                ? orgTransmitenciaCono255(ep, blk, org, pc.pad != 0u)
+                                : orgTransmitencia255(ep, blk, org, pc.pad != 0u);
+                        if (tr == 0u) {
                             continue;
                         }
+                        i255 = i255 * tr / 255u;
+                        if (i255 == 0u) {
+                            continue;
+                        }
+                        // [DELTA] LUMINA 2.0 (2026-11-18): **EL COLOR NO SE PROMEDIA: ES EL DE LA FUENTE
+                        // QUE MAS APORTA.**
+                        //
+                        // MEDIDO con la escena `sala` (tres fuentes de colores distintos en una sala de 11
+                        // bloques): el compuesto crudo salia (0,31/0,31/0,24), o sea BLANCO. La causa era
+                        // este promedio: ambar (255,200,120) + azul de alma (120,200,255) + rojo de
+                        // redstone (255,60,60) dan una media gris. El color se perdia en el HORNEADO, antes
+                        // de que la GI tocara nada -y por eso la sala se "blanqueaba" al encenderla: solo
+                        // subia la magnitud de un valor que ya era gris-.
+                        //
+                        // Es el MISMO defecto que se corrigio en la rejilla lejana (`orgTonoLuz` /
+                        // `field_ladder.csh`: "al alejarme se van a naranja todas") y la MISMA regla que ya
+                        // usaba la luz dinamica del splat (`if (i255 > best)`): manda la fuente que MAS
+                        // aporta. El promedio no es fisica: dos luces de colores distintos no se mezclan en
+                        // un color intermedio en la superficie que iluminan.
                         sumW += i255;
-                        sumR += i255 * (u1 & 255u);
-                        sumG += i255 * ((u1 >> 8) & 255u);
-                        sumB += i255 * ((u1 >> 16) & 255u);
-                        maxW = max(maxW, i255);
+                        if (i255 > maxW) {
+                            maxW = i255;
+                            colMax = u1;
+                            // [DELTA] LUMINA 2.0 P10b-1 (2026-11-18): EL TINTE DEL QUE MANDA.
+                            //
+                            // Se paga SOLO cuando esta fuente pasa a ser la que mas aporta (unas
+                            // pocas veces por muestra) y solo donde `tr > 0` (la luz llega). Es el
+                            // cristal que hay entre el emisor y esta muestra: rojo, azul, verde.
+                            tinteMax = orgTinteRayo(ep, blk, org);
+                        }
                     }
                 }
             }
@@ -300,15 +552,36 @@ void main() {
         uint g = 0u;
         uint b = 0u;
         if (sumW > 0u) {
-            // La intensidad es el MAXIMO aporte; el color es el promedio PESADO POR APORTE (ver arriba).
-            r = (maxW * (sumR / sumW)) / 255u;
-            g = (maxW * (sumG / sumW)) / 255u;
-            b = (maxW * (sumB / sumW)) / 255u;
+            // La intensidad es el MAXIMO aporte y el COLOR el de ESA fuente (ver el bucle).
+            // [DELTA] P10b-1: y ese color pasa por el TINTE del camino (1,1,1 si no hay cristal).
+            // El tinte se aplica EN PUNTO FIJO (0..255) para no meter floats en un camino que es
+            // entero de punta a punta y que la sonda compara al bit.
+            uint tr0 = uint(tinteMax.r * 255.0 + 0.5);
+            uint tg0 = uint(tinteMax.g * 255.0 + 0.5);
+            uint tb0 = uint(tinteMax.b * 255.0 + 0.5);
+            r = (maxW * (colMax & 255u)) / 255u;
+            g = (maxW * ((colMax >> 8) & 255u)) / 255u;
+            b = (maxW * ((colMax >> 16) & 255u)) / 255u;
+            r = (r * tr0) / 255u;
+            g = (g * tg0) / 255u;
+            b = (b * tb0) / 255u;
         }
 
+        // [DELTA] (2026-11-14) EL TEXEL DEL TILE: `ly * LATTICE + lx`, como el splat y la subida.
+        //
+        // EL BUG (medido el 2026-11-14 por el reporte del General: "la luz de bloque se ve rara, con
+        // sombras random, como partida y como si no saliera del bloque; la dinamica se ve excelente"):
+        // aqui habia `ly * 8 + lx`, un 8 de la epoca de la rejilla de 8 muestras. La rejilla paso a 16
+        // (1 muestra por bloque) y este shader se quedo atras: escribia en la columna `8*ly + lx` de un
+        // tile de 256 columnas. Como el vertex, el splat y la subida LEEN/ESCRIBEN en `16*ly + lx`:
+        //   - para ly <= 8 el muestreo leia OTRA muestra (una permutacion de la rejilla por ALTURA),
+        //   - para ly >= 9 leia columnas (136..255) que el horneado NUNCA escribio => negro,
+        // y el resultado se ve como bandas de 16 bloques con luz corrida y manchas negras.
+        // La dinamica se salvaba porque `field_splat.csh` SI usa `LATTICE`.
+        // Gate: `FieldTileIndexTest` exige la MISMA formula en los cuatro sitios (textual).
         int tileX = int(slot) % TILES_PER_ROW;
         int tileY = int(slot) / TILES_PER_ROW;
-        ivec2 texel = ivec2(tileX * TILE_W + ly * 8 + lx, tileY * TILE_H + lz);
+        ivec2 texel = ivec2(tileX * TILE_W + ly * LATTICE + lx, tileY * TILE_H + lz);
 
         // A = 0: la visibilidad de cielo todavia no se hornea (C2).
         //
@@ -322,7 +595,10 @@ void main() {
         // muestra a muestra; el far tier y el rebote, que son de CELDA de 8 bloques, solo hablan
         // donde el near tier calla). ESPEJO EXACTO: `OrganelliumField.referenceChecksum` (la sonda
         // compara el alfa tambien: `t.a << 24`).
-        uvec4 value = uvec4(r, g, b, covered * 255u);
+        // [DELTA] LUMINA 2.0 P1: EL ALFA ES EL NIVEL (0..15 escalado a 0..255), no la cobertura.
+        // `nivel > 0` ES "hay un emisor que alcanza" (== la cobertura de antes), asi que no se pierde
+        // nada: el far tier y el rebote siguen callando donde el near tier tiene nivel. (o_-)
+        uvec4 value = uvec4(r, g, b, (maxNivel * 255u) / 15u);
         imageStore(fieldA, texel, value);
         imageStore(fieldB, texel, value);
     }

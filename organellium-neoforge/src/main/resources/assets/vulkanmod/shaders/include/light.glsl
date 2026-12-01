@@ -22,6 +22,21 @@ vec4 sample_lightmap(sampler2D lightMap, ivec2 uv) {
 }
 
 vec4 sample_lightmap2(sampler2D lightMap, uint uv) {
+    // [DELTA] R0 (2026-11-24) **DE DONDE SALE ESTE `uv` (y por que 4 y 12 son los offsets).**
+    //
+    // La cadena, verificada en codigo:
+    //   1. vanilla `LightTexture.pack(block, sky)` = `block << 4 | sky << 20` (niveles 0..15).
+    //   2. el terreno usa `COMPRESSED_TERRAIN` (lo fija `RadiancePipeline`), asi que
+    //      `VertexBuilder.CompressedVertexBuilder` mete la luz en un SHORT:
+    //      `l = (short) (((light >>> 8) & 0xFF00) | (light & 0xFF))`
+    //      => el bloque queda en 4..7 y el cielo en 12..15.
+    //   3. ese short es el 4o de la POSICION, o sea `Position.a`, y llega al shader con EXTENSION DE
+    //      SIGNO (por eso a cielo y bloque llenos vale -1 y sus bits altos son unos).
+    //
+    // Puerta: `LightPackingTest` (ejecuta esa aritmetica y vigila los dos lados). OJO: en este
+    // formato NI 16..19 NI 20..23 son el cielo; 20..23 seria el offset del pack de vanilla SIN
+    // comprimir y 16..19 es parte de la extension de signo (coincide a cielo lleno, que es lo que
+    // me hizo perder una corrida). (x_x)
     const ivec2 lm = ivec2(bitfieldExtract(uv, 4, 4), bitfieldExtract(uv, 12, 4));
     //    const ivec2 lm = ivec2(uv >> 12, (uv >> 4) & 0xF);
     return texelFetch(lightMap, lm, 0);
@@ -39,7 +54,7 @@ vec4 sample_lightmap2(sampler2D lightMap, uint uv) {
 // General: "de noche toda la UI se oscurece"). Ignorando el eje ACA, el terreno no lee el bloque y
 // el texel de la UI queda intacto. (⌒‿⌒)
 vec4 sample_lightmap_sky(sampler2D lightMap, uint uv) {
-    return texelFetch(lightMap, ivec2(0, bitfieldExtract(uv, 12, 4)), 0);
+    return texelFetch(lightMap, ivec2(0, bitfieldExtract(uv, 12, 4)), 0);   // [DELTA] R0: cielo en 12..15
 }
 
 float block_brightness(vec3 normal) {

@@ -52,9 +52,9 @@ layout (std430, binding = 3) readonly buffer OccupancyData {
 };
 
 layout (push_constant) uniform ShadowPush {
-    uint orgSecX;
-    uint orgSecY;
-    uint orgSecZ;
+    int orgSecX;
+    int orgSecY;
+    int orgSecZ;
     uint range;       // el alcance del near tier (en bloques)
     uint count;       // cuantas entidades hay en el buffer
     float k;          // la atenuacion de la sombra (0 = sin sombra)
@@ -125,8 +125,8 @@ int shadowTile() {
 const int SILUETTE_RAYS = 16;
 
 // El tope de emisores por seccion (TIENE QUE SER IGUAL que en Java y en el horneado).
-const uint EMITTER_UINTS = 65u;
-const uint MAX_EMITTERS = 32u;
+const uint EMITTER_UINTS = 129u;   // [DELTA] S5-P1: 1 + 2*64 (SectionEmitters: 32 puntuales + 32 extendidos)
+const uint MAX_EMITTERS = 64u;      // [DELTA] S5-P1: PUNTUAL_MAX + EXTENDIDO_MAX
 
 // La oclusion, el anillo y el layout del atlas (compartidos con el horneado y el far tier).
 #include "organellium_occlusion.glsl"
@@ -184,7 +184,7 @@ void marcarBloque(vec3 p, float amount) {
     int TILE = shadowTile();
     ivec3 b = ivec3(floor(p));
     ivec3 sec = ivec3(orgSectionOf(b.x), orgSectionOf(b.y), orgSectionOf(b.z));
-    ivec3 org = ivec3(int(pc.orgSecX), int(pc.orgSecY), int(pc.orgSecZ));
+    ivec3 org = ivec3(pc.orgSecX, pc.orgSecY, pc.orgSecZ);
     ivec3 rel = sec - org;
     if (rel.x < 0 || rel.x >= BOX_X || rel.y < 0 || rel.y >= BOX_Y
             || rel.z < 0 || rel.z >= BOX_Z) {
@@ -199,8 +199,10 @@ void marcarBloque(vec3 p, float amount) {
         return;
     }
     int slot = orgRingSlot(sec);
-    int tileX = slot % TILES_PER_ROW;
-    int tileY = slot / TILES_PER_ROW;
+    // [DELTA] S4 (2026-11-20): SHADOW_TILES_ROW (32), no TILES_PER_ROW (16): el anillo tiene 1.024
+    // secciones y cada una necesita SU tile. Espejo de `organellium_shadow.glsl`.
+    int tileX = slot % SHADOW_TILES_ROW;
+    int tileY = slot / SHADOW_TILES_ROW;
     int slice = l.z;
     ivec2 texel = ivec2(tileX * TILE + (slice / GRID) * SUB + l.x,
                         tileY * TILE + (slice % GRID) * SUB + l.y);
@@ -242,7 +244,7 @@ void main() {
     //    vanilla) y solo se hace el march de oclusion del MEJOR: antes se hacia un march por
     //    emisor (4000 pasos por entidad) => ahora 1.
     // ---------------------------------------------------------------------------------------
-    ivec3 org = ivec3(int(pc.orgSecX), int(pc.orgSecY), int(pc.orgSecZ));
+    ivec3 org = ivec3(pc.orgSecX, pc.orgSecY, pc.orgSecZ);
     int range = int(pc.range);
     if (range < 4) {
         range = 4;

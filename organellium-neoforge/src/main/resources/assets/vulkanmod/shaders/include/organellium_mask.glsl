@@ -21,9 +21,23 @@ layout (std430, binding = ORG_MASK_BINDING) readonly buffer BakedMask {
     uint mask[];
 };
 
-/** El tile de este slot del anillo tiene dato valido (esta horneado y su contenido es el de ahora). */
+/**
+ * El tile de este slot del anillo tiene dato valido (esta horneado y su contenido es el de ahora).
+ *
+ * <p>[DELTA] S5-L128-fix (2026-11-23) **EL LIMITE ESTABA CABLEADO A 256 Y LA CAJA TIENE 8000.**</p>
+ *
+ * <p>Este `256` es de cuando el atlas era de 256 tiles. Con BOX=20 hay `SLOTS` = 8000, asi que
+ * `tileValido` respondia FALSE para 7744 de las 8000 secciones y los dos consumidores se apagaban en
+ * silencio: el COMPOSITO (`field_splat`) copiaba `baked = 0` y escribia CERO sobre el campo, y la GI
+ * (`field_gi`) leia el mismo cero. El sintoma fue exactamente el reporte del 23-11: "la luz es pura
+ * vanilla, sin color", porque el terreno lee el COMPOSITO y lo encontraba a cero (el atlas HORNEADO
+ * seguia bien: por eso la sonda leia el naranja de la antorcha). No daba un solo error.</p>
+ *
+ * <p>El limite sale de `SLOTS` (`organellium_atlas.glsl`), que este include EXIGE en alcance: los dos
+ * consumidores incluyen el atlas antes que esto. (o_O)</p>
+ */
 bool tileValido(int slot) {
-    if (slot < 0 || slot >= 256) {
+    if (slot < 0 || slot >= int(SLOTS)) {
         return false;
     }
     return (mask[slot >> 5] & (1u << uint(slot & 31))) != 0u;

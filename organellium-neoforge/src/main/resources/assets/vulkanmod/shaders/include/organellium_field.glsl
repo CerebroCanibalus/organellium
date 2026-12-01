@@ -35,20 +35,134 @@
 // de cada etapa). `u_OrgField` = la origen de la caja en BLOQUES relativa a la camara (los limites y el
 // fade); `u_OrgFieldSec` = la misma origen en SECCIONES DE MUNDO (el indice del anillo).
 
-const int ORG_BOX_X = 8;
-const int ORG_BOX_Y = 4;
-const int ORG_BOX_Z = 8;
+// [DELTA] LUMINA 2.0 (2026-11-18): LA LEY VIAJA CON EL CAMPO. `orgPropio` entrega nuestro aporte en
+// las unidades del TEXEL de vanilla y para eso necesita el acabado (`orgAcabadoBrillo`), que vive en
+// `organellium_ley.glsl`. Las doce variantes de ENTIDAD incluyen SOLO este fichero, asi que la ley tiene
+// que venir de aqui o `orgPropio` no compila (paso: tres shaders rotos con "no matching overloaded
+// function found"). La ley tiene guarda de include, asi que quien ya la incluye no la duplica. (o_-)
+#include "organellium_ley.glsl"
 
-// Media resolucion: 8 muestras por eje de seccion => 1 muestra cada 2 bloques. No es un compromiso: es
-// la resolucion EFECTIVA del smooth lighting de vanilla, que promedia 4 voxeles por vertice.
-const int FIELD_LATTICE = 8;
+// ESPEJO de `VoxelOccupancyBuffer.BOX_X/Y/Z`. [DELTA] S4 (2026-11-20): 16x4x16 secciones = +-128
+// bloques en XZ (antes 8x4x8 = +-64). Tiene que decir lo mismo en los tres sitios o el muestreo lee
+// OTRA seccion y el sintoma es "la luz esta desplazada". (x_x)
+//
+// [DELTA] S5-L128 (2026-11-23): SON DOS JUEGOS DE CONSTANTES Y ESTO SE PAGO. `BOX_*` vive en
+// `organellium_atlas.glsl` (los computes) y `ORG_BOX_*` aqui (el terreno y las entidades). Al subir
+// `BOX_Y` 4->16 se cambio el del atlas y NO este: el `ext` del shader seguia en 4 secciones (+-32
+// bloques) y el indice del anillo era `sy & 3`, que COLISIONA con una caja de 16 (dos secciones a 4 de
+// distancia caian en el mismo tile => luz de otra seccion). Sintoma medido: R=0 en el instrumento para
+// todo lo que estuviera a mas de 64 bloques del origen en Y, con el atlas correcto. La puerta
+// `SinEscaleraTest.losCuatroEspejosDeLaCajaDicenElMismoNumero` ahora compara ESTE fichero tambien. (x_x)
+const int ORG_BOX_X = 20;
+const int ORG_BOX_Y = 20;
+const int ORG_BOX_Z = 20;
 
-// Atlas 2D (1024 x 128 texeles). El vendor no tiene texturas 3D y no hacen falta: la grilla de L1 ya es
-// un atlas 2D y el shader ya sabe calcular el tile desde la posicion. Un tile = los 8 cortes de 8x8 de
-// la seccion, puestos en fila (por eso TILE_W = 64 y TILE_H = 8).
-const int TILE_W = 64;
-const int TILE_H = 8;
+// [DELTA] (2026-11-14) LA RESOLUCION DEL CAMPO: 16 muestras por eje de seccion = **1 muestra por
+// bloque**. Antes eran 8 (1 cada 2 bloques). El paso entre muestras es `SAMPLE_STEP` bloques y el
+// muestreo de abajo ya no interpola en X/Z cuando vale 1 (cada bloque tiene su muestra).
+const int FIELD_LATTICE = 16;
+const int FIELD_LATTICE_MASK = FIELD_LATTICE - 1;
+const int FIELD_LATTICE_LOG = 4;
+const int FIELD_SAMPLE_STEP = 16 / FIELD_LATTICE;
+
+// Atlas 2D (4096 x 256 texeles con lattice 16). El vendor no tiene texturas 3D y no hacen falta: la
+// grilla de L1 ya es un atlas 2D y el shader ya sabe calcular el tile desde la posicion. Un tile =
+// los `FIELD_LATTICE` cortes de `FIELD_LATTICE` x `FIELD_LATTICE` de la seccion, puestos en fila (por
+// eso TILE_W = LATTICE^2 y TILE_H = LATTICE).
+const int TILE_W = FIELD_LATTICE * FIELD_LATTICE;
+const int TILE_H = FIELD_LATTICE;
 const int TILES_PER_ROW = 16;
+
+const int FIELD_ATLAS_W = TILES_PER_ROW * TILE_W;
+// [DELTA] S3 (2026-11-20): LA ESCALERA/CUALQUIER COLA YA NO VIVE EN ESTE ATLAS. Sus filas
+// (`LADDER_ROWS`), su rejilla (64x64), la fila de direcciones y el tope de magnitud se han
+// borrado con el pase que las escribia. El atlas es SOLO el campo (`SLOTS` tiles). (o_-)
+
+const float ORG_TONO_FUERZA = 0.8;
+/** La luminancia (Rec. 709). Es la que se conserva al teñir: si se conserva la ENERGIA y no la
+ *  luminancia, la luz naranja (que pierde el azul) sale mas oscura y la penumbra se ve MARRON. (o_-) */
+const vec3 ORG_LUM = vec3(0.2126, 0.7152, 0.0722);
+
+/**
+ * [DELTA] (2026-11-16, noche 2) **LA MITAD QUE FALTABA PARA QUE EL COLOR LLEGUE**: el tono de un color de
+ * muestra, normalizado para que el canal mas fuerte valga 1. Sin dato devuelve BLANCO, que es neutro.
+ *
+ * <p>El atlas de la cola ya guarda tono+magnitud, pero la CAJA (`fld`) guarda el color PREMULTIPLICADO por
+ * la intensidad. Normalizar aqui lo convierte en el TONO de la muestra, que es lo que necesita el tinte y
+ * es EXACTO SEA CUAL SEA la intensidad: una muestra con 3/255 conserva su proporcion igual que una con
+ * 255/255. (⌒‿⌒)</p>
+ */
+vec3 orgTonoDe(vec3 rgb) {
+    float m = max(rgb.r, max(rgb.g, rgb.b));
+    return (m <= 1e-5) ? vec3(1.0) : rgb / m;
+}
+
+/**
+ * [DELTA] (2026-11-16, noche 2) **EL TINTE QUE NO OSCURECE**.
+ *
+ * <p>El defecto que reporto el General -"empieza a aparecer la luz tenue marron alrededor"- no era el color
+ * de la fuente: era la ARITMETICA. Multiplicar la luz por el tono crudo de una antorcha `(1, 0,62, 0,12)`
+ * tira el azul al 12 % => la energia baja un 35 % => en la penumbra, que ya es oscura, naranja + oscuro =
+ * MARRON. Y en el centro del charco, al reves: los tres canales a tope = CREMA/blanco.</p>
+ *
+ * <p>La forma correcta: teñir conservando la LUMINANCIA. Se divide el tono por su luminancia (la energia
+ * vuelve a 1) y NO se recorta por canal: recortar el canal dominante -el rojo de una antorcha pide 1,5-
+ * cambiaria la CROMATICIDAD, que es justo lo que hay que conservar (saldria crema). Dividir por un escalar
+ * deja las proporciones intactas, asi que el tono es EXACTAMENTE el de la fuente; lo que puede pasar de 1
+ * se recorta solo donde la superficie ya esta saturada (el centro del charco), no en la penumbra. El suelo
+ * del divisor (0,5) limita la compensacion a 2x para que un color muy saturado -la lava, luminancia
+ * 0,34- no pida multiplicar por 3. (⌒‿⌒)</p>
+ */
+vec3 orgTinte(vec3 hue, float fuerza) {
+    float lum = dot(hue, ORG_LUM);
+    vec3 comp = hue / max(lum, 0.5);
+    return mix(vec3(1.0), comp, fuerza);
+}
+
+/**
+ * [DELTA] (2026-11-17) **EL TINTE A DISTANCIA VUELVE, PERO CON EL COLOR DE LA FUENTE DOMINANTE**.
+ *
+ * <p>La version anterior (fuera de la caja, tono de la REJILLA) tenia dos defectos a la vez: (a) se
+ * apagaba por completo fuera de la caja -"se pierde totalmente el encanto", el General- y (b) cuando
+ * estaba, era el PROMEDIO de las fuentes de la celda: una antorcha + una lampara de redstone daban una
+ * media anaranjada para las dos, y "al alejarme se van a naranja todas".</p>
+ *
+ * <p>Ahora la rejilla guarda el color de la fuente que MAS aporta a esa celda (ver `orgTono` del kernel),
+ * no la media: una celda con una lampara blanca se tiñe de blanco y una con una antorcha de naranja. El
+ * color se mantiene a la distancia (que es el encanto) sin volver naranja lo que no lo es. Dentro de la
+ * caja manda la muestra de 1 bloque, que es exacta. (⌒‿⌒)</p>
+ */
+vec3 orgTonoLuz(vec4 fld) {
+    // [DELTA] S3 (2026-11-20): ya no hay cola que mezclar. El tono es el de la muestra del
+    // campo (la fuente dominante del horneado); fuera de la caja, el del lightmap de vanilla.
+    return orgTonoDe(fld.rgb);
+}
+
+/**
+ * [DELTA] (2026-11-17, noche 3) **EL HUECO SE FUE: LA AUTORIDAD ES LA COBERTURA.**
+ *
+ * <p>Aqui vivia `orgHueco`, una rampa sobre la luz de bloque de vanilla que decidia donde "cabia"
+ * nuestro campo. Nacio para un problema real (dos calculos del mismo fenomeno metidos con `max` dan la
+ * UNION de las dos sombras) pero la respuesta era mala en los dos sentidos: donde vanilla ya iluminaba
+ * el campo se apagaba, y en la penumbra se SUMABA a la luz teñida de vanilla -el anillo mas brillante
+ * que la fuente, medido en el arnes: 0,612 pegado a la antorcha y 0,832 a 5 bloques-. Y su peor efecto
+ * era conceptual: con `max` el campo NUNCA puede oscurecer, asi que la sombra que el march de oclusion
+ * ya calculaba era invisible -"las sombras se perdieron completamente", el General-. (x_x)</p>
+ *
+ * <p>La respuesta correcta estaba ya escrita en el alfa del atlas: la COBERTURA por muestra (ver
+ * `fieldSample` y `orgFieldMaskCaja`). Donde hay un emisor que alcanza la muestra, nuestro campo es la
+ * AUTORIDAD y su sombra es la verdad; donde no, la autoridad es vanilla. Sin rampas ni `max`: un
+ * `mix` por cobertura. (⌒‿⌒)</p>
+ */
+
+/**
+ * [DELTA] (2026-11-14) EL INDICE DE UNA CELDA DE LA COLA: `x + GRID*y + GRID*GRID_Y*z` (con GRID_Y = 1
+ * queda `x + 64*z`, porque no hay Y).
+ *
+ * <p>TIENE que ser el MISMO que usa `field_ladder.csh` (que escribe en `id` con el decode
+ * `x = id % GRID, y = (id/GRID) % GRID_Y, z = id/(GRID*GRID_Y)`). Con dos permutaciones distintas el
+ * muestreo lee otra celda y la cola parece vacia aunque el kernel escriba bien. (x_x)</p>
+ */
 
 /**
  * El ANILLO: el slot del atlas de una seccion de MUNDO. Es la MISMA formula en Java
@@ -56,10 +170,21 @@ const int TILES_PER_ROW = 16;
  * divergen, la luz cae en la seccion equivocada y el sintoma es "la luz esta corrida", que se
  * diagnostica mal. Las mascaras (`& BOX-1`) exigen que las cajas sean POTENCIAS DE 2.
  */
+int orgModCaja(int v, int m) {
+    // [DELTA] S5-L128: ver el comentario de `organellium_atlas.glsl`. Con BOX=20 el `& (BOX-1)`
+    // COLISIONA; este es el modulo que comparten Java (`Math.floorMod`) y los dos includes. (x_x)
+    // [DELTA] S5-V36 (2026-11-24): y NO se puede escribir como `v % m` + correccion de signo,
+    // porque en GLSL el `%` con un operando negativo es INDEFINIDO y el driver lo compila como
+    // resto sin signo (`-3 % 20` = 13). El multiplo grande hace el operando positivo y el resto
+    // queda bien definido. Medido y explicado en `organellium_atlas.glsl`. (x_x)
+    int t = v + m * 524288;
+    return t % m;
+}
+
 int orgRingSlot(ivec3 worldSec) {
-    int sx = worldSec.x & (ORG_BOX_X - 1);
-    int sy = worldSec.y & (ORG_BOX_Y - 1);
-    int sz = worldSec.z & (ORG_BOX_Z - 1);
+    int sx = orgModCaja(worldSec.x, ORG_BOX_X);
+    int sy = orgModCaja(worldSec.y, ORG_BOX_Y);
+    int sz = orgModCaja(worldSec.z, ORG_BOX_Z);
     return ((sy * ORG_BOX_Z) + sz) * ORG_BOX_X + sx;
 }
 
@@ -69,26 +194,136 @@ int orgRingSlot(ivec3 worldSec) {
  * `unexpected SAMPLE, expecting RIGHT_PAREN` (medido, costo 1 corrida: yo mismo escribi la lista de
  * reservadas en el plan y despues use una).
  */
-vec3 fieldSample(ivec3 worldSec, ivec3 ls) {
+vec4 fieldSample(ivec3 worldSec, ivec3 ls) {
     int slot = orgRingSlot(worldSec);
     int tileX = slot % TILES_PER_ROW;
     int tileY = slot / TILES_PER_ROW;
-    ivec2 texel = ivec2(tileX * TILE_W + ls.y * 8 + ls.x, tileY * TILE_H + ls.z);
+    ivec2 texel = ivec2(tileX * TILE_W + ls.y * FIELD_LATTICE + ls.x, tileY * TILE_H + ls.z);
     uvec4 t = texelFetch(Sampler6, texel, 0);
-    return vec3(t.rgb) / 255.0;
+    // [DELTA] (2026-11-17, noche 3) **EL ALFA SALE DE AQUI: ES LA COBERTURA** y era el dato que
+    // faltaba para que las sombras existieran. Lo escribe el horneado desde el principio
+    // (`covered * 255` en `field_bake.csh`: 1 = hay un emisor dentro del alcance de ESTA muestra,
+    // 0 = aqui no hay emisor que mande) y hasta hoy se tiraba a la basura: la composicion era
+    // `max(vanilla, campo)`, que por definicion NUNCA puede oscurecer => las sombras que el march de
+    // oclusion sí calcula eran invisibles. La cobertura es la AUTORIDAD por muestra: donde vale 1
+    // manda nuestro campo (con su sombra), donde vale 0 manda la luz de vanilla. (⌒‿⌒)
+    return vec4(vec3(t.rgb) / 255.0, float(t.a) / 255.0);
 }
 
 /**
- * El campo en un punto del mundo.
- *   rgb = la luz del campo (0 si no hay dato)
- *   a   = 1 DENTRO de la caja, 0 fuera, y en el BORDE un fade suave (0..1) => el paso a la luz de
- *         vanilla (fuera de la caja) no es un corte, es una transicion.
+ * [DELTA] (2026-11-16, tarde) **LA CELDA ES TONO + MAGNITUD**, no color premultiplicado.
  *
- * POR QUE EL FADE: el campo tiene un borde duro (la caja) y el motor de luz de vanilla tiene otro (los
- * 15 bloques de la antorcha). Si se cambian de golpe, se ve un ANILLO. Con el fade, la zona se
- * equlibra entre las dos autoridades y el anillo no existe.
+ * <p>`rgb` = el TONO de la luz normalizado (el canal mas fuerte a 255) y `a` = la magnitud sobre
+ * `LADDER_COLA_MAX`. El por que esta en `orgTono` del kernel: premultiplicado, una antorcha a 300 bloques
+ * aporta 1/255 y su naranja se colapsa a un nivel por canal; con el tono aparte, el color tiene 8 bits
+ * enteros a cualquier distancia. (⌒‿⌒)</p>
+ *
+ * <p>El TONO se interpola NORMALIZADO por el peso (asi en el borde de la rejilla se conserva el color y
+ * lo que se desvanece es la magnitud); la MAGNITUD se interpola SIN normalizar, a proposito, para que el
+ * borde de la ventana se apague en vez de acabar en una pared de luz.
+ *
+ * <p>[DELTA] (2026-11-19, T4-a) **EL PESO DEL TONO ES LA MAGNITUD: UNA CELDA VACIA NO TIENE COLOR, Y
+ * CONTARLA ES LAVARLO.** El kernel escribe `orgTono` = BLANCO `(1,1,1)` cuando la celda no tiene ninguna
+ * fuente (o su aporte es menor de 1e-6), porque el blanco es el neutro que no debe tinir nada. Pero esa
+ * celda blanca SI entraba en el promedio del muestreo bilineal con el mismo peso que una celda naranja, y
+ * entonces el color se iba al blanco justo donde el campo lejano importa: alrededor de una fuente aislada
+ * (1 celda encendida de 4 => 3 blancas) y en el borde de la ventana. Con una antorcha `(1,0.62,0.12)` y 3
+ * vecinas vacias el tono interpolado sale `(1,0.905,0.78)` -croma 0,18- en vez de `(1,0.62,0.12)`
+ * -croma 0,75 despues de `orgTinte`: **4,2x menos color**. Es el "a la lejania se pierde el color" del
+ * reporte. La interpolacion tiene que ponderar por lo que la celda APORTA (`w * magnitud`), que ademas es
+ * la mezcla correcta entre dos fuentes: manda la que mas ilumina el punto. (x_x)</p>
  */
+/**
+ * **EL CAMPO DE LA CAJA = EL NUCLEO**, y nada mas.
+ *   rgb = la luz del campo (0 fuera de la caja)
+ *   a   = COBERTURA * fade: 1 donde un emisor manda aqui (nuestro campo es la autoridad y su sombra
+ *         es la verdad), 0 donde no hay emisor que alcance (manda la luz de vanilla). El fade del
+ *         borde (8 bloques) se multiplica para que el cambio de autoridad en el borde de la caja sea
+ *         continuo.
+ *
+ * <p>[DELTA] (2026-11-16) **FUERA DE LA CAJA YA NO DEVUELVE LA REJILLA GRUESA COMO SUSTITUTA.** Ese era
+ * el bug de fondo del dia: al reemplazar el termino de bloque de vanilla por una rejilla de 16 bloques se
+ * tiraba a la basura el charco nitido de 15 bloques que vanilla ya tiene horneado en el vertice. De ahi
+ * "la luz se corta a muy poca distancia" y los mobs como agujeros oscuros. Ahora fuera de la caja manda
+ * el lightmap de vanilla (que es exacto a 1 bloque y NO se degrada con la distancia) y la rejilla entra
+ * SOLO como {@link #orgColaLuz} (lo que no existe en ningun otro sitio), sumandose. (x_x)</p>
+ */
+vec4 orgFieldMaskCaja(vec3 blockWorld);
+
+/**
+ * [DELTA] (2026-11-14) EL CAMINO DE LA GEOMETRIA: la caja. Es el del TERRENO.
+ *
+ * <p>[DELTA] (2026-11-16) Ahora es EXACTAMENTE la caja: la cola lejana se pide aparte con
+ * {@code orgColaLuz} y se SUMA. El nombre se mantiene para no romper los dos shaders de terreno, pero
+ * ya no hay dos contratos distintos: la niebla y el terreno leen la misma caja, y la diferencia es que el
+ * terreno ademas suma la cola. (o_-)</p>
+ */
+vec4 orgFieldMaskTerreno(vec3 blockWorld) {
+    return orgFieldMaskCaja(blockWorld);
+}
+
+/**
+ * [DELTA] (2026-11-14) EL CAMINO SIN PROFUNDIDAD: **SOLO LA CAJA** (la niebla, el debug y las entidades).
+ *
+ * <p><b>POR QUE LA NIEBLA NO SUMA LA COLA</b> (medido el 2026-11-14): la niebla es un efecto de PANTALLA
+ * y sus rayos cruzan medio mundo; con la luz lejana metida ahi, una lava a 110 bloques teñia el CIELO
+ * entero de naranja a medianoche (el A/B dio **84 % de los pixeles** cambiados). La niebla se queda con el
+ * nucleo (el aire que rodea al jugador) y la cola habla SOLO en la geometria. (o_-)</p>
+ */
+vec4 orgFieldMaskCerca(vec3 blockWorld) {
+    return orgFieldMaskCaja(blockWorld);
+}
+
+/** El camino viejo de una sola llamada (lo usan la niebla y el debug): solo la caja. (o_-) */
 vec4 orgFieldMask(vec3 blockWorld) {
+    return orgFieldMaskCerca(blockWorld);
+}
+
+/**
+ * [DELTA] LUMINA 2.0 P5 (2026-11-18) **EL CAMPO Y SU GRADIENTE EN LA MISMA PASADA, Y LA FRACCION
+ * CONTINUA.**
+ *
+ * <p><b>QUE CAMBIA RESPECTO DE AYER</b>: la fraccion dentro de la celda era `l - s0 * STEP`, que con
+ * `FIELD_SAMPLE_STEP == 1` es SIEMPRE 0 => de los 8 vecinos, 7 pesaban 0 y el campo se leia NEAREST:
+ * cada bloque era un escalon. Eso no era solo estetico: (a) el charco y el borde de la sombra salian
+ * escalonados aunque la penumbra del cono (P3) ya tuviera 5 niveles, y (b) un GRADIENTE de un campo
+ * escalonado no tiene direccion, asi que el `N.L` de las entidades (P5) no se podia calcular. Con
+ * `fract(rel)` los 8 taps son los de la interpolacion trilineal de verdad.</p>
+ *
+ * <p><b>EL GRADIENTE ES EXACTO, NO UNA DIFERENCIA FINITA</b>: la derivada de la interpolacion
+ * trilineal sale de los MISMOS 8 texeles que ya se leen -el peso de un corner para `d/dx` es
+ * `(dx==1 ? +1 : -1) * wy * wz`-, asi que la direccion no cuesta ni un fetch. Es lo que necesita P5:
+ * `N.L` contra el emisor dominante sin saber donde esta el emisor.</p>
+ *
+ * <p><b>OJO</b>: el `continue` por peso cero SIGUE valiendo para la LUZ (no leer 7 texeles), pero la
+ * DERIVADA necesita los 8 (en un vertice exactamente en la muestra, la derivada derecha es la de los
+ * corners con `dx == 1`). Ahora se leen los 8 siempre y se omite solo la suma nula. Coste: 8 fetches
+ * por vertice en vez de 1; es el precio de que el campo sea continuo y tiene su propia medida (fps en
+ * el A/B de P5). (o_O)</p>
+ */
+/**
+ * [DELTA] S5-P1b (2026-11-22): EL FADE DEL BORDE DE LA CAJA (1 dentro, 0 en el borde de 8 bloques),
+ * en UNA sola formula. La usan `orgCampoGrad` (para el alfa del campo) y la composicion del terreno
+ * (para entregar a vanilla en el borde). Dos copias del mismo numero es como se cuela la landmine 175.
+ * (⌒‿⌒)
+ */
+float orgFieldFade(vec3 blockWorld) {
+    if (u_OrgField.w <= 0.0) {
+        return 0.0;
+    }
+    vec3 rel = blockWorld - u_OrgField.xyz;
+    vec3 ext = vec3(float(ORG_BOX_X * 16), float(ORG_BOX_Y * 16), float(ORG_BOX_Z * 16));
+    if (rel.x < 0.0 || rel.y < 0.0 || rel.z < 0.0
+            || rel.x >= ext.x || rel.y >= ext.y || rel.z >= ext.z) {
+        return 0.0;
+    }
+    float edge = min(min(min(rel.x, ext.x - rel.x), min(rel.y, ext.y - rel.y)),
+                      min(rel.z, ext.z - rel.z));
+    return clamp(edge / 8.0, 0.0, 1.0);
+}
+
+vec4 orgCampoGrad(vec3 blockWorld, out vec3 grad, bool conGradiente) {
+    grad = vec3(0.0);
     if (u_OrgField.w <= 0.0) {
         return vec4(0.0);
     }
@@ -113,46 +348,211 @@ vec4 orgFieldMask(vec3 blockWorld) {
     // borde queda SIEMPRE del mismo lado.
     vec3 rel = blockWorld - u_OrgField.xyz;       // posicion del vertice relativa a la caja
     vec3 ext = vec3(float(ORG_BOX_X * 16), float(ORG_BOX_Y * 16), float(ORG_BOX_Z * 16));
-    if (rel.x < 0.0 || rel.y < 0.0 || rel.z < 0.0) {
+    // [DELTA] (2026-11-16) FUERA DE LA CAJA: CERO. La luz de ahi la pone el lightmap de vanilla (exacto a
+    // 1 bloque y sin degradacion por distancia) mas la cola (`orgColaLejana`), que suma el shader.
+    // Devolver aqui la rejilla gruesa era SUSTITUIR a vanilla: el charco nitido de 15 bloques se perdia.
+    if (rel.x < 0.0 || rel.y < 0.0 || rel.z < 0.0
+            || rel.x >= ext.x || rel.y >= ext.y || rel.z >= ext.z) {
         return vec4(0.0);
     }
-    if (rel.x >= ext.x || rel.y >= ext.y || rel.z >= ext.z) {
-        return vec4(0.0);              // fuera de la caja: sin dato => sin aporte (mejor que inventar luz)
-    }
     // Fade del borde: 8 bloques. Es lo que hace que la transicion campo -> vanilla sea continua.
-    float edge = min(min(min(rel.x, ext.x - rel.x), min(rel.y, ext.y - rel.y)),
-                      min(rel.z, ext.z - rel.z));
-    float fade = clamp(edge / 8.0, 0.0, 1.0);
+    // [DELTA] S5-P1b: la formula vive en `orgFieldFade` (la comparte la composicion del terreno).
+    float fade = orgFieldFade(blockWorld);
 
-    ivec3 l = ivec3(floor(rel + (1.0 / 4096.0)));  // el bloque DENTRO de la caja
-    ivec3 s0 = l >> 1;                             // indice de la muestra (2 bloques cada una)
-    // La fraccion dentro de la CELDA de 2 muestras: la muestra vive en el bloque PAR de la celda =>
-    // la fraccion es (l & 1) / 2. OJO: la fraccion SUB-bloque del vertice NO se usa (la malla es de
-    // 2 bloques: el campo se interpola entre muestras, no dentro del bloque).
-    vec3 fr = vec3(l - (s0 << 1)) * 0.5;
+    // [DELTA] LUMINA 2.0 P5-bis (2026-11-18): **LAS MUESTRAS ESTAN EN EL CENTRO DEL BLOQUE.**
+    //
+    // Sin este medio bloque, la interpolacion trilineal NO INTERPOLA NADA en el terreno: los vertices
+    // del terreno caen en posiciones ENTERAS (las esquinas de los bloques) y `fract(rel)` vale 0, asi
+    // que el vertice lee UN texel y el campo sigue siendo NEAREST. Medido en el A/B de P5: el terreno
+    // no se movio (-0,5 % en las regiones sin entidades) porque `fr` era exactamente 0.
+    //
+    // Corrigiendo el origen de la rejilla (la muestra describe el bloque, o sea su CENTRO) el vertice
+    // de una esquina cae entre las 4 muestras de alrededor con fraccion 0,5 y ahi si interpola: el
+    // borde del charco y el escalon de la penumbra pasan de 1 bloque a una rampa.
+    //
+    // LIMITE CONOCIDO (medido): donde el BRICK manda (P2, 62,5 % de la superficie) el vertice lee UN
+    // texel del brick => ahi sigue siendo nearest. Para que el suavizado llegue a todo, el brick tiene
+    // que interpolarse DENTRO de si mismo (8 taps de su propio tile, con el borde 7->0 que es otro
+    // brick): esta anotado y no hecho.
+    vec3 relMuestra = rel - vec3(0.5);
+    ivec3 l = ivec3(floor(relMuestra + (1.0 / 4096.0)));  // el bloque DENTRO de la caja
+    // [DELTA] (2026-11-14) EL PASO ENTRE MUESTRAS ES `FIELD_SAMPLE_STEP` BLOQUES (1 con lattice 16,
+    // 2 con lattice 8). El indice de la muestra y la fraccion dentro de la celda salen de el.
+    ivec3 s0 = l / FIELD_SAMPLE_STEP;              // indice de la muestra
+    // [DELTA] LUMINA 2.0 P5 (2026-11-18): **LA FRACCION CONTINUA.** Era
+    // `vec3(l - s0 * FIELD_SAMPLE_STEP) / STEP`, que con STEP = 1 es exactamente 0 => 7 de los 8
+    // pesos valian 0 y el campo se leia NEAREST (escalones de un bloque). `rel - l` es `fract(rel)`
+    // (la `l` ya salio de un floor) y con STEP = 2 sigue dando la fraccion dentro de la celda.
+    vec3 fr = clamp((relMuestra - vec3(s0 * FIELD_SAMPLE_STEP)) / float(FIELD_SAMPLE_STEP), 0.0, 1.0);
+    // [DELTA] LUMINA (2026-11-30): **CUANTOS TAPS SE LEEN** (`organellium.light.field.taps`).
+    //
+    // POR QUE EXISTE (MEDIDO, A/B sin tope de fps en `organellium-luz/build/lagA..lagF`): el campo
+    // cuesta +10,00 ms por frame y es TODO trabajo por vertice del terreno -mirando al cielo el frame
+    // vale 3,38 ms, igual que con el campo apagado, y `splat`/`blur`/horneado valen 0-. Con la rejilla
+    // centrada (`rel - 0.5`, P5-bis) `fr` vale 0,5 en los tres ejes, asi que los 8 corners pesan 0,125
+    // y NINGUNO cae en el `continue` de peso cero: el vertice paga 8 `texelFetch` contra un atlas de
+    // 131 MB. Ajustar `fr` a 0/1 colapsa los pesos a UN corner y los otros 7 mueren ANTES del fetch.
+    //
+    // 8 = trilineal (IDENTIDAD: el `if` no se ejecuta, ni un pixel cambia). 4 = nearest en Y (las
+    // caras horizontales son las que mas se ven y su interpolacion vive en el plano XZ). 1 = nearest
+    // en los tres ejes.
+    //
+    // SOLO con `conGradiente == false`: la DERIVADA de las entidades (`orgDireccionEmisor`) necesita
+    // los 8 corners con su peso real, y las entidades son pocas. (x_x)
+#ifdef ORG_TAPS_VERTICE
+    if (!conGradiente && u_OrgTaps.x < 7.5) {
+        fr.y = step(0.5, fr.y);
+        if (u_OrgTaps.x < 3.5) {
+            fr.x = step(0.5, fr.x);
+            fr.z = step(0.5, fr.z);
+        }
+    }
+#endif
     // La seccion de MUNDO de la caja (exacta: la CPU la pasa en secciones, no en bloques).
     ivec3 originSec = ivec3(u_OrgFieldSec.xyz);
     vec3 light = vec3(0.0);
+    float cobertura = 0.0;
+    // Los acumuladores del GRADIENTE (la derivada de la interpolacion, ver la cabecera).
+    vec3 sumaGrad = vec3(0.0);
+    float wx0 = 1.0 - fr.x;
+    float wy0 = 1.0 - fr.y;
+    float wz0 = 1.0 - fr.z;
     for (int dz = 0; dz <= 1; dz++) {
         for (int dy = 0; dy <= 1; dy++) {
             for (int dx = 0; dx <= 1; dx++) {
-                float w = (dx == 0 ? 1.0 - fr.x : fr.x)
-                        * (dy == 0 ? 1.0 - fr.y : fr.y)
-                        * (dz == 0 ? 1.0 - fr.z : fr.z);
+                float wx = (dx == 0) ? wx0 : fr.x;
+                float wy = (dy == 0) ? wy0 : fr.y;
+                float wz = (dz == 0) ? wz0 : fr.z;
+                float w = wx * wy * wz;
+                // [DELTA] LUMINA 2.0 P5-bis (2026-11-18): **EL TERRENO VUELVE A LEER 1 TEXEL.**
+                //
+                // El gradiente obliga a leer los 8 corners (la derivada derecha vive en los de peso
+                // cero), pero SOLO LAS ENTIDADES lo usan. `conGradiente` es un LITERAL en cada sitio
+                // de llamada (`false` en el terreno y la niebla, `true` en `orgDireccionEmisor`), asi
+                // que el compilador lo pliega y el terreno se salta los corners de peso nulo como
+                // antes: con `fr ~ 0` (los vertices del terreno caen en posiciones enteras) eso es 1
+                // fetch de 8. Medido: el terreno queda IDENTICO (el A/B de P5 dio -0,5 % en las
+                // regiones sin entidades).
+                if (!conGradiente && w <= 0.0) {
+                    continue;
+                }
                 // La muestra vecina puede caer en OTRA seccion (y con el anillo, en otro tile del
                 // atlas) => su seccion de mundo se recalcula aqui, no se hereda.
-                ivec3 smp = s0 + ivec3(dx, dy, dz);
-                ivec3 boxSec = smp >> 3;             // la seccion dentro de la caja (0..BOX-1)
-                ivec3 ls = smp & 7;
-                light += w * fieldSample(originSec + boxSec, ls);
+                // [DELTA] LUMINA 2.0 P5-bis (2026-11-18): EL CORNER SE QUEDA DENTRO DE LA CAJA.
+                //
+                // Con la rejilla centrada (medio bloque) un vertice de la PRIMERA esquina de la caja da
+                // `l = -1` y uno de la ultima da `l = ultimo`, y el corner +1 se sale. Sin este clamp
+                // se leeria la seccion VECINA DEL ANILLO -que en el atlas es OTRA seccion del mundo-:
+                // luz ajena en el borde de la caja. Con el clamp, el borde EXTIENDE su propia muestra
+                // (el valor se mantiene) y el `fade` de 8 bloques lo entrega a vanilla de todos modos.
+                ivec3 tope = ivec3(ORG_BOX_X, ORG_BOX_Y, ORG_BOX_Z) * FIELD_LATTICE - 1;
+                ivec3 smp = clamp(s0 + ivec3(dx, dy, dz), ivec3(0), tope);
+                ivec3 boxSec = smp >> FIELD_LATTICE_LOG;   // la seccion dentro de la caja (0..BOX-1)
+                ivec3 ls = smp & FIELD_LATTICE_MASK;
+                vec4 m = fieldSample(originSec + boxSec, ls);
+                if (w > 0.0) {
+                    light += w * m.rgb;
+                    // [DELTA] (2026-11-17, noche 3) LA COBERTURA, con el MISMO peso que la luz: es lo
+                    // que convierte la caja en AUTORIDAD en vez de un aporte que se suma. Sin ella el
+                    // `max` tapaba la sombra que el march de oclusion ya calculaba. (x_x)
+                    cobertura += w * m.a;
+                }
+                // [DELTA] LUMINA 2.0 P5 (2026-11-18): LA DERIVADA. El peso de este corner en `d/dx` es
+                // `(dx == 1 ? +1 : -1) * wy * wz`; idem en Y y Z. Se calcula SIEMPRE que se pida (con
+                // `w == 0` tambien: en un vertice justo en la muestra, la derivada derecha vive en esos
+                // corners). (o_-)
+                if (conGradiente) {
+                    float lum = dot(m.rgb, ORG_LUM);
+                    sumaGrad.x += ((dx == 0) ? -1.0 : 1.0) * wy * wz * lum;
+                    sumaGrad.y += ((dy == 0) ? -1.0 : 1.0) * wx * wz * lum;
+                    sumaGrad.z += ((dz == 0) ? -1.0 : 1.0) * wx * wy * lum;
+                }
             }
         }
     }
-    return vec4(light, fade);
+    // [DELTA] (2026-11-16) AQUI ESTABA `max(caja, orgLadder(rel))` y ya no: la cola NO es "el suelo de la
+    // luz" que tapa lo que la caja no llega. Ahora son dos piezas de la misma ley (nucleo + cola) y cada
+    // una la aplica quien la tiene: la caja aqui, la cola en el shader que la suma. Mezclarlas en esta
+    // funcion era lo que obligaba a que la cola fuera "casi la luz entera" para tapar huecos, y de ahi el
+    // cubo y el velo. (⌒‿⌒)
+    // [DELTA] (2026-11-14) EL ALFA ES `fade`: es la autoridad de NUESTRA caja contra el lightmap de
+    // vanilla dentro del borde. (Era 1.0 por error y rompia la composicion en TODO el interior.)
+    // [DELTA] (2026-11-17, noche 3) Y DESDE HOY ES `cobertura * fade`, no solo `fade`: la cobertura
+    // por muestra dice donde manda nuestro campo, y el fade del borde dice como se entrega esa
+    // autoridad a vanilla al llegar al limite de la caja. (⌒‿⌒)
+    // [DELTA] LUMINA 2.0 P5 (2026-11-18): el gradiente se ESCALA por el fade para que en el borde de
+    // la caja la direccion se apague a la vez que la autoridad (si no, un mob en el limite recibiria
+    // un `N.L` de un campo que ya casi no manda).
+    grad = sumaGrad * fade;
+    return vec4(light, clamp(cobertura, 0.0, 1.0) * fade);
+}
+
+/** El cuerpo de siempre: la caja, sin pedir el gradiente. (o_-) */
+vec4 orgFieldMaskCaja(vec3 blockWorld) {
+    vec3 ignorado;
+    // LITERAL `false`: el terreno y la niebla NO usan el gradiente => no pagan sus 8 texeles.
+    return orgCampoGrad(blockWorld, ignorado, false);
+}
+
+/**
+ * [DELTA] LUMINA 2.0 P5 (2026-11-18): **LA DIRECCION DEL EMISOR DOMINANTE, SIN SABER DONDE ESTA.**
+ *
+ * <p>El campo es la irradiancia; su GRADIENTE apunta hacia donde la luz viene (la irradiancia sube
+ * al acercarse a la fuente). Es exacto para la interpolacion trilineal y no cuesta ni un fetch: sale
+ * de los 8 texeles que ya se leen. Devuelve el vector unitario en el MISMO espacio que la posicion
+ * que se le pasa (relativa a la camara = mundo sin rotar, que es el espacio del atributo `Normal` de
+ * los modelos). Devuelve (0,0,0) cuando no hay direccion fiable: fuera de la caja, sin autoridad, o
+ * en el pico del charco (gradiente nulo) - ahi manda el ambiente y el llamante no toca nada.</p>
+ */
+vec3 orgDireccionEmisor(vec3 camRelBlock) {
+    vec3 g = vec3(0.0);
+    vec4 c = orgCampoGrad(camRelBlock, g, true);
+    if (c.a <= 0.02) {
+        return vec3(0.0);
+    }
+    float len2 = dot(g, g);
+    if (len2 < 1.0e-12) {
+        return vec3(0.0);
+    }
+    return g * inversesqrt(len2);
+}
+
+/**
+ * [DELTA] LUMINA 2.0 P5 (2026-11-18): EL DIFUSO POR CARA CONTRA EL EMISOR DOMINANTE (G7).
+ *
+ * <p>Antes la entidad recibia el campo PLANO: la cara que mira a la antorcha y la que le da la
+ * espalda tenian el mismo brillo, y por eso un mob parecia de plastico. Ahora la cara que NO ve la
+ * fuente se queda al 10 % de nuestro aporte y la que la ve al 100 %. Solo se aplica a NUESTRO termino
+ * (`orgPropio`): el del cielo y el de la luz de bloque de vanilla no se tocan, porque su sombreado ya
+ * lo hace vanilla (y multiplicarlo dos veces fue el bug de "las entidades estan bugeadas de luz").</p>
+ *
+ * <p>DEVUELVE 1.0 (inerte) cuando no hay direccion fiable o el modelo no trae normal: el kill-switch
+ * es la geometria, no un flag - si el `Normal` no llega, esto no hace NADA y el shader queda como
+ * ayer.</p>
+ */
+float orgDifusoEntidad(vec3 camRelBlock, vec3 normal) {
+    float n2 = dot(normal, normal);
+    if (n2 < 1.0e-8) {
+        return 1.0;                       // modelo sin normal: inerte
+    }
+    vec3 dir = orgDireccionEmisor(camRelBlock);
+    if (dot(dir, dir) < 0.5) {
+        return 1.0;                       // sin direccion (fuera de la caja / charco plano): inerte
+    }
+    float ndl = dot(normal * inversesqrt(n2), dir);
+    // 0,55 de ambiente + 0,45 direccional: la cara opuesta queda al 10 % y la que mira a la fuente
+    // al 100 % (no se SUMA nada: esto solo puede reducir, nunca superar a la fuente -> G8 intacta).
+    return clamp(0.55 + 0.45 * ndl, 0.0, 1.0);
 }
 
 /**
  * [DELTA] P0 (2026-10-20): RECORTA LA LUZ AL PRESUPUESTO CONSERVANDO EL HUE.
+ *
+ * <p>[DELTA] (2026-11-17, noche 8) <b>YA NO SE USA EN LA COMPOSICION</b>: `orgPropio` la llamaba con
+ * `room = 1 - cielo` y eso era el "el charco se ve apagado" (medido: 0,721 contra 0,976 de vanilla en
+ * el centro). Vanilla no recorta el bloque para que "quepa" antes del cielo: suma los dos y satura al
+ * final (`clampColor`). Se conserva porque es la unica forma probada de recortar SIN correr el hue, y
+ * puede volver si algun dia se quiere un modo "sin saturacion". (o_-)</p>
  *
  * EL PROBLEMA que arregla: la composicion hacia `min(fld.rgb, room)`, con `room = 1 - cielo`. El
  * recorte es POR CANAL: con cielo de dia `room` es pequeno (~0,2) y el canal MAS FUERTE se recorta
@@ -174,4 +574,97 @@ vec3 orgScaleToBudget(vec3 v, vec3 budget) {
     float b = min(budget.r, min(budget.g, budget.b));
     float s = (b >= m) ? 1.0 : (b / m);
     return v * s;
+}
+
+/**
+ * [DELTA] (2026-11-17, noche 4) **LA GANANCIA DEL TERMINO DE BLOQUE DE VANILLA: 2,0.**
+ *
+ * <p>MEDIDO en el arnes con un perfil RADIAL alrededor de una antorcha (ON - OFF, luma): nuestro charco
+ * estaba **0,109 mas oscuro** que vanilla a 5 bloques y 0,027 a 1 bloque, y en cambio las dos cosas
+ * parecian iguales a 2-3 bloques. Dos errores del mismo signo se tapaban en el centro (donde los dos
+ * saturan) y se sumaban en el borde.</p>
+ *
+ * <p>LA FUENTE (vanilla, `build/_extract/.../LightTexture.java`):
+ * <pre>
+ *   // tick(): un paseo aleatorio de media CERO
+ *   blockLightRedFlicker += (random()-random())*random()*random()*0.1;   blockLightRedFlicker *= 0.9;
+ *   ...
+ *   float f7 = this.blockLightRedFlicker + 1.5F;          // 1,5 +- 0,03
+ *   float f9 = getBrightness(dimensionType, nivel) * f7;  // getBrightness ya es notGamma(nivel/15)
+ *   ...
+ *   clampColor(vector3f1);
+ * </pre>
+ * O sea: vanilla **multiplica la tabla por 1,5** (y satura a 1). El `blockLightRedFlicker` es un paseo
+ * aleatorio de MEDIA CERO (se retroalimenta con 0,9), asi que la ganancia estable es 1,5 y no 2,0: un
+ * primer intento con 2,0 dejaba el charco un tercio mas brillante que vanilla. Nuestro horneado escribe
+ * la tabla PURA (`notGamma(nivel/15)`, que es lo correcto: el parpadeo de la antorcha no entra en el
+ * byte), asi que la ganancia va en la COMPOSICION, que es donde se declara la misma unidad que el
+ * lightmap. Sin ella, la composicion por cobertura sustituia la luz de vanilla por una 1,5x mas oscura:
+ * eso era el "solo hemos empeorado la calidad". (x_x)</p>
+ *
+ * <p>La ganancia NO se aplica al canal de cielo (no lo toca nadie) ni a la cola (`orgColaRgb`, que trae
+ * su propio tope `LADDER_COLA_MAX` calibrado en estas mismas unidades).</p>
+ */
+const float ORG_GANANCIA = 1.5;
+
+/**
+ * Nuestro aporte de bloque **EN LAS UNIDADES DEL TEXEL DE VANILLA**: curva x ganancia x acabado.
+ *
+ * <p>[DELTA] LUMINA 2.0 (2026-11-18) **AQUI FALTABA EL ACABADO, Y COSTABA UN FACTOR 3.** Esto devolvia
+ * `min(nucleo*1.5, 1)`, o sea la tabla PURA, mientras que lo que se ve en pantalla es la tabla **con los
+ * dos pasos a gris y la opcion de brillo** (`orgAcabadoBrillo`, `LightTexture:151-155`). Vanilla no
+ * entrega la tabla: entrega la tabla acabada. MEDIDO en la escena `sala` (GI apagada, antorcha de nivel
+ * 14): a 10 bloques vanilla 0,408 contra nuestros 0,139, y en el borde de la luz 6x de diferencia, que es
+ * el charco que "muere a 4-5 bloques".</p>
+ *
+ * <p><b>Y SE LE RESTA EL SUELO</b>: el suelo de gris (0,1371 con el brillo por defecto) YA viene en el
+ * termino de cielo del lightmap, que viaja aparte. Sin la resta, el suelo se contaria dos veces y una
+ * sombra no seria negra: la sala entera subiria un escalon de ambiente que vanilla no tiene.</p>
+ */
+vec3 orgPropio(vec3 nucleo) {
+    // [DELTA] LUMINA 2.0 (2026-11-19, T5) **EL ESCALAR DE ENERGIA: AQUI, NO EN EL COLOR.**
+    //
+    // EL DEFECTO (reporte del General, 19-11): "las antorchas son casi verdosas, no anaranjadas".
+    // La compensacion de luminancia vivia en el COLOR EMPAQUETADO (`PaseLuz.tonoCompensado255`), que
+    // divide el color por su luma para devolverle la energia de vanilla. En FLOTANTE eso es un escalar
+    // y no toca el tono, pero el color viaja en 8 BITS: la antorcha (255,158,31) compensada pide
+    // (384,238,46) y el recorte por canal deja (255,238,46) => el verde sube del 62 % al 93 % del rojo
+    // y la luz sale AMARILLA (matiz 31 grados -> 55). Medido en el log del cliente: `torch ->
+    // rgb=(1.0, 0.619, 0.1197)` y lo que llegaba al shader era `(1.0, 0.93, 0.18)`. Ningun grado de
+    // libertad del color puede subir su energia Y conservar sus proporciones dentro de un byte.
+    //
+    // LA FORMA CORRECTA: el color del emisor viaja PURO (es la cromaticidad de su textura, el 100 % del
+    // color de la fuente) y la energia se devuelve con un ESCALAR en la composicion, donde hay rango de
+    // sobra: `k = max(canal) / luma` es exactamente `1/luma(color)` (el `i` de la muestra se cancela) y
+    // multiplica los TRES canales por lo mismo, asi que el tono no se mueve. El tope 2,0 es el mismo
+    // suelo de 0,5 de `PaseLuz.compensa`: una fuente casi monocromatica no se amplifica sin freno.
+    //
+    // Y NO se duplica con `ORG_GANANCIA`: aquella es el 1,5 de vanilla (`blockLightRedFlicker + 1.5`),
+    // un factor del LIGHTMAP que va despues; esta es la energia que el color se llevaba por delante.
+    float lum = dot(max(nucleo, vec3(0.0)), ORG_LUM);
+    float mx = max(nucleo.r, max(nucleo.g, nucleo.b));
+    float k = (lum > 1e-5) ? clamp(mx / lum, 1.0, 2.0) : 1.0;
+    vec3 c = min(max(nucleo, vec3(0.0)) * (k * ORG_GANANCIA), vec3(1.0));
+    return max(orgAcabadoBrillo(c) - vec3(ORG_LEY_SUELO), vec3(0.0));
+}
+
+// [DELTA] LUMINA 2.0 P1 (2026-11-18): AQUI VIVIA orgRampaAutoridad (luma/(luma + 0,02)) Y SE
+// FUE. Medía cuanta SENAL hay, que era el arreglo correcto para los emisores de nivel bajo, pero
+// tenia el defecto del max: en el muro la luma es 0, la autoridad caia a 0 y volvia a mandar
+// vanilla => LA SOMBRA DESAPARECIA otra vez. La autoridad de LUMINA 2.0 es una rampa sobre el NIVEL
+// (smoothstep(0, 0,10, fld.a) en 	errain.vsh), que vale 0 solo cuando no hay emisor que alcance:
+// el muro conserva el nivel (se marca antes del march de oclusion) y por lo tanto conserva la
+// autoridad, que es justo lo que hace visible la sombra. Ver AutoridadContinuaTest. (x_x)
+
+
+/**
+ * [DELTA] (2026-11-17) **PLENA LUZ: LA GUI, EL ITEM EN LA MANO Y TODO LO FULL-BRIGHT NO LLEVAN CAMPO.**
+ *
+ * <p>El lightmap de vanilla vale (1,1,1) EXACTO ahi (255/255, <code>LightTexture.FULL_BRIGHT</code>),
+ * asi que la comparacion no necesita umbral que calibrar. En la GUI el termino de bloque es cero y el
+ * campo solo metia su color encima: los objetos del inventario salian anaranjados y brillosos, y el
+ * sintoma crecia al acercarse a una luz (era la cola y la caja leidas en la posicion de la camara). (o_-)</p>
+ */
+bool orgPlenaLuz(vec3 full, vec3 sky) {
+    return min(full.r, min(full.g, full.b)) >= 1.0 && min(sky.r, min(sky.g, sky.b)) >= 1.0;
 }

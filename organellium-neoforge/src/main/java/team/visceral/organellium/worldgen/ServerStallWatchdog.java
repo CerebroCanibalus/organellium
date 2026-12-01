@@ -71,6 +71,17 @@ public final class ServerStallWatchdog {
     private volatile long lastDumpNanos;
     private volatile long lastDumpWaitMs;
 
+    // [DELTA] (2026-11-24) **EL OTRO ATASCO: EL SPAWN.** `check()` solo mira la espera de `getChunk`,
+    // y el cuelgue que costo la tarde NO esta ahi: el server esta en
+    // `prepareLevels -> while (getTickingGenerated() < 529) waitUntilNextTick()`, o sea pidiendo
+    // chunks TICKING que nadie produce. Todos los hilos en park, CPU a 0 y el watchdog callado
+    // (porque `serverThreadIsInsideGetChunk` da false y ademas resetea el estado). Aqui se vigila
+    // ese otro bucle por su marcador propio: el mundo NO ha tickeado todavia (`getTickCount()==0`)
+    // y `getTickingGenerated()` no se mueve. (x_x)
+    private volatile int spawnUltimoTicking = -1;
+    private volatile long spawnUltimoAvance;
+    private volatile long spawnUltimoVolcado;
+
     private ServerStallWatchdog() {
     }
 
@@ -103,6 +114,7 @@ public final class ServerStallWatchdog {
             }
             try {
                 check();
+                checkSpawnPrep();
             } catch (Throwable t) {
                 // El watchdog NUNCA puede tumbar el juego: es un instrumento.
                 LOGGER.warn("[Watchdog] fallo interno (ignorado): {}", t.toString());
@@ -138,7 +150,73 @@ public final class ServerStallWatchdog {
         dump(st, waitMs);
     }
 
-    /** ¿El server thread esta dentro de `getChunk` (o del `managedBlock` que cuelga de el)? */
+        /**
+     * [DELTA] (2026-11-24) EL ATASCO DEL SPAWN, convertido en linea de log.
+     *
+     * <p>Marcador, sin mixin y sin tocar el server thread: el mundo aun no ha tickeado
+     * ({@code getTickCount() == 0}) y {@code getTickingGenerated()} no se mueve. Eso es exactamente
+     * el bucle de {@code prepareLevels}. Se publica lo mismo que el otro volcado (tareas, pool, area
+     * lock, futures, pipeline) porque el veredicto es el mismo: alguien tiene que producir esos
+     * chunks y no los produce nadie. (o_-)</p>
+     */
+    private void checkSpawnPrep() {
+        net.minecraft.server.MinecraftServer server =
+                net.neoforged.neoforge.server.ServerLifecycleHooks.getCurrentServer();
+        if (server == null || server.getTickCount() != 0) {
+            this.spawnUltimoTicking = -1;
+            return;
+        }
+        net.minecraft.server.level.ServerLevel ow;
+        try {
+            ow = server.overworld();
+        } catch (Throwable t) {
+            return;
+        }
+        if (ow == null) {
+            this.spawnUltimoTicking = -1;
+            return;
+        }
+        int ticking = ow.getChunkSource().getTickingGenerated();
+        long ahora = System.nanoTime();
+        if (ticking != this.spawnUltimoTicking) {
+            this.spawnUltimoTicking = ticking;
+            this.spawnUltimoAvance = ahora;
+            return;
+        }
+        if (this.spawnUltimoAvance == 0) {
+            this.spawnUltimoAvance = ahora;
+            return;
+        }
+        long paradoMs = (ahora - this.spawnUltimoAvance) / 1_000_000L;
+        if (paradoMs < THRESHOLD_MS) {
+            return;
+        }
+        if (this.spawnUltimoVolcado != 0 && (ahora - this.spawnUltimoVolcado) < 30_000_000_000L) {
+            return;
+        }
+        this.spawnUltimoVolcado = ahora;
+        ChunkDispatchStats ds = ChunkDispatchStats.getInstance();
+        long[] hist = ds.taskPhaseHistogram();
+        LOGGER.warn("[Watchdog] ATASCO EN EL SPAWN: {} ms sin avanzar con tickingGenerated={}"
+                        + " (el server espera ~529 chunks TICKING en prepareLevels)",
+                paradoMs, ticking);
+        LOGGER.warn("[Watchdog]   cargados={} | tareas: created={} alive={} | fase[creada={}"
+                        + " despachada={} servida={} cancelada={}] encoladas={}",
+                ow.getChunkSource().getLoadedChunksCount(),
+                ds.tasksCreatedCount(), ds.tasksAliveCount(),
+                hist[0], hist[1], hist[2], hist[3], ds.enqueuePendingCount());
+        LOGGER.warn("[Watchdog]   pool: {} | areaLock: {} | pendingFutures={}",
+                WorldgenPhaseOffloader.getInstance().poolSummary(),
+                ChunkAreaLock.telemetry(),
+                PendingPhaseFutures.getInstance().size());
+        LOGGER.warn("[Watchdog]   pipeline: {}", ServerChunkPipeline.getInstance().report());
+        LOGGER.warn("[Watchdog]   VEREDICTO: nadie produce los chunks del spawn. Si `tareas` tiene"
+                + " encoladas>0 con alive=0 es una TAREA PERDIDA; si `pool` esta a 0 y `areaLock`"
+                + " bloqueado, es el cerrojo del area; si encoladas=0 y alive=0, el pedido no llego"
+                + " al pipeline (banco: usa la cantera de mundo ya generado)");
+    }
+
+/** ¿El server thread esta dentro de `getChunk` (o del `managedBlock` que cuelga de el)? */
     private static boolean serverThreadIsInsideGetChunk(ServerChunkWaitState st) {
         MinecraftServer server = st.server();
         if (server == null) {

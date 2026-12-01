@@ -237,4 +237,41 @@ class NivelesLodTest {
                 new int[]{ArbolLod.ladoBloques(0), ArbolLod.ladoBloques(4)});
         assertEquals(NivelesLod.LADO_NIVEL_0, ArbolLod.LADO_NIVEL_0);
     }
+
+    /**
+     * [DELTA] (2026-11-14) EL ALCANCE FIJO: el anillo se paga con SU coste, no con la cuota del 30 %.
+     *
+     * <p>Es la pieza que convierte el alcance en una decision de producto (la vista, la niebla) en
+     * vez de una consecuencia de la arena. El test fija las dos mitades: (a) con un radio que cabe,
+     * el reparto le da EXACTAMENTE el coste de ese anillo, (b) con un radio que no cabe, el radio
+     * BAJA (un alcance impagable degrada a menos distancia, nunca a un borde sin geometria). (o_O)</p>
+     */
+    @Test
+    void elAlcanceFijoPagaSuPropioAnilloYSeEncogeSiNoCabe() {
+        long presupuesto = 10_000_000L;
+        int nivel = 2;
+        int radio = 3;
+        long costeAnillo = (2L * radio + 1L) * (2L * radio + 1L) * NivelesLod.costeTipico(nivel);
+
+        assertEquals(radio, NivelesLod.radioAnillo(presupuesto, nivel, radio), "el radio pedido cabe");
+
+        long[] tope = NivelesLod.repartir(presupuesto, nivel, radio);
+
+        assertEquals(costeAnillo, tope[nivel],
+                "el nivel grueso tiene que recibir el coste del anillo pedido, ni mas ni menos");
+        assertEquals(presupuesto, tope[0] + tope[1] + tope[2], "el reparto sigue sumando el total");
+
+        // (b) Un alcance absurdo (radio 400 = 801x801 columnas) no cabe: el radio baja.
+        int pedido = 400;
+        int real = NivelesLod.radioAnillo(presupuesto, nivel, pedido);
+
+        assertTrue(real < pedido, "un alcance que no cabe tiene que encogerse");
+        assertTrue(real >= 1, "pero nunca a cero");
+
+        long[] apretado = NivelesLod.repartir(presupuesto, nivel, pedido);
+
+        assertTrue(apretado[nivel] < presupuesto,
+                "el anillo no puede comerse la arena entera (los finos existen)");
+        assertTrue(apretado[0] > 0, "y el nivel 0 tiene que conservar su parte");
+    }
 }

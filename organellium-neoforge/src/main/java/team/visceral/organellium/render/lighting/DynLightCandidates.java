@@ -26,7 +26,14 @@ package team.visceral.organellium.render.lighting;
 public final class DynLightCandidates {
 
     /** Tope de candidatos considerados por frame. K x 4: sobra para elegir los K mejores. */
-    public static final int MAX_CANDIDATES = 32;
+    /**
+     * [DELTA] LUMINA 2.0 P10 (2026-11-18): EL POOL DE CANDIDATOS SUBE A 64 (era 32).
+     *
+     * <p>Es el paso PREVIO al top-K: si el pool solo guarda 32, pedir 64 fuentes no sirve de nada
+     * porque ya se han tirado 32 antes de puntuar. Va atado a {@code DynLightSplatSources.MAX} (hay
+     * un test que lo exige): el pool no puede ser MENOR que las ranuras que se van a llenar.</p>
+     */
+    public static final int MAX_CANDIDATES = 64;
 
     private static final float[] X = new float[MAX_CANDIDATES];
     private static final float[] Y = new float[MAX_CANDIDATES];

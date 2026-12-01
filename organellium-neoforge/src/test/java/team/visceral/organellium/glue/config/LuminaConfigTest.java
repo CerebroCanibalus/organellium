@@ -63,10 +63,14 @@ public class LuminaConfigTest {
     void defaultsAreTheOnesTheGeneralAskedFor() {
         LuminaSettings s = LuminaSettings.loadFrom(key -> null);
         assertTrue(s.engine, "el motor LUMINA debe estar ON por defecto");
-        // [DELTA] 2026-10-21: la resolucion subio de 1 a 2 (media) por decision del General.
-        assertEquals(2, s.resolution, "la resolucion por defecto es 2 (medio bloque)");
+        // [DELTA] (2026-11-14) la resolucion subio de 2 a 4 (1 muestra por BLOQUE) cuando el campo
+        // paso a lattice 16: 16 bloques de seccion / 4 muestras por eje = 1 bloque por muestra.
+        assertEquals(4, s.resolution, "la resolucion por defecto es 4 (1 muestra por bloque)");
         assertFalse(s.entityShadows, "las sombras de entidades son OFF por defecto");
         assertTrue(s.blockShadows, "las sombras de bloques son ON por defecto");
+        // [DELTA] S5-V3 (2026-11-23): el bloom nace ON CON oclusion por profundidad (el splat
+        // descarta el halo cuando hay geometria delante del emisor).
+        assertTrue(s.bloom3d, "el Bloom 3D es ON por defecto (ya tiene oclusion por profundidad)");
     }
 
     /** El archivo del jugador manda sobre el default. */
@@ -77,13 +81,15 @@ public class LuminaConfigTest {
                 LuminaSettings.KEY_ENGINE + "=false",
                 LuminaSettings.KEY_RESOLUTION + "=4",
                 LuminaSettings.KEY_ENTITY_SHADOWS + "=true",
-                LuminaSettings.KEY_BLOCK_SHADOWS + "=false") + "\n");
+                LuminaSettings.KEY_BLOCK_SHADOWS + "=false",
+                LuminaSettings.KEY_BLOOM3D + "=false") + "\n");
 
         LuminaSettings s = LuminaSettings.loadFrom(file);
         assertFalse(s.engine);
         assertEquals(4, s.resolution);
         assertTrue(s.entityShadows);
         assertFalse(s.blockShadows);
+        assertFalse(s.bloom3d, "el archivo del jugador apaga el Bloom 3D");
     }
 
     /** El -D explicito manda sobre el archivo (el contrato del proyecto). */
@@ -126,15 +132,81 @@ public class LuminaConfigTest {
 
         LuminaSettings s = LuminaSettings.loadFrom(file);
         assertTrue(s.engine);
-        // [DELTA] 2026-10-21: la resolucion por defecto subio a 2 (media).
-        assertEquals(2, s.resolution);
+        // [DELTA] (2026-11-14) la resolucion por defecto es 4 = 1 muestra por bloque.
+        assertEquals(4, s.resolution);
         assertFalse(s.entityShadows);
         assertTrue(s.blockShadows);
 
         // El menu escribe una clave => el archivo la refleja y el resto sigue intacto.
         LuminaConfig.writeUserValue(file, LuminaSettings.KEY_ENGINE, "false");
         assertFalse(LuminaSettings.loadFrom(file).engine);
-        assertEquals(2, LuminaSettings.loadFrom(file).resolution);
+        assertEquals(4, LuminaSettings.loadFrom(file).resolution);
+    }
+
+    /**
+     * [DELTA] S4-decies-nonies (2026-11-22) **EL INTERRUPTOR "Bloom 3D" LLEGA AL ARCHIVO Y AL MOTOR.**
+     *
+     * <p>Es el viaje de la perilla de punta a punta, sin tocar el archivo real: el "Apply" del menu
+     * escribe la clave (la MISMA llamada que hace {@code persist()}, con la ruta inyectada) y el
+     * motor la lee con {@code LuminaSettings.loadFrom}. Si el viaje se rompe, el interruptor miente:
+     * se ve OFF y el halo sigue (o al reves). Puerta de 0 corridas. (o_-)</p>
+     */
+    @Test
+    void elInterruptorDelBloomLlegaAlArchivoYAlMotor() throws Exception {
+        Path file = tmp.resolve(LuminaConfig.FILE_NAME);
+        LuminaConfig.writeFirstRun(file);
+
+        // ARRANCA ON por el default del CODIGO: la clave NO se escribe en `writeFirstRun` a
+        // proposito (landmine 129: un default escrito una vez no se puede corregir despues).
+        assertTrue(LuminaSettings.loadFrom(file).bloom3d, "arranca ON");
+
+        // EL MENU lo apaga: el "Apply" escribe la clave.
+        LuminaConfig.writeUserValue(file, LuminaSettings.KEY_BLOOM3D, "false");
+        assertFalse(LuminaSettings.loadFrom(file).bloom3d, "el archivo lo apaga");
+        assertTrue(Files.readString(file).contains(LuminaSettings.KEY_BLOOM3D),
+                "la clave tiene que quedar escrita (el interruptor no puede mentir)");
+
+        // Y volver a encenderlo.
+        LuminaConfig.writeUserValue(file, LuminaSettings.KEY_BLOOM3D, "true");
+        assertTrue(LuminaSettings.loadFrom(file).bloom3d);
+    }
+
+    /** `persist()` (la via de la UI) tiene que escribir TODAS las claves del POJO. (o_O) */
+    @Test
+    void persistEscribeElBloom() throws Exception {
+        String fuente = Files.readString(Path.of(
+                "src/main/java/team/visceral/organellium/glue/config/LuminaSettings.java"));
+        assertTrue(fuente.contains("writeUserValue(KEY_BLOOM3D"),
+                "si persist() no escribe el bloom, el interruptor del menu no sobrevive al reinicio");
+    }
+
+    /**
+     * [DELTA] S4-undecies (2026-11-22) **LA LUZ DINAMICA TIENE INTERRUPTOR Y NACE ENCENDIDA.**
+     *
+     * <p>El General lo reporto jugando: "no me estaba funcionando la luz dinamica (ir con una
+     * antorcha en la mano)". El flag existia (`organellium.render.dynamicLight`) pero vivia SOLO en
+     * el archivo del motor con default OFF, y la pagina de LUMINA tenia el radio y el brillo sin el
+     * ON/OFF: landmine 102 (un camino que se enciende editando un archivo no existe). Esta puerta
+     * vigila las tres piezas: el default ON, el getter/setter publicos y el boton en la pagina.
+     * Es lectura de fuente (0 corridas): el efecto en pantalla se juzga con una captura. (o_-)</p>
+     */
+    @Test
+    void laLuzDinamicaNaceEncendidaYTieneInterruptorEnElMenu() throws Exception {
+        String dyn = Files.readString(Path.of(
+                "src/main/java/team/visceral/organellium/render/chunk/DynLightSource.java"));
+        assertTrue(dyn.contains("getBoolean(FLAG, true)"),
+                "el default del flag tiene que ser ON (era false y no habia boton)");
+        assertTrue(dyn.contains("public static boolean dynamicLightEnabled()"),
+                "el menu necesita un getter del valor EFECTIVO (no del static final)");
+        assertTrue(dyn.contains("public static void setDynamicLightEnabled(boolean on)"),
+                "y un setter que escriba el archivo del motor");
+
+        String gui = Files.readString(Path.of(
+                "src/main/java/team/visceral/organellium/render/gui/LuminaVendorOptions.java"));
+        assertTrue(gui.contains("dynamicLightOption(),"),
+                "el interruptor tiene que estar en la pagina de LUMINA, no solo en el archivo");
+        assertTrue(gui.contains("DynLightSource::dynamicLightEnabled"),
+                "el boton lee el MISMO getter que el motor: una sola verdad");
     }
 
     /** El nombre del motor y su acronimo. */

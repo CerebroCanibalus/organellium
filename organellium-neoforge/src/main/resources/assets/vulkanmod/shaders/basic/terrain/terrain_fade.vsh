@@ -20,6 +20,18 @@ layout (binding = 0) uniform UniformBufferObject {
     // Ver terrain.vsh: el muestreo del campo usa el ANILLO del atlas y la seccion de MUNDO tiene que
     // ser EXACTA (sin camara) para que la luz no se corra un bloque en el borde de seccion.
     vec4 u_OrgFieldSec;
+    // [DELTA] D0 (2026-11-24): LAS CUATRO PERILLAS DE OSCURIDAD, como `float` AL FINAL del bloque
+    // (std140 las apila en 128, 132, 136 y 140 => el bloque pasa de 128 a 144 bytes). Ver
+    // `Oscuridad.java` y `TerrainPipelineBase.VertexUbo`: los TRES lugares o ninguno. (o_-)
+    float u_OrgNoche;      // escala de la luz de cielo nocturna (0..1.5)
+    float u_OrgCuevas;     // fondo del ambiente donde no hay fuente (0..1)
+    float u_OrgGamma;      // curva del extremo oscuro (0.7..1.6)
+    float u_OrgOscuridad;  // 0 = identidad (ni se entra), 1 = aplicar
+    // [DELTA] LUMINA (2026-11-30): CUANTOS TAPS LEE EL VERTICE (x = 8/4/1; yzw libres). Ver
+    // terrain.vsh: AL FINAL del bloque como `vec4` (144) y mismo espejo Java
+    // `TerrainPipelineBase.VertexUbo`. Los CUATRO shaders del terreno o ninguno, o la luz cambiaria
+    // segun el camino que se dibuja. (o_-)
+    vec4 u_OrgTaps;
 };
 
 layout (push_constant) uniform pushConstant {
@@ -35,8 +47,12 @@ layout (binding = 6) uniform usampler2D Sampler6;
 // lo resuelve el NOMBRE `Sampler10`).
 layout (binding = 10) uniform sampler2D Sampler10;
 
+// [DELTA] LUMINA (2026-11-30): los taps del vertice. Ver terrain.vsh: los CUATRO shaders del terreno o
+// ninguno (el fragment no lo activa porque su UBO de binding 1 no declara `u_OrgTaps`).
+#define ORG_TAPS_VERTICE
 // [DELTA] C2c (2026-10-19): muestreo del campo (despues del UBO: usa `u_OrgField` y `Sampler6`).
 #include "organellium_field.glsl"
+#include "organellium_ley.glsl"
 // [DELTA] P8-bis (2026-10-21): la sombra de las entidades (1 byte por bloque). Despues del UBO
 // (usa `u_OrgField`/`u_OrgFieldSec`) y de `Sampler10`.
 #include "organellium_shadow.glsl"
@@ -52,6 +68,8 @@ layout (location = 5) flat out float fadeAlpha;
 // por la sombra del sol (POR PIXEL). OJO: aqui va en el location 6 (el 5 ya es `fadeAlpha`) => tiene
 // que coincidir EXACTAMENTE con el `in` del fragment (terrain_fade.fsh).
 layout (location = 6) out vec3 vSkyPart;
+// [DELTA] LUMINA 2.0 (2026-11-19, T7): la cola lejana como vector de irradiancia + su color (ver
+// terrain.vsh). El 7 y el 8 estan libres aqui (el 5 es `fadeAlpha`).
 
 layout (location = 0) in ivec4 Position;
 layout (location = 1) in vec4 Color;
@@ -81,33 +99,67 @@ void main() {
     vSkyPart = vec3(0.0);
     if (u_FieldSky > 0.5) {
         vec3 skyTerm = sample_lightmap_sky(Sampler2, Position.a).rgb;
-        vec4 fld = orgFieldMask(preWavePos);
+        vec4 fld = orgFieldMaskTerreno(preWavePos);
+        // El termino de BLOQUE de vanilla (ver `terrain.vsh`: alli esta el porque de cada pieza y de
+        // las unidades). [DELTA] R2 (2026-11-24): **LA LUZ DE BLOQUE TIENE UN DUENO.** `fld.a` es la
+        // cobertura del horneado por el `fade` del borde; desde el 2026-12-01 el traspaso es una BANDA
+        // de 3 bloques (`orgPesoDueno`): con nivel 3 o mas manda LUMINA (sin sumar nada de vanilla
+        // encima) y con cobertura 0 manda VANILLA con su termino de bloque EXACTO. Se van
+        // `autoridad`, `fade` como segunda mezcla, `compuesto` y el `tono` de la pata de vanilla: eran
+        // dos leyes que habia que hacer coincidir en cada borde. (o_-)
         vec3 full = sample_lightmap2(Sampler2, Position.a).rgb;
         vec3 blockTerm = max(vec3(0.0), full - skyTerm);
-        vec3 room = max(vec3(0.0), vec3(1.0) - skyTerm);
-        // [DELTA] P0 (2026-10-20): ESCALAR, NO RECORTAR (mismo cambio que terrain.vsh: el recorte por
-        // canal corria el HUE). Ver `orgScaleToBudget` en organellium_field.glsl.
-        vec3 own = orgScaleToBudget(fld.rgb, room);
-        // [DELTA] P8-bis (2026-10-21): la sombra de las entidades (solo al termino del campo, no al
-        // cielo). Mismo cambio que en terrain.vsh.
-        own *= orgEntityShadow(preWavePos);
-        // [DELTA] LUMINA (2026-10-21): EL TINTE DEL BLOQUE TAMBIEN SE APLICA AL CAMPO.
-//
-// EL BUG (reportado por el General): 'el agua, iluminada solo por nuestras luces, se pone GRIS; no
-// adquiere el color de nuestras luces ni lo combina con su color azulado'.
-//
-// LA CAUSA (una linea): el sprite del AGUA es GRIS a proposito (en vanilla el tinte del bioma lo
-// colorea: la luz de vanilla es BLANCA, asi que el agua sale azul). En nuestro camino, cuando manda
-// el CAMPO, el termino de bloque de vanilla (que lleva el tinte: Color.rgb * blockTerm) se
-// REEMPLAZA por own (la irradiancia del campo) SIN el tinte => el agua se queda con su sprite
-// gris => GRIS. Y el mismo bug afecta a cualquier bloque con tinte (la hierba, las hojas).
-//
-// EL ARREGLO: la irradiancia del campo se tiñe con el color del bloque, A MEDIA FUERZA
-// (mix(1, tint, 0.5)). Al 100% (el producto puro de vanilla) el agua se apagaria muchisimo (su
-// tinte es 0,2/0,4/0,9) y la hierba con una antorcha quedaria verde sucio. Al 50% el agua COMBINA
-// el color de nuestras luces con su azulado (que es lo que pidio el General) sin perder brillo, y
-// la hierba recupera su verde. Los bloques SIN tinte (la piedra) no cambian: su tint es blanco.
-lightCol = Color.rgb * skyTerm + mix(Color.rgb * blockTerm, own * mix(vec3(1.0), Color.rgb, 0.5), fld.a);
+        // [DELTA] R0 (2026-11-24): el instrumento del reemplazo (`u_OrgField.w = 0.5`) tambien aqui:
+        // son DOS shaders de terreno y un flag que solo llega a uno miente en la mitad de la
+        // pantalla (el borde/LOD). Ver `terrain.vsh`. (o_-)
+        if (u_OrgField.w > 0.25 && u_OrgField.w < 0.75) {
+            blockTerm = vec3(0.0);
+        }
+        vec3 cielo = Color.rgb * skyTerm;
+        // [DELTA] LUMINA (2026-12-01): la BANDA del dueno, igual que en `terrain.vsh` (alli esta el
+        // porque y la medida). Un cambio que llega a uno solo de los dos miente en la mitad de la
+        // pantalla: este shader pinta el borde/LOD. (o_-)
+        vec3 suyo = Color.rgb * blockTerm;
+        vec3 aporte = suyo;
+        if (fld.a > 0.0) {
+            vec3 propio = orgPropio(fld.rgb) * orgEntityShadow(preWavePos);
+            aporte = mix(suyo, propio * mix(vec3(1.0), Color.rgb, 0.5), orgPesoDueno(fld.a));
+        }
+        vec3 total = cielo + aporte;
+        // [DELTA] D0 (2026-11-24) LOS NIVELES DE OSCURIDAD (la ley esta en `Oscuridad.java`).
+        //
+        // QUE HACE: re-parametriza LA LEY QUE YA MANDA; no suma otra luz. Tres perillas:
+        //   noche  -> la parte de CIELO se multiplica por `noche` donde NO hay sol;
+        //   cuevas -> el fondo del ambiente (donde ningun emisor llega) se lleva a `cuevas`;
+        //   gamma  -> curva del extremo OSCURO, con el extremo brillante INTACTO.
+        // LAS TRES SE APAGAN CON EL SOL, no solo `noche` (ver `terrain.vsh`: con la aritmetica vieja y
+        // `extrema`, a mediodia el anillo de un charco perdia 20,4/255 y `gamma` curvaba los medios
+        // tonos del cielo 14,6/255). La compuerta es UNA y va en los DOS shaders: `dia = max(fuente, sol)`.
+        // EL DETECTOR DE SOL ES LA PROPIA LUZ DE CIELO (`skyTerm` crudo): con el sol arriba vale ~1
+        // => factor 1,0 EXACTO y el dia no se toca ni con `extrema`. OJO: se usa `skyTerm` y NO
+        // `cielo`, porque `cielo` ya lleva el color del vertice (AO y tinte) y con AO alto un dia
+        // soleado se leeria como noche.
+        // CON `u_OrgOscuridad = 0` (preset `vanilla`) este bloque NO se ejecuta: identidad bit a bit,
+        // que es la puerta "vanilla => identico al lightCol de hoy".
+        // El exponente NO se aplica al vector: se calcula sobre la LUMA y se escala el vector por el
+        // cociente, asi el MATIZ no se mueve (landmine 142: un termino que se suma sobre luz
+        // saturada desatura por tono; y una potencia POR CANAL cambia la cromaticidad). (o_-)
+        if (u_OrgOscuridad > 0.5) {
+            float sol = smoothstep(0.55, 0.95, dot(skyTerm, ORG_LUM));
+            float fuente = smoothstep(0.0, 0.35, dot(aporte, ORG_LUM));
+            float dia = max(fuente, sol);
+            vec3 tOsc = cielo * mix(u_OrgNoche, 1.0, sol)
+                    + aporte * mix(u_OrgCuevas, 1.0, dia);
+            float lum = dot(tOsc, ORG_LUM);
+            float lumOsc = mix(pow(max(lum, 0.0), u_OrgGamma), lum,
+                               max(smoothstep(0.35, 1.0, lum), sol));
+            total = (lum > 1.0e-5) ? tOsc * (lumOsc / lum) : tOsc;
+        }
+        // [DELTA] LUMINA 2.0 P1-fix (2026-11-18): el recorte de vanilla, aqui y no en el framebuffer
+        // (ver `terrain.vsh`: medido 1,44x en la escena de 49 antorchas). (o_-)
+        lightCol = min(total, vec3(1.0));
+
+
         // [DELTA] F-SUN (2026-10-19): la parte de CIELO, suelta, para el fragment (ver terrain.vsh).
         vSkyPart = Color.rgb * skyTerm;
     } else {

@@ -205,8 +205,8 @@ class VoxelOcclusionTest {
         // esto el suelo no se ilumina. Si alguien lo da vuelta, este test lo dice.
         // [DELTA] P7 (2026-10-20): el march lleva el flag de la regla ESTRICTA de la esquina
         // (`strict`), asi que la llamada tiene 4 argumentos (los tres computes y el rebote).
-        assertTrue(bake.contains("occluded(ep, blk, org, pc.pad != 0u)"),
-                "el compute tiene que marchar del EMISOR a la muestra");
+        assertTrue(bake.contains("orgTransmitencia255(ep, blk, org, pc.pad != 0u)"),
+                "el compute tiene que marchar del EMISOR a la muestra y ATENUAR por medios bloques");
         // [DELTA] P7 (2026-10-20): la regla ESTRICTA tiene que existir en el include (el flag del A/B
         // de la fuga de luz: un muro de un bloque tiene que tapar siempre, como en vanilla).
         assertTrue(include.contains("if (strict)"),
@@ -217,6 +217,113 @@ class VoxelOcclusionTest {
                 "el horneado tiene que incluir la oclusion compartida");
         assertTrue(splat.contains("#include \"organellium_occlusion.glsl\""),
                 "el splat tiene que incluir la oclusion compartida");
+    }
+
+    /**
+     * [DELTA] (2026-11-14) LOS MEDIOS BLOQUES ATENUAN, NO BLOQUEAN (el reporte del General).
+     *
+     * <p>Una rejilla con una capa de nieve (codigo 1) y una losa (codigo 2) en el camino: la luz
+     * PASA, pero llega atenuada. Con la version de un bit las dos bloqueaban del todo, porque
+     * `canOcclude()` responde que si a las dos. (o_O)</p>
+     */
+    @Test
+    void unaLosaAtenuaLaMitadYNoBloquea() {
+        OpacidadGrid grid = new OpacidadGrid();
+        // Un plano de losas en x = 5 (el camino del emisor (0,0,0) a la muestra (10,0,0)).
+        for (int y = -2; y <= 2; y++) {
+            for (int z = -2; z <= 2; z++) {
+                grid.add(5, y, z, VoxelOccupancy.MEDIO);
+            }
+        }
+        int t = VoxelOcclusion.transmitencia(grid, 0, 0, 0, 10, 0, 0, false);
+        assertTrue(t > 0, "una losa NO bloquea la luz");
+        assertTrue(t <= 130, "una losa tiene que atenuar alrededor de la mitad, y dio " + t);
+        assertFalse(VoxelOcclusion.occluded(grid, 0, 0, 0, 10, 0, 0, false),
+                "el predicado binario tampoco la puede cortar");
+    }
+
+    /** [DELTA] (2026-11-14) Una capa de nieve deja pasar CASI toda la luz (es 1/8 de bloque). (o_-) */
+    @Test
+    void unaCapaDeNieveDejaPasarCasiTodaLaLuz() {
+        OpacidadGrid grid = new OpacidadGrid();
+        for (int y = -2; y <= 2; y++) {
+            for (int z = -2; z <= 2; z++) {
+                grid.add(5, y, z, VoxelOccupancy.FINO);
+            }
+        }
+        int fino = VoxelOcclusion.transmitencia(grid, 0, 0, 0, 10, 0, 0, false);
+        assertTrue(fino > 200, "una capa de nieve atenua poco, y dio " + fino);
+
+        OpacidadGrid losa = new OpacidadGrid();
+        for (int y = -2; y <= 2; y++) {
+            for (int z = -2; z <= 2; z++) {
+                losa.add(5, y, z, VoxelOccupancy.MEDIO);
+            }
+        }
+        int medio = VoxelOcclusion.transmitencia(losa, 0, 0, 0, 10, 0, 0, false);
+        assertTrue(fino > medio, "la nieve tiene que atenuar MENOS que una losa");
+    }
+
+    /** [DELTA] (2026-11-14) El cubo lleno sigue cortando en seco (no hay regresion). (o_-) */
+    @Test
+    void elCuboLlenoCortAEnSecoYDevuelveCero() {
+        OpacidadGrid grid = new OpacidadGrid();
+        for (int y = -2; y <= 2; y++) {
+            for (int z = -2; z <= 2; z++) {
+                grid.add(5, y, z, VoxelOccupancy.OPACO);
+            }
+        }
+        assertTrue(VoxelOcclusion.transmitencia(grid, 0, 0, 0, 10, 0, 0, false) == 0,
+                "un cubo lleno tapa del todo");
+        assertTrue(VoxelOcclusion.occluded(grid, 0, 0, 0, 10, 0, 0, false),
+                "y el predicado binario tiene que decir que si");
+    }
+
+    /** [DELTA] (2026-11-14) Dos losas seguidas atenuan el doble que una (el producto es por celda). (o_-) */
+    @Test
+    void dosLosaAtenuanElDobleQueUna() {
+        OpacidadGrid una = new OpacidadGrid();
+        for (int y = -2; y <= 2; y++) {
+            for (int z = -2; z <= 2; z++) {
+                una.add(5, y, z, VoxelOccupancy.MEDIO);
+            }
+        }
+        OpacidadGrid dos = new OpacidadGrid();
+        for (int y = -2; y <= 2; y++) {
+            for (int z = -2; z <= 2; z++) {
+                dos.add(5, y, z, VoxelOccupancy.MEDIO);
+                dos.add(6, y, z, VoxelOccupancy.MEDIO);
+            }
+        }
+        int t1 = VoxelOcclusion.transmitencia(una, 0, 0, 0, 10, 0, 0, false);
+        int t2 = VoxelOcclusion.transmitencia(dos, 0, 0, 0, 10, 0, 0, false);
+        assertTrue(t2 < t1, "dos losas atenuan mas que una (" + t2 + " contra " + t1 + ")");
+        assertTrue(t2 > 0, "pero no la cortan");
+    }
+
+    /** [DELTA] (2026-11-14) El INDICE de la tabla de transmitancia tiene que ser el codigo. (o_-) */
+    @Test
+    void laTablaDeTransmitanciaEsMonotona() {
+        assertTrue(VoxelOccupancy.TRANSMITANCIA[VoxelOccupancy.NADA] == 255, "nada = pasa entera");
+        assertTrue(VoxelOccupancy.TRANSMITANCIA[VoxelOccupancy.FINO] > VoxelOccupancy.TRANSMITANCIA[VoxelOccupancy.MEDIO],
+                "fino tiene que dejar pasar mas que medio");
+        assertTrue(VoxelOccupancy.TRANSMITANCIA[VoxelOccupancy.MEDIO] > 0, "medio no corta");
+        assertTrue(VoxelOccupancy.TRANSMITANCIA[VoxelOccupancy.OPACO] == 0, "opaco corta");
+    }
+
+    /** Una rejilla de OPACIDADES (0..3) en coordenadas de bloque de mundo. (o_-) */
+    private static final class OpacidadGrid implements VoxelOcclusion.Opacidad {
+        private final java.util.Map<Long, Integer> codigos = new java.util.HashMap<>();
+
+        void add(int x, int y, int z, int codigo) {
+            codigos.put(Grid.key(x, y, z), codigo);
+        }
+
+        @Override
+        public int opacidad(int bx, int by, int bz) {
+            Integer c = codigos.get(Grid.key(bx, by, bz));
+            return c == null ? VoxelOccupancy.NADA : c;
+        }
     }
 
     /** Lee un shader del classpath de recursos (los .csh/.glsl del mod). */

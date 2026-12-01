@@ -51,6 +51,31 @@ abstract class TerrainPipelineBase {
         // tendria que deducirla de la camara => con dos camaras que difieren un instante, la luz se
         // correria un bloque en el borde de seccion.
         Vector4f u_OrgFieldSec;
+        // [DELTA] D0 (2026-11-24): LAS CUATRO PERILLAS DE OSCURIDAD, como CUATRO `float` AL FINAL del
+        // bloque (mismo patron que `u_FieldSky`: std140 las apila en 128, 132, 136 y 140 => el bloque
+        // pasa de 128 a 144 bytes). El GLSL de terrain.vsh / terrain_fade.vsh las declara IGUAL y AL
+        // FINAL, y los valores salen de `Oscuridad` por `Uniforms.vec1f_uniformMap` (los TRES lugares
+        // o ninguno: campo Java + entrada del mapa + miembro GLSL).
+        //
+        // POR QUE EL VERTICE Y NO EL FRAGMENT: la luz se compone en el vertice (smooth lighting de
+        // vanilla) y la oscuridad es un parametro de ESA composicion; aplicarla en el fragment seria
+        // una segunda ley sobre el color ya multiplicado por la textura.
+        float u_OrgNoche;      // escala de la luz de cielo nocturna (0..1.5)
+        float u_OrgCuevas;     // fondo del ambiente donde no hay fuente (0..1)
+        float u_OrgGamma;      // curva del extremo oscuro (0.7..1.6)
+        float u_OrgOscuridad;  // 0 = identidad (el shader ni entra), 1 = aplicar
+        // [DELTA] LUMINA (2026-11-30): **CUANTOS TAPS LEE EL VERTICE DEL TERRENO** (x = 8, 4 o 1;
+        // yzw libres). Va AL FINAL como `vec4` y no como `float` a proposito: std140 redondea el
+        // bloque a multiplo de 16 (un float en 144 dejaria el bloque declarado en 160 B mientras el
+        // buffer de Java mide 148 => dos tamanos para el mismo bloque). Con el vec4 cae en 144 y el
+        // bloque pasa de 144 a 160 en LOS DOS lados, sin relleno implicito. El GLSL de terrain.vsh /
+        // terrain_fade.vsh lo declara IGUAL y AL FINAL, y el valor sale de `OrganelliumField.tapsBuf()`
+        // por `Uniforms.vec4f_uniformMap`.
+        //
+        // POR QUE EXISTE: MEDIDO en el A/B sin tope de fps (`lagA..lagF`) el campo cuesta +10,00 ms
+        // por frame y es TODO trabajo por vertice; con la rejilla centrada (`fr = 0,5`) los 8 corners
+        // pesan 0,125, asi que ninguno cae en el `continue` de peso cero. 8 = identidad bit a bit.
+        Vector4f u_OrgTaps;
     }
 
     @Ubo(stage = Stage.FRAGMENT, binding = 1)
@@ -160,4 +185,23 @@ abstract class TerrainPipelineBase {
     // OJO: el SLOT lo resuelve el NOMBRE del campo (`SamplerTextureSlot`), no el binding => el
     // nombre tiene que ser `Sampler10` (y el shader declara `layout (binding = 10) ... Sampler10`).
     @Sampler(binding = 10) int Sampler10;
+    // [DELTA] (2026-11-15) LUMINA DISPERSA: LA TABLA DE PAGINAS DE LOS BRICKS (paso C1-b).
+    //
+    // QUE ES: una textura `1024 x 512 R32_UINT` (2 MB) donde cada texel es UNA entrada de la tabla
+    // (`20 bits de etiqueta | 12 de slot`). El vertice del terreno pregunta por la clave de su brick y
+    // resuelve en UNA lectura (`orgBrickLeer` en `include/organellium_brick.glsl`).
+    //
+    // POR QUE TEXTURA Y NO STORAGE BUFFER: el camino grafico del vendor solo declara
+    // `COMBINED_IMAGE_SAMPLER` (ver la nota del slot 5, 2026-10-19). No es una preferencia.
+    //
+    // POR QUE EL 11: 0/2/3 (terreno), 5 (ocupacion), 6 (campo), 7/8/9 (cascadas del sol), 10 (sombra)
+    // => el 11 es el ULTIMO libre del selector (`SamplerTextureSlot` llega a 11). El SLOT lo resuelve el
+    // NOMBRE del campo, no el binding => el nombre tiene que ser `Sampler11`.
+    //
+    // ESTADO: DECLARADO Y SIN ENLAZAR todavia. Sin nadie que haga `bindOwnedTexture(11, ...)` el
+    // selector sirve su blanco y el shader no lo consulta, asi que no cambia ni un pixel: el descriptor
+    // se crea y su sitio queda reservado. Enlazarlo (crear la imagen + subir la tabla) es el paso que
+    // necesita corrida (landmine 119). La puerta `BrickContractTest` vigila que Java, el selector y el
+    // shader digan lo mismo desde ya.
+    @Sampler(binding = 11) int Sampler11;
 }

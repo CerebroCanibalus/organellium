@@ -50,18 +50,27 @@
 //     0.48 bloques con el rango de profundidad del vendor) y el offset por normal se va 4.35 texeles
 //     en vez de ~1.5 => la sombra se "despega" de la superficie. ARREGLO: el mismo que (1).
 
-// Taps: 8 de busqueda de bloqueadores + 8 de PCF. El vendor usa 12 + 32 (44): aqui la mitad, con el
-// mismo disco de Vogel (la distribucion ya es de baja discrepancia).
+// Taps: 8 de busqueda de bloqueadores + 20 de PCF.
+//
+// [DELTA] (2026-11-17) ERAN 8 + 8 CON EL DISCO FIJO DE 12 PUNTOS DEL VENDOR. El General lo describio
+// exacto: "las sombras se ven rotas, muy ruidosas y caoticas". La causa es aritmetica: el radio de la
+// penumbra llega a **24 texeles** (`penumbra = clamp(gap*260, 1.4, 24)`) y con OCHO muestras en un disco
+// de radio 24 texeles el patron se ve como manchas. El vendor usa 32 en su pase aparte; aqui 20 en el
+// mismo pase y con un disco de Vogel GENERADO (no una tabla de 12): las muestras quedan repartidas y la
+// penumbra es un degradado, no un ruido. (x_x)
 #define ORG_SUN_SEARCH 8
-#define ORG_SUN_PCF 8
+#define ORG_SUN_PCF 20
 
-// El disco de Vogel de 12 puntos del vendor (copiado literal: la misma secuencia => mismo patron de
-// discrepancia y, por tanto, mismo aspecto de la penumbra).
-const vec2 ORG_VOGEL[12] = vec2[](
-    vec2(0.20412, 0.00000), vec2(-0.26070, 0.23882), vec2(0.03990, -0.45469), vec2(0.32859, 0.42859),
-    vec2(-0.60301, -0.10666), vec2(0.57123, -0.36337), vec2(-0.19106, 0.71075), vec2(-0.36438, -0.70159),
-    vec2(0.79056, 0.28871), vec2(-0.82244, 0.33949), vec2(0.39647, -0.84724), vec2(0.29298, 0.93407)
-);
+/**
+ * [DELTA] (2026-11-17) El disco de Vogel de `n` puntos, generado: `r = raiz((i+0.5)/n)`, angulo dorado.
+ * Es de baja discrepancia para cualquier `n` (la tabla del vendor solo tenia 12 y de ahi no se podia
+ * pasar a 20 sin inventar puntos). (o_-)
+ */
+vec2 orgVogel(int i, int n) {
+    float r = sqrt((float(i) + 0.5) / float(n));
+    float theta = float(i) * 2.39996323;      // angulo dorado
+    return vec2(cos(theta), sin(theta)) * r;
+}
 
 // Mezcla entre cascadas: el vendor empieza a mezclar al 82% del radio de la cascada (para tapar el
 // borde donde acaba el detalle de la cascada y empieza la siguiente).
@@ -71,7 +80,11 @@ const float ORG_SUN_BLEND = 0.82;
 // el cielo difuso; si la sombra lo multiplicara por 0, el area en sombra quedaria NEGRA (y en una
 // cueva con la ventana tapada, negra del todo). Con este piso, la sombra es un oscurecimiento claro
 // (la luz del cielo sigue entrando) y la SILUETA de un mob se lee sin tapar el suelo.
-const float ORG_SUN_MIN = 0.45;
+// [DELTA] (2026-11-17) 0,45 -> 0,35. Con 0,45 la sombra solo bajaba al 45 % de la luz de cielo y el
+// General lo describio exacto: "no se ven oscuras, simplemente como que no iluminan". No se leia como una
+// SOMBRA. Al 35 % sigue sin ser negra (la luz difusa del cielo entra) pero ya es un oscurecimiento que se
+// ve. (o_-)
+const float ORG_SUN_MIN = 0.35;
 
 // EL BORDE DE LA CASCADA, sin corte seco. La franja en la que la sombra se apaga, como fraccion del
 // LADO del mapa (0.10 => el 10% de cada lado: 2.4 bloques en la cascada 0 y 4.8 en la cascada 2).
@@ -137,7 +150,7 @@ float orgCascadeLit(vec3 rel, vec3 N, sampler2D tex, mat4 mvp, float texel, floa
     float blockerSum = 0.0;
     float blockers = 0.0;
     for (int i = 0; i < ORG_SUN_SEARCH; i++) {
-        float occ = texture(tex, uv + ORG_VOGEL[i] * searchR).r;
+        float occ = texture(tex, uv + orgVogel(i, ORG_SUN_SEARCH) * searchR).r;
         if (occ < d) {
             blockerSum += occ;
             blockers += 1.0;
@@ -148,10 +161,13 @@ float orgCascadeLit(vec3 rel, vec3 N, sampler2D tex, mat4 mvp, float texel, floa
     }
     // PENUMBRA: cuanto mas lejos esta el bloqueador, mas abierta es la sombra.
     float gap = max(0.0, d - blockerSum / blockers);
-    float penumbra = clamp(gap * 260.0, 1.4, 24.0) * texel;
+    // [DELTA] (2026-11-17) EL TOPE DE LA PENUMBRA ERA 24 TEXELES: con 8 muestras eso es un disco
+    // practicamente vacio y se ve como MANCHAS ("ruidosas y caoticas"). 14 texeles con 20 muestras da un
+    // degradado continuo sin lavar la sombra.
+    float penumbra = clamp(gap * 260.0, 1.4, 14.0) * texel;
     float sum = 0.0;
     for (int i = 0; i < ORG_SUN_PCF; i++) {
-        vec2 o = ORG_VOGEL[i + 4] * penumbra;
+        vec2 o = orgVogel(i, ORG_SUN_PCF) * penumbra;
         sum += d > texture(tex, uv + o).r ? 0.0 : 1.0;
     }
     return mix(1.0, sum / float(ORG_SUN_PCF), cover);

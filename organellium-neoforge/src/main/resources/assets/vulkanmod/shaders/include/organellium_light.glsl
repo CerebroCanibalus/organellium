@@ -136,3 +136,33 @@ vec3 organellium_apply_light(vec3 texRgb, vec3 lightColor, float k, bool isEmitt
 //
 // Se conserva esta lapida en vez de borrar el archivo en silencio: la proxima persona que piense
 // "hagamos un blend" tiene que ver que ya se hizo y por que no funciono.
+// [DELTA] (2026-11-14) EL SOMBREADO POR CARA DE LOS MODELOS, SIN EL ATRIBUTO `Normal`.
+//
+// EL DEFECTO (medido con captura: una oveja junto a un glowstone encima sale como un bloque GRIS
+// UNIFORME; la cara de arriba, los costados y la cabeza, el mismo brillo): los shaders de entidad ya
+// hacian NdotL por cara, pero con `minecraft_mix_light(Light0, Light1, Normal, Color)` y en este
+// backend el atributo `Normal` NO llega (VulkanMod no lo declara en el formato de vertice de las
+// entidades) => llega (0,0,0) => `dot = 0` => factor CONSTANTE 0.4. De ahi el modelo plano.
+//
+// LA CURA, sin tocar los 17 pipelines: el normal de la CARA se saca POR PIXEL con las derivadas de la
+// posicion (que ya viene relativa a la camara como `v_FragViewPos`). `cross(dFdx, dFdy)` es constante
+// dentro de un triangulo => es exactamente sombreado FACETEADO, que es lo que se quiere. Cuesta 2
+// derivadas y un cross: nada.
+//
+// LA CURVA es la de vanilla para los BLOQUES (`Direction.getShade`): arriba 1.0, abajo 0.5, norte/sur
+// 0.8, este/oeste 0.6. Sin sol y sin sombras: el modelo se lee por sus caras y ya.
+//
+// OJO: `linear_fog` va DESPUES => la niebla no se sombrea (es un efecto de pantalla). (o_O)
+vec3 orgFaceShade(vec3 camRelPos) {
+    vec3 n = normalize(cross(dFdx(camRelPos), dFdy(camRelPos)));
+    vec3 a = abs(n);
+    float s;
+    if (a.y >= a.x && a.y >= a.z) {
+        s = (n.y >= 0.0) ? 1.0 : 0.55;   // arriba / abajo
+    } else if (a.z >= a.x) {
+        s = 0.82;                        // norte / sur
+    } else {
+        s = 0.66;                        // este / oeste
+    }
+    return vec3(s);
+}

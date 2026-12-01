@@ -5,7 +5,10 @@ import net.minecraft.core.BlockPos;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.chunk.LevelChunkSection;
+import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
+
+import team.visceral.organellium.support.TestBootstrap;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertSame;
@@ -24,6 +27,21 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * <p>Este test fija el contrato: las RELATIVAS van a la seccion, las ABSOLUTAS al nivel.</p>
  */
 class LoreEmittersTest {
+
+    /**
+     * [DELTA] (2026-11-14) EL ARRANQUE QUE FALTABA (y que envenenaba la suite ENTERA).
+     *
+     * <p>Sin `TestBootstrap.vanilla()` el `Blocks.<clinit>` revienta con el NPE de `FeatureFlags`
+     * (ver la cabecera de `TestBootstrap`) y, como el fallo deja la clase `Blocks` en
+     * `NoClassDefFoundError` PARA TODO EL JVM, los tests que corrian DESPUES en la misma suite
+     * (`MallaAlmacenTest`, `MesherGreedyTest`, `PaletaLodTest`...) fallaban tambien, con un
+     * sintoma (`SoundEvents`) que no tenia nada que ver. Medido el 2026-11-14: 5 fallos propios y
+     * 48 de rebote. (x_x)</p>
+     */
+    @BeforeAll
+    static void arrancarVanilla() {
+        TestBootstrap.vanilla();
+    }
 
     @Test
     void theRedstoneWireIsAnEmitterOnlyWhenItHasSignal() {

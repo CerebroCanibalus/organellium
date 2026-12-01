@@ -113,6 +113,24 @@ public final class ArbolLod {
         default double coberturaPx(int nivel, int sx, int sz) {
             return 0.0;
         }
+
+        /**
+         * [DELTA] (2026-11-14) LA PRIORIDAD DEL NODO: la PORCION DE PANTALLA QUE OCUPA, en pixeles
+         * cuadrados (area proyectada de su huella).
+         *
+         * <p><b>POR QUE EXISTE Y QUE CAMBIA.</b> El presupuesto de arena se gastaba de CERCA A LEJOS:
+         * el orden era la distancia al jugador, que es la definicion de "un anillo". Eso gasta el
+         * detalle fino en lo que esta cerca del PIE, aunque no se vea (detras de una montana, de
+         * espaldas, fuera de la pantalla), y deja sin detalle una ladera lejana que ocupa media
+         * pantalla. La regla de Voxy es la contraria: <b>"lo que se ve manda"</b>, y la cantidad que
+         * lo dice es el AREA EN PANTALLA (que la GPU ya mide y publica por nodo). (o_O)</p>
+         *
+         * <p>Devuelve 0 cuando no hay medida: entonces el arbol ordena por distancia (el
+         * comportamiento viejo), asi el arbol se puede seguir probando sin GPU. (o_-)</p>
+         */
+        default double prioridad(int nivel, int sx, int sz) {
+            return 0.0;
+        }
     }
 
     /**
@@ -218,16 +236,19 @@ public final class ArbolLod {
                     + " niveles y el arbol dibuja hasta el " + plan.nivelMax);
         }
 
-        // [DELTA] (2026-10-31) DE CERCA A LEJOS: el presupuesto se gasta en lo que mas se ve. (o_O)
-        Integer[] orden = new Integer[rx.length];
+        // [DELTA] (2026-11-14) DE CERCA A LEJOS *O* LO QUE MAS SE VE. El presupuesto se gasta en lo que
+        // mas ocupa en pantalla (la regla de Voxy); si no hay medida, en lo que esta mas cerca. Es la
+        // diferencia entre "un anillo alrededor del jugador" y "la pantalla": un nodo de espaldas ya
+        // no se come la arena. (o_O)
+        int[] orden = new int[rx.length];
+        double[] clave = new double[rx.length];
 
         for (int i = 0; i < rx.length; i++) {
             orden[i] = i;
+            clave[i] = claveOrden(c, nivelMax, rx[i], rz[i]);
         }
 
-        Arrays.sort(orden, (a, b) -> Double.compare(
-                c.distancia(nivelMax, rx[a], rz[a]),
-                c.distancia(nivelMax, rx[b], rz[b])));
+        ordenarPorClave(orden, clave);
 
         for (int i : orden) {
             boolean ok = nodo(c, plan, focal, nivelMax, nivelMax, rx[i], rz[i],
@@ -335,20 +356,29 @@ public final class ArbolLod {
         // 5. ¿ES DEMASIADO GRUESO? -> SUBDIVIDIR EN LOS 4 HIJOS (el grupo entero o nada)
         //    OJO: el signo (n > ideal) y la direccion (n-1). Ver las trampas 1 y 2 de la cabecera.
         if ((n > ideal || refinar) && n > 0) {
-            // LOS 4 HIJOS, DE CERCA A LEJOS (el presupuesto se gasta en lo que mas se ve).
-            int[][] orden = {{0, 0}, {1, 0}, {0, 1}, {1, 1}};
+            // LOS 4 HIJOS, EN EL ORDEN DE LA PANTALLA (antes: de cerca a lejos). Ver `claveOrden`.
+            int[] hx = {0, 1, 0, 1};
+            int[] hz = {0, 0, 1, 1};
+            int[] ordenHijos = {0, 1, 2, 3};
+            double[] claveHijos = new double[4];
 
-            for (int i = 0; i < orden.length; i++) {
-                for (int j = i + 1; j < orden.length; j++) {
-                    double di = c.distancia(n - 1, (sx << 1) + orden[i][0], (sz << 1) + orden[i][1]);
-                    double dj = c.distancia(n - 1, (sx << 1) + orden[j][0], (sz << 1) + orden[j][1]);
+            for (int i = 0; i < 4; i++) {
+                claveHijos[i] = claveOrden(c, n - 1, (sx << 1) + hx[i], (sz << 1) + hz[i]);
+            }
 
-                    if (dj < di) {
-                        int[] tmp = orden[i];
-                        orden[i] = orden[j];
-                        orden[j] = tmp;
+            // 4 elementos: seleccion a mano, sin allocar nada mas.
+            for (int i = 0; i < 4; i++) {
+                int mejor = i;
+
+                for (int j = i + 1; j < 4; j++) {
+                    if (claveHijos[ordenHijos[j]] > claveHijos[ordenHijos[mejor]]) {
+                        mejor = j;
                     }
                 }
+
+                int t = ordenHijos[i];
+                ordenHijos[i] = ordenHijos[mejor];
+                ordenHijos[mejor] = t;
             }
 
             List<Long> hijos = new ArrayList<>();
@@ -358,8 +388,8 @@ public final class ArbolLod {
             long[] guardado = plan.gastado.clone();
             boolean grupoCompleto = true;
 
-            for (int[] o : orden) {
-                if (!nodo(c, plan, focal, nivelMax, n - 1, (sx << 1) + o[0], (sz << 1) + o[1],
+            for (int h : ordenHijos) {
+                if (!nodo(c, plan, focal, nivelMax, n - 1, (sx << 1) + hx[h], (sz << 1) + hz[h],
                         tope, peticion, hijos)) {
                     grupoCompleto = false;
                     break;
@@ -394,6 +424,78 @@ public final class ArbolLod {
         int idx = indiceDe(plan, n);
 
         return plan.gastado[idx] + c.coste(n, sx, sz) <= tope[idx];
+    }
+
+    /**
+     * [DELTA] (2026-11-14) LA CLAVE DE ORDEN DE UN NODO: su area en pantalla o, si no hay medida, el
+     * INVERSO de la distancia (mas cerca = clave mayor = antes).
+     *
+     * <p>Es una sola cantidad y no un comparador con dos ramas a proposito: un comparador que mezcla
+     * dos criterios puede ser INCONSISTENTE (a &lt; b, b &lt; c, c &lt; a) y entonces el orden depende
+     * del algoritmo. Con una clave numerica el orden es total. (o_O)</p>
+     *
+     * <p>OJO CON LA ESCALA: una medida real (px^2, cientos o miles) siempre gana a un inverso de
+     * distancia (0..1). Es lo que se quiere: si hay medida, manda la medida; el inverso solo ordena
+     * lo que nadie midio. (o_-)</p>
+     */
+    private static double claveOrden(Consulta c, int nivel, int sx, int sz) {
+        double prio = c.prioridad(nivel, sx, sz);
+
+        if (prio > 0.0) {
+            return prio;
+        }
+
+        return 1.0 / (1.0 + Math.max(0.0, c.distancia(nivel, sx, sz)));
+    }
+
+    /**
+     * [DELTA] (2026-11-14) ORDEN DESCENDENTE POR CLAVE, SIN BOXEO.
+     *
+     * <p>Antes era `Integer[]` + `Arrays.sort(Comparator)`: una casilla y un comparador por nodo y
+     * orden por pasada. Con ~300 raices eso son ~600 objetos por pasada; el test de la casa es que
+     * la pasada del plan cuesta milisegundos y se paga cada 1,7 s, asi que no es el cuello, pero es
+     * gratis quitarlo. Merge sort iterativo sobre dos arrays primitivos (estable, sin allocar). (o_-)</p>
+     */
+    static void ordenarPorClave(int[] orden, double[] clave) {
+        int n = orden.length;
+        if (n < 2) {
+            return;
+        }
+        int[] tmp = new int[n];
+        int[] src = orden;
+        int[] dst = tmp;
+
+        for (int ancho = 1; ancho < n; ancho <<= 1) {
+            for (int i = 0; i < n; i += ancho << 1) {
+                int medio = Math.min(i + ancho, n);
+                int fin = Math.min(i + (ancho << 1), n);
+                int a = i;
+                int b = medio;
+                int k = i;
+
+                while (a < medio && b < fin) {
+                    // Descendente: gana la clave MAYOR; el empate respeta el orden de entrada.
+                    if (clave[src[a]] >= clave[src[b]]) {
+                        dst[k++] = src[a++];
+                    } else {
+                        dst[k++] = src[b++];
+                    }
+                }
+                while (a < medio) {
+                    dst[k++] = src[a++];
+                }
+                while (b < fin) {
+                    dst[k++] = src[b++];
+                }
+            }
+            int[] t = src;
+            src = dst;
+            dst = t;
+        }
+
+        if (src != orden) {
+            System.arraycopy(src, 0, orden, 0, n);
+        }
     }
 
     /**

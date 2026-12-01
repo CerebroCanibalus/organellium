@@ -26,6 +26,20 @@ void main() {
     if (KawaseComposite.z > 0.5) {
         color += texture(Sampler1, texCoord).rgb * KawaseComposite.x;
     }
+    if (KawaseComposite.w > 2.5) {
+        // INSTRUMENTO "atlas": el atlas del bloom, CRUDO (x1). Con x64 clipaba todo lo que pasara de
+        // 0,0156 y solo se veian los puntos mas brillantes; a x1 se ve la FORMA de lo que hay.
+        fragColor = vec4(clamp(texture(Sampler2, texCoord).rgb, 0.0, 1.0), 1.0);
+        return;
+    }
+    if (KawaseComposite.w > 1.5) {
+        // INSTRUMENTO "escena": la escena TAL COMO LA LEE ESTE PASE, en IDENTIDAD (sin x4: a x4
+        // clipea todo lo que pase de 0,25 y la llama, que es lo que se quiere ver, desaparece). Se
+        // compara pixel a pixel con la foto del brazo apagado: si son iguales, la escena llega
+        // completa; si faltan las llamas, la imagen que lee el post no es la que se presenta. (x_x)
+        fragColor = vec4(texture(Sampler0, texCoord).rgb, 1.0);
+        return;
+    }
     if (KawaseComposite.w > 0.5) {
         color += texture(Sampler2, texCoord).rgb * KawaseComposite.y;
     }

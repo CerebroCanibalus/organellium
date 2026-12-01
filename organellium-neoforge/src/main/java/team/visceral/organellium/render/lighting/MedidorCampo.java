@@ -1,0 +1,298 @@
+// [DELTA] LUMINA (2026-12-01) - EL MEDIDOR DEL CAMPO: QUE PIEZA DE LUMINA SE LLEVA EL FRAME.
+//
+// POR QUE EXISTE. El General reporta "aun hay lag, sobre todo al moverme entre varios chunks" y no
+// habia UN numero que dijera que pieza lo paga. `Perfil` (render/sonda) exige el flag
+// `organellium.perfil` y solo separa `campo` como un bloque: dentro de el viven SIETE cosas que se
+// arreglan distinto (el barrido de la grilla, el de emisores, la subida de validez, el cache de
+// disco, el horneado, el far tier, el splat y el blur). Con `campo=72 ms` no se sabe cual.
+//
+// QUE MIDE, Y COMO. Cada pieza se cierra con DOS lecturas de `nanoTime` (25 ns cada una). Nueve
+// piezas por frame son ~450 ns sobre un frame de 16 ms = 0,003 %: se puede dejar ENCENDIDO siempre,
+// que es lo que pide el General ("un medidor ligero integrado, sin flags que recordar"). Lo que se
+// publica cada 3 s:
+//
+//   [campo] 3.0s frames=90 | LUMINA p50=0.72 p99=4.10 max=72.00 ms
+//         | media: grilla=0.12 emisores=0.31 validez=0.02 cache=0.04 horneado=0.08 lejos=0.01
+//                  splat=0.02 blur=0.01 sucio=0.00
+//         | pico(72.00ms): grilla=44.80 emisores=26.10 | peor=grilla
+//
+//   `LUMINA` = la rebanada completa del frame (la suma de las piezas). `pico` = el frame mas caro de
+//   la ventana y SU reparto: es el numero que responde "por que se siente el tiron". `peor` = la
+//   pieza que mas pesa en esa media. Lo que dure el tick y no tenga pieza no se publica: mejor un
+//   hueco declarado que un `resto` que se come lo que nadie miro.
+//
+// LO QUE ESTE MEDIDOR NO PUEDE DECIR (declarado): la GPU. Todo esto es CPU del hilo de render; un
+// compute que solo ENCOLA cuenta ~0. El coste de GPU del horneado y del splat sigue SIN MEDIR (hace
+// falta timestamp query, otro trabajo).
+//
+// ASCII puro. (o_-)
+package team.visceral.organellium.render.lighting;
+
+/**
+ * [DELTA] LUMINA (2026-12-01) El medidor del campo. Encendido SIEMPRE: su coste es de nanosegundos
+ * y su valor es que no hay que recordar ningun flag para saber quien paga el frame. (o_-)
+ */
+public final class MedidorCampo {
+
+    // ---- LAS PIEZAS. Anadir una = anadir el nombre y subir N. ----
+    /** El barrido de la grilla de ocupacion (`VoxelOccupancyBuffer.tick`). (o_-) */
+    public static final int GRILLA = 0;
+    /** El barrido de emisores (`SectionEmitters.tick`). (o_-) */
+    public static final int EMISORES = 1;
+    /** La subida de la validez y la textura de la grilla. (o_-) */
+    public static final int VALIDEZ = 2;
+    /** El cache de disco (`uploadCached`: 32 KB por seccion DENTRO del frame). (o_-) */
+    public static final int CACHE = 3;
+    /** El horneado (drenado de la cola + dispatches). (o_-) */
+    public static final int HORNEADO = 4;
+    /** El far tier (gather + rebote). (o_-) */
+    public static final int LEJOS = 5;
+    /** El splat de la luz dinamica. (o_-) */
+    public static final int SPLAT = 6;
+    /** El blur del composito. (o_-) */
+    public static final int BLUR = 7;
+    /** Marcar sucias las secciones al mover la caja (`markDirty*` del tick del campo). (o_-) */
+    public static final int SUCIO = 8;
+    /** Cuantas piezas hay. (o_-) */
+    public static final int N = 9;
+    private static final String[] NOMBRE = {"grilla", "emisores", "validez", "cache", "horneado",
+        "lejos", "splat", "blur", "sucio"};
+
+    /**
+     * Histograma del TOTAL por frame: 0,25 ms por bin hasta 128 ms.
+     *
+     * <p>Topado a 128 ms a proposito: el pico patologico del campo medido el 24-11 fue 199 ms, pero
+     * el interes es el REGIMEN (p50/p99). Lo que pase de 128 se cuenta en `rebasados` y se dice, en
+     * vez de devolver el tope como si fuera el percentil (landmine del 14-11: `p95=64.13` con un
+     * max de 372). (x_x)</p>
+     */
+    static final int BINS = 512;
+    static final float MS_POR_BIN = 0.25f;
+    /** Cada cuanto se publica la linea. (o_-) */
+    private static final long CADA_NS =
+            Math.max(1000L, Long.getLong("organellium.campo.cadaMs", 3000L)) * 1_000_000L;
+
+    private static final long[] ACUM = new long[N];    // ns del frame EN CURSO
+    private static final long[] SUMA = new long[N];    // ns acumulados en la ventana
+    private static final long[] PICO = new long[N];    // el maximo de una sola vez en la ventana
+    private static final long[] PEOR = new long[N];    // las piezas del frame mas caro
+    private static final int[] HIST = new int[BINS];
+
+    private static long inicioAnterior;
+    private static long ventana;
+    private static long frames;
+    private static long rebasados;
+    private static long publicaciones;
+    private static long ventanas;
+    private static float peorMs;
+    private static boolean peorNueva;
+
+    private static final int[] ORDEN = new int[N];
+    /** Medias de la ULTIMA ventana publicada (no de la que corre). (o_-) */
+    private static final float[] MEDIA = new float[N];
+    private static final java.lang.StringBuilder SB = new java.lang.StringBuilder(320);
+
+    private MedidorCampo() {
+    }
+
+    /** `nanoTime`. SIEMPRE (no hay flag): el coste es el de una lectura de reloj. (o_-) */
+    public static long t() {
+        return System.nanoTime();
+    }
+
+    /** Cierra una pieza desde `t0`. (o_-) */
+    public static void suma(int pieza, long t0) {
+        if (t0 != 0L) {
+            ACUM[pieza] += System.nanoTime() - t0;
+        }
+    }
+
+    /**
+     * Apunta nanosegundos DIRECTOS a una pieza. Es de paquete y existe para el gate: sin esto, el
+     * medidor solo se puede probar con un hilo y `nanoTime` reales, o sea nunca con numeros
+     * conocidos. (o_-)
+     */
+    static void apuntaNs(int pieza, long ns) {
+        if (pieza >= 0 && pieza < N && ns > 0L) {
+            ACUM[pieza] += ns;
+        }
+    }
+
+    /**
+     * Cierra el frame. Se llama UNA vez por frame, al final del hook que ya corre una vez por frame
+     * (`VulkanDynLightFeed.onRenderLevelStage`), o sea DESPUES de las dos ticks y de la publicacion.
+     *
+     * <p>El total es la suma de las piezas: `resto` no se inventa, sale de la diferencia con lo que
+     * dure el tick completo (que el llamante apunta con {@link #sumaTick(long)}). (o_-)</p>
+     */
+    public static void frame() {
+        long ahora = System.nanoTime();
+        long total = 0L;
+        for (int i = 0; i < N; i++) {
+            total += ACUM[i];
+        }
+        if (inicioAnterior != 0L && (ahora - inicioAnterior) > 1_000_000_000L) {
+            // Una pausa (menu, sin foco, carga) no es un frame de juego: la ventana se reinicia.
+            reiniciarVentana(ahora);
+        } else if (inicioAnterior != 0L) {
+            float ms = total / 1_000_000.0f;
+            int bin = (int) (ms / MS_POR_BIN);
+            if (bin < 0) {
+                bin = 0;
+            }
+            if (bin >= BINS) {
+                rebasados++;
+            } else {
+                HIST[bin]++;
+            }
+            if (ms > peorMs) {
+                peorMs = ms;
+                System.arraycopy(ACUM, 0, PEOR, 0, N);
+                peorNueva = true;
+            }
+            for (int i = 0; i < N; i++) {
+                SUMA[i] += ACUM[i];
+                if (ACUM[i] > PICO[i]) {
+                    PICO[i] = ACUM[i];
+                }
+            }
+            frames++;
+            if (ahora - ventana >= CADA_NS) {
+                publicar(ahora);
+            }
+        }
+        inicioAnterior = ahora;
+        java.util.Arrays.fill(ACUM, 0L);
+    }
+
+    /** Una ventana nueva (arranque, pausa o `reiniciar`). (o_-) */
+    private static void reiniciarVentana(long ahora) {
+        ventana = ahora;
+        frames = 0;
+        rebasados = 0;
+        peorMs = 0f;
+        peorNueva = false;
+        java.util.Arrays.fill(SUMA, 0L);
+        java.util.Arrays.fill(PICO, 0L);
+        java.util.Arrays.fill(HIST, 0);
+    }
+
+    /** Reinicia todo (lo usa el banco al empezar una escena). (o_-) */
+    public static void reiniciar() {
+        long ahora = System.nanoTime();
+        inicioAnterior = 0L;
+        ventana = ahora;                 // la ventana empieza AHORA, no en el origen de los tiempos
+        ventanas = 0;
+        publicaciones = 0;
+        reiniciarVentana(ahora);
+        java.util.Arrays.fill(ACUM, 0L);
+        java.util.Arrays.fill(PEOR, 0L);
+    }
+
+    private static void publicar(long ahora) {
+        if (frames <= 0) {
+            ventana = ahora;
+            return;
+        }
+        float seg = (ahora - ventana) / 1_000_000_000.0f;
+        float p50 = percentil(0.50f);
+        float p99 = percentil(0.99f);
+
+        float[] ms = new float[N];
+        for (int i = 0; i < N; i++) {
+            ms[i] = SUMA[i] / (float) frames / 1_000_000.0f;
+            MEDIA[i] = ms[i];
+            ORDEN[i] = i;
+        }
+        // Insercion de 9 elementos, una vez cada 3 s: el orden es "quien traga primero".
+        for (int i = 1; i < N; i++) {
+            int v = ORDEN[i];
+            int j = i - 1;
+            while (j >= 0 && ms[ORDEN[j]] < ms[v]) {
+                ORDEN[j + 1] = ORDEN[j];
+                j--;
+            }
+            ORDEN[j + 1] = v;
+        }
+
+        SB.setLength(0);
+        SB.append(String.format(java.util.Locale.ROOT,
+                "[campo] %.1fs frames=%d | LUMINA p50=%.2f p99=%.2f max=%.2f ms%s",
+                seg, frames, p50, p99, peorMs,
+                rebasados > 0 ? (" (+" + rebasados + " sobre " + (int) (BINS * MS_POR_BIN) + "ms)") : ""));
+        SB.append(" | media:");
+        for (int k = 0; k < N; k++) {
+            int i = ORDEN[k];
+            if (ms[i] >= 0.005f) {
+                SB.append(String.format(java.util.Locale.ROOT, " %s=%.2f", NOMBRE[i], ms[i]));
+            }
+        }
+        if (peorNueva) {
+            SB.append(String.format(java.util.Locale.ROOT, " | pico(%.2fms):", peorMs));
+            for (int k = 0; k < N; k++) {
+                int i = ORDEN[k];
+                float v = PEOR[i] / 1_000_000.0f;
+                if (v >= 0.05f) {
+                    SB.append(String.format(java.util.Locale.ROOT, " %s=%.2f", NOMBRE[i], v));
+                }
+            }
+        }
+        SB.append(" | peor=").append(NOMBRE[ORDEN[0]]);
+        net.vulkanmod.Initializer.LOGGER.info(SB.toString());
+
+        ventanas++;
+        publicaciones++;
+        frames = 0;
+        rebasados = 0;
+        peorMs = 0f;
+        peorNueva = false;
+        ventana = ahora;
+        java.util.Arrays.fill(SUMA, 0L);
+        java.util.Arrays.fill(PICO, 0L);
+        java.util.Arrays.fill(HIST, 0);
+    }
+
+    /**
+     * El percentil del histograma, sin ordenar nada. Es la unica aritmetica no obvia del medidor y
+     * por eso la que un test puede fijar con histogramas sinteticos (landmine 12: nada de gates que
+     * nunca fallan, pero el percentil SI se puede probar). (o_-)
+     */
+    static float percentilDe(int[] hist, long total, float fraccion) {
+        if (total <= 0) {
+            return 0f;
+        }
+        long objetivo = (long) Math.ceil(total * fraccion);
+        long acc = 0;
+        for (int i = 0; i < hist.length; i++) {
+            acc += hist[i];
+            if (acc >= objetivo) {
+                return (i + 0.5f) * MS_POR_BIN;
+            }
+        }
+        return (hist.length + 0.5f) * MS_POR_BIN;
+    }
+
+    private static float percentil(float f) {
+        return percentilDe(HIST, frames + rebasados, f);
+    }
+
+    /** La media de una pieza en la ultima ventana publicada, en ms (para cruzar con otras lineas). (o_-) */
+    public static float mediaMs(int pieza) {
+        return pieza >= 0 && pieza < N ? MEDIA[pieza] : 0f;
+    }
+
+    /** Cuantas lineas se han publicado. (o_-) */
+    public static long publicaciones() {
+        return publicaciones;
+    }
+
+    /** El pico de una pieza en la ventana que corre, en ms. (o_-) */
+    public static float picoMs(int pieza) {
+        return PICO[pieza] / 1_000_000.0f;
+    }
+
+    /** El nombre de una pieza (telemetria de otras clases). (o_-) */
+    public static String nombre(int pieza) {
+        return pieza >= 0 && pieza < N ? NOMBRE[pieza] : "?";
+    }
+}

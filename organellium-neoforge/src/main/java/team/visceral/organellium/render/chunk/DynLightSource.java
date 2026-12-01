@@ -15,6 +15,7 @@ import org.joml.Vector3f;
 
 import team.visceral.organellium.render.lighting.DynLightCandidates;
 import team.visceral.organellium.render.lighting.OrganelliumField;
+import team.visceral.organellium.render.lighting.PaseLuz;
 import team.visceral.organellium.render.lighting.TransientLightSources;
 
 import java.util.Arrays;
@@ -59,12 +60,25 @@ public final class DynLightSource {
     /** Resultado reusado: 7 floats, sin allocaciones por frame. Indices = {x,y,z,int,r,g,b}. */
     private static final float[] OUT = new float[7];
 
+    /** [DELTA] P10: cuantas fuentes quedaron empaquetadas para el SPLAT este frame. (o_-) */
+    private static int splatCount;
+
     /** Scratch de la direccion camara->fuente antes de rotarla a espacio de vista. */
     private static final Vector3f SCRATCH = new Vector3f();
 
-    /** Empaquetado de las K fuentes (4 floats c/u) para {@link DynLightState#setSources}. */
-    private static final float[] POS = new float[DynLightState.MAX_SOURCES * 4];
-    private static final float[] PARAMS = new float[DynLightState.MAX_SOURCES * 4];
+    /**
+     * [DELTA] LUMINA 2.0 P10 (2026-11-18): EL EMPAQUETADO ES DEL SPLAT (64), no del UBO (8).
+     *
+     * <p>La lista es UNA: se calcula una vez por frame y la consumen dos sitios con presupuestos
+     * distintos -el SPLAT del campo (todas, hasta {@code DynLightSplatSources.MAX}) y el UBO del
+     * fragment (las 8 primeras, que son las de mas score)-. Separar el ALMACEN del CONSUMO es lo que
+     * permite 64 fuentes sin tocar 16 shaders ni el layout std140.</p>
+     */
+    public static final int SPLAT_MAX = team.visceral.organellium.render.lighting.DynLightSplatSources.MAX;
+
+    /** Empaquetado de las fuentes (4 floats c/u) para {@link DynLightState#setSources} y el splat. */
+    private static final float[] POS = new float[SPLAT_MAX * 4];
+    private static final float[] PARAMS = new float[SPLAT_MAX * 4];
 
     /**
      * [DELTA] L3 (2026-10-19): kill-switch de los emisores EN ENTIDADES (mob con antorcha, item
@@ -75,7 +89,7 @@ public final class DynLightSource {
             !"false".equalsIgnoreCase(System.getProperty("organellium.light.entitySources", "true"));
 
     /** Scratch del top-K (indices de candidatos, de mayor a menor score). */
-    private static final int[] TOP = new int[DynLightState.MAX_SOURCES];
+    private static final int[] TOP = new int[SPLAT_MAX];
 
     /** Color de un mob ARDIENDO: no lleva nada en la mano y aun asi emite. (^o^) */
     private static final float FLAME_R = 1.0f;
@@ -114,10 +128,46 @@ public final class DynLightSource {
      * por Gradle, y el CACHE DE CONFIGURACION de Gradle puede reusar una configuracion vieja =&gt; el
      * cliente recibe el valor de otra corrida (medido el 2026-10-21).</p>
      */
+    public static final String FLAG = "organellium.render.dynamicLight";
+
+    /**
+     * [DELTA] S4-undecies (2026-11-22) <b>ON POR DEFECTO, Y CON INTERRUPTOR EN EL MENU.</b>
+     *
+     * <p>El General lo reporto jugando ("no me estaba funcionando la luz dinamica: ir con una
+     * antorcha en la mano") y el motivo era el de la landmine 102: el flag vivia SOLO en el archivo
+     * del motor, con default OFF, y la pagina de LUMINA tenia el radio y el brillo pero NO el
+     * interruptor. Un camino que solo se enciende editando un archivo no existe.</p>
+     *
+     * <p>El valor efectivo sale de {@link OrganelliumFlags} (el {@code -D} explicito manda y el
+     * arnes lo usa) con el default de fabrica ON. Es un {@code static final}: se aplica al
+     * reiniciar, como el resto de la pagina. (o_-)</p>
+     */
     private static final boolean ENABLED =
             team.visceral.organellium.glue.config.LuminaConfig.engineEnabled()
-                    && team.visceral.organellium.glue.config.OrganelliumFlags
-                            .getBoolean("organellium.render.dynamicLight", false);
+                    && team.visceral.organellium.glue.config.OrganelliumFlags.getBoolean(FLAG, true);
+
+    /**
+     * El valor EFECTIVO del flag, releido del archivo (lo que muestra el interruptor del menu).
+     *
+     * <p>NO se puede leer {@link #ENABLED}: es {@code static final} y el jugador acaba de tocar el
+     * boton; el archivo es la verdad que sobrevive al reinicio. Mismo contrato que
+     * {@code LuminaConfig.bloom3dEnabled()}. (o_-)</p>
+     */
+    public static boolean dynamicLightEnabled() {
+        return team.visceral.organellium.glue.config.LuminaConfig.engineEnabled()
+                && team.visceral.organellium.glue.config.OrganelliumFlags.getBoolean(FLAG, true);
+    }
+
+    /** Escribe el interruptor en el archivo del motor (la proxima sesion lo lee al cargar la clase). (o_-) */
+    public static void setDynamicLightEnabled(boolean on) {
+        try {
+            team.visceral.organellium.glue.config.EngineAutoConfig
+                    .writeUserValue(FLAG, Boolean.toString(on));
+        } catch (java.io.IOException e) {
+            org.apache.logging.log4j.LogManager.getLogger("Organellium")
+                    .warn("[DynLight] no pude guardar {}={}", FLAG, on, e);
+        }
+    }
 
     /**
      * [DELTA] L2b: GANANCIA de la luz dinamica. Es la unica perilla de brillo y se lee de una
@@ -166,7 +216,7 @@ public final class DynLightSource {
                 // Lo anterior tomaba "los K mas cercanos" (una antorcha a 3 bloques DETRAS de una
                 // pared le robaba la ranura a una al frente) y ademas solo veia la MANO del jugador:
                 // un mob con antorcha no iluminaba. Ver docs/plans/luz-fases.md.
-                if (mc.level != null && n < DynLightState.MAX_SOURCES) {
+                if (mc.level != null && n < SPLAT_MAX) {
                     n = addScoredSources(n, mc, cam, modelView);
                 }
             }
@@ -174,13 +224,31 @@ public final class DynLightSource {
 
         // [DELTA] L2-Vulkan multi-fuente: publica SIEMPRE (tambien con n = 0) para que no quede el
         // frame anterior pegado; las ranuras no usadas quedan en CERO (w = 0 => INERTE).
-        DynLightState.setSources(n, POS, PARAMS);
+        // [DELTA] P10: al UBO del FRAGMENT solo las 8 primeras (las de mas score); el splat lee la
+        // lista entera de `splatPos()`.
+        DynLightState.setSources(Math.min(n, DynLightState.MAX_SOURCES), POS, PARAMS);
+        splatCount = n;
         // [DELTA] L2c: el MISMO dato primario va al estado compartido, que alimenta los shaders de
         // VANILLA (entidad, sombra, particula) desde el mixin de `ShaderInstance#apply` y ahora
         // tambien el par `u_DynLight`/`u_DynLightParams` del UBO de Vulkan. Una sola fuente para los
         // dos backends. Intensidad 0 => apagado (vanilla exacto).
         DynLightState.set(OUT[0], OUT[1], OUT[2], OUT[3], OUT[4], OUT[5], OUT[6]);
         return OUT;
+    }
+
+    /** [DELTA] P10: cuantas fuentes se empaquetaron este frame para el SPLAT (puede ser > 8). (o_-) */
+    public static int splatCount() {
+        return splatCount;
+    }
+
+    /** [DELTA] P10: la lista del SPLAT, en mundo relativo a camara (4 floats por fuente). (o_-) */
+    public static float[] splatPos() {
+        return POS;
+    }
+
+    /** [DELTA] P10: radio + rgb de la lista del SPLAT (4 floats por fuente). (o_-) */
+    public static float[] splatParams() {
+        return PARAMS;
     }
 
     /**
@@ -230,6 +298,20 @@ public final class DynLightSource {
      */
     private static int addSourceRaw(int n, double srcX, double srcY, double srcZ, float intensity,
                                     float colR, float colG, float colB, Vec3 cam, Matrix4fc modelView) {
+        // [DELTA] LUMINA 2.0 (2026-11-19, T5) **EL MISMO COLOR QUE LOS COLOCADOS: PURO, SIN
+        // COMPENSAR POR CANAL.**
+        //
+        // Aqui vivia `PaseLuz.tonoCompensado` (2026-11-17, noche 8) porque la antorcha en la MANO se veia
+        // mas apagada que la colocada en el suelo. La razon sigue siendo buena, la cuenta no: dividir el
+        // color por su luminancia hay que hacerlo como ESCALAR y en la composicion (`orgPropio`), no
+        // canal a canal en el color, porque el color acaba en 8 bits y el recorte por canal pone el
+        // verde de una antorcha al 93 % del rojo ("casi verdosas", el reporte del 19-11). Este es el
+        // UNICO punto de entrada de la luz dinamica (mano, colocados, entidades, llama), asi que la
+        // perilla `organellium.luz.croma` se aplica aqui y los cuatro se ven igual. (⌒‿⌒)
+        float[] tn = PaseLuz.tonoSaturado(colR, colG, colB);
+        colR = tn[0];
+        colG = tn[1];
+        colB = tn[2];
         int o = n * 4;
         POS[o] = (float) (srcX - cam.x);
         POS[o + 1] = (float) (srcY - cam.y);
@@ -419,7 +501,7 @@ public final class DynLightSource {
             }
         }
 
-        int got = DynLightCandidates.topK(DynLightState.MAX_SOURCES - n, TOP);
+        int got = DynLightCandidates.topK(SPLAT_MAX - n, TOP);
         for (int i = 0; i < got; i++) {
             int c = TOP[i];
             // El candidato guarda la posicion RELATIVA a la camara => se le vuelve a sumar la camara.

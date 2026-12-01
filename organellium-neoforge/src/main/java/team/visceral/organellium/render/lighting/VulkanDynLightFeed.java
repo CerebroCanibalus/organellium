@@ -41,9 +41,9 @@ public final class VulkanDynLightFeed {
 
     private static final Logger LOGGER = LogManager.getLogger("Organellium");
 
-    /** Backend efectivo (flag de sesion, ya reenviado en build.gradle.kts). */
+    /** Backend efectivo (flag de sesion, ya reenviado en build.gradle.kts). Default vulkan. */
     private static final boolean VULKAN =
-            "vulkan".equalsIgnoreCase(System.getProperty("organellium.render.backend", "gl"));
+            "vulkan".equalsIgnoreCase(System.getProperty("organellium.render.backend", "vulkan"));
 
     /** Traza one-shot: sin esto, "llego el uniform" y "nunca llego" se ven igual en el log. */
     private static boolean tracedActive;
@@ -55,6 +55,14 @@ public final class VulkanDynLightFeed {
     public static void onRenderLevelStage(RenderLevelStageEvent event) {
         if (!VULKAN || event.getStage() != RenderLevelStageEvent.Stage.AFTER_SKY) {
             return;
+        }
+        // [DELTA] (2026-11-14) EL MEDIDOR DE FRAME, AQUI PORQUE ESTE PUNTO CORRE UNA VEZ POR FRAME (el
+        // propio javadoc de la clase lo dice) y `OrganelliumField.tick` ya cuelga de aqui: el
+        // intervalo entre dos pasadas es el intervalo real del frame, con la espera de GPU y el GC
+        // dentro. Se engancha aqui y NO en `DefaultMainPass` porque ese fichero es del track
+        // RENDER-VULKAN (landmine 47: no se commitea trabajo ajeno).
+        if (team.visceral.organellium.render.sonda.Perfil.ON) {
+            team.visceral.organellium.render.sonda.Perfil.frame();
         }
 
         float[] dyn = DynLightSource.update(event.getModelViewMatrix());
@@ -87,14 +95,31 @@ public final class VulkanDynLightFeed {
         // [DELTA] P2 (2026-10-20): el tick ahora tambien hace el SPLAT de la luz dinamica (la antorcha
         // en la mano y los mobs van al mismo volumen que la luz del mundo), asi que necesita el numero
         // de fuentes y la posicion de la camara.
+        // [DELTA] LUMINA 2.0 P10 (2026-11-18): EL SPLAT RECIBE LA LISTA LARGA (hasta 64), no las 8
+        // del UBO del fragment. `DynLightState.sourceCount()` sigue siendo 8 y es lo que ven las
+        // entidades; el TERRENO (que es todos los pixeles) ve las 64.
         OrganelliumField.tick(net.vulkanmod.vulkan.Renderer.getCommandBuffer(),
-                DynLightState.sourceCount(), camX, camY, camZ);
+                DynLightSource.splatCount(), camX, camY, camZ,
+                // [DELTA] S5-D2 (2026-11-23): la mirada del frame, para diferir lo que queda detras.
+                // Sin camara (menu) va a cero y `tick` desactiva el diferido. (o_-)
+                mc != null && mc.gameRenderer != null
+                        ? (float) mc.gameRenderer.getMainCamera().getLookVector().x : 0.0f,
+                mc != null && mc.gameRenderer != null
+                        ? (float) mc.gameRenderer.getMainCamera().getLookVector().y : 0.0f,
+                mc != null && mc.gameRenderer != null
+                        ? (float) mc.gameRenderer.getMainCamera().getLookVector().z : 0.0f);
         OrganelliumFieldProbe.tick(net.vulkanmod.vulkan.Renderer.getCommandBuffer());
         // [DELTA] C2-fix (2026-10-19): y AHORA si se deja la imagen lista para el FRAGMENT. El horneado
         // la deja en GENERAL (lo necesita tambien la sonda, que es otro compute) y el fragment la lee
         // como sampler => tiene que estar en SHADER_READ_ONLY_OPTIMAL, que es lo que el vendor espera
         // cuando la bindea (`Pipeline.DescriptorSets.needsUpdate` -> `image.readOnlyLayout()`).
         OrganelliumField.publishToShaders(net.vulkanmod.vulkan.Renderer.getCommandBuffer());
+
+        // [DELTA] LUMINA (2026-12-01): CERRAR EL MEDIDOR DEL CAMPO. Va AQUI porque este hook corre
+        // una vez por frame y ya han pasado los dos ticks (`VoxelOccupancyProbe` y
+        // `OrganelliumField`): la rebanada que se cierra es LUMINA entero. Su coste son dos
+        // `nanoTime` mas un punado de sumas (ver `MedidorCampo`). (o_-)
+        MedidorCampo.frame();
 
         // [DELTA] F-SUN (2026-10-19): las 3 CASCADAS del CSM del sol/luna -> slots 7/8/9. Va ACÁ
         // (una vez por frame, antes de dibujar el terreno) y NO en el pase de sombras: el pase corre
@@ -138,10 +163,13 @@ public final class VulkanDynLightFeed {
             // en el log => con 2+ luces cerca el contador tiene que ser >= 2.
             // [DELTA] L3 (2026-10-19): y `candidatos`, que es lo que verifica la POLITICA: con solo
             // emisores colocados + la mano el numero seria chico; si sube, las ENTIDADES aportaron.
-            LOGGER.info("[DynLight/Vulkan] feed activo: posVista=({}, {}, {}) intensidad={} color=({}, {}, {}) "
-                            + "(radio={}, fuentes={}/{}, candidatos={}, dim={})",
+            // [DELTA] P10: y splat vs ubo, que es la separacion de presupuestos (64 / 8).
+            LOGGER.info("[DynLight/Vulkan] feed activo: posVista=({}, {}, {}) intensidad={} "
+                                + "color=({}, {}, {}) (radio={}, splat={}/{}, ubo={}/{}, candidatos={}, dim={})",
                     dyn[0], dyn[1], dyn[2], dyn[3], dyn[4], dyn[5], dyn[6], DynLightState.radius(),
-                    DynLightState.sourceCount(), DynLightState.MAX_SOURCES, DynLightCandidates.count(),
+                    DynLightSource.splatCount(), DynLightSplatSources.MAX,
+                    DynLightState.sourceCount(), DynLightState.MAX_SOURCES,
+                    DynLightCandidates.count(),
                     mc.level == null ? "?" : mc.level.dimension().location());
         }
     }

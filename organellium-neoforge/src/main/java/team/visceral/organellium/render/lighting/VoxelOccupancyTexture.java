@@ -11,8 +11,11 @@
 // R8G8B8A8_UINT figura (vale 4) y R32_UINT no. Y sale GRATIS: 4 bytes = EXACTAMENTE un uint32 de la
 // grilla => el staging que ya sube L1 ES el contenido de la textura, sin conversion de ningun tipo.
 //
-// LAYOUT: 512 x 64 texeles = 32768 palabras = 256 secciones x 128 palabras. Un texel por palabra.
-//   index = slot * 128 + word  ;  uv = (index % 512, index / 512)
+// LAYOUT: 512 x 128 texeles = 65536 palabras = 256 secciones x 256 palabras. Un texel por palabra.
+//   index = slot * 256 + word  ;  uv = (index % 512, index / 512)
+//
+// [DELTA] (2026-11-14): 128 -> 256 palabras por slot. Con 2 bits por voxel cada seccion ocupa 256
+// uint32 (16 voxeles por palabra), asi que la textura dobla en Y: 512x128. (o_-)
 package team.visceral.organellium.render.lighting;
 
 import java.nio.ByteBuffer;
@@ -34,8 +37,8 @@ import static org.lwjgl.vulkan.VK10.VK_IMAGE_USAGE_TRANSFER_DST_BIT;
 public final class VoxelOccupancyTexture {
 
     public static final int WIDTH = 512;
-    public static final int HEIGHT = 64;
-    /** 32768 = {@code SLOTS (256) x INTS_PER_SLOT (128)}. Tiene que coincidir con L1. */
+    public static final int HEIGHT = 128;
+    /** 65536 = {@code SLOTS (256) x INTS_PER_SLOT (256)}. Tiene que coincidir con L1. */
     public static final int TEXELS = WIDTH * HEIGHT;
 
     /** Slot del selector de texturas = binding del `@Sampler` en TerrainPipelineBase. */

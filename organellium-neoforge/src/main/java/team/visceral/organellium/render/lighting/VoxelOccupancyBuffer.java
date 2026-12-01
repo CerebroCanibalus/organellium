@@ -37,19 +37,35 @@ import org.lwjgl.vulkan.VkCommandBuffer;
 /**
  * La {@link VoxelOccupancy} empaquetada en un {@link StorageBuffer} para que el shader la lea.
  *
- * <p>Layout (std430): {@code uint words[256][128]} — 128 uint32 por seccion, en el MISMO orden de bits
+ * <p>Layout (std430): {@code uint words[256][256]} — 256 uint32 por seccion (16 voxeles de 2 bits cada uno, 2 bits por voxel = opacidad 0..3), en el MISMO orden de bits
  * que el {@code long[]} de CPU (vista little-endian). El indice de slot lo calcula el shader con la
  * formula del encabezado.
  */
 public final class VoxelOccupancyBuffer {
 
-    public static final int BOX_X = 8;
-    public static final int BOX_Y = 4;
-    public static final int BOX_Z = 8;
+    // [DELTA] S4 (2026-11-20) **LA CAJA PASA DE 8x4x8 A 16x4x16 SECCIONES: +-128 bloques en XZ.**
+    //
+    // POR QUE: la escalera (`field_ladder.csh`, celdas de 4 bloques, 64x64) era la unica cosa que
+    // iluminaba mas alla de +-64, y su trabajo lo puede hacer el campo a 1 muestra por bloque si la
+    // caja llega hasta donde llegaba ella (256 bloques de lado = +-128). Con esto S3 (borrar la
+    // escalera) deja de abrir un agujero: el near tier ya cubre ese rango y ademas con la oclusion
+    // EXACTA (1 bloque), que es justo lo que la cola no tenia.
+    //
+    // EL PRECIO (declarado): el atlas del campo pasa de 4.096x256 a 4.096x1.024 texeles (~16 MB por
+    // imagen) y el horneado cubre 1.024 secciones en vez de 256. El anillo sigue siendo potencia de 2
+    // (16), asi que las mascaras `& (BOX_X - 1)` siguen siendo validas. (⌒‿⌒)
+    public static final int BOX_X = 20;
+    // [DELTA] S5-L128 (2026-11-23): EL VOLUMEN DE CALIDAD ES +-128 EN X, Y y Z. X y Z ya eran 16
+    // (256 bloques = +-128); Y era 4 (+-32) y por eso una luz alta/baja caia al far tier coarso y
+    // perdia sombra/color/bloom. Sube a 16 (4096 secciones). TIENE que ser POTENCIA DE DOS: el anillo
+    // despeja con `sy & (BOX_Y-1)` y 6 colisiono (medido `expected 1 but was 3`). El coste (atlas 67 MB,
+    // 1a horneada 4x) lo paga el cache; el readback es POR SECCION desde S5-L128. (o_-)
+    public static final int BOX_Y = 20;
+    public static final int BOX_Z = 20;
     /** 256 secciones: 128x64x128 bloques. */
     public static final int SLOTS = BOX_X * BOX_Y * BOX_Z;
     public static final int INTS_PER_SLOT = VoxelOccupancy.WORDS32_PER_SECTION;
-    /** 131.072 B. */
+    /** [DELTA] (2026-11-14) 256 KB (antes 128 KB): 2 bits por voxel, no 1. (o_-) */
     public static final int BYTES = SLOTS * INTS_PER_SLOT * Integer.BYTES;
 
     private static StorageBuffer buffer;
@@ -107,11 +123,203 @@ public final class VoxelOccupancyBuffer {
      * (y de secciones que ya no existian) =&gt; la luz atravesaba las paredes.
      */
     private static final long[] slotStamp = new long[SLOTS];
+
+    /**
+     * [DELTA] S4-terdecies (2026-11-22) <b>¿ESTE SLOT TIENE DATO DE VERDAD, O ES LA SECCION VACIA
+     * QUE SE MANDA CUANDO EL CHUNK NO ESTA CARGADO?</b>
+     *
+     * <p>MEDIDO (traza `[cache-miss]`): la clave que el cache PIDE era la MISMA constante
+     * (`0x6861eb96faa75032`) para cinco secciones distintas, mientras la guardada era distinta en cada
+     * una. Con eso el acierto es 0 % por construccion.</p>
+     *
+     * <p>La causa estaba aqui: si `copySection32` falla (chunk sin cargar) se manda la seccion VACIA y
+     * se sella el slot igual, asi que el estaging no distingue "esta seccion es aire" de "no se su
+     * nada de esta seccion". La clave del cache (que es el hash del HALO) se calculaba con esas
+     * secciones ciegas y devolvia un valor uniforme; el horneado posterior, ya con el chunk cargado,
+     * guardaba la clave buena. Las dos nunca coinciden.</p>
+     *
+     * <p>Ahora la clave de una seccion sin dato es {@code HASH_INDECIDIBLE}: no se sirve ni se guarda
+     * (landmine 169: "no lo se HORNEA, no descarta"), y en cuanto el chunk llega y la rejilla lo lee,
+     * la seccion se marca sucia y se vuelve a preguntar con la clave real. (x_x)</p>
+     */
+    private static final boolean[] slotDato = new boolean[SLOTS];
+
+    /**
+     * [DELTA] S5-A3 (2026-11-22) <b>EL HASH DE CONTENIDO ES DE LA SECCION, NO DEL SLOT.</b>
+     *
+     * <p>MEDIDO (escena `visita`, telemetria con desglose): al volver a una zona el cache tenia la
+     * caja ENTERA en disco y `servidas=12`. El motivo dominante no era la clave ni la cobertura: era
+     * `indecSello=3910`, o sea el halo de la seccion sin sello fresco. El sello vive en el SLOT del
+     * anillo, y el anillo se REASIGNA: mientras la caja se recoloca, el vecino de una seccion tiene
+     * en su slot el contenido de otra, y la clave del cache (el hash del halo) no se puede calcular.
+     * Un horneado que llega en ese hueco se paga y no se sirve.</p>
+     *
+     * <p>LA FORMA: la seccion se lee UNA vez (en `writeSlot`) y su hash de contenido se guarda
+     * <b>por coordenada de seccion</b>. El anillo puede reasignar slots sin llevarse el hash: lo que
+     * importa es lo que la seccion TIENE, no donde vive ahora. Se invalida al cambiar un bloque
+     * (`refreshSection`) y en el reset del mundo. La caja (8192 entradas) es holgada: el halo util
+     * son las secciones de la caja mas su borde. (⌒‿⌒)</p>
+     */
+    private static final java.util.HashMap<Long, Long> HASH_SECCION = new java.util.HashMap<>();
+
+    /**
+     * [DELTA] S5-V4 (2026-11-23) **EL TOPE DEL MAPA NO PUEDE SER MENOR QUE LA CAJA.**
+     *
+     * <p>Era 8192 con 8000 secciones en la caja y el halo pidiendo ademas las de fuera: se llenaba y
+     * se VACIABA entero cada pocas secciones, asi que el hash de medio mundo era indecidible. MEDIDO
+     * en la partida del General: `sinDato=7196` de 8000 y `hit=4.1%` del cache de disco (que sin
+     * hash no puede decidir y hornea otra vez). Se deriva de la caja (2x) para que agrandarla no
+     * vuelva a dejar el tope corto (landmine 175/186: el mismo numero en dos sitios). (x_x)</p>
+     */
+    private static final int HASH_SECCION_MAX = SLOTS * 2;
+
+    /** [DELTA] S5-A3: apunta el hash de contenido de una seccion (o lo olvida si no hubo dato). (o_-) */
+    private static void recordarHash(int sx, int sy, int sz, long h) {
+        long k = net.minecraft.core.SectionPos.asLong(sx, sy, sz);
+        if (h == OrganelliumFieldCache.HASH_INDECIDIBLE) {
+            HASH_SECCION.remove(k);        // sin dato: esta seccion no se puede hashear (aun)
+            return;
+        }
+        if (HASH_SECCION.size() >= HASH_SECCION_MAX && !HASH_SECCION.containsKey(k)) {
+            // [DELTA] LUMINA (2026-12-01): PODAR LO QUE YA NO ESTA EN LA CAJA, no vaciar el mapa.
+            // Un `clear()` tiraba las 16.000 claves (las 8.000 utiles incluidas) y el cache de disco
+            // pasaba a "indecidible" para toda la caja en un frame. Lo que sobra son las secciones de
+            // las cajas ANTERIORES: se van por coordenada y lo util se queda. Si aun asi no cabe, se
+            // vacia (el comportamiento viejo, que nunca es peor). (x_x)
+            podarFueraDeCaja();
+            if (HASH_SECCION.size() >= HASH_SECCION_MAX) {
+                podaEntradas = -1;
+                HASH_SECCION.clear();
+            }
+        }
+        HASH_SECCION.put(k, h);
+    }
+
+    /**
+     * [DELTA] LUMINA (2026-12-01): tira las entradas cuya seccion quedo FUERA de la caja (con un
+     * margen de 1 seccion, que es el halo que el horneado todavia puede pedir).
+     *
+     * <p>Es O(n) y solo corre cuando el mapa esta lleno (cada ~8.000 secciones NUEVAS vistas, o sea
+     * cada varios minutos andando): no es un coste de frame. (o_-)</p>
+     */
+    private static void podarFueraDeCaja() {
+        if (originSx == Integer.MIN_VALUE) {
+            return;
+        }
+        int x0 = originSx - 1;
+        int y0 = originSy - 1;
+        int z0 = originSz - 1;
+        int x1 = originSx + BOX_X;
+        int y1 = originSy + BOX_Y;
+        int z1 = originSz + BOX_Z;
+        int antes = HASH_SECCION.size();
+        java.util.Iterator<java.util.Map.Entry<Long, Long>> it =
+                HASH_SECCION.entrySet().iterator();
+        while (it.hasNext()) {
+            long k = it.next().getKey();
+            int sx = net.minecraft.core.SectionPos.x(k);
+            int sy = net.minecraft.core.SectionPos.y(k);
+            int sz = net.minecraft.core.SectionPos.z(k);
+            if (sx < x0 || sx >= x1 || sy < y0 || sy >= y1 || sz < z0 || sz >= z1) {
+                it.remove();
+            }
+        }
+        podaEntradas = antes - HASH_SECCION.size();
+        podasHash++;
+    }
+
+    /** [DELTA] LUMINA (2026-12-01): los dos contadores del barrido y del mapa de hashes. (o_-) */
+    public static String medidor() {
+        return "reintentosGrilla=" + reintentosSinDato
+                + " podaHash=" + podasHash + " podaEntradas=" + podaEntradas;
+    }
+
+    /** [DELTA] S5-A3: el hash apuntado para una seccion (INDECIDIBLE si no se leyo). (o_-) */
+    private static long hashApuntado(int sx, int sy, int sz) {
+        Long v = HASH_SECCION.get(net.minecraft.core.SectionPos.asLong(sx, sy, sz));
+        return v == null ? OrganelliumFieldCache.HASH_INDECIDIBLE : v;
+    }
+
+    /** [DELTA] S5-A3: un bloque de esta seccion cambio => su hash apuntado ya no vale. (o_-) */
+    private static void olvidarHash(int sx, int sy, int sz) {
+        HASH_SECCION.remove(net.minecraft.core.SectionPos.asLong(sx, sy, sz));
+    }
     /** Cursor de la busqueda de secciones viejas (recorre las 256 posiciones de la caja). */
     private static int staleCursor;
 
     private static long uploads;
     private static long missingSections;
+
+    /**
+     * [DELTA] LUMINA (2026-11-30): veces que un slot NO se certifico porque su rejilla era la de
+     * cortesia (el chunk no estaba cargado). Es el contador del fantasma: si sube, este es el
+     * numero de secciones que el horneado va a leer como AIRE. (x_x)
+     */
+    private static long certificadosSinDato;
+
+    /**
+     * [DELTA] LUMINA (2026-12-01): secciones refrescadas SIN chunk (rejilla de cortesia) que se dejan
+     * SIN SELLO a proposito para reintentarlas. Si este numero sube sin parar y `estado::sinGrilla`
+     * no baja, el mundo no tiene esos chunks (no es un bug del barrido). (x_x)
+     */
+    private static long reintentosSinDato;
+
+    /**
+     * [DELTA] LUMINA (2026-12-01): veces que el mapa de hashes se lleno y se PODARON las secciones
+     * fuera de la caja en vez de vaciarlo entero.
+     *
+     * <p>Antes: al llegar a {@code SLOTS*2} entradas se hacia {@code clear()} => las 8.000 claves del
+     * cache de disco del jugador se perdian DE GOLPE y todas sus consultas pasaban a indecidibles
+     * (medido: {@code indecSello=558.993} y {@code hit=18,4 %} en la partida del 01-12). Andando, el
+     * mapa se llenaba con las secciones que ya habian quedado atras y se vaciaba cada pocos minutos:
+     * es el "vuelve a hornear todo al entrar". (x_x)</p>
+     */
+    private static long podasHash;
+
+    /** Entradas que se tiraron en la ultima poda (0 = la poda no basto y hubo `clear`). (o_-) */
+    private static int podaEntradas;
+
+    /**
+     * [DELTA] LUMINA (2026-11-30): secciones cuyo dato llego DESPUES de haber pedido horneado
+     * (paso "no lo se -> lo se"). Cada una re-hornea su halo: es el contador que dice si el
+     * "horneado a ciegas" existe y cuanto. (x_x)
+     */
+    private static long datosLlegaron;
+
+    /** [DELTA] LUMINA (2026-11-30): las certificaciones que se NEGARON (ver `certificadosSinDato`). (x_x) */
+    public static long certificadosSinDato() {
+        return certificadosSinDato;
+    }
+
+    /**
+     * [DELTA] LUMINA (2026-11-30): refrescos que encontraron la seccion SIN CHUNK (la rejilla de
+     * cortesia). Es el denominador del fantasma: dice si el problema es "no hay chunk" o "no se
+     * barrio". (x_x)
+     */
+    public static long faltantes() {
+        return missingSections;
+    }
+
+    /** [DELTA] LUMINA (2026-11-30): los "no lo se -> lo se" del paso del dato tardio. (x_x) */
+    public static long datosTardios() {
+        return datosLlegaron;
+    }
+
+    /**
+     * [DELTA] LUMINA (2026-11-30): <b>CUANDO UN TILE HORNEADO DEJA DE VALER.</b>
+     *
+     * <p>Dos motivos, y el segundo era el que faltaba: (1) el CONTENIDO cambio (una pared, una
+     * explosion: cambia la oclusion); (2) el dato LLEGO despues de haberse pedido el horneado. El
+     * caso (2) no se ve en el contenido -una seccion de AIRE pasa de ceros de cortesia a ceros de
+     * verdad-, asi que comparando solo contenido el tile horneado a ciegas se quedaba para siempre,
+     * con la luz que atraveso la piedra dentro. Gate: {@code CertificadoOcupacionTest}. (x_x)</p>
+     */
+    static boolean invalidaTile(boolean changed, boolean hayDato, boolean antesDato) {
+        return changed || (hayDato && !antesDato);
+    }
+
+    /** [DELTA] (2026-11-14) Hay cambios en el staging que la GPU todavia no tiene. (o_-) */
+    private static boolean subidaPendiente = true;
 
     private VoxelOccupancyBuffer() {
     }
@@ -130,7 +338,16 @@ public final class VoxelOccupancyBuffer {
             originSy = oy;
             originSz = oz;
             dirty = true;
-            rebuildCursor = 0;
+            // [DELTA] LUMINA (2026-12-01) **EL BARRIDO DE SEGURIDAD NO SE REINICIA.**
+            //
+            // Aqui estaba `rebuildCursor = 0`, y era la mitad del defecto del fantasma y de la luz que
+            // "se queda atascada": el barrido round-robin avanza 4-8 secciones por frame sobre 8.000,
+            // o sea 1.000-2.000 frames para dar una vuelta (33-66 s a 30 fps). El jugador cruza una
+            // frontera de seccion cada 16 bloques (~3,7 s andando), asi que el cursor se ponia a cero
+            // MUCHO antes de llegar al final: el barrido solo recorria las primeras ~400 posiciones de
+            // la caja y las otras 7.600 no se releian NUNCA. Es el MISMO bug que `SectionEmitters`
+            // documento y cerro en P6 ("EL BARRIDO NO SE REINICIA"). Sin reinicio, el anillo conserva
+            // lo que sigue dentro y el cursor sigue donde iba. (x_x)
             return true;
         }
         return false;
@@ -149,6 +366,29 @@ public final class VoxelOccupancyBuffer {
     }
 
     /**
+     * [DELTA] S5-V (2026-11-23): ¿el slot tiene la rejilla de ESTA seccion? Es la pregunta que
+     * contesta {@link ValidezSlots} para la GPU: sin ella, un slot recien reciclado se lee como
+     * "aire" y la luz (y el bloom) atraviesan el muro que todavia no se ha barrido. (o_-)
+     */
+    public static boolean slotAlDia(int rslot, int sx, int sy, int sz) {
+        return rslot >= 0 && rslot < SLOTS
+                && slotStamp[rslot] == SectionEmitters.sectionStamp(sx, sy, sz);
+    }
+
+    /**
+     * [DELTA] S5-V4 (2026-11-23) <b>LA GRILLA DE ESTE SLOT, ?ES DATO DEL MUNDO O EL VACIO DE
+     * CORTESIA?</b>
+     *
+     * <p>{@code refreshSection} manda la seccion VACIA cuando el chunk no esta cargado (perder
+     * sombra es el error que se acepta y se diagnostica). Pero un consumidor que decide "?esto
+     * tapa?" no puede confundir ese vacio con aire medido: es la misma politica que la mascara de
+     * validez de la GPU, "un no lo se NO deja pasar luz". (x_x)</p>
+     */
+    public static boolean slotConDato(int rslot) {
+        return rslot >= 0 && rslot < SLOTS && slotDato[rslot];
+    }
+
+    /**
      * El trabajo por frame: refresca {@code slotsPerFrame} slots (round-robin) y sube el buffer.
      *
      * <p><b>Por que incremental y ⊘"por evento"</b>: la version anterior subia la caja solo cuando el
@@ -163,14 +403,41 @@ public final class VoxelOccupancyBuffer {
      */
     public static void tick(LevelReader level, int anchorSx, int anchorSy, int anchorSz,
                             VkCommandBuffer cb, int slotsPerFrame) {
-        ensureAnchor(anchorSx, anchorSy, anchorSz);
+        // [DELTA] S5-V (2026-11-23): si la caja se movio, los slots que ahora representan otra
+        // seccion dejan de ser validos (y los que siguen dentro conservan su bit). Una pasada de
+        // 8.000 comparaciones, UNA vez por movimiento, no por frame. (⌒‿⌒)
+        if (ensureAnchor(anchorSx, anchorSy, anchorSz)) {
+            ValidezSlots.recalcular(originSx, originSy, originSz);
+        }
         int n = Math.max(1, Math.min(slotsPerFrame, SLOTS));
         int done = 0;
+        if (rebuildCompleto) {
+            // [DELTA] P10b-2 (2026-11-18): EL MUNDO ES OTRO. Las 256 secciones, de golpe, en este
+            // frame. Despues de esto el staging describe el mundo NUEVO y los dos presupuestos
+            // incrementales (viejas + barrido) siguen como siempre.
+            rebuildCompleto = false;
+            for (int pos = 0; pos < SLOTS; pos++) {
+                writeSlot(level, pos);
+                done++;
+            }
+        }
         // [DELTA] P6 (2026-10-20): LAS SECCIONES VIEJAS PRIMERO (las que ENTRARON en la caja: su slot
         // del anillo tiene la grilla de la seccion que salio). Es lo que hace que la grilla (y por
         // tanto la SOMBRA de bloques) sea correcta en las secciones nuevas sin releer las 256.
         // El presupuesto DOBLE es solo durante la recuperacion (el regimen normal sigue en 4/frame).
-        while (done < n * 2) {
+        // [DELTA] S5-A2 (2026-11-22) **EL PRESUPUESTO DE RECUPERACION SE ADAPTA A CUANTAS FALTAN.**
+        //
+        // Cuando la caja se MUEVE (o se salta 19 secciones, como el `tp` de la escena `visita`) hay
+        // 1024 slots viejos, y con 8 por frame el anillo tarda 128 frames (~4 s a 30 fps). En ese
+        // hueco cada horneado pide la clave del cache con el halo sin sello: indecidible => se
+        // hornea => el trabajo del DISCO se tira (medido: `guardadas=1034`, `servidas=0`).
+        //
+        // Con 64 por frame son 16 frames. El pico son 64 x 4096 lecturas (~130k, ~1 ms): el MISMO
+        // peaje que `SectionEmitters.refreshStaleNow` ya declara y paga UNA vez por movimiento. En
+        // regimen (nada viejo) esto sigue siendo n*2, exactamente como antes. (⌒‿⌒)
+        int viejas = sinDatoFresco();
+        int presupuestoViejas = Math.max(n * 2, Math.min(viejas, 64));
+        while (done < presupuestoViejas) {
             int pos = nextStaleSlot();
             if (pos < 0) {
                 break;
@@ -185,9 +452,18 @@ public final class VoxelOccupancyBuffer {
             done++;
         }
         if (cb != null) {
-            buffer().reset();
-            buffer().recordCopyCmd(staging());
-            uploads++;
+            // [DELTA] (2026-11-14) LA SUBIDA ES BAJO DEMANDA. Antes se copiaban 128 KB CADA FRAME
+            // aunque no hubiera cambiado nada (~8 MB/s de memcpy para escribir lo mismo). Ahora solo
+            // se copia cuando un slot cambio de verdad (`refreshSection` lo marca). OJO con el
+            // motivo por el que estaba: `recordCopyCmd` APPENDEA (`usedBytes += size`), asi que sin
+            // `reset()` el buffer crece sin techo; al saltarse las dos llamadas juntas, no hay nada
+            // que resetear ni que apendea. (o_-)
+            if (subidaPendiente) {
+                buffer().reset();
+                buffer().recordCopyCmd(staging());
+                subidaPendiente = false;
+                uploads++;
+            }
         }
     }
 
@@ -196,6 +472,48 @@ public final class VoxelOccupancyBuffer {
      *
      * <p>"Vieja" = su slot del anillo tiene la grilla de otra seccion de mundo.
      */
+    /**
+     * [DELTA] S5-A2 (2026-11-22) <b>CUANTAS SECCIONES DE LA CAJA NO TIENEN DATO FRESCO.</b>
+     *
+     * <p>Lo pide el CACHE: su clave es el hash del HALO, y mientras el slot de una seccion tenga el
+     * contenido de OTRA, ese hash es indecidible y la consulta no puede decidir. MEDIDO en la escena
+     * `visita` (una sola sesion): la caja se guarda entera (`guardadas=1034`) y al volver
+     * `servidas=0`, porque los horneados del regreso llegan ANTES que el refresco del anillo (4-8
+     * slots por frame son 128 frames para 1024). (x_x)</p>
+     */
+    /**
+     * [DELTA] S5-A2: el predicado de UNA seccion que usa el hash del cache: su slot es suyo Y su
+     * contenido es del mundo (no la seccion vacia de cortesia). Separarlo de `sectionHash` es lo que
+     * permite CONTAR por que un halo es indecidible. (o_-)
+     */
+    public static boolean selloYdato(int sx, int sy, int sz) {
+        // [DELTA] S5-A3: "tiene dato" es "su hash de contenido esta apuntado". El sello del slot ya
+        // no decide: un anillo reasignado no borra lo que la seccion TIENE. (⌒‿⌒)
+        return hashApuntado(sx, sy, sz) != OrganelliumFieldCache.HASH_INDECIDIBLE;
+    }
+
+    public static int sinDatoFresco() {
+        if (originSx == Integer.MIN_VALUE) {
+            return SLOTS;
+        }
+        int n = 0;
+        for (int pos = 0; pos < SLOTS; pos++) {
+            int x = pos % BOX_X;
+            int rest = pos / BOX_X;
+            int z = rest % BOX_Z;
+            int y = rest / BOX_Z;
+            int sx = originSx + x;
+            int sy = originSy + y;
+            int sz = originSz + z;
+            // [DELTA] S5-A3: cuenta las que NO tienen hash de contenido apuntado (no las que tienen
+            // el slot ocupado por otra: eso ya no impide hashear). (o_-)
+            if (hashApuntado(sx, sy, sz) == OrganelliumFieldCache.HASH_INDECIDIBLE) {
+                n++;
+            }
+        }
+        return n;
+    }
+
     private static int nextStaleSlot() {
         if (originSx == Integer.MIN_VALUE) {
             return -1;
@@ -236,7 +554,14 @@ public final class VoxelOccupancyBuffer {
      * atlas es {@code ((sy * BOX_Z) + sz) * BOX_X + sx}, o sea el MISMO numero que antes, solo que
      * ahora con la seccion de MUNDO en vez de la posicion dentro de la caja.
      */
-    public static int ringSlot(int sx, int sy, int sz) {        return (((sy & (BOX_Y - 1)) * BOX_Z) + (sz & (BOX_Z - 1))) * BOX_X + (sx & (BOX_X - 1));
+    public static int ringSlot(int sx, int sy, int sz) {
+        // [DELTA] S5-L128: LA CAJA YA NO ES POTENCIA DE DOS (20), asi que el anillo NO se puede
+        // despejar con `& (BOX-1)`: con 20 ese AND COLISIONA (dos secciones a 20 de distancia caen en
+        // el mismo tile y la luz sale de otro sitio). Se usa floorMod, que da 0..BOX-1 tambien para
+        // secciones NEGATIVAS (el `%` de Java truncaria hacia cero). ESPEJO exacto de `orgRingSlot`
+        // (`organellium_atlas.glsl` / `organellium_field.glsl`). (x_x)
+        return ((Math.floorMod(sy, BOX_Y) * BOX_Z) + Math.floorMod(sz, BOX_Z)) * BOX_X
+                + Math.floorMod(sx, BOX_X);
     }
 
     /**
@@ -310,8 +635,10 @@ public final class VoxelOccupancyBuffer {
         // grilla => LA LUZ LO ATRAVESABA (y la dinamica tambien: comparten el march).
         if (invalidateCache) {
             VoxelOccupancy.invalidateSection(wx, wy, wz);
+            olvidarHash(wx, wy, wz);       // [DELTA] S5-A3: su hash apuntado ya no vale (o_-)
         }
-        if (!VoxelOccupancy.copySection32(level, wx, wy, wz, SCRATCH)) {
+        final boolean hayDato = VoxelOccupancy.copySection32(level, wx, wy, wz, SCRATCH);
+        if (!hayDato) {
             // Chunk ⊘cargado: se manda la seccion VACIA, ⊘se deja el contenido anterior. Motivo:
             // dejar lo anterior pone bloques fantasma de otro lado del mundo; el vacio solo pierde
             // sombra, que es el error que se ve y se puede diagnosticar.
@@ -335,9 +662,81 @@ public final class VoxelOccupancyBuffer {
         // [DELTA] P6 (2026-10-20): EL SELLO. Este slot del anillo tiene ahora la grilla de ESTA
         // seccion de mundo => el barrido no la tiene que volver a leer (hasta que la caja se mueva y
         // otra seccion le robe el slot).
-        slotStamp[ringSlot(wx, wy, wz)] = SectionEmitters.sectionStamp(wx, wy, wz);
-        if (changed) {
-            solidityChanges++;
+        int rslotRefresh = ringSlot(wx, wy, wz);
+        // [DELTA] LUMINA (2026-12-01) **UN SELLO SOLO SE PONE CON DATO.**
+        //
+        // Aqui se ponia SIEMPRE, tambien cuando el chunk no estaba cargado (arriba se rellena la
+        // rejilla a CERO porque dejar la anterior inventa bloques de otro sitio). Consecuencia medida
+        // en la partida del 01-12 (`run-client.log`, 12:53:34): `certificadosSinDato=59.883`,
+        // `estado: listo=18 sinGrilla=7982 de 8000` y `sinGrillaHornado=46684` secciones sacadas de la
+        // cola del horneado. El sello decia "esta seccion esta al dia" con una rejilla de CERO, y
+        // `nextStaleSlot` no la volvia a mirar: la unica via de reintento era el round-robin cuyo
+        // cursor se reiniciaba en cada movimiento de caja. O sea: una seccion vista antes de que
+        // cargara su chunk se quedaba SIN GRILLA (y por tanto sin luz propia) hasta que la caja se
+        // moviera lo suficiente, que andando es nunca.
+        //
+        // Es el arreglo que `SectionEmitters.writeSlot` ya tenia desde S5-V41 (landmine 229): sin
+        // chunk NO se sella, y el barrido la reintenta cada vuelta hasta que el chunk llega. El coste
+        // es una lectura fallida de `getChunk` por vuelta y por seccion pendiente, no un frame. (x_x)
+        final boolean antesDato = slotDato[rslotRefresh];
+        if (hayDato) {
+            slotStamp[rslotRefresh] = SectionEmitters.sectionStamp(wx, wy, wz);
+        } else {
+            slotStamp[rslotRefresh] = SectionEmitters.SELLO_INVALIDO;
+            reintentosSinDato++;
+        }
+        // [DELTA] S5-V (2026-11-23): este slot tiene la rejilla de SU seccion => la oclusion puede
+        // fiarse de el. Hasta este instante el shader lo trataba como opaco ("no lo se"). (o_-)
+        //
+        // [DELTA] LUMINA (2026-11-30) **UN "NO LO SE" NO SE CERTIFICA, Y ESTE BIT LO HACIA.**
+        //
+        // El bit se ponia SIEMPRE, tambien cuando el chunk no estaba cargado (arriba se rellena la
+        // rejilla A CERO en ese caso). Resultado: la GPU recibia "fiate de esta rejilla" con una
+        // rejilla vacia dentro, que el horneado lee como AIRE => la luz de un emisor bajo tierra
+        // ATRAVIESA la piedra y aparece en la superficie (el reporte del General: "un monton de
+        // luces donde no hay fuentes", en superficie). Y el mismo slot estaba en DOS verdades
+        // distintas: `ValidezSlots.recalcular` lo apagaba (`tieneOcupacion` exige `slotConDato`) y
+        // esta funcion lo encendia acto seguido. Ahora la unica verdad es `hayDato`, que es
+        // exactamente la que ya usaba `EstadoSeccion`. (x_x)
+        if (EstadoSeccion.certificaOcupacion(hayDato)) {
+            ValidezSlots.marcar(rslotRefresh, ValidezSlots.BIT_OCUPACION);
+        } else {
+            ValidezSlots.limpiar(rslotRefresh, ValidezSlots.BIT_OCUPACION);
+            certificadosSinDato++;
+        }
+        // [DELTA] S4-terdecies: y si el contenido es REAL (el chunk estaba cargado). Sin esto la
+        // clave del cache no distingue "aire" de "no se" y sale uniforme para medio mundo. (x_x)
+        //
+        // [DELTA] LUMINA (2026-11-30) **EL DATO QUE LLEGA TARDE TIENE QUE TIRAR EL TILE VIEJO.** Un
+        // tile horneado mientras la rejilla NO se sabia (los ceros de cortesia) lleva luz que
+        // atraveso la piedra, y NO se rehacia nunca: el re-horneo de `changed` compara CONTENIDO, y
+        // "ceros -> ceros" no es un cambio (el chunk que llega con AIRE deja el staging igual). MEDIDO
+        // en la escena `fantasma1`: `nivel=7` y `luma=0.093` a UN bloque por encima de una losa
+        // sellada de dos bloques, con la unica antorcha DENTRO. Por eso el paso "no lo se -> lo se"
+        // marca sucio el halo igual que un cambio de solidez. (x_x)
+        // [DELTA] LUMINA (2026-12-01): `antesDato` se lee ARRIBA, junto al sello: es la misma pregunta
+        // y las dos tienen que ver el valor anterior al `slotDato[rslot] = hayDato` de la linea de
+        // abajo. (o_-)
+        slotDato[rslotRefresh] = hayDato;
+        if (hayDato && !antesDato) {
+            datosLlegaron++;
+        }
+        // [DELTA] S5-A3: el hash de CONTENIDO de la seccion, por coordenada (sobrevive al anillo).
+        // Sin dato no se apunta: "no se" no es "aire". (x_x)
+        long hashContenido = OrganelliumFieldCache.HASH_INDECIDIBLE;
+        if (hayDato) {
+            hashContenido = 0x9E3779B97F4A7C15L;
+            for (int i = 0; i < INTS_PER_SLOT; i++) {
+                hashContenido = (hashContenido ^ (SCRATCH[i] & 0xFFFFFFFFL)) * 0x100000001B3L;
+            }
+        }
+        recordarHash(wx, wy, wz, hashContenido);
+        if (invalidaTile(changed, hayDato, antesDato)) {
+            if (changed) {
+                solidityChanges++;
+            }
+            // [DELTA] (2026-11-14) lo que cambio hay que subirlo (ver `tick`). (o_-)
+            subidaPendiente = true;
             OrganelliumField.markDirtyAroundWorld(wx, wy, wz);
         }
     }
@@ -384,21 +783,37 @@ public final class VoxelOccupancyBuffer {
      * (geometria, emisores), asi que si este hash no cambio, el valor horneado sigue siendo exacto.
      * Se calcula sobre el STAGING (lo que se subio a la GPU), no sobre la grilla de CPU: lo que hay que
      * comparar es lo que la GPU tiene.
+     *
+     * <p><b>[DELTA] LUMINA 2.0 P2b-1 (2026-11-19): SE PREGUNTA AL SELLO ANTES DE LEER.</b> El slot del
+     * anillo es una MASCARA de la seccion: si el sello no dice que ese slot es de ESTA seccion, lo que
+     * hay dentro es el dato de OTRA (la caja se movio y aun no se refresco). Devolver ese hash era el
+     * bug de G12: la clave del cache describia otra seccion y el mundo de otra sesion. Sin sello se
+     * devuelve {@link OrganelliumFieldCache#HASH_INDECIDIBLE} y quien llama decide (hornear). (x_x)</p>
      */
     public static long sectionHash(int sx, int sy, int sz) {
         if (originSx == Integer.MIN_VALUE) {
-            return 0L;
+            return OrganelliumFieldCache.HASH_INDECIDIBLE;
         }
-        int slot = ringSlot(sx, sy, sz);
-        if (slot < 0 || slot >= SLOTS) {
-            return 0L;
+        // [DELTA] S5-A3: EL DATO ES EL DEL REGISTRO POR SECCION. El anillo puede haber movido el
+        // slot (y entones `slotStamp` diria "es de otra"), pero lo que la seccion TIENE no cambia
+        // por eso. Con la version anterior (hash del slot) un horneado que llegaba mientras la caja
+        // se recolocaba se pagaba y no se servia (`indecSello` dominaba el diagnostico). (⌒‿⌒)
+        return hashApuntado(sx, sy, sz);
+    }
+
+    /**
+     * [DELTA] LUMINA 2.0 P2b-1 (2026-11-19): esta seccion cae dentro de la CAJA.
+     *
+     * <p>Fuera de la caja el horneado no lee nada (sin dato = no ocluye), asi que la clave del cache
+     * tiene que tratar el vecino como ausente y no como "no lo se". (o_-)</p>
+     */
+    public static boolean enCaja(int sx, int sy, int sz) {
+        if (originSx == Integer.MIN_VALUE) {
+            return false;
         }
-        long h = 0x9E3779B97F4A7C15L;
-        int base = slot * INTS_PER_SLOT;
-        for (int i = 0; i < INTS_PER_SLOT; i++) {
-            h = (h ^ (STAGING.get(base + i) & 0xFFFFFFFFL)) * 0x100000001B3L;
-        }
-        return h;
+        return sx >= originSx && sx < originSx + BOX_X
+                && sy >= originSy && sy < originSy + BOX_Y
+                && sz >= originSz && sz < originSz + BOX_Z;
     }
 
     /**
@@ -417,8 +832,22 @@ public final class VoxelOccupancyBuffer {
      * bloque entre los dos lados, la sonda reporta un DESAJUSTE que no es un bug de transporte.
      */
     public static boolean solidRel(int bx, int by, int bz) {
+        return opacidadRel(bx, by, bz) >= VoxelOccupancy.OPACO;
+    }
+
+    /**
+     * [DELTA] (2026-11-14) LA OPACIDAD DE UN BLOQUE DE MUNDO, LEIDA DEL STAGING (0..3).
+     *
+     * <p>Es el ESPEJO de {@code opacidadRel} del include {@code organellium_occlusion.glsl}: mismo
+     * orden de bits ({@code idx = (y << 8) | (z << 4) | x}), mismo empaquetado de 2 bits
+     * ({@code word = idx >> 4}, {@code shift = (idx & 15) * 2}), misma formula de slot (el ANILLO) y
+     * misma politica para lo que cae FUERA de la caja (sin dato = no ocluye). Si divergen, la sonda
+     * `[FieldProbe]` da DESAJUSTES y el transporte parece roto cuando lo que esta mal es el espejo.
+     * (o_O)</p>
+     */
+    public static int opacidadRel(int bx, int by, int bz) {
         if (originSx == Integer.MIN_VALUE) {
-            return false;                   // la caja todavia no existe: sin dato = no ocluye
+            return VoxelOccupancy.NADA;     // la caja todavia no existe: sin dato = no ocluye
         }
         int wx = bx >> 4;                   // >> sobre int es aritmetico (floor) en Java
         int wy = by >> 4;
@@ -427,12 +856,12 @@ public final class VoxelOccupancyBuffer {
         int ry = wy - originSy;
         int rz = wz - originSz;
         if (rx < 0 || rx >= BOX_X || ry < 0 || ry >= BOX_Y || rz < 0 || rz >= BOX_Z) {
-            return false;                   // fuera de la caja: sin dato = no ocluye
+            return VoxelOccupancy.NADA;     // fuera de la caja: sin dato = no ocluye
         }
         int slot = ringSlot(wx, wy, wz);
         int idx = (((by & 15) << 8) | ((bz & 15) << 4) | (bx & 15));
-        int w = STAGING.get(slot * INTS_PER_SLOT + (idx >> 5));
-        return (w & (1 << (idx & 31))) != 0;
+        int w = STAGING.get(slot * INTS_PER_SLOT + (idx >> 4));
+        return (w >>> ((idx & 15) * 2)) & 3;
     }
 
     /** El ByteBuffer listo para {@code recordCopyCmd} (posicion 0, limite = BYTES). */
@@ -445,6 +874,45 @@ public final class VoxelOccupancyBuffer {
         dirty = true;
         originSx = Integer.MIN_VALUE;
     }
+
+    /**
+     * [DELTA] LUMINA 2.0 P10b-2 (2026-11-18): EL RESETEO DEL CAMBIO DE MUNDO (G16/G19).
+     *
+     * <p><b>QUE ESTABA MAL</b>: igual que en {@link SectionEmitters}, el sello de un slot del anillo son
+     * SOLO las coordenadas de la seccion. Al cambiar de mundo, la seccion (0,0,0) del Nether hereda el
+     * sello -y la grilla- de la (0,0,0) del Overworld => las SOMBRAS del mundo anterior tapaban (o
+     * dejaban pasar) la luz del nuevo, y el barrido no refrescaba nada porque "no habia viejas".</p>
+     *
+     * <p><b>LA CURA</b>: staging a CERO (la GPU lee "sin dato", que es la verdad hasta que se relea),
+     * sellos invalidados y {@link #rebuildCompleto} para que el proximo tick relea las 256 secciones de
+     * golpe. Se relee el mundo entero UNA vez (~7 ms medidos en el javadoc de {@link #tick}) en vez de
+     * arrastrar geometria fantasma durante medio segundo. (x_x)</p>
+     */
+    public static void reiniciarMundo() {
+        // IntBuffer con put ABSOLUTO: no mueve la posicion (la usa `refreshSection`).
+        int enteros = SLOTS * INTS_PER_SLOT;
+        for (int i = 0; i < enteros; i++) {
+            STAGING.put(i, 0);
+        }
+        java.util.Arrays.fill(slotStamp, SectionEmitters.SELLO_INVALIDO);
+        java.util.Arrays.fill(slotDato, false);       // [DELTA] S4-terdecies: sin dato hasta que se lea (o_-)
+        ValidezSlots.reiniciar();                     // [DELTA] S5-V: ningun slot vale hasta releerse (x_x)
+        HASH_SECCION.clear();                         // [DELTA] S5-A3: otro mundo, otra memoria (o_-)
+        originSx = Integer.MIN_VALUE;
+        originSy = 0;
+        originSz = 0;
+        dirty = true;
+        rebuildCursor = 0;
+        staleCursor = 0;
+        subidaPendiente = true;
+        rebuildCompleto = true;
+    }
+
+    /**
+     * [DELTA] P10b-2: hay que releer la caja ENTERA en el proximo tick. Lo enciende
+     * {@link #reiniciarMundo} y lo consume {@link #tick} una sola vez.
+     */
+    private static boolean rebuildCompleto;
 
     public static String stats() {
         return "ssbo grilla: origen=(" + originSx + "," + originSy + "," + originSz + ")"

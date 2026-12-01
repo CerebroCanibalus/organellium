@@ -197,7 +197,7 @@ public final class VoxelOccupancyProbe {
      * @param currentOrg el origen actual de la caja
      * @param playerBlock la coordenada de bloque del jugador (para saber cuanto esta adentro)
      */
-    private static int stickyAnchored(int naturalOrg, int currentOrg, int playerBlock, int boxSize) {
+    static int stickyAnchored(int naturalOrg, int currentOrg, int playerBlock, int boxSize) {
         if (currentOrg == Integer.MIN_VALUE || naturalOrg == currentOrg) {
             return naturalOrg;
         }
@@ -235,7 +235,7 @@ public final class VoxelOccupancyProbe {
      * tramo (o sea, la mitad de veces).
      */
     private static final int BOX_STEP =
-            Math.max(1, Math.min(4, Integer.getInteger("organellium.light.box.step", 2)));
+            Math.max(1, Math.min(4, Integer.getInteger("organellium.light.box.step", 1)));
 
     /**
      * [DELTA] P6 (2026-10-20): EL ORIGEN ANCLADO DE LA CAJA.
@@ -272,7 +272,7 @@ public final class VoxelOccupancyProbe {
      * de la caja (indice 4) y ademas cada movimiento vertical invalidaba DOS capas (128 secciones).
      * Con tramo 1 la caja vertical se mueve de a una seccion (64) y el jugador nunca sale.
      */
-    private static int anchoredOrigin(int natural, int boxSize, int step) {
+    static int anchoredOrigin(int natural, int boxSize, int step) {
         int half = boxSize / 2;
         int base = Math.floorDiv(natural + step / 2, step) * step;   // el multiplo mas cercano
         int off = natural - base;                                    // -step/2 .. +step/2
@@ -305,6 +305,14 @@ public final class VoxelOccupancyProbe {
         if (mc.level == null || mc.player == null) {
             return;
         }
+        // [DELTA] LUMINA 2.0 P10b-2 (2026-11-18): EL CAMBIO DE MUNDO, ANTES QUE NADA.
+        //
+        // Va AQUI (y no en `OrganelliumField.tick`) porque este es el PRIMER punto del frame que toca
+        // el estado del mundo: si el reseteo llegara despues de `applyPendingBlockChanges` o del tick
+        // de la grilla, la primera pasada del mundo nuevo se pagaria con sellos y colas del anterior.
+        // `ReseteoNivel` es el unico dueno: si `LadderEmitters` pregunta mas tarde en el mismo frame,
+        // recibe `false` y no se resetea dos veces.
+        ReseteoNivel.comprobar(mc.level);
         // [DELTA] 2026-10-19: LOS CAMBIOS DE BLOQUE, AL INSTANTE, y ANTES de subir la grilla.
         //
         // POR QUE AQUI Y NO EN EL HORNEADO: el orden del frame es grilla -> emisores -> horneado. Si
@@ -364,17 +372,30 @@ public final class VoxelOccupancyProbe {
             anchorSx = sx;
             anchorSy = sy;
             anchorSz = sz;
+            // [DELTA] LUMINA (2026-12-01): CADA BARRIDO CON SU TIEMPO. El medidor del campo publica
+            // estas piezas: sin ellas, "el campo cuesta 70 ms" no dice si son las 4.096 lecturas de
+            // paleta de la grilla, el barrido de emisores o la subida. (o_-)
+            long tGrilla = MedidorCampo.t();
             VoxelOccupancyBuffer.tick(mc.level, sx, sy, sz, cb, SLOTS_PER_FRAME);
+            MedidorCampo.suma(MedidorCampo.GRILLA, tGrilla);
             // [DELTA] C1c (2026-10-19): los EMISORES por seccion, en el MISMO tick y DESPUES: comparten
             // el recorrido por seccion y el origen de la caja lo acaba de fijar `ensureAnchor`. El orden
             // importa -- antes del tick, la caja podria ser la vieja y los emisores quedarian corridos.
+            long tEmisores = MedidorCampo.t();
             SectionEmitters.tick(mc.level, VoxelOccupancyBuffer.originSx(), VoxelOccupancyBuffer.originSy(),
                     VoxelOccupancyBuffer.originSz(), cb, SLOTS_PER_FRAME);
+            MedidorCampo.suma(MedidorCampo.EMISORES, tEmisores);
+            // [DELTA] S5-V (2026-11-23): la AUTORIDAD de los dos datos, a la GPU. Va DESPUES de los dos
+            // ticks (cada uno marca sus bits al escribir) y ANTES del horneado/bloom del frame, que la
+            // leen. Es una copia de 32 KB solo cuando algun bit cambio. (⌒‿⌒)
+            long tValidez = MedidorCampo.t();
+            ValidezSlots.tick(cb);
             // [DELTA] L2 (2026-10-19): la MISMA grilla, ahora tambien como TEXTURA para el DDA del
             // fragment. No hay conversion: el staging (4 bytes por palabra) ES el contenido de la
             // textura R8G8B8A8_UINT (4 bytes por texel). El SSBO sirve al compute; el fragment del
             // terreno NO puede leer storage buffers (el camino grafico no los declara).
             VoxelOccupancyTexture.upload(VoxelOccupancyBuffer.staging());
+            MedidorCampo.suma(MedidorCampo.VALIDEZ, tValidez);
             Vec3 cam = mc.gameRenderer.getMainCamera().getPosition();
             VoxelOccupancyTexture.setOrigin(
                     VoxelOccupancyBuffer.originSx() * 16.0,
@@ -408,11 +429,12 @@ public final class VoxelOccupancyProbe {
             return false;
         }
         try {
-            if (VoxelOccupancyBuffer.SLOTS != 256) {
-                // El shader hardcodea SLOTS=256. Si la caja cambia, hay que cambiarlo en los DOS
-                // lados; fallar fuerte y temprano es mejor que leer fuera de rango en silencio.
+            if (VoxelOccupancyBuffer.SLOTS != 8000) {
+                // [DELTA] S5-L128: el shader hardcodea SLOTS=4096 (BOX 16x16x16). Si la caja cambia,
+                // hay que cambiarlo en los DOS lados; fallar fuerte y temprano es mejor que leer fuera
+                // de rango en silencio. (o_-)
                 throw new IllegalStateException("SLOTS=" + VoxelOccupancyBuffer.SLOTS
-                        + " pero occupancy_probe.csh hardcodea 256");
+                        + " pero occupancy_probe.csh hardcodea 8000");
             }
             pipeline = new ComputePipeline("basic/occupancy_probe/occupancy_probe",
                     new int[]{VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER},

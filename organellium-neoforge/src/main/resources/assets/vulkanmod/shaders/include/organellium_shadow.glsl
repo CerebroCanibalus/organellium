@@ -65,8 +65,11 @@ float orgEntityShadow(vec3 blockWorld) {
     ivec3 worldSec = ivec3(u_OrgFieldSec.xyz) + boxSec;
     ivec3 ls = sb - boxSec * SUB;         // la posicion dentro de la seccion (0..SUB-1)
     int slot = orgRingSlot(worldSec);
-    int tileX = slot % 16;
-    int tileY = slot / 16;
+    // [DELTA] S4 (2026-11-20): 32 tiles por fila (= ceil(sqrt(SLOTS))) en vez de 16. Con 1.024
+    // secciones y 16 por fila, `tileY` llegaba a 63 y el texel a 32.767 en un atlas de 8.192: la
+    // sombra se LEIA de fuera (basura) o se ESCRIBIA fuera. Espejo de `SHADOW_TILES_ROW`.
+    int tileX = slot % 32;
+    int tileY = slot / 32;
     int slice = ls.z;
     ivec2 texel = ivec2(tileX * TILE + (slice / GRID) * SUB + ls.x,
                         tileY * TILE + (slice % GRID) * SUB + ls.y);

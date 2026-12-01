@@ -619,6 +619,12 @@ public class VulkanImage {
                 case VK_FORMAT_R8G8B8A8_UNORM, VK_FORMAT_R8G8B8A8_SRGB,
                      VK_FORMAT_D32_SFLOAT, VK_FORMAT_D24_UNORM_S8_UINT,
                      VK_FORMAT_R8G8B8A8_UINT, VK_FORMAT_R8G8B8A8_SINT -> 4;
+                // [DELTA] (2026-11-15) R32_UINT: la tabla de paginas de LUMINA DISPERSA (2 MB).
+                // POR QUE HACIA FALTA: este `switch` tiene `default -> 0`, y `uploadSubTextureAsync`
+                // hace `stagingBuffer.align(formatSize)` + `copyBuffer(bytes)`. Con 0 el staging no
+                // reserva y la copia pisa lo que haya detras: NO es un error de Vulkan, es memoria
+                // ajena corrompida. Un formato nuevo en este `switch` es obligatorio, no opcional.
+                case VK_FORMAT_R32_UINT -> 4;
                 case VK_FORMAT_R8_UNORM -> 1;
 
                 default -> 0;

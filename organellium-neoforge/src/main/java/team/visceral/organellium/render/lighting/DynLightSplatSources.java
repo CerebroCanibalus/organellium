@@ -37,13 +37,47 @@ import team.visceral.organellium.render.chunk.DynLightState;
  */
 public final class DynLightSplatSources {
 
-    /** Cuantas fuentes caben (las mismas que el UBO del fragment: `DynLightState.MAX_SOURCES`). */
-    public static final int MAX = DynLightState.MAX_SOURCES;
+    /**
+     * [DELTA] LUMINA 2.0 P10 (2026-11-18): **CUANTAS FUENTES CABEN EN EL SPLAT (64), INDEPENDIENTE
+     * DEL UBO DEL FRAGMENT.**
+     *
+     * <p>Antes era `DynLightState.MAX_SOURCES` (8) porque las dos cosas eran la misma lista. Al
+     * separarlas se puede subir el VOLUMEN (el terreno, que son todos los pixeles) sin tocar el UBO
+     * del fragment, que tiene el array `vec4 u_DynLightArray[8]` declarado en <b>16 shaders</b> y un
+     * layout std140 que hay que cambiar en bloque (y ahi el bucle es POR PIXEL, con un DDA por
+     * fuente: 64 seria 8x el coste de cada entidad).</p>
+     *
+     * <p>El limite del fragment queda declarado: las ENTIDADES ven las 8 mas puntuadas; el TERRENO ve
+     * las 64. {@code organellium.light.splat.max} (default 64) es el brazo de A/B y
+     * {@code =8} devuelve el comportamiento de antes al byte.</p>
+     */
+    // [DELTA] (2026-11-19, T3-z) **EL FLAG SE LEE CON EL LECTOR CANONICO, NO CON `Integer.getInteger`.**
+    //
+    // POR QUE: la puerta G11 es un A/B de `splat.max` (8 contra 64) y la unica via de pasar un flag
+    // fuera de la lista blanca del `.kts` es el ARCHIVO del motor (`-ExtraCfg` del arnes). Un
+    // `Integer.getInteger` solo ve system properties: el brazo `=8` se habria quedado en 64 y el A/B
+    // habria medido DOS VECES EL MISMO CAMINO (la landmine 72, en su version de entero). El lector
+    // canonico mira primero la propiedad y despues el archivo. (x_x)
+    public static final int MAX = Math.max(1, Math.min(64,
+            team.visceral.organellium.glue.config.OrganelliumFlags.getInt(
+                    "organellium.light.splat.max", 64)));
 
     /** 8 uints por fuente (el shader los lee con el mismo stride). */
     public static final int UINTS_PER_SOURCE = 8;
 
     public static final int BYTES = MAX * UINTS_PER_SOURCE * Integer.BYTES;
+
+    /** [DELTA] (2026-11-19): el valor EFECTIVO, una vez, en el log (landmine 131). (o_-) */
+    private static boolean traceOnce;
+
+    static void traceOnce() {
+        if (traceOnce) {
+            return;
+        }
+        traceOnce = true;
+        net.vulkanmod.Initializer.LOGGER.info("[DynLight] splat.max={} ({} B de buffer; el UBO del "
+                + "fragment sigue en 8)", MAX, BYTES);
+    }
 
     private static StorageBuffer buffer;
 
@@ -51,7 +85,19 @@ public final class DynLightSplatSources {
             ByteBuffer.allocateDirect(BYTES).order(ByteOrder.LITTLE_ENDIAN);
     private static final IntBuffer STAGING_I = STAGING.asIntBuffer();
 
+    /**
+     * [DELTA] (2026-11-14) LA FIRMA DE LO ULTIMO SUBIDO: si no cambia, la luz dinamica no cambio y el
+     * composito puede dormir (ver `OrganelliumField.tick`). Se calcula en {@link #upload} sobre los
+     * `n` uints que de verdad se suben (8 por fuente), asi que cuesta 64 multiplicaciones por frame.
+     */
+    private static int firma;
+
     private DynLightSplatSources() {
+    }
+
+    /** La firma de la lista subida en el ultimo {@link #upload}. (o_-) */
+    public static int firma() {
+        return firma;
     }
 
     public static StorageBuffer buffer() {
@@ -69,9 +115,12 @@ public final class DynLightSplatSources {
      */
     public static void upload(VkCommandBuffer cb, double camX, double camY, double camZ) {
         STAGING_I.clear();
-        int n = Math.min(DynLightState.sourceCount(), MAX);
-        float[] pos = DynLightState.sourcePos();
-        float[] par = DynLightState.sourceParams();
+        // [DELTA] P10: la lista del SPLAT (hasta 64) sale de `DynLightSource`, no del UBO del
+        // fragment (que se queda en 8 a proposito: ver `MAX`).
+        traceOnce();
+    int n = Math.min(team.visceral.organellium.render.chunk.DynLightSource.splatCount(), MAX);
+        float[] pos = team.visceral.organellium.render.chunk.DynLightSource.splatPos();
+        float[] par = team.visceral.organellium.render.chunk.DynLightSource.splatParams();
         for (int i = 0; i < n; i++) {
             int o = i * 4;
             float inten = pos[o + 3];
@@ -85,7 +134,19 @@ public final class DynLightSplatSources {
                 continue;
             }
             level = Math.min(15, level);
-            int factor = Math.round(inten * 255.0f);
+            // [DELTA] (2026-11-14) LA GANANCIA SE DESHACE UNA VEZ, NO DOS.
+            //
+            // EL BUG (reportado: "la luz dinamica se ve mucho menos potente"): el `factor` era
+            // `inten * 255`, y `inten` YA lleva la ganancia dentro (`(emision/15) * GAIN`). O sea,
+            // la ganancia se aplicaba DOS veces: una en el nivel (que se deshacia dividiendo) y
+            // otra aqui (que no) => una antorcha en la mano valia 0,45 de una colocado. MEDIDO en
+            // el log: `intensidad=0.42` => factor 107 (42 %) cuando el nivel ya era 14, el de una
+            // antorcha COLOCADA (que en el campo horneado vale 255 en su bloque).
+            //
+            // AHORA: `inten / GAIN` = la emision real sobre 15 => 238 para una antorcha (93 %). Lo
+            // que quede por debajo de 255 es la parte que NO es emision pura (un mob ardiendo se
+            // pide con un factor deliberado, ver `DynLightSource`). (o_-)
+            int factor = Math.round(inten / DynLightSource.GAIN * 255.0f);
             if (factor <= 0) {
                 continue;
             }
@@ -102,16 +163,38 @@ public final class DynLightSplatSources {
             STAGING_I.put(base + 2, wz);
             STAGING_I.put(base + 3, level | (factor << 8));
             STAGING_I.put(base + 4, r | (g << 8) | (b << 16));
-            STAGING_I.put(base + 5, 0);
-            STAGING_I.put(base + 6, 0);
-            STAGING_I.put(base + 7, 0);
+            // [DELTA] (2026-11-14) EL RESTO SUB-BLOQUE DE LA POSICION (1/16 de bloque, -8..+7).
+            //
+            // POR QUE: el shader medía la distancia de centro de bloque a centro de bloque, así que la
+            // fuente y SU SOMBRA quedaban corridas hasta medio bloque respecto de donde se ve. Con el
+            // resto, el splat mide desde el punto REAL: `pos16 = bloque*16 + 8 + resto`. Con resto 0
+            // (la fuente en el centro del bloque) la cuenta es idéntica a la de antes. (o_-)
+            STAGING_I.put(base + 5, resto16(pos[o] + camX, wx));
+            STAGING_I.put(base + 6, resto16(pos[o + 1] + camY, wy));
+            STAGING_I.put(base + 7, resto16(pos[o + 2] + camZ, wz));
         }
         STAGING.position(0).limit(BYTES);
         buffer().reset();
         buffer().recordCopyCmd(STAGING);
+        // [DELTA] (2026-11-14) la firma, para que el composito sepa si ESTO cambio.
+        int h = 17;
+        int uints = Math.min(n, MAX) * UINTS_PER_SOURCE;
+        for (int i = 0; i < uints; i++) {
+            h = h * 31 + STAGING_I.get(i);
+        }
+        firma = h;
     }
 
     private static int clamp255(int v) {
         return v < 0 ? 0 : (v > 255 ? 255 : v);
+    }
+
+    /**
+     * El resto de la posicion dentro del bloque, en 1/16 de bloque y en -8..+7 (0 = el CENTRO del
+     * bloque, que es lo que asumia el shader antes de este cambio). ESPEJO: `field_splat.csh`
+     * (`pos16 = ep*16 + 8 + resto`). (o_-)
+     */
+    private static int resto16(double v, int bloque) {
+        return (int) Math.round(v * 16.0) - (bloque * 16 + 8);
     }
 }

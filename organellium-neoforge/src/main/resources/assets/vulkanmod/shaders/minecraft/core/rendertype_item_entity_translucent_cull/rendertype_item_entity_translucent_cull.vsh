@@ -13,9 +13,93 @@ layout(binding = 0) uniform UniformBufferObject {
    mat4 MVP;
    vec3 Light0_Direction;
    vec3 Light1_Direction;
+   // [DELTA] (2026-11-14) EL CAMPO DE LUZ: origen de la caja (relativo a la camara) y su seccion
+   // de mundo. Entran POR NOMBRE desde `Uniforms.vec4f_uniformMap`, como en el terreno.
+   vec4 u_OrgField;
+   vec4 u_OrgFieldSec;
+   // [DELTA] R3b (2026-11-24): LAS CUATRO PERILLAS DE OSCURIDAD (D0), como `float` AL FINAL del
+   // bloque (std140 las apila en 128, 132, 136 y 140 => el bloque pasa de 128 a 144 bytes), el MISMO
+   // idioma que el VERTICE del terreno. Entran POR NOMBRE desde `Uniforms.vec1f_uniformMap` (las
+   // claves ya existian: las monto D0 para el terreno), asi que aqui no hay nada que registrar.
+   // El espejo Java es el `VertexUbo` de su `rendergraph/core/pipeline/*Pipeline.java`.
+   // LOS DOS LADOS O NINGUNO: si el GLSL declara 144 B y el descriptor se sube con 128, el rango
+   // queda indefinido y el MVP sale basura. Gate: `OscuridadTest.elUboDeEntidadLlevaLaOscuridadAlFinal`.
+   // (o_-)
+   float u_OrgNoche;
+   float u_OrgCuevas;
+   float u_OrgGamma;
+   float u_OrgOscuridad;
 };
 
 layout(binding = 3) uniform sampler2D Sampler2;
+// [DELTA] (2026-11-14) el CAMPO (el COMPOSITO, el mismo Sampler6 que lee el terreno).
+layout(binding = 6) uniform usampler2D Sampler6;
+#include "organellium_field.glsl"
+// [DELTA] (2026-11-14) EL FADE DEL CAMPO, EN SU PROPIO VARYING.
+// POR QUE NO EN EL ALFA de `lightMapColor`/`vertexColor`: ese alfa ES el del modelo
+// (vanilla lo deja en 1) => usarlo de portador ponia alfa 0 en la GUI y en las
+// entidades fuera de la caja => el alpha test las BORRABA (los items 2D del
+// inventario desaparecian). (x_x)
+layout(location = 4) out float v_OrgFade;
+// [DELTA] (2026-11-14) LA LUZ DE LA ENTIDAD: el MISMO termino que `terrain.vsh`.
+// CIELO del lightmap + el de BLOQUE de vanilla (el fallback fuera de la caja) y, dentro de la caja,
+// NUESTRO CAMPO (`Sampler6` = el composito: color, alcance, oclusion y la luz dinamica ya splateada).
+// `fld.a` es el fade del borde. Con el campo apagado devuelve el lightmap de vanilla, bit a bit.
+vec4 orgLuzEntidad(vec3 camRelPos, ivec2 lightUV) {
+    vec3 sky = texelFetch(Sampler2, ivec2(0, lightUV.y / 16), 0).rgb;
+    vec3 full = texelFetch(Sampler2, lightUV / 16, 0).rgb;
+    vec3 block = max(vec3(0.0), full - sky);
+    // [DELTA] (2026-11-17) PLENA LUZ (la GUI y lo que se dibuja full-bright): el campo se APAGA
+    // aqui; manda el lightmap de vanilla tal cual (ver `orgPlenaLuz`). (o_-)
+    bool plena = orgPlenaLuz(full, sky);
+    vec4 fld = plena ? vec4(0.0) : orgFieldMaskCerca(camRelPos);
+    // [DELTA] (2026-11-14) EL FADE va a su propio varying (el alfa vuelve a 1.0, que es
+    // el del modelo): lo usa el fragment para el GATE del sombreado por cara.
+    v_OrgFade = fld.a;
+    // [DELTA] R3 (2026-11-24) LA BANDA DEL DUENO: el MISMO contrato que `terrain.vsh`
+    // desde R2. Donde la cobertura manda (`orgPesoDueno(fld.a)`; el corte seco de nivel 7,5 paso a una banda convexa de 3 bloques el 2026-12-01) la entidad entrega NUESTRO campo (color,
+    // alcance, oclusion y SU sombra); donde no, la luz de bloque de vanilla TAL CUAL: sin `tono` y sin
+    // sumar nada encima. Antes era `mix(vanilla*tono, nuestro, cobertura)` y en el borde de la caja las
+    // dos leyes se sumaban, que es el "la luz se ve sobrepuesta" del reporte, con dos leyes que hay que
+    // hacer coincidir en unidades y acabado (landmines 193/194/199/200). El CIELO no cambia de dueno.
+    // (o_-)
+    // [DELTA] LUMINA 2.0 P5 (2026-11-18): **AQUI NO VA EL DIFUSO, Y ESTA MEDIDO.**
+    //
+    // Esta shader dibuja el OBJETO EN LA MANO (y los items del suelo). Con el difuso del emisor
+    // dominante el item de la mano se apagaba un **39,6 %** (medido en el A/B de P5: 0,4964 -> 0,2998
+    // de luma en la region del item). El motivo es estructural: el objeto de la mano no esta "en el
+    // mundo" -su `Normal` vive en el marco de la camara y su luz es la del jugador-, asi que el
+    // gradiente del campo en el cuerpo del jugador no es la direccion de SU luz. Sombreado por un
+    // dato que no le corresponde = un defecto de 40 % en el centro de la pantalla.
+    //
+    // Los items del suelo pierden el efecto; se acepta: un item es un objeto pequeno y su lectura no
+    // mejora como la de un mob. (o_-)
+    vec3 propio = orgPropio(fld.rgb);
+    vec3 bloque = mix(block, propio, orgPesoDueno(fld.a));
+    // [DELTA] R3b (2026-11-24) **LOS NIVELES DE OSCURIDAD (D0) TAMBIEN MANDAN EN LA ENTIDAD.**
+    //
+    // QUE HACE: re-parametriza la luz que esta entidad YA tiene (cielo + aporte); no suma nada. Es el
+    // MISMO bloque que `terrain.vsh`/`terrain_fade.vsh`, el espejo `Oscuridad.luzDe` y la forma
+    // explicita de los otros seis `rendertype_entity_*`. Sin esto un mob en una cueva con `extrema` se
+    // veia con la luz de siempre mientras el suelo estaba a negro. Las TRES perillas se apagan con el
+    // sol (`dia = max(fuente, sol)`): a mediodia `cuevas` mataba el anillo de un charco (-20,4/255) y
+    // `gamma` curvaba el cielo compuesto (-14,6/255). `plena` (la GUI y lo full-bright) SALTA el
+    // bloque. El exponente va sobre la LUMA y el vector se escala por el cociente: el MATIZ no se
+    // mueve (landmine 142). Con `u_OrgOscuridad = 0` el bloque NI SE EJECUTA. (o_-)
+    vec3 luz = sky + bloque;
+    if (!plena && u_OrgOscuridad > 0.5) {
+        float sol = smoothstep(0.55, 0.95, dot(sky, ORG_LUM));
+        float fuente = smoothstep(0.0, 0.35, dot(bloque, ORG_LUM));
+        float dia = max(fuente, sol);
+        vec3 osc = sky * mix(u_OrgNoche, 1.0, sol)
+                + bloque * mix(u_OrgCuevas, 1.0, dia);
+        float lum = dot(osc, ORG_LUM);
+        float lumOsc = mix(pow(max(lum, 0.0), u_OrgGamma), lum,
+                           max(smoothstep(0.35, 1.0, lum), sol));
+        luz = (lum > 1.0e-5) ? osc * (lumOsc / lum) : osc;
+    }
+    return vec4(luz, 1.0);
+}
 
 layout(location = 0) out vec4 vertexColor;
 layout(location = 1) out vec2 texCoord0;
@@ -29,7 +113,7 @@ void main() {
     gl_Position = MVP * vec4(Position, 1.0);
 
     vertexDistance = fog_distance(Position.xyz, 0);
-    vertexColor = minecraft_mix_light(Light0_Direction, Light1_Direction, Normal, Color) * texelFetch(Sampler2, UV2 / 16, 0);
+    vertexColor = minecraft_mix_light(Light0_Direction, Light1_Direction, Normal, Color) * orgLuzEntidad(Position.xyz, UV2);
     texCoord0 = UV0;
     v_FragViewPos = Position;
 }

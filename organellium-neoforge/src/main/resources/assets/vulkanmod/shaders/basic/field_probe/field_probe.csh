@@ -20,8 +20,9 @@ layout (std430, binding = 1) writeonly buffer ChecksumData {
     uint values[];
 };
 
-const uint TEXELS = 131072u;   // 1024 x 128
+const uint TEXELS = 1048576u;   // 4096 x 256 (lattice 16: 1 muestra por bloque)
 const uint PER_GROUP = 64u;
+const uint ROW = 4096u;
 
 void main() {
     uint group = gl_GlobalInvocationID.x;
@@ -35,7 +36,7 @@ void main() {
         if (idx >= TEXELS) {
             break;
         }
-        ivec2 uv = ivec2(int(idx % 1024u), int(idx / 1024u));
+        ivec2 uv = ivec2(int(idx % ROW), int(idx / ROW));
         uvec4 t = imageLoad(fieldImage, uv);
         // Mismo empaquetado que orgWord del terrain.fsh (little-endian): los dos lados tienen que
         // interpretar los 4 bytes igual, o la comparacion no compara lo mismo.

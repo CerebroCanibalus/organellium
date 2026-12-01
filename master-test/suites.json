@@ -2,6 +2,7 @@
   "version": "1.0",
   "project": "organellium",
   "root": "<neoforge-workspace>/organellium",
+  "defaultTimeoutSec": 900,
   "modes": {
     "unit": {
       "description": "Tests unitarios JUnit (cytoplasm + neoforge)",
@@ -57,6 +58,14 @@
       "durationSec": 90,
       "timeoutSec": 300,
       "gate": "memDeltaPositive"
+    },
+    "perfil": {
+      "description": "Perfil de frame LARGO E ILUMINADO: arena con luces de colores, lava y mobs + camara en orbita 150 s; tabla ordenada por peso (sonda [perfil]). El A/B campo ON/OFF: scripts\\perfil_sesion.ps1 -Ab",
+      "command": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts\\perfil_sesion.ps1 -Sec 150 -Nombre campo-on",
+      "postScript": "Verify-Perfil",
+      "ignoreExitCode": true,
+      "timeoutSec": 1200,
+      "gate": "perfilConEvidencia"
     },
     "render": {
       "description": "Prueba de render (Vulkan/GL, LOD, cauce)",
@@ -144,6 +153,54 @@
       "command": "gradlew.bat --offline --no-daemon -Dorganellium.benchmark.expected=false -Dorganellium.voxeldedup.enabled=false :organellium-neoforge:runServer",
       "timeoutSec": 120,
       "gate": "memDeltaPositive"
+    },
+    "luz-unit": {
+      "description": "LUMINA: tests JUnit del paquete de luz (sin GPU) - campo, cache, emisores, penumbra, ley, reseteo",
+      "command": "gradlew.bat --offline --no-daemon :organellium-neoforge:test --tests \"team.visceral.organellium.render.lighting.*\"",
+      "timeoutSec": 600,
+      "gate": "allTestsPass"
+    },
+    "luz-escena": {
+      "description": "LUMINA: una captura canonica (escena sala) en el worktree del banco; el veredicto lo da el arnes (rotos=0 + foto escrita)",
+      "command": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts\\luz_captura.ps1 -Tag master-escena -Sha HEAD -Wt <neoforge-workspace>/organellium-luz2 -Escena sala",
+      "postScript": "Verify-LuzEscena",
+      "ignoreExitCode": true,
+      "timeoutSec": 900,
+      "gate": "luzEscenaOk"
+    },
+    "luz-g12": {
+      "description": "LUMINA G12: acierto del cache de disco (corrida FRIA + CALIENTE sobre el MISMO mundo). LENTO: dos corridas",
+      "command": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts\\lumina_g12.ps1 -Sha HEAD -Tag master-g12",
+      "ignoreExitCode": true,
+      "postScript": "Verify-LuzG12",
+      "timeoutSec": 2400,
+      "gate": "luzG12Ok"
+    },
+    "luz-borde": {
+      "description": "LUMINA: luz LEJANA - OBSOLETO desde S3 (20-11): el verificador exigia la linea [escalera] y la escalera se borro entera. La luz lejana se re-mide cuando exista S5 (agregacion jerarquica, docs/plans/luz-campo-medio.md 10). NO forma parte de luz-all",
+      "obsolete": "la escalera se borro en S3; la luz lejana exige S5. Si se corre a mano, falla DICIENDO esto (no finge una regresion)",
+      "command": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts\\luz_captura.ps1 -Tag master-borde -Sha HEAD -Wt <neoforge-workspace>/organellium-luz2 -Escena borde -KeepSaves",
+      "postScript": "Verify-LuzBorde",
+      "ignoreExitCode": true,
+      "timeoutSec": 900,
+      "gate": "luzBordeOk"
+    },
+    "luz-revisita": {
+      "description": "LUMINA: el cache de disco medido en UNA sesion (escena visita: entrar, subir 300 bloques y volver). Un solo log y una sola caja: sin la varianza del G12, que compara dos corridas",
+      "command": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts\\luz_captura.ps1 -Tag master-revisita -Sha HEAD -Wt <neoforge-workspace>/organellium-luz2 -Escena visita",
+      "ignoreExitCode": true,
+      "postScript": "Verify-CacheRevisita",
+      "timeoutSec": 900,
+      "gate": "luzRevisitaOk"
+    },
+    "luz-all": {
+      "description": "LUMINA: unit + escena + REVISITA (secuencial). El G12 ya NO va: compara dos corridas y sus cajas no coinciden en el banco (sale con codigo 3); la revision mide el cache en UNA sesion, que es el caso del jugador. luz-borde sigue OBSOLETO desde S3",
+      "sequence": [
+        "luz-unit",
+        "luz-escena",
+        "luz-revisita"
+      ],
+      "timeoutSec": 5100
     }
   },
   "gates": {
@@ -165,6 +222,10 @@
       "type": "logAbsence",
       "pattern": "OutOfMemoryError"
     },
+    "perfilConEvidencia": {
+      "type": "custom",
+      "check": "Verify-Perfil"
+    },
     "noRenderErrors": {
       "type": "logAbsence",
       "pattern": "ERROR.*render|Exception.*render"
@@ -180,6 +241,22 @@
     "memDeltaPositive": {
       "type": "custom",
       "check": "MemDeltaPositive"
+    },
+    "luzEscenaOk": {
+      "type": "custom",
+      "check": "Verify-LuzEscena"
+    },
+    "luzG12Ok": {
+      "type": "custom",
+      "check": "Verify-LuzG12"
+    },
+    "luzBordeOk": {
+      "type": "custom",
+      "check": "Verify-LuzBorde"
+    },
+    "luzRevisitaOk": {
+      "type": "custom",
+      "check": "Verify-CacheRevisita"
     }
   },
   "cleanup": {
@@ -191,7 +268,9 @@
     "processMarkers": [
       "organellium",
       "fml.modFolders"
-    ]
+    ],
+    "minAgeMin": 20,
+    "excepto": []
   },
   "report": {
     "dir": "master-test/reports",

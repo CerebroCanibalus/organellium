@@ -43,9 +43,17 @@ public final class KawasePostChain {
         return INSTANCE;
     }
 
-    // Formato de los targets intermedios: RGBA16F para que la suma del upsample no recorte
-    // (mismo formato que el colorAttachment2 del framebuffer escalado).
-    private static final int TARGET_FORMAT = VK_FORMAT_R16G16B16A16_SFLOAT;
+    // Formato de los targets intermedios.
+    //
+    // [DELTA] S4-decies-quinquies (2026-11-21) **RGBA8, NO RGBA16F.** Estaba en
+    // `VK_FORMAT_R16G16B16A16_SFLOAT` "para que la suma del upsample no recorte", y la cadena NO
+    // ESCRIBIA NADA: el atlas que se componia era el color de limpieza de una imagen que nunca se
+    // relleno (medido: un color CONSTANTE 50,55,100 en toda la pantalla, con seis manchas sueltas, y
+    // cero en las antorchas; con umbral 0 la imagen se lavaba porque aun asi sumaba basura). La cadena
+    // coincide linea a linea con `HqaaChain.drawPass`, que SI funciona, y la unica diferencia es el
+    // formato: esta en RGBA8. La escena es LDR (maximo 0,8 medido), asi que 8 bits por canal es lo que
+    // hay; el "headroom" del float no se estaba usando para nada.
+    private static final int TARGET_FORMAT = VK_FORMAT_R8G8B8A8_UNORM;
 
     private static final Logger LOGGER = LogManager.getLogger("Volcanic");
 
@@ -190,6 +198,25 @@ public final class KawasePostChain {
             target.transitionImageLayout(inner, cb, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL);
         }
 
+        // [DELTA] S4-decies-quinquies (2026-11-21) **EL PIPELINE SE CREA ANTES DE BINDEAR LAS TEXTURAS.**
+        //
+        // EL BUG, y es el que hacia que el bloom no hiciera NADA con cualquier umbral > 0: aqui se
+        // bindeaban las entradas y DESPUES se llamaba a `pipelineLazy`, que en su PRIMER uso compila el
+        // SPIR-V y registra el pipeline. Esa creacion deja el selector de texturas en otro estado, asi
+        // que la PRIMERA pasada de cada cadena (la del downsample de nivel 0, que es la UNICA que lleva
+        // el umbral de brillo y la que lee la ESCENA) muestreaba una textura heredada del pase anterior:
+        // una imagen oscura con unos pocos puntos claros, que es exactamente lo que se veia en el atlas
+        // (seis puntos en el cielo, CERO en las antorchas). Las cuatro pasadas siguientes ya usaban el
+        // pipeline existente y por eso el resto de la piramide "funcionaba".
+        //
+        // LA PRUEBA EMPIRICA: la escena que lee el COMPOSITO (que crea su pipeline ANTES de bindear,
+        // ver `DefaultMainPass.blitKawaseGlowBloom`) sale IDENTICA a la foto del brazo apagado, con las
+        // llamas dentro. La misma imagen, leida por el downsample, no tenia llamas.
+        // La regla: crear el pipeline primero, bindear despues. (x_x)
+        GraphicsPipeline pipeline = pipelineLazy(pipelineName, defClass);
+        if (pipeline == null) {
+            return false;
+        }
         fb.beginRenderPass(cb, rp, stack);
         Renderer.clearViewportScale();
         Renderer.resetViewport();
@@ -197,12 +224,6 @@ public final class KawasePostChain {
 
         for (int i = 0; i < inputs.length; i++) {
             VTextureSelector.bindTexture(i, inputs[i]);
-        }
-
-        GraphicsPipeline pipeline = pipelineLazy(pipelineName, defClass);
-        if (pipeline == null) {
-            Renderer.getInstance().endRenderPass(cb);
-            return false;
         }
 
         // DrawUtil.blit fija depthTest/depthMask OFF, blend OFF y colorMask ALL: sin eso el
@@ -252,14 +273,23 @@ public final class KawasePostChain {
             for (int i = 0; i < levels; i++) {
                 int w = Math.max(1, sceneW >> (i + 1));
                 int h = Math.max(1, sceneH >> (i + 1));
-                downFb[i] = Framebuffer.builder(w, h, 1, false).setFormat(TARGET_FORMAT).build();
+                // [DELTA] S4-decies-quinquies (2026-11-21) **CON PROFUNDIDAD.**
+                //
+                // MEDIDO: con `hasDepthAttachment = false` la cadena NO DIBUJABA NADA y no avisaba.
+                // Aislado con el instrumento `debug=down` (la muestra cruda de Sampler0 pintada desde
+                // el propio shader): la pasada leia un color CONSTANTE (la luma del cielo/niebla,
+                // 0,0449) => el draw salia con el pipeline ANTERIOR porque
+                // `Renderer.bindGraphicsPipeline` devuelve false SIN LOG cuando `getHandle` da 0, y
+                // `DrawUtil.blit` ignora ese false. La diferencia con el COMPOSITO -que si funciona-
+                // es que su render pass (el del swapchain) tiene profundidad y estos no. (x_x)
+                downFb[i] = Framebuffer.builder(w, h, 1, true).setFormat(TARGET_FORMAT).build();
                 down[i] = downFb[i].getColorAttachment();
                 downRp[i] = passFor(downFb[i]);
             }
             for (int i = 0; i < upCount; i++) {
                 int w = Math.max(1, sceneW >> (i + 1));
                 int h = Math.max(1, sceneH >> (i + 1));
-                upFb[i] = Framebuffer.builder(w, h, 1, false).setFormat(TARGET_FORMAT).build();
+                upFb[i] = Framebuffer.builder(w, h, 1, true).setFormat(TARGET_FORMAT).build();
                 up[i] = upFb[i].getColorAttachment();
                 upRp[i] = passFor(upFb[i]);
             }

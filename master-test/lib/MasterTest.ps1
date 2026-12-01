@@ -3,6 +3,19 @@
 $MasterTestRoot = "<neoforge-workspace>\organellium"
 $MasterTestReports = "$MasterTestRoot\master-test\reports"
 
+# [DELTA] (2026-11-21) **EL MASTER-TEST NO PUEDE ESPERAR PARA SIEMPRE: TIMEOUT EN CUALQUIER MODO.**
+#
+# POR QUE (lo pidio el General tras una sesion entera peleando con corridas colgadas): ya habia
+# `timeoutSec` por modo en suites.json, pero tenia DOS agujeros que lo dejaban sin efecto:
+#   (a) un modo NUEVO sin `timeoutSec` daba `$null * 1000 = 0`, y `WaitForExit(0)` NO ESPERA: mata
+#       el proceso en el acto y el test "falla" sin haber corrido (nadie sospecha del tope).
+#   (b) al expirar se hacia `Stop-Process -Id $proc.Id`, que mata el `cmd.exe` y NO el arbol: el
+#       `java` del cliente / de Gradle sobrevive, sigue escribiendo en `build/` y la corrida
+#       siguiente arranca con un proceso vivo que bloquea el directorio (ver AGENTS: no compilar
+#       con el cliente vivo).
+# Ahora hay un TOPE POR DEFECTO para todos los modos y el corte mata el ARBOL por PID. (x_x)
+$MasterTestTimeoutSec = 900
+
 function Clean-RequestFiles {
     $files = @(
         "$MasterTestRoot\benchmark-request.txt",
@@ -15,12 +28,69 @@ function Clean-RequestFiles {
 }
 
 function Stop-ProjectProcesses {
+    # [DELTA] (2026-11-21) RED DE SEGURIDAD DEL ARNES: se manda esta funcion ANTES de cada modo.
+    # Un `java` de una corrida anterior (cliente del banco, cliente de juego, daemon de Gradle)
+    # deja `build/` a medias y luego el fallo se atribuye al test que estabamos corriendo. Se mata
+    # SOLO lo que es de este proyecto (marker `organellium` / `fml.modFolders`), nunca `killall`.
+    #
+    # [DELTA] (2026-11-21 bis) **SOLO LO VIEJO, Y CON LISTA DE EXCEPCION.** Matar cualquier java del
+    # proyecto al arrancar un test se llevaba por delante un cliente de juego legitimo del General (o
+    # el cliente de OTRO worktree). Dos filtros:
+    #   - `MinAgeMin`: el proceso tiene que tener MAS de X minutos. Un cliente recien abierto se
+    #     respeta; un zombi de una corrida anterior (que lleva media hora colgado) no.
+    #   - `Excepto`: lista de excepciones. Una entrada NUMERICA es un PID (no se toca ni aunque sea
+    #     viejo); una entrada de texto se compara como subcadena del command line (p.ej. la ruta de
+    #     otro worktree: `organellium-luz2`).
+    # Devuelve `@{ Muertos = <pid...>; Saltados = <"pid (motivo)"...> }` para que el log diga por que
+    # no se toco lo que no se toco. (o_-)
+    param(
+        [int]$MinAgeMin = 20,
+        [string[]]$Excepto = @()
+    )
+    $muertos = @()
+    $saltados = @()
     Get-CimInstance Win32_Process -Filter "Name='java.exe'" | Where-Object {
         $_.CommandLine -match "organellium" -or $_.CommandLine -match "fml.modFolders"
     } | ForEach-Object {
-        Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue
+        $cmd = $_.CommandLine
+        $edadMin = [int]((Get-Date) - $_.CreationDate).TotalMinutes
+        $esExcepcion = $false
+        $motivo = ''
+        foreach ($e in $Excepto) {
+            if ([string]::IsNullOrWhiteSpace($e)) { continue }
+            $n = 0
+            if ([int]::TryParse($e, [ref]$n)) {
+                if ($n -eq [int]$_.ProcessId) { $esExcepcion = $true; $motivo = "PID $n en la lista"; break }
+            } elseif ($cmd -like ("*" + $e + "*")) {
+                $esExcepcion = $true; $motivo = "coincide con '$e'"; break
+            }
+        }
+        if ($esExcepcion) { $saltados += ("{0} ({1})" -f $_.ProcessId, $motivo); return }
+        if ($edadMin -lt $MinAgeMin) {
+            $saltados += ("{0} ({1} min, por debajo del umbral de {2})" -f $_.ProcessId, $edadMin, $MinAgeMin)
+            return
+        }
+        Stop-ProcessTree -ProcessId $_.ProcessId
+        $muertos += $_.ProcessId
     }
-    Start-Sleep -Seconds 2
+    Start-Sleep -Seconds 1
+    return @{ Muertos = $muertos; Saltados = $saltados }
+}
+
+# [DELTA] (2026-11-21) EL CORTE TIENE QUE LLEVARSE EL ARBOL, NO EL `cmd`.
+#
+# `Start-Process -FilePath cmd.exe -ArgumentList "/c gradlew.bat ..."` deja al java como NIETO del
+# cmd: `Stop-Process -Id $proc.Id` solo mata el padre y el `java` sigue corriendo (escribiendo en
+# `build/`, con el mundo abierto, con el device de Vulkan tomado). `taskkill /T` recorre el arbol y
+# `/F` lo fuerza. Es el mismo criterio que el watchdog de `scripts/luz_captura.ps1`. (o_-)
+function Stop-ProcessTree {
+    param([int]$ProcessId)
+    & taskkill.exe /T /F /PID $ProcessId 2>&1 | Out-Null
+    Start-Sleep -Milliseconds 300
+    # Red de seguridad: si el PID ya no existe `taskkill` no hace nada y esto tampoco.
+    if (Get-Process -Id $ProcessId -ErrorAction SilentlyContinue) {
+        Stop-Process -Id $ProcessId -Force -ErrorAction SilentlyContinue
+    }
 }
 
 function New-ReportDir {
@@ -386,8 +456,16 @@ function Invoke-MasterTest {
     $reportDir = New-ReportDir
     $start = Get-Date
 
+    # [DELTA] (2026-11-21) EL TOPE DE CUALQUIER TEST: `defaultTimeoutSec` del suites.json manda; si
+    # no esta, el DEFAULT del codigo ($MasterTestTimeoutSec). Un modo puede endurecerlo o aflojarlo
+    # con su propio `timeoutSec`, pero ninguno corre sin tope. (o_-)
+    $topeDefecto = $MasterTestTimeoutSec
+    if ($null -ne $suites.defaultTimeoutSec) { $topeDefecto = [int]$suites.defaultTimeoutSec }
+
     $exitCode = 0
     $pass = $true
+    # [DELTA] (2026-11-21) si el corte fue por TOPE, el reporte lo dice (no un 124 mudo).
+    $timeoutHit = $false
 
     if ($modeCfg.preScript) {
         $preFn = $modeCfg.preScript
@@ -408,14 +486,38 @@ function Invoke-MasterTest {
         } else {
             $cmd = $modeCfg.command
             $outFile = "$reportDir\stdout.log"
-            $timeoutMs = $modeCfg.timeoutSec * 1000
+            # [DELTA] (2026-11-21) TOPE PARA CUALQUIER TEST: si el modo no declara `timeoutSec` se
+            # usa el DEFAULT. Sin esto, `$null * 1000 = 0` y `WaitForExit(0)` no espera nada.
+            $timeoutSec = $topeDefecto
+            if ($modeCfg.timeoutSec) { $timeoutSec = [int]$modeCfg.timeoutSec }
+            $timeoutMs = $timeoutSec * 1000
+            # [DELTA] (2026-11-21) RED DE SEGURIDAD ANTES DE LANZAR: un java de una corrida anterior
+            # bloquea `build/` y el fallo apareceria como si fuera de ESTE test. Solo se toca lo VIEJO
+            # (umbral `cleanup.minAgeMin`) y se respeta la lista de excepciones (`cleanup.excepto`:
+            # PIDs numericos o subcadenas del command line, p.ej. otro worktree).
+            $minAge = 20
+            if ($null -ne $suites.cleanup.minAgeMin) { $minAge = [int]$suites.cleanup.minAgeMin }
+            $excepto = @()
+            if ($suites.cleanup.excepto) { $excepto = @($suites.cleanup.excepto) }
+            $fantasmas = Stop-ProjectProcesses -MinAgeMin $minAge -Excepto $excepto
+            if ($fantasmas.Muertos.Count -gt 0) {
+                Write-Host ("[seguridad] zombis de corridas anteriores matados (>" + $minAge + " min): " +
+                    ($fantasmas.Muertos -join ', ')) -ForegroundColor Yellow
+            }
+            if ($fantasmas.Saltados.Count -gt 0) {
+                Write-Host ("[seguridad] respetados: " + ($fantasmas.Saltados -join '; ')) -ForegroundColor DarkGray
+            }
             $proc = Start-Process -FilePath "cmd.exe" -ArgumentList "/c cd /d $MasterTestRoot && $cmd > `"$outFile`" 2>&1" -WorkingDirectory $MasterTestRoot -PassThru
             $finished = $proc.WaitForExit($timeoutMs)
             if (-not $finished) {
-                Stop-Process -Id $proc.Id -Force -ErrorAction SilentlyContinue
+                # [DELTA] (2026-11-21) `Stop-Process` solo mataba el `cmd`: el java (nieto) quedaba
+                # vivo. Ahora se corta el ARBOL entero por PID.
+                Stop-ProcessTree -ProcessId $proc.Id
                 $exitCode = 124
                 $pass = $false
-                Write-Host "TIMEOUT: proceso matado tras $($modeCfg.timeoutSec)s"
+                $timeoutHit = $true
+                Write-Host ("TIMEOUT: modo '" + $Mode + "' supero " + $timeoutSec + "s. Arbol del PID " +
+                    $proc.Id + " matado (cmd + gradle + java).") -ForegroundColor Red
             } else {
                 $exitCode = $proc.ExitCode
             }
@@ -452,9 +554,170 @@ function Invoke-MasterTest {
         Pass = $pass
     }
     if ($stdoutTail) { $result["StdoutTail"] = $stdoutTail }
+    # [DELTA] (2026-11-21) el tope aplicado y si se disparo: sin esto, "ExitCode 124" no distingue
+    # "el test fallo" de "el test no termino nunca".
+    if ($modeCfg.command) {
+        $result["TimeoutSec"] = $(if ($modeCfg.timeoutSec) { [int]$modeCfg.timeoutSec } else { $topeDefecto })
+        $result["TimeoutHit"] = $timeoutHit
+    }
     if ($Mode -ne "mem-ab") {
         Write-Report -Dir $reportDir -Mode $Mode -Result $result
     }
     Write-Host "Mode=$Mode ExitCode=$exitCode Duration=$($result.DurationSec)s Pass=$pass Report=$reportDir"
     return $result
+}
+
+# [DELTA] (2026-11-14) LA PUERTA DEL MEDIDOR DE FRAME (`[perfil]`).
+#
+# QUE HACE: lee las lineas `[perfil]` del stdout del cliente y publica la tabla ORDENADA POR PESO en
+# `perfil.md` y por consola. La aritmetica NO vive aqui: vive en `scripts/lib/perfil_resumen.ps1`, la
+# MISMA que usa la sesion larga (`scripts/perfil_sesion.ps1`). Dos copias del parser se separan a la
+# primera de cambio y entonces los dos numeros dejan de ser comparables, que es lo unico que se le
+# pide a un medidor.
+#
+# QUE EXIGE: EVIDENCIA (que la sonda haya publicado), no un umbral de fps (eso depende de la maquina).
+# Si la corrida es la sesion larga, se cuentan solo las muestras DESPUES de la marca `BARRIDO INICIO`:
+# sin eso, las ventanas de la carga del mundo (24-83 fps, `resto` = 80-92 %) mandan en la media.
+function Verify-Perfil {
+    $rep = Get-ChildItem $MasterTestReports -Directory -ErrorAction SilentlyContinue |
+        Sort-Object Name -Descending | Select-Object -First 1
+    if (-not $rep) { Write-Host "[perfil] no hay directorio de reporte" -ForegroundColor Red; return $false }
+    $out = Join-Path $rep.FullName "stdout.log"
+    if (-not (Test-Path $out)) { Write-Host "[perfil] no hay stdout.log" -ForegroundColor Red; return $false }
+
+    . (Join-Path $MasterTestRoot "scripts\lib\perfil_resumen.ps1")
+    $lineas = Get-Content $out -Encoding UTF8
+    $res = Get-PerfilResumen -Lineas $lineas
+    if ($res.Ventanas -lt 3) {
+        Write-Host ("[perfil] FALLO: solo {0} muestras (se exigen 3). La sonda no llego a publicar: revisar -Dorganellium.perfil=true" -f $res.Ventanas) -ForegroundColor Red
+        return $false
+    }
+    $md = Format-PerfilResumen -Resumen $res -Titulo "PERFIL DE FRAME"
+    $destino = Join-Path $rep.FullName "perfil.md"
+    $md | Set-Content -Path $destino -Encoding UTF8
+    Write-Host ("  tabla => {0}" -f $destino) -ForegroundColor Cyan
+    return $true
+}
+
+# ---------------------------------------------------------------------------------------------------
+# [DELTA] LUMINA 2.0 (2026-11-19) LAS PUERTAS DE LA LUZ DENTRO DEL MASTER-TEST.
+#
+# POR QUE: "todo test debe ser parte del master-test" (el General). Las puertas de LUMINA viven en
+# scripts sueltos (`luz_captura.ps1`, `lumina_g12.ps1`, `cache_hit.py`) y un script que no esta en el
+# master-test es un script que un dia deja de correr y nadie se entera.
+#
+# LAS TRES COSAS QUE SE PUEDEN GATEAR HOY, y ninguna exige el OJO:
+#   - `luz-unit`: los tests JUnit del paquete de luz (sin GPU, ~1 min).
+#   - `luz-escena`: una captura canonica (`-Escena sala`) y el veredicto del propio arnes: shaders
+#     compilados sin rotos y foto escrita. Es el gate de "el motor arranca y dibuja".
+#   - `luz-g12`: el acierto del cache de disco (fria + caliente sobre el MISMO mundo). Es LENTO
+#     (dos corridas) y por eso no esta en `luz-all` por defecto... esta SI: es la puerta que mas veces
+#     se ha creido medida sin medirse.
+# ---------------------------------------------------------------------------------------------------
+
+# El worktree de las corridas del banco (NO el del jugador): ver `luz_captura.ps1 -Wt`.
+$LuzWorktree = "<neoforge-workspace>\organellium-luz2"
+
+function Verify-LuzEscena {
+    param([string]$Tag = "master-escena")
+    $log = Join-Path $LuzWorktree ("build/" + $Tag + ".log")
+    if (-not (Test-Path $log)) {
+        Write-Host ("[luz-escena] FALLO: no hay log " + $log) -ForegroundColor Red
+        return $false
+    }
+    $roto = Select-String -Path $log -Pattern 'rotos=([1-9]\d*)' | Select-Object -Last 1
+    if ($roto) {
+        Write-Host ("[luz-escena] FALLO: shaders ROTOS -> " + $roto.Line.Trim()) -ForegroundColor Red
+        return $false
+    }
+    # [DELTA] T14 (2026-11-19): si la camara no se aplico, la foto es de OTRO sitio (el spawn) y la
+    # corrida NO vale. Medido dos veces hoy: el `tp` se perdia y el log decia "escena aplicada".
+    $cam = Select-String -Path $log -Pattern '\[Shot\] FALLO: la camara' | Select-Object -Last 1
+    if ($cam) {
+        Write-Host ("[luz-escena] FALLO: la camara no se aplico -> " + $cam.Line.Trim()) -ForegroundColor Red
+        return $false
+    }
+    $sp = Select-String -Path $log -Pattern 'spirv. pedidos' | Select-Object -Last 1
+    if ($sp) { Write-Host ("  " + $sp.Line.Trim()) }
+    $foto = Select-String -Path $log -Pattern 'Saved screenshot' | Select-Object -Last 1
+    if (-not $foto) {
+        Write-Host "[luz-escena] FALLO: la corrida no escribio la foto" -ForegroundColor Red
+        return $false
+    }
+    Write-Host ("  " + $foto.Line.Trim()) -ForegroundColor Green
+    return $true
+}
+
+function Verify-LuzBorde {
+    param([string]$Tag = "master-borde")
+    $log = Join-Path $LuzWorktree ("build/" + $Tag + ".log")
+    if (-not (Test-Path $log)) {
+        Write-Host ("[luz-borde] FALLO: no hay log " + $log) -ForegroundColor Red
+        return $false
+    }
+    $roto = Select-String -Path $log -Pattern 'rotos=([1-9]\d*)' | Select-Object -Last 1
+    if ($roto) {
+        Write-Host ("[luz-borde] FALLO: shaders ROTOS -> " + $roto.Line.Trim()) -ForegroundColor Red
+        return $false
+    }
+    # [DELTA] T14 (2026-11-19): la camara perdida invalida la foto (ver Verify-LuzEscena).
+    $cam = Select-String -Path $log -Pattern '\[Shot\] FALLO: la camara' | Select-Object -Last 1
+    if ($cam) {
+        Write-Host ("[luz-borde] FALLO: la camara no se aplico -> " + $cam.Line.Trim()) -ForegroundColor Red
+        return $false
+    }
+    # [DELTA] 2026-11-22 (chequeo de estado) ESTE MODO ESTA OBSOLETO Y LO DICE.
+    #
+    # Antes exigia la linea `[escalera] n=.. raices=..` como prueba de que la luz lejana existia de
+    # verdad (landmine 102: una foto perfecta con la cola apagada no prueba nada). La escalera se
+    # BORRO ENTERA en S3 (20-11, 4.728 lineas: su cola leia luz vieja y usaba Chebyshev), asi que esa
+    # linea no puede aparecer y el modo fallaba SIEMPRE con un mensaje que parecia una regresion. Un
+    # gate que no puede pasar esconde los que si (y `luz-all` lo heredaba: no podia pasar nunca).
+    #
+    # Lo que queda por medir aqui es la LUZ LEJANA, y NO se recupera con `far.reach` ni `far.gain`
+    # (medido: a 86/134/180 bloques R-B = 0,0000 porque el gather solo mira emisores a +-32). Exige
+    # la AGREGACION JERARQUICA de S5; entonces esta funcion se reescribe contra SU telemetria y el
+    # modo vuelve a `luz-all`. (x_x)
+    Write-Host ("[luz-borde] OBSOLETO: la escalera se borro en S3 (20-11); la luz lejana exige S5 " +
+        "(agregacion jerarquica, docs/plans/luz-campo-medio.md 10). La foto NO se juzga.") -ForegroundColor Yellow
+    $foto = Select-String -Path $log -Pattern 'Saved screenshot' | Select-Object -Last 1
+    if ($foto) {
+        Write-Host ("  " + $foto.Line.Trim()) -ForegroundColor DarkGray
+    }
+    return $false
+    return $true
+}
+
+function Verify-CacheRevisita {
+    param([string]$Tag = "master-revisita", [int]$Gate = 512)
+    $log = Join-Path $LuzWorktree ("build/" + $Tag + ".log")
+    if (-not (Test-Path $log)) {
+        Write-Host ("[luz-revisita] FALLO: no hay log de la escena " + $log) -ForegroundColor Red
+        return $false
+    }
+    # [DELTA] S5-A3 (2026-11-22): EL CACHE EN UNA SESION. La escena `visita` entra, sube 300 bloques y
+    # vuelve con el MISMO mundo y la MISMA caja, asi que no hay dos corridas que comparar (que es lo que
+    # hizo invalido al G12 en el banco). El veredicto y el desglose de la rama que falle los da
+    # `scripts/cache_revisita.py`. (o_-)
+    $out = & python (Join-Path $MasterTestRoot "scripts/cache_revisita.py") $log '--gate' $Gate 2>&1
+    $out | ForEach-Object { Write-Host ("  " + $_) }
+    $codigo = $LASTEXITCODE
+    if ($codigo -eq 0) { Write-Host "[luz-revisita] PASA" -ForegroundColor Green; return $true }
+    Write-Host "[luz-revisita] NO PASA (o sin linea de cache)" -ForegroundColor Red
+    return $false
+}
+
+function Verify-LuzG12 {
+    param([string]$Tag = "master-g12", [double]$Gate = 95)
+    $logCal = Join-Path $LuzWorktree ("build/" + $Tag + "-h3.log")
+    if (-not (Test-Path $logCal)) {
+        Write-Host ("[luz-g12] FALLO: no hay log de la corrida caliente " + $logCal) -ForegroundColor Red
+        return $false
+    }
+    $out = & python (Join-Path $MasterTestRoot "scripts/cache_hit.py") $logCal '--gate' $Gate 2>&1
+    $out | ForEach-Object { Write-Host ("  " + $_) }
+    $codigo = $LASTEXITCODE
+    if ($codigo -eq 0) { Write-Host "[luz-g12] PASA" -ForegroundColor Green; return $true }
+    Write-Host "[luz-g12] NO PASA (o sin linea de cache)" -ForegroundColor Red
+    return $false
 }

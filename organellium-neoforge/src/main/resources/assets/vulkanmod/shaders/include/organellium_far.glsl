@@ -21,24 +21,30 @@
 // OJO: este include lo usan el compute del far tier (`field_far.csh`) y el del composito
 // (`field_splat.csh`): si divergen, la luz transportada aparece en el sitio equivocado.
 
-const int FAR_CELL_X = 16;
+// [DELTA] S4 (2026-11-20) **LA REJILLA DEL FAR TIER ES LA CAJA EN CELDAS: 32x8x32.**
+//
+// Antes eran 16x8x16 (la caja de 8x4x8 secciones = +-64). Con la caja del near tier a 16x4x16
+// (S4, +-128) el far tier TIENE que cubrir las mismas secciones: si no, `orgCell + cell` cae fuera
+// del anillo y `farRingSlot` devuelve el slot de OTRA celda del mundo (luz de otro sitio, sin error).
+// 32 celdas x 8 bloques = 256 bloques de lado = +-128. (⌒‿⌒)
+const int FAR_CELL_X = 32;
 const int FAR_CELL_Y = 8;
-const int FAR_CELL_Z = 16;
-const int FAR_CELLS = FAR_CELL_X * FAR_CELL_Y * FAR_CELL_Z;   // 2048
+const int FAR_CELL_Z = 32;
+const int FAR_CELLS = FAR_CELL_X * FAR_CELL_Y * FAR_CELL_Z;   // 8192
 
-// El atlas del far tier: 2048 texeles (64 x 32). Cada texel = una celda.
-const int FAR_ATLAS_W = 64;
-const int FAR_ATLAS_H = 32;
+// El atlas del far tier: 8192 texeles (128 x 64). Cada texel = una celda.
+const int FAR_ATLAS_W = 128;
+const int FAR_ATLAS_H = 64;
 
 /**
- * La celda (en la rejilla) que le toca a un hilo. El dispatch es de 2048 hilos (32 workgroups de
- * 64) y el mapeo es: x = los 4 bits bajos, y = los 3 siguientes, z = los 5 de arriba.
+ * La celda (en la rejilla) que le toca a un hilo. El dispatch es de 8192 hilos (128 workgroups de
+ * 64) y el mapeo es: x = los 5 bits bajos, y = los 3 siguientes, z = los 5 de arriba.
  */
 ivec3 farCellOf(int id) {
-    // OJO con la Z: sin la mascara, `id >> 8` solo daba 0..7 y la mitad Z de la rejilla NUNCA se
+    // OJO con la Z: sin la mascara, `id >> 8` solo daba 0..15 y la mitad Z de la rejilla NUNCA se
     // computaba (y las celdas de la otra mitad leian el dato de su gemela). Con la mascara, el
-    // mapa id <-> celda es una biyeccion sobre las 2048 celdas.
-    return ivec3(id & (FAR_CELL_X - 1), (id >> 4) & (FAR_CELL_Y - 1), (id >> 8) & (FAR_CELL_Z - 1));
+    // mapa id <-> celda es una biyeccion sobre las 8192 celdas.
+    return ivec3(id & (FAR_CELL_X - 1), (id >> 5) & (FAR_CELL_Y - 1), (id >> 8) & (FAR_CELL_Z - 1));
 }
 
 /**

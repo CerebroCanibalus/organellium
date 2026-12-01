@@ -1,0 +1,1 @@
+wait 40;tp @s 0 226 0 0 89;wait 20;fill ~-14 ~-26 ~-14 ~14 ~-26 ~14 minecraft:smooth_stone;wait 20;fill ~-13 ~-25 ~-13 ~13 ~-25 ~13 minecraft:smooth_stone;wait 20;setblock ~0 ~-24 ~0 minecraft:lava;wait 40;setblock ~3 ~-24 ~3 minecraft:lava;wait 40;setblock ~-3 ~-24 ~2 minecraft:lava;wait 40;setblock ~2 ~-24 ~-3 minecraft:lava;wait 200

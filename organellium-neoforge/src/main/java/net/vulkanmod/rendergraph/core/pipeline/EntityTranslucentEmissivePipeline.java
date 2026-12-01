@@ -45,6 +45,11 @@ public final class EntityTranslucentEmissivePipeline implements PipelineDefiniti
         float[] u_DynLightArray;
         @Uniform(count = 32)
         float[] u_DynLightParamsArray;
+        // [DELTA] (2026-11-14) EL CAMPO en el FRAGMENT: el .fsh lo declara para el GATE del modelo
+        // viejo (`u_OrgField.w <= 0` = sin campo => el HSV de siempre). Entra POR NOMBRE desde
+        // `Uniforms.vec4f_uniformMap`; si FALTA aqui, el bloque del shader es 16 B mayor que el
+        // descriptor y el rango queda indefinido.
+        Vector4f u_OrgField;
     }
 
     @Sampler(binding = 2) int Sampler0;

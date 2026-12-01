@@ -97,7 +97,7 @@ layout(binding = 9) uniform sampler2D Sampler9;
 // del UBO porque usa `u_OrgField` y `Sampler6`.
 #include "organellium_field.glsl"
 
-const int ORG_SLOT_WORDS = 128;
+const int ORG_SLOT_WORDS = 256;   // [DELTA] (2026-11-14) 2 bits por voxel
 
 // Una palabra de 32 bits de la grilla. Un texel = un uint32 (4 bytes) => se rearma desde uvec4.
 uint orgWord(int slot, int word) {
@@ -124,8 +124,9 @@ bool orgSolid(vec3 blockWorld) {
     int idx = (l.y << 8) | (l.z << 4) | l.x;
     ivec3 worldSec = ivec3(u_OrgFieldSec.xyz) + s;
     int slot = orgRingSlot(worldSec);
-    uint w = orgWord(slot, idx >> 5);
-    return (w & (1u << (idx & 31))) != 0u;
+    // [DELTA] (2026-11-14) 2 BITS POR VOXEL: word = idx >> 4, shift = (idx & 15) * 2.
+    uint w = orgWord(slot, idx >> 4);
+    return ((w >> uint((idx & 15) * 2)) & 3u) >= 3u;
 }
 
 // [DELTA] 2026-10-19: LA SOMBRA DE LA LUZ DINAMICA. Va en un include COMPARTIDO porque los DOS
@@ -160,6 +161,8 @@ layout(location = 4) flat in vec4 tileAM;
 // [DELTA] F-SUN (2026-10-19): la parte de CIELO de la luz (la calcula el vertex). Es la unica parte
 // que la sombra del sol puede apagar => el termino de bloque (antorchas) no se toca.
 layout(location = 5) in vec3 vSkyPart;
+// [DELTA] LUMINA 2.0 (2026-11-19, T7): la cola lejana como VECTOR DE IRRADIANCIA (direccion x
+// magnitud) y su color. `flat` porque la celda mide 16 bloques (ver terrain.vsh).
 
 layout(location = 0) out vec4 fragColor;
 layout(location = 1) out vec4 outNormal;
@@ -214,10 +217,22 @@ void main() {
     // `-Dorganellium.light.field.debug=true`). Pinta la luz del campo CRUDA: separa "el campo NO LLEGA
     // al shader" de "llega y la composicion lo tapa". Los dos se ven IDENTICO (pantalla negra) y mandan
     // a buscar el bug al lugar equivocado -- costo 1 corrida aprenderlo.
+    // [DELTA] R0 (2026-11-24) **LOS INSTRUMENTOS DE `w` EN (0.2, 0.3) SE PINTAN CRUDOS.**
+    //
+    // POR QUE: el vertex los calcula (slot, rel, tres terminos...) pero el fragment los MULTIPLICA
+    // por el albedo y el tinte, asi que el numero que se lee en la foto no es el que se midio. Con
+    // esto se lee el valor tal cual (y se descarta el cutout, como el modo debug de siempre). (x_x)
+    if (u_OrgField.w > 0.2 && u_OrgField.w < 0.3) {
+        if (texture(Sampler0, texCoord0).a < AlphaCutout) {
+            discard;
+        }
+        fragColor = vec4(vertexColor.rgb, 1.0);
+        return;
+    }
     if (u_OrgField.w > 1.5) {
         // [DELTA] 2026-10-19 (noche): el valor del campo YA VINO DEL VERTEX (que es el camino que
         // aplica la luz) => se pinta tal cual. Antes el fragment VOLVIA a leer el campo por su cuenta
-        // (`orgFieldMask(worldPos)`) => instrumentaba otro camino y el dato mentia.
+        // (`orgFieldMaskTerreno(worldPos)`) => instrumentaba otro camino y el dato mentia.
         // El tinte AZUL constante (puesto en el vertex) es el marcador de "este shader SI dibuja":
         // si se ve azul oscuro => el terreno dibuja y el campo devuelve 0.
         if (texture(Sampler0, texCoord0).a < AlphaCutout) {
@@ -264,6 +279,30 @@ void main() {
             vec3 skyPart = min(vSkyPart, vertexColor.rgb);
             vanillaColor.rgb = texelColor.rgb * (max(vertexColor.rgb - skyPart, vec3(0.0)) + skyPart * sunVis);
         }
+        // [DELTA] LUMINA 2.0 (2026-11-19, T7) **LA LUZ LEJANA CON DIRECCION (N.L), AQUI Y NO EN EL VERTICE.**
+        //
+        // El vertex no tiene normal (el formato del terreno es Position/Color/UV0/UV2) y el unico sitio
+        // donde existe la normal geometrica es este, con derivadas de `worldPos`. `planeN` apunta al
+        // observador, o sea que es exactamente la normal de la cara VISIBLE: una pared de espaldas a la
+        // fuente se queda a 0, que es lo que la fisica dice. Antes la cola entraba SUMADA al color del
+        // vertice como escalar; MEDIDO en la escena `borde` (lago de lava a 100 bloques, fuera de la
+        // caja): el suelo y el muro del fondo daban la misma luma. (⌒‿⌒)
+        //
+        // [DELTA] LUMINA 2.0 (2026-11-19, T10) **LA NORMAL SE ORIENTA AL OBSERVADOR, Y ESE ERA EL BUG.**
+        //
+        // MEDIDO con el instrumento `w=8` en la escena `borde`: la cola LLEGABA al vertex (el suelo y el
+        // muro salian BLANCOS en los tres canales: magnitud muestreada, fuera de la caja y con direccion
+        // escrita) y sin embargo la imagen no se movia NI UN PIXEL respecto de la ganancia 1x. El unico
+        // candidato que quedaba era el SIGNO: `cross(dFdx(worldPos), dFdy(worldPos))` NO tiene una
+        // orientacion prometida (depende del sentido de los vertices), y si sale al reves el `max(...,0)`
+        // apaga TODAS las caras iluminadas, que es exactamente "la cola no hace nada".
+        //
+        // Y NO ES UNA CORAZONADA: la rama de Camille de `terrain_fade.fsh` YA hace este mismo flip
+        // (`if (dot(geoN, worldPos) > 0.0) geoN = -geoN;`). Aqui faltaba. Se orienta contra el rayo de
+        // vista -`worldPos` es relativo a la camara, asi que la cara que VEMOS cumple `dot(n, worldPos) <
+        // 0`- y se hace en un LOCAL para no tocar `outNormal`: la constante de plano de la mascara de AA
+        // se queda bit a bit como estaba. (⌒‿⌒)
+
         // [DELTA] P2 (2026-10-20): EL TERMINO DE LUZ DINAMICA DEL FRAGMENT DESAPARECE.
         //
         // POR QUE: era un SEGUNDO camino de luz (por fragment, con su propio falloff a la cuarta

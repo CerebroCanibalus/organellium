@@ -68,4 +68,23 @@ public final class OrganelliumFlags {
             return defaultValue;
         }
     }
+
+    /**
+     * [DELTA] LUMINA 2.0 (2026-11-19) EL FLAG CON DECIMALES.
+     *
+     * <p>Los de color son perillas continuas (una saturacion de 1,25 no se puede decir con un entero
+     * sin inventar una escala). Acepta tambien la coma decimal: el archivo del jugador lo escribe a
+     * mano y en español se escribe con coma. Sin valor, o con basura, manda el default. (o_-)</p>
+     */
+    public static float getFloat(String key, float defaultValue) {
+        String v = get(key);
+        if (v == null) {
+            return defaultValue;
+        }
+        try {
+            return Float.parseFloat(v.trim().replace(',', '.'));
+        } catch (NumberFormatException e) {
+            return defaultValue;
+        }
+    }
 }

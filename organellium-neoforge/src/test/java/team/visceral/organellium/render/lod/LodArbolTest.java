@@ -94,10 +94,24 @@ class LodArbolTest {
             }
         }
 
-        /** [DELTA] (2026-10-31) La cobertura MEDIDA de este nodo (0 = sin medida). (o_-) */
+        /** [DELTA] (2026-11-14) La cobertura MEDIDA de este nodo (0 = sin medida). (o_-) */
         @Override
         public double coberturaPx(int nivel, int sx, int sz) {
             Double v = cobertura.get(clave(nivel, sx, sz));
+
+            return v == null ? 0.0 : v;
+        }
+
+        /**
+         * [DELTA] (2026-11-14) LA PRIORIDAD DEL NODO: el area que ocupa en pantalla (px^2). Es lo
+         * que ordena el reparto de la arena. Vacia = sin medida = el arbol ordena por distancia.
+         * (o_-)
+         */
+        final java.util.Map<String, Double> prioridades = new java.util.HashMap<>();
+
+        @Override
+        public double prioridad(int nivel, int sx, int sz) {
+            Double v = prioridades.get(clave(nivel, sx, sz));
 
             return v == null ? 0.0 : v;
         }
@@ -353,6 +367,50 @@ class LodArbolTest {
         assertEquals(16, planGrande.porNivel[0], "16 columnas de nivel 0");
         assertEquals(0, planGrande.porNivel[2], "la raiz no se dibuja");
         sinPadreNiHijo(planGrande.nodos);
+    }
+
+    /**
+     * [DELTA] (2026-11-14) EL REPARTO ES POR LO QUE SE VE, NO POR LO QUE ESTA CERCA.
+     *
+     * <p>Es la diferencia entre "un anillo alrededor del jugador" y la forma de Voxy: con arena para
+     * UN nodo, el que se dibuja es el que ocupa mas pantalla, aunque este lejos, y el de al lado del
+     * jugador se queda sin detalle (lo dibuja su padre). Y el control: sin medida, gana el cercano
+     * (el comportamiento viejo, que no se rompe). (o_O)</p>
+     */
+    @Test
+    void elRepartoSeGastaEnLoQueOcupaLaPantallaYNoEnLoQueEstaCerca() {
+        // Dos raices de nivel 1 con datos, cada una cuesta 40: el tope del nivel 1 es 40, o sea que
+        // solo cabe UNA. La de (0,0) esta CERCA y la de (5,0) esta LEJOS.
+        // OJO: `medir` las deja en el nivel mas grueso (el nodo mide 2 px) para que el arbol no las
+        // subdivida: el test es del ORDEN, no del nivel.
+        Fuente medida = new Fuente();
+        medida.conDatos(1, 0, 0, 0);
+        medida.conDatos(1, 5, 0, 0);
+        medida.medir(1, 0, 0, 0, 2.0);
+        medida.medir(1, 5, 0, 0, 2.0);
+        medida.prioridades.put("1:0:0", 900.0);        // cerca, pero casi no se ve
+        medida.prioridades.put("1:5:0", 40_000.0);     // lejos, pero ocupa media pantalla
+
+        ArbolLod.Plan plan = ArbolLod.planificar(medida, FOCAL, 1, new int[]{0, 5}, new int[]{0, 0},
+                new long[]{0, 40}, null);
+
+        assertTrue(plan.nodos.contains(LodSeccion.clave(1, 5, 0, 0)),
+                "el nodo que ocupa la pantalla tiene que entrar");
+        assertFalse(plan.nodos.contains(LodSeccion.clave(1, 0, 0, 0)),
+                "el nodo de al lado del jugador no puede comerse la arena si no se ve");
+
+        // CONTROL: sin medida, el orden es por distancia y gana el de (0,0).
+        Fuente sinMedida = new Fuente();
+        sinMedida.conDatos(1, 0, 0, 0);
+        sinMedida.conDatos(1, 5, 0, 0);
+        sinMedida.medir(1, 0, 0, 0, 2.0);
+        sinMedida.medir(1, 5, 0, 0, 2.0);
+
+        ArbolLod.Plan planCerca = ArbolLod.planificar(sinMedida, FOCAL, 1, new int[]{0, 5},
+                new int[]{0, 0}, new long[]{0, 40}, null);
+
+        assertTrue(planCerca.nodos.contains(LodSeccion.clave(1, 0, 0, 0)),
+                "sin medida tiene que ganar el mas cercano (el comportamiento de antes)");
     }
 
     /**

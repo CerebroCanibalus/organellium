@@ -34,6 +34,45 @@ public abstract class ImageUtil {
         }
     }
 
+    /**
+     * [DELTA] (2026-11-15) COPIA DISPERSA: N texeles sueltos en UN comando.
+     *
+     * <p><b>POR QUE</b>: la tabla de paginas de LUMINA DISPERSA sube ~10 entradas por segundo, y estan
+     * DISPERSAS (cada una en la fila que le toca por su hash). Un comando por entrada serian ~10
+     * `vkCmdCopyBufferToImage` mas 10 fences por frame; con N regiones es UN comando con N regiones de
+     * 4 bytes, que es lo que hace que "subir solo lo que cambia" sea gratis de verdad.</p>
+     *
+     * <p><b>EL CONTRATO</b>: {@code texeles[k] = x | (y << 16)} y el lote de bytes esta CONTIGUO en el
+     * staging buffer a partir de {@code baseBufferOffset}, en el mismo orden que {@code texeles}. La
+     * correspondencia entre los dos la fija el llamador, y es la clase de sitio donde un desorden no da
+     * error: escribiria el brick de una seccion en la entrada de otra.</p>
+     */
+    public static void copyBufferToImageCmdMulti(VkCommandBuffer commandBuffer, long buffer, long image,
+                                                 long baseBufferOffset, int[] texeles, int n,
+                                                 int bytesPorTexel) {
+        if (n <= 0) {
+            return;
+        }
+        try (MemoryStack stack = stackPush()) {
+            VkBufferImageCopy.Buffer region = VkBufferImageCopy.calloc(n, stack);
+            VkExtent3D.Buffer extent = VkExtent3D.calloc(n, stack);
+            for (int k = 0; k < n; k++) {
+                VkBufferImageCopy r = region.get(k);
+                r.bufferOffset(baseBufferOffset + (long) k * bytesPorTexel);
+                r.bufferRowLength(0);          // 0 = contiguo (una fila por texel)
+                r.bufferImageHeight(0);
+                r.imageSubresource().aspectMask(VK_IMAGE_ASPECT_COLOR_BIT);
+                r.imageSubresource().mipLevel(0);
+                r.imageSubresource().baseArrayLayer(0);
+                r.imageSubresource().layerCount(1);
+                r.imageOffset().set(texeles[k] & 0xFFFF, (texeles[k] >>> 16) & 0xFFFF, 0);
+                extent.get(k).set(1, 1, 1);     // UN texel
+                r.imageExtent(extent.get(k));
+            }
+            vkCmdCopyBufferToImage(commandBuffer, buffer, image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, region);
+        }
+    }
+
     public static void downloadTexture(VulkanImage image, long ptr) {
         try (MemoryStack stack = stackPush()) {
             int prevLayout = image.getCurrentLayout();

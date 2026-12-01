@@ -18,6 +18,25 @@ public final class ParticlePipeline implements PipelineDefinition {
     @Ubo(stage = Stage.VERTEX, binding = 0)
     static class VertexUbo {
         Matrix4f MVP;
+        // [DELTA] R3-particulas (2026-11-30): EL CAMPO DE LUZ EN LA PARTICULA. Hasta hoy `particle.vsh`
+        // leia SOLO el lightmap de vanilla (`Color * texelFetch(Sampler2, UV2/16, 0)`), asi que una
+        // particula en una cueva con el preset `extrema` seguia brillando con la luz de siempre mientras
+        // el suelo ya estaba a negro: el ultimo cabo de R3. Los dos vec4 los llena por NOMBRE
+        // `Uniforms.vec4f_uniformMap` (los mismos `u_OrgField`/`u_OrgFieldSec` del terreno y de las
+        // entidades). std140: MVP ocupa 0..64, `u_OrgField` cae en 64 y `u_OrgFieldSec` en 80. (o_-)
+        Vector4f u_OrgField;
+        Vector4f u_OrgFieldSec;
+        // [DELTA] R3-particulas (2026-11-30): LAS CUATRO PERILLAS DE OSCURIDAD (D0) AL FINAL, como
+        // CUATRO `float` (96, 100, 104 y 108 => el bloque pasa de 64 a 112 B). Es el MISMO idioma que
+        // `TerrainPipelineBase.VertexUbo` y los 11 pipelines de entidad, y entran por NOMBRE desde
+        // `Uniforms.vec1f_uniformMap` (las claves ya existen desde D0).
+        // LOS DOS LADOS O NINGUNO: si el GLSL declara 112 B y el descriptor se sube con 64, el rango
+        // queda indefinido y el MVP sale basura (la particula se va a la nada, sin error en el log).
+        // Gate: `EspejoUboTest.elUboDeParticulaLlevaElCampoYLaOscuridad`. (x_x)
+        float u_OrgNoche;
+        float u_OrgCuevas;
+        float u_OrgGamma;
+        float u_OrgOscuridad;
     }
 
     @Ubo(stage = Stage.FRAGMENT, binding = 1)
@@ -46,4 +65,10 @@ public final class ParticlePipeline implements PipelineDefinition {
 
     @Sampler(binding = 2) int Sampler0;
     @Sampler(binding = 3) int Sampler2;
+    // [DELTA] R3-particulas (2026-11-30): EL ATLAS DEL CAMPO (el COMPOSITO), al binding 6 como en el
+    // terreno y en las entidades. El NOMBRE es lo que resuelve el slot de textura (`SamplerTextureSlot`:
+    // `Sampler6` -> 6) y el binding es el hueco de ESTE descriptor set. El slot 6 lo bindea Organellium
+    // una vez por frame como textura PROPIA (`VTextureSelector.bindOwnedTexture`), asi que
+    // `bindShaderTextures` no lo pisa con la textura blanca. (o_-)
+    @Sampler(binding = 6) int Sampler6;
 }
