@@ -97,15 +97,32 @@ public final class VoxelOccupancy {
 
     private static final Long2ObjectMap<long[]> SECTIONS = new Long2ObjectOpenHashMap<>();
 
+    /** El tope ya resuelto (0 = todavia no se pregunto). (o_-) */
+    private static int budgetResuelto;
+
     /**
-     * Tope de secciones cacheadas. Con 1 KB por seccion (2 bits por voxel), 2048 secciones son
-     * <b>2 MB</b>: MENOS que los 4 MB de la version de un bit (8192 x 512 B). El radio de luz maximo
-     * (512 bloques de lado) NO entra entero, pero el presupuesto de luz no lo necesita (la luz
-     * puntual es local). La eviccion es por DISTANCIA a la camara, ⊘por orden de insercion: lo
-     * lejano es lo que sobra. (o_-)
+     * [DELTA] LUMINA (2026-11-30) <b>EL TOPE SE DERIVA DE LA CAJA, NO SE CABLEA.</b>
+     *
+     * <p><b>EL DEFECTO QUE CIERRA</b>: el tope estaba cableado en <b>2048</b> mientras el anillo
+     * tiene {@code SLOTS} = 8000 posiciones, y cada pasada del barrido pide las 8000. Con la cache
+     * por debajo del anillo, una pasada completa son ~6000 lecturas del MUNDO (4096
+     * {@code getBlockState} cada una) y el barrido no puede dejar la caja al dia nunca. Es la MISMA
+     * enfermedad que la landmine 210 (un tope a mano que envejece con la caja), un nivel mas abajo.
+     * MEDIDO en la partida del 30-11: {@code sinDato=7146/8000}, {@code hit=12,3 %} del cache de
+     * disco y {@code horneados=75296} para 8000 secciones (9 re-horneados cada una).</p>
+     *
+     * <p>Se resuelve TARDE (no en un {@code static final}) para no depender del orden de
+     * inicializacion de las dos clases. {@code SLOTS} es constante de compilacion, asi que no
+     * dispara la inicializacion de {@code VoxelOccupancyBuffer}. (o_O)</p>
      */
-    private static final int BUDGET =
-            Integer.getInteger("organellium.light.occupancy.budget", 2048);
+    static int budget() {
+        if (budgetResuelto <= 0) {
+            int derivado = VoxelOccupancyBuffer.SLOTS + VoxelOccupancyBuffer.SLOTS / 4;
+            budgetResuelto = Math.max(256,
+                    Integer.getInteger("organellium.light.occupancy.budget", derivado));
+        }
+        return budgetResuelto;
+    }
 
     /** Kill-switch (patron del proyecto: prefijo `?` = default TRUE, `-D...=false` lo apaga). */
     /**
@@ -264,7 +281,7 @@ public final class VoxelOccupancy {
             // el chunk no esta cargado: ⊘se cachea el fallo (el chunk puede llegar despues).
             return null;
         }
-        if (SECTIONS.size() >= BUDGET) {
+        if (SECTIONS.size() >= budget()) {
             evictFarthest();
         }
         SECTIONS.put(key, built);
@@ -608,11 +625,26 @@ public final class VoxelOccupancy {
 
     /** Linea de telemetria: es lo que se mira para saber si la grilla se LEYO. */
     public static String stats() {
-        return "grilla: secciones=" + SECTIONS.size() + "/" + BUDGET
+        return "grilla: secciones=" + SECTIONS.size() + "/" + budget()
                 + " builds=" + builds
                 + " consultas=" + queries
                 + " solidos=" + solidBits
                 + " evicciones=" + evictions
                 + " enabled=" + ENABLED;
+    }
+
+    /** [DELTA] (2026-11-30): las lecturas del MUNDO que pago el barrido (cache miss). (x_x) */
+    public static long builds() {
+        return builds;
+    }
+
+    /** [DELTA] (2026-11-30): las secciones que se tiraron para hacer sitio. (x_x) */
+    public static long evictions() {
+        return evictions;
+    }
+
+    /** [DELTA] (2026-11-30): el tope EFECTIVO (para la linea de telemetria del campo). (o_-) */
+    public static int budgetEfectivo() {
+        return budget();
     }
 }

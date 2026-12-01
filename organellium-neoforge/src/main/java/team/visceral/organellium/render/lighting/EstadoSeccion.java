@@ -107,6 +107,21 @@ public final class EstadoSeccion {
                 && SectionEmitters.slotAlDia(slot, sx, sy, sz);
     }
 
+    /**
+     * [DELTA] LUMINA (2026-11-30): <b>LA REGLA DE LA CERTIFICACION, EN UNA LINEA Y PROBADA.</b>
+     *
+     * <p>La GPU solo puede fiarse de la rejilla de un slot si su contenido es del MUNDO. Un slot
+     * relleno de ceros porque el chunk no estaba cargado NO es "aire": es "no lo se", y el horneado
+     * lo lee como aire (la luz bordea la piedra y sale a la superficie; el reporte del General:
+     * "un monton de luces donde no hay fuentes", en superficie). Esta es la unica respuesta a esa
+     * pregunta, y vive aqui porque esta clase es la puerta unica del plan
+     * ({@code docs/plans/luz-estado-unico.md}, F0). El gate {@code CertificadoOcupacionTest} la fija
+     * para que nadie la "optimice" a {@code true}. (o_O)</p>
+     */
+    public static boolean certificaOcupacion(boolean hayDato) {
+        return hayDato;
+    }
+
     /** Apunta un motivo. Lo llama el recorrido de la caja, una vez por posicion. (o_-) */
     public static void contar(int motivo) {
         if (motivo >= 0 && motivo < N) {

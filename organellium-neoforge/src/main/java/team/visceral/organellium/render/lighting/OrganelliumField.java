@@ -2114,6 +2114,7 @@ public static final int ATLAS_H_TOTAL = ATLAS_H;
                 Initializer.LOGGER.info("[OrganelliumField] emisores={} seccionesConEmisores={} "
                                 + "seccionesViejas={} tilesValidos={} hornados={} pendientes={} "
                                 + "apagados={} huerfanos={} grillaRefrescos={} grillaCambios={} "
+                                + "grillaBuilds={} grillaEvic={} grillaBudget={} sinCertificado={} grillaFaltan={} "
                                 + "coalescidos={} vuelcos={} descartados={} "
                                 + "splats={} dormidos={} splatSecciones={}/" + SLOTS
                                 + " reboteRestante={} "
@@ -2126,6 +2127,9 @@ public static final int ATLAS_H_TOTAL = ATLAS_H;
                         staleSections(), tilesValidos(), bakes, queueCount,
                         invalidosEnCaja(), huerfanos(),
                         VoxelOccupancyBuffer.refreshCalls(), VoxelOccupancyBuffer.solidityChanges(),
+                        VoxelOccupancy.builds(), VoxelOccupancy.evictions(),
+                        VoxelOccupancy.budgetEfectivo(), VoxelOccupancyBuffer.certificadosSinDato(),
+                        VoxelOccupancyBuffer.faltantes(),
                         coalescidos, vuelcos, descartados,
                         splats, splatsSaltados, splatBits, OrganelliumFarField.restantes(),
                         campoListo(), SectionAlbedo.stats()

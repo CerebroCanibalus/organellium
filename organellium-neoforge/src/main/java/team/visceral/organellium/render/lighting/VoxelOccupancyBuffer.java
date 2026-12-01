@@ -202,6 +202,28 @@ public final class VoxelOccupancyBuffer {
 
     private static long uploads;
     private static long missingSections;
+
+    /**
+     * [DELTA] LUMINA (2026-11-30): veces que un slot NO se certifico porque su rejilla era la de
+     * cortesia (el chunk no estaba cargado). Es el contador del fantasma: si sube, este es el
+     * numero de secciones que el horneado va a leer como AIRE. (x_x)
+     */
+    private static long certificadosSinDato;
+
+    /** [DELTA] LUMINA (2026-11-30): las certificaciones que se NEGARON (ver `certificadosSinDato`). (x_x) */
+    public static long certificadosSinDato() {
+        return certificadosSinDato;
+    }
+
+    /**
+     * [DELTA] LUMINA (2026-11-30): refrescos que encontraron la seccion SIN CHUNK (la rejilla de
+     * cortesia). Es el denominador del fantasma: dice si el problema es "no hay chunk" o "no se
+     * barrio". (x_x)
+     */
+    public static long faltantes() {
+        return missingSections;
+    }
+
     /** [DELTA] (2026-11-14) Hay cambios en el staging que la GPU todavia no tiene. (o_-) */
     private static boolean subidaPendiente = true;
 
@@ -539,9 +561,25 @@ public final class VoxelOccupancyBuffer {
         // otra seccion le robe el slot).
         int rslotRefresh = ringSlot(wx, wy, wz);
         slotStamp[rslotRefresh] = SectionEmitters.sectionStamp(wx, wy, wz);
-        // [DELTA] S5-V (2026-11-23): este slot YA tiene la rejilla de SU seccion => la oclusion puede
+        // [DELTA] S5-V (2026-11-23): este slot tiene la rejilla de SU seccion => la oclusion puede
         // fiarse de el. Hasta este instante el shader lo trataba como opaco ("no lo se"). (o_-)
-        ValidezSlots.marcar(rslotRefresh, ValidezSlots.BIT_OCUPACION);
+        //
+        // [DELTA] LUMINA (2026-11-30) **UN "NO LO SE" NO SE CERTIFICA, Y ESTE BIT LO HACIA.**
+        //
+        // El bit se ponia SIEMPRE, tambien cuando el chunk no estaba cargado (arriba se rellena la
+        // rejilla A CERO en ese caso). Resultado: la GPU recibia "fiate de esta rejilla" con una
+        // rejilla vacia dentro, que el horneado lee como AIRE => la luz de un emisor bajo tierra
+        // ATRAVIESA la piedra y aparece en la superficie (el reporte del General: "un monton de
+        // luces donde no hay fuentes", en superficie). Y el mismo slot estaba en DOS verdades
+        // distintas: `ValidezSlots.recalcular` lo apagaba (`tieneOcupacion` exige `slotConDato`) y
+        // esta funcion lo encendia acto seguido. Ahora la unica verdad es `hayDato`, que es
+        // exactamente la que ya usaba `EstadoSeccion`. (x_x)
+        if (EstadoSeccion.certificaOcupacion(hayDato)) {
+            ValidezSlots.marcar(rslotRefresh, ValidezSlots.BIT_OCUPACION);
+        } else {
+            ValidezSlots.limpiar(rslotRefresh, ValidezSlots.BIT_OCUPACION);
+            certificadosSinDato++;
+        }
         // [DELTA] S4-terdecies: y si el contenido es REAL (el chunk estaba cargado). Sin esto la
         // clave del cache no distingue "aire" de "no se" y sale uniforme para medio mundo. (x_x)
         slotDato[rslotRefresh] = hayDato;
