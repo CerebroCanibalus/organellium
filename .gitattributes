@@ -1,0 +1,29 @@
+# [DELTA] LUMINA PERF (2026-12-01): EL FINAL DE LINEA ES PARTE DEL CONTRATO.
+#
+# POR QUE EXISTE: varias puertas comparan el TEXTO de un shader (`contains("...\n...")`) porque lo
+# que fijan es el contrato, no la compilacion. Con `core.autocrlf=true` (el default de Git para
+# Windows) el checkout deja esos ficheros en CRLF mientras el indice esta en LF, y la misma puerta
+# que pasa en un arbol pasa a ROJA en otro. MEDIDO el 01-12: el worktree `organellium-luz` tenia
+# 3.036 de 3.067 ficheros en `w/crlf` con `i/lf` (`attr/` vacio) y `TinteCristalTest` fallo por un
+# `\n` que en disco era `\r\n`. Un test que depende del checkout no es un test.
+#
+# LO QUE NO SE TOCA: los `.bat`/`.cmd` se quedan en CRLF (es lo que espera cmd.exe), y todo lo que no
+# figure aqui conserva el comportamiento por defecto del repo.
+#
+# ASCII puro. (x_x)
+
+*.glsl   text eol=lf
+*.csh    text eol=lf
+*.vsh    text eol=lf
+*.fsh    text eol=lf
+*.comp   text eol=lf
+*.java   text eol=lf
+*.md     text eol=lf
+*.ps1    text eol=lf
+*.py     text eol=lf
+*.json   text eol=lf
+*.toml   text eol=lf
+*.properties text eol=lf
+*.csv    text eol=lf
+*.bat    text eol=crlf
+*.cmd    text eol=crlf

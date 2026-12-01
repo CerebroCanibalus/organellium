@@ -316,8 +316,11 @@ public final class VoxelOccupancy {
         if (!team.visceral.organellium.glue.config.LuminaConfig.blockShadowsEnabled()) {
             return EMPTY;
         }
-        ChunkAccess access = level.getChunk(sx, sz, ChunkStatus.FULL, false);
-        if (!(access instanceof LevelChunk chunk)) {
+        // [DELTA] LUMINA PERF (2026-12-01): el chunk SIN ESPERAR. `getChunk(..., false)` no pide el
+        // chunk pero si lo espera cuando esta generandose, y eso se paga en el hilo de render (el
+        // pico de 40 ms del A/B corto cayo en la ventana en la que el mundo generaba). (x_x)
+        LevelChunk chunk = ChunksCargados.de(level, sx, sz);
+        if (chunk == null) {
             return null;
         }
         int index = level.getSectionIndexFromSectionY(sy);

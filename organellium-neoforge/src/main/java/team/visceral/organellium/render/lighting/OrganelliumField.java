@@ -2252,6 +2252,11 @@ public static final int ATLAS_H_TOTAL = ATLAS_H;
                                 // hay luz rara: `haloDesconocido>0` es la unica prueba de que el
                                 // horneado tuvo que atravesar una pared. (x_x)
                                 + "haloDesconocido={} haloPeor={} {} "
+                                // [DELTA] LUMINA PERF (2026-12-01): el reparto del barrido de la rejilla
+                                // (cuantas secciones por frame y cuanto duro el bloque mas caro, con
+                                // cuantas secciones dentro) y cuantas veces el chunk NO estaba cargado.
+                                // Los dos numeros que separan "espera" de "volumen". (x_x)
+                                + "rejilla[{}] {} "
                                 + EstadoSeccion.stats(),
                         SectionEmitters.totalInBox(), SectionEmitters.sectionsWithEmittersInBox(),
                         staleSections(), tilesValidos(), bakes, queueCount,
@@ -2306,7 +2311,10 @@ public static final int ATLAS_H_TOTAL = ATLAS_H;
                         // = sacadas de la cola por no tener rejilla (no se horneo: vanilla), y
                         // `datosTardios` = el dato llego despues y se re-horneo el halo. (x_x)
                         sinGrillaBake, VoxelOccupancyBuffer.datosTardios(),
-                        haloDesconocido, haloPeor, VoxelOccupancyBuffer.medidor());
+                        haloDesconocido, haloPeor, VoxelOccupancyBuffer.medidor(),
+                        VoxelOccupancyBuffer.ventanaGrilla(), ChunksCargados.stats());
+                // [DELTA] LUMINA PERF (2026-12-01): la ventana de la rejilla se cierra al publicarla. (o_-)
+                VoxelOccupancyBuffer.reiniciarVentana();
             }
         } catch (Throwable t) {
             pipelineFailed = true;

@@ -49,6 +49,14 @@ public final class VoxelOccupancyTexture {
     private static VulkanImage image;
     private static boolean failed;
     private static boolean registered;
+    /**
+     * [DELTA] LUMINA PERF (2026-12-01): la version de la grilla que la GPU tiene. Sin esto la textura
+     * se subia ENTERA en cada frame (256 KB: 512x128 palabras) aunque no hubiera cambiado un bit, y
+     * cada subida abre command buffer, transiciona layout, copia al staging y registra
+     * sincronizacion. MEDIDO en el A/B corto: `validez` 0,7-0,9 ms de media y 5-9,5 ms en el pico.
+     * (x_x)
+     */
+    private static long ultimaVersion = -1;
 
     /** xyz = origen en bloques relativo a camara; w = habilitado. */
     private static final MappedBuffer ORG = new MappedBuffer(4 * Float.BYTES);
@@ -62,6 +70,13 @@ public final class VoxelOccupancyTexture {
      */
     public static void upload(ByteBuffer staging) {
         if (failed || staging == null) {
+            return;
+        }
+        // [DELTA] LUMINA PERF (2026-12-01): si la grilla no cambio desde la ultima subida, no se
+        // toca la GPU. En regimen quieto esto es NO HACER NADA, que es lo que deberia haber sido
+        // siempre: subir lo mismo cada frame es el peaje mas tonto del campo. (o_-)
+        long version = VoxelOccupancyBuffer.versionGrilla();
+        if (image != null && version == ultimaVersion) {
             return;
         }
         try {
@@ -78,6 +93,7 @@ public final class VoxelOccupancyTexture {
             image.uploadSubTextureAsync(0, WIDTH, HEIGHT, 0, 0, 0, 0, WIDTH, staging);
             VTextureSelector.bindOwnedTexture(SLOT, image);
             register();
+            ultimaVersion = version;        // [DELTA] LUMINA PERF: la GPU ya tiene esta version (o_-)
         } catch (Throwable t) {
             failed = true;
             Initializer.LOGGER.error("[OccupancyTexture] fallo la creacion/subida de la textura", t);

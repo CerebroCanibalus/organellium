@@ -321,6 +321,30 @@ public final class VoxelOccupancyBuffer {
     /** [DELTA] (2026-11-14) Hay cambios en el staging que la GPU todavia no tiene. (o_-) */
     private static boolean subidaPendiente = true;
 
+    // [DELTA] LUMINA PERF (2026-12-01) **LA VERSION DE LA GRILLA Y LOS CONTADORES DEL PICO.**
+    //
+    // POR QUE LA VERSION: `VoxelOccupancyTexture.upload` se llamaba EN CADA FRAME y subia 256 KB de
+    // textura (512x128 palabras) aunque no hubiera cambiado un solo bit. Cada subida abre un command
+    // buffer, transiciona el layout, copia al staging y registra sincronizacion: MEDIDO en el A/B
+    // corto, `validez` (que incluye esta subida) vale 0,7-0,9 ms de media y 5-9,5 ms en el pico. Con
+    // la version, la textura se sube SOLO cuando el contenido cambia.
+    //
+    // POR QUE LOS CONTADORES: el pico de la rejilla fue `grilla=40,32 ms` en un frame. Hay dos
+    // explicaciones y NO son la misma: (a) ESPERA a un chunk que se esta generando, (b) VOLUMEN de
+    // secciones escritas de golpe (64 viejas, o las 8.000 del rebuild completo). Estos numeros dicen
+    // cual: cuantas secciones entraron en el bloque mas caro y cuanto tardo. (x_x)
+    private static long versionGrilla = 1;
+    private static long ventanaNs;
+    private static long ventanaSecciones;
+    private static long ventanaFrames;
+    private static long picoNs;
+    private static long picoSecciones;
+
+    /** Version del contenido de la grilla: cambia cuando cambia algun bit. (o_-) */
+    public static long versionGrilla() {
+        return versionGrilla;
+    }
+
     private VoxelOccupancyBuffer() {
     }
 
@@ -409,6 +433,10 @@ public final class VoxelOccupancyBuffer {
         if (ensureAnchor(anchorSx, anchorSy, anchorSz)) {
             ValidezSlots.recalcular(originSx, originSy, originSz);
         }
+        // [DELTA] LUMINA PERF (2026-12-01): cronometro del bloque y CUANTAS secciones entraron. El
+        // pico de la rejilla (40,32 ms medidos) tiene dos explicaciones y no son la misma: espera al
+        // chunk o volumen de secciones. Esto las separa sin adivinar. (x_x)
+        long tBloque = System.nanoTime();
         int n = Math.max(1, Math.min(slotsPerFrame, SLOTS));
         int done = 0;
         if (rebuildCompleto) {
@@ -450,6 +478,16 @@ public final class VoxelOccupancyBuffer {
             writeSlot(level, rebuildCursor);
             rebuildCursor = (rebuildCursor + 1) % SLOTS;
             done++;
+        }
+        // [DELTA] LUMINA PERF (2026-12-01): se cierra la ventana del bloque. `done` = secciones
+        // escritas en ESTE frame (4 de regimen, hasta 64 de recuperacion, 8.000 el rebuild completo).
+        long dtBloque = System.nanoTime() - tBloque;
+        ventanaNs += dtBloque;
+        ventanaSecciones += done;
+        ventanaFrames++;
+        if (dtBloque > picoNs) {
+            picoNs = dtBloque;
+            picoSecciones = done;
         }
         if (cb != null) {
             // [DELTA] (2026-11-14) LA SUBIDA ES BAJO DEMANDA. Antes se copiaban 128 KB CADA FRAME
@@ -737,6 +775,7 @@ public final class VoxelOccupancyBuffer {
             }
             // [DELTA] (2026-11-14) lo que cambio hay que subirlo (ver `tick`). (o_-)
             subidaPendiente = true;
+            versionGrilla++;                // [DELTA] LUMINA PERF: la textura se sube solo si cambia (o_-)
             OrganelliumField.markDirtyAroundWorld(wx, wy, wz);
         }
     }
@@ -905,7 +944,29 @@ public final class VoxelOccupancyBuffer {
         rebuildCursor = 0;
         staleCursor = 0;
         subidaPendiente = true;
+        versionGrilla++;                              // [DELTA] LUMINA PERF: otro mundo, otra textura (o_-)
         rebuildCompleto = true;
+    }
+
+    /**
+     * [DELTA] LUMINA PERF (2026-12-01): el reparto de la ventana de la rejilla (pico y secciones por
+     * frame). Lo publica la telemetria del campo y DESPUES llama a {@link #reiniciarVentana()}. (o_-)
+     */
+    public static String ventanaGrilla() {
+        if (ventanaFrames <= 0) {
+            return "secciones=0 pico=0.00ms@0";
+        }
+        return "secciones=" + String.format(java.util.Locale.ROOT, "%.1f", (double) ventanaSecciones / ventanaFrames)
+                + "/frame pico=" + String.format(java.util.Locale.ROOT, "%.2f", picoNs / 1.0e6) + "ms@" + picoSecciones;
+    }
+
+    /** Cierra la ventana de la rejilla (una vez por publicacion de la telemetria). (o_-) */
+    public static void reiniciarVentana() {
+        ventanaNs = 0;
+        ventanaSecciones = 0;
+        ventanaFrames = 0;
+        picoNs = 0;
+        picoSecciones = 0;
     }
 
     /**
