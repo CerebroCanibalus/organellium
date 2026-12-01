@@ -2256,7 +2256,7 @@ public static final int ATLAS_H_TOTAL = ATLAS_H;
                                 // (cuantas secciones por frame y cuanto duro el bloque mas caro, con
                                 // cuantas secciones dentro) y cuantas veces el chunk NO estaba cargado.
                                 // Los dos numeros que separan "espera" de "volumen". (x_x)
-                                + "rejilla[{}] {} "
+                                + "rejilla[{}] {} emisoresCortes={} "
                                 + EstadoSeccion.stats(),
                         SectionEmitters.totalInBox(), SectionEmitters.sectionsWithEmittersInBox(),
                         staleSections(), tilesValidos(), bakes, queueCount,
@@ -2312,9 +2312,11 @@ public static final int ATLAS_H_TOTAL = ATLAS_H;
                         // `datosTardios` = el dato llego despues y se re-horneo el halo. (x_x)
                         sinGrillaBake, VoxelOccupancyBuffer.datosTardios(),
                         haloDesconocido, haloPeor, VoxelOccupancyBuffer.medidor(),
-                        VoxelOccupancyBuffer.ventanaGrilla(), ChunksCargados.stats());
+                        VoxelOccupancyBuffer.ventanaGrilla(), ChunksCargados.stats(),
+                        SectionEmitters.cortes());
                 // [DELTA] LUMINA PERF (2026-12-01): la ventana de la rejilla se cierra al publicarla. (o_-)
                 VoxelOccupancyBuffer.reiniciarVentana();
+                SectionEmitters.reiniciarCortes();
             }
         } catch (Throwable t) {
             pipelineFailed = true;

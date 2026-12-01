@@ -365,6 +365,19 @@ public final class VoxelOccupancyBuffer {
         return versionGrilla;
     }
 
+    // [DELTA] LUMINA PERF (2026-12-01) **LA GRILLA NO LLEVA TECHO DE TIEMPO, Y ESTA ES LA PRUEBA.**
+    //
+    // Se probo (t3-on) el mismo techo de 3 ms que si funciona en `SectionEmitters`, y salio al
+    // reves: `horneado=46,44 ms` de media, frames de 128-566 ms y 183 frames en 9 s (contra 837
+    // del brazo sin techo). El motivo es el ACOPLAMIENTO: el horneado saca de su cola toda seccion
+    // cuya grilla no esta lista (`sinGrillaHornado`) y la reencola; si la grilla avanza mas despacio,
+    // ese churn dura mas y el horneado se come el frame. Un techo en un PRODUCTOR del que depende otro
+    // consumidor no reparte trabajo: lo atasca.
+    //
+    // Su pico normal es 1-2 ms (medido en t2-on: `grilla=2,07 ms`). El unico grande es el
+    // `rebuildCompleto` del arranque (8.000 de golpe), que es UNA vez por mundo y por eso se queda.
+    // El techo vive SOLO en los emisores. (x_x)
+
     private VoxelOccupancyBuffer() {
     }
 
@@ -485,6 +498,17 @@ public final class VoxelOccupancyBuffer {
         // regimen (nada viejo) esto sigue siendo n*2, exactamente como antes. (⌒‿⌒)
         int viejas = sinDatoFresco();
         int presupuestoViejas = Math.max(n * 2, Math.min(viejas, 64));
+        // [DELTA] LUMINA PERF (2026-12-01) **AQUI NO VA TECHO DE TIEMPO. MEDIDO Y DESCARTADO.**
+        //
+        // Se probo (t3-on) el mismo techo de 3 ms que si funciona en `SectionEmitters`, y el
+        // resultado fue el contrario: `horneado=46,44 ms` de media y frames de 128-566 ms (183
+        // frames en 9 s, contra 837 del brazo sin techo). El motivo es el ACOPLAMIENTO: el horneado
+        // saca de su cola toda seccion cuya grilla no esta lista (`sinGrillaHornado`) y la reencola;
+        // si la grilla avanza mas despacio, ese churn dura mas y el horneado se come el frame. Un
+        // techo en un productor del que depende otro consumidor no reparte trabajo: lo atasca.
+        //
+        // La grilla se queda como estaba (su pico normal es 1-2 ms; el grande es el `rebuildCompleto`
+        // del arranque, que es UNA vez por mundo). El techo se queda SOLO en los emisores. (x_x)
         while (done < presupuestoViejas) {
             int pos = nextStaleSlot();
             if (pos < 0) {

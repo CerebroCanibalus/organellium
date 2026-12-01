@@ -261,6 +261,31 @@ public final class SectionEmitters {
     /** Barridos completos desde el arranque: con 0 el presupuesto es {@link #BARRIDO_FRIO}. (o_-) */
     private static int barridos;
 
+    /**
+     * [DELTA] LUMINA PERF (2026-12-01): TECHO DE TIEMPO DEL BARRIDO DE EMISORES (ms por frame).
+     *
+     * <p>MEDIDO con el mundo congelado y la grilla completa: `emisores=18,72 ms` en el frame mas
+     * caro, y ocurre TAMBIEN con el campo apagado. El presupuesto de 64 secciones se gasta en
+     * secciones que si tienen chunk, y cada una recorre 4.096 bloques calculando emisor + albedo +
+     * tinte. Con techo, el trabajo se REPARTE entre frames en vez de caer en un tiron: un pico de
+     * 18 ms pasa a 3 ms y el coste medio sube como mucho lo mismo que baja el pico. (o_-)</p>
+     */
+    private static final float EMITTERS_MS = team.visceral.organellium.glue.config.OrganelliumFlags
+            .getFloat("organellium.light.emitters.ms", 3.0f);
+
+    /** Frames cortados por el techo de tiempo (desde el ultimo reset). (o_-) */
+    private static long cortes;
+
+    /** Cuantos frames se cortaron por el techo de tiempo. Sin esto, el techo es invisible. (o_-) */
+    public static long cortes() {
+        return cortes;
+    }
+
+    /** Cierra la ventana del contador de cortes (la llama la telemetria al publicar). (o_-) */
+    public static void reiniciarCortes() {
+        cortes = 0;
+    }
+
     static {
         int cx = VoxelOccupancyBuffer.BOX_X / 2;
         int cy = VoxelOccupancyBuffer.BOX_Y / 2;
@@ -958,7 +983,7 @@ public final class SectionEmitters {
     }
 
     /** Reintenta un par de secciones de la cola (las que no se pudieron leer). */
-    private static void retryPending(LevelReader level) {
+    private static void retryPending(LevelReader level, long limiteNs) {
         if (retryCount <= 0) {
             return;
         }
@@ -997,6 +1022,11 @@ public final class SectionEmitters {
             writeSlot(level, -1, sx, sy, sz);
             // Y sale de la cola de reintento.
             removeRetry(idx);
+            // [DELTA] LUMINA PERF (2026-12-01): el techo tambien manda aqui (ver `tick`). (o_-)
+            if (System.nanoTime() >= limiteNs) {
+                cortes++;
+                break;
+            }
         }
         retryCursor = (retryCursor + n) % Math.max(1, retryCount);
     }
@@ -1129,6 +1159,15 @@ public final class SectionEmitters {
         // `esperasEmisores` lo espera, pero esperar 500 frames es "la luz no aparece"). Con 64 son
         // 125 frames (4 s a 30 fps), el MISMO presupuesto que ya paga `VoxelOccupancyBuffer.tick`.
         int staleBudget = Math.max(n * 2, Math.min(64, stale));
+        // [DELTA] LUMINA PERF (2026-12-01) **EL MISMO TECHO DE TIEMPO QUE LA GRILLA.**
+        //
+        // MEDIDO (medida buena, mundo congelado): `emisores=18,72 ms` en el frame mas caro, y eso
+        // pasa TAMBIEN con el campo apagado. El presupuesto de 64 se gasta en secciones que si tienen
+        // chunk, y cada una recorre 4.096 bloques calculando emisor + albedo + tinte. Es el mismo
+        // defecto de forma que en `VoxelOccupancyBuffer.tick`, con el mismo arreglo: hacer las que
+        // quepan en `organellium.light.emitters.ms` (3,0) y dejar el resto al frame siguiente. (o_-)
+        long limiteNs = System.nanoTime() + (long) (EMITTERS_MS * 1.0e6);
+        boolean cortado = false;
         while (done < staleBudget) {
             int pos = nextStaleSlot(originSx, originSy, originSz);
             if (pos < 0) {
@@ -1140,11 +1179,18 @@ public final class SectionEmitters {
             int y = rest / VoxelOccupancyBuffer.BOX_Z;
             writeSlot(level, pos, originSx + x, originSy + y, originSz + z);
             done++;
+            if (System.nanoTime() >= limiteNs) {
+                cortado = true;
+                cortes++;
+                break;
+            }
         }
         // (2) El barrido de seguridad: los cambios del mundo que NO pasan por un evento (explosiones,
         // pistones, fluidos). Es el round-robin de siempre (y NO corre mientras hay secciones viejas:
-        // esas tienen prioridad, su luz es la que falta).
-        while (done < n) {
+        // esas tienen prioridad, su luz es la que falta). Si el frame ya se corto por tiempo, solo
+        // UNA: el techo manda sobre la red de seguridad. (x_x)
+        int seguridad = cortado ? 1 : n;
+        while (done < seguridad) {
             // [DELTA] (2026-11-17, noche 3) POR EL ORDEN DEL CENTRO (ver {@link #ORDEN}).
             int slot = ORDEN[cursor];
             cursor = (cursor + 1) % SECTIONS;
@@ -1157,6 +1203,15 @@ public final class SectionEmitters {
             int y = rest / VoxelOccupancyBuffer.BOX_Z;
             writeSlot(level, slot, originSx + x, originSy + y, originSz + z);
             done++;
+            // [DELTA] LUMINA PERF (2026-12-01): **EL TECHO TAMBIEN AQUI.** MEDIDO en `t2-on`: el
+            // pico de la pieza era `emisores=26,61 ms` con el bucle de recuperacion ya acotado. El
+            // que se pasaba era ESTE: en el primer barrido `n` vale `BARRIDO_FRIO` (32) y cada
+            // seccion son 4.096 bloques => 32 x ~0,8 ms en UN frame. El techo solo cubria el otro
+            // bucle; un presupuesto que se aplica a la mitad del trabajo no es un presupuesto. (x_x)
+            if (System.nanoTime() >= limiteNs) {
+                cortes++;
+                break;
+            }
         }
         if (cb != null) {
             buffer().reset();
@@ -1164,7 +1219,10 @@ public final class SectionEmitters {
             uploads++;
         }
         // [DELTA] P6 (2026-10-20): los reintentos de las secciones cuyo chunk no estaba cargado.
-        retryPending(level);
+        // [DELTA] LUMINA PERF (2026-12-01): con el MISMO techo. Cada reintento que encuentra el chunk
+        // llama a `writeSlot` (4.096 bloques): sin techo, 8 reintentos son el mismo tiron con otro
+        // nombre. (o_-)
+        retryPending(level, limiteNs);
     }
 
     /**
