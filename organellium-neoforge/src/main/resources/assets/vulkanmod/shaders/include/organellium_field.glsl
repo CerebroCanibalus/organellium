@@ -322,51 +322,6 @@ float orgFieldFade(vec3 blockWorld) {
     return clamp(edge / 8.0, 0.0, 1.0);
 }
 
-/**
- * [DELTA] LUMINA (2026-11-30) **EL MUESTREO NO SE COME LOS BLOQUES SOLIDOS.**
- *
- * <p><b>POR QUE EXISTE</b> (medido en `fantasma10`): el horneado SI escribe luz en un voxel
- * SOLIDO -el march termina un bloque antes del destino, asi que un bloque no se sombrea a si
- * mismo- y, con la interpolacion centrada (`rel - 0.5`, landmine 254), el vertice de la cara de
- * ARRIBA de un suelo cae en el bloque SOLIDO. Resultado: una losa de UN bloque con una antorcha
- * debajo pintaba su cara de arriba con la luz de la cueva (`y=219` PIEDRA `luma=0,17759`;
- * `y=220` aire `luma=0`; foto `techo-fino`: charco de 94/255 sobre fondo 33). Es el "luces donde
- * no hay fuentes" en superficie.</p>
- *
- * <p><b>LA REGLA</b>: el vertice de una cara solo puede leer muestras de AIRE. Se saltan los
- * corners SOLIDOS y se RENORMALIZA por el peso que queda, asi la cara de arriba de un suelo
- * iluminado desde ARRIBA sigue a plena luz (su corner de aire pesa 1) y la de un techo iluminado
- * desde ABAJO cae a CERO. Lo activan SOLO los cuatro shaders del terreno
- * (`ORG_SAMPLING_SALTA_SOLIDOS`): son los unicos que bindean la grilla como `Sampler5`. (x_x)</p>
- */
-#ifdef ORG_SAMPLING_SALTA_SOLIDOS
-const int ORG_WORDS_MUESTREO = 256;
-
-uint orgWordMuestreo(int slot, int word) {
-    int index = slot * ORG_WORDS_MUESTREO + word;
-    ivec2 uv = ivec2(index % 512, index / 512);
-    uvec4 t = texelFetch(Sampler5, uv, 0);
-    return t.r | (t.g << 8) | (t.b << 16) | (t.a << 24);
-}
-
-/** Es un cubo lleno la celda del bloque dado (espacio de `blockWorld`, relativo a la camara)? (o_-) */
-bool orgBloqueSolidoEn(vec3 blockWorld) {
-    vec3 local = floor(blockWorld) - u_OrgField.xyz;
-    vec3 sec = floor(local / 16.0);
-    if (any(lessThan(sec, vec3(0.0)))
-            || any(greaterThanEqual(sec, vec3(float(ORG_BOX_X), float(ORG_BOX_Y), float(ORG_BOX_Z))))) {
-        return false;                   // fuera de la caja: sin dato => NO se salta (mejor que oscurecer de mas)
-    }
-    ivec3 s = ivec3(sec);
-    ivec3 l = ivec3(local - sec * 16.0);
-    int idx = (l.y << 8) | (l.z << 4) | l.x;
-    ivec3 worldSec = ivec3(u_OrgFieldSec.xyz) + s;
-    int slot = orgRingSlot(worldSec);
-    uint w = orgWordMuestreo(slot, idx >> 4);
-    return ((w >> uint((idx & 15) * 2)) & 3u) >= 3u;
-}
-#endif
-
 vec4 orgCampoGrad(vec3 blockWorld, out vec3 grad, bool conGradiente) {
     grad = vec3(0.0);
     if (u_OrgField.w <= 0.0) {
@@ -433,12 +388,6 @@ vec4 orgCampoGrad(vec3 blockWorld, out vec3 grad, bool conGradiente) {
     ivec3 originSec = ivec3(u_OrgFieldSec.xyz);
     vec3 light = vec3(0.0);
     float cobertura = 0.0;
-#ifdef ORG_SAMPLING_SALTA_SOLIDOS
-    // [DELTA] LUMINA (2026-11-30): el peso que SI se leyo (los corners de aire). Se usa para
-    // renormalizar: sin esto, saltarse un corner apagaria la cara entera en vez de cambiarla por la
-    // del lado del aire. (o_-)
-    float sumaPesos = 0.0;
-#endif
     // Los acumuladores del GRADIENTE (la derivada de la interpolacion, ver la cabecera).
     vec3 sumaGrad = vec3(0.0);
     float wx0 = 1.0 - fr.x;
@@ -474,16 +423,6 @@ vec4 orgCampoGrad(vec3 blockWorld, out vec3 grad, bool conGradiente) {
                 // (el valor se mantiene) y el `fade` de 8 bloques lo entrega a vanilla de todos modos.
                 ivec3 tope = ivec3(ORG_BOX_X, ORG_BOX_Y, ORG_BOX_Z) * FIELD_LATTICE - 1;
                 ivec3 smp = clamp(s0 + ivec3(dx, dy, dz), ivec3(0), tope);
-                // [DELTA] LUMINA (2026-11-30): EL CORNER SOLIDO NO SE LEE (landmine 254). La
-                // muestra de un bloque SOLIDO guarda la luz que le llega por una cara -la que el
-                // march no ve, porque termina un bloque antes-, y para la cara OPUESTA es una
-                // mentira. Se salta y el peso que queda se renormaliza abajo.
-#ifdef ORG_SAMPLING_SALTA_SOLIDOS
-                vec3 cornerBlock = u_OrgField.xyz + vec3(smp) * float(FIELD_SAMPLE_STEP);
-                if (orgBloqueSolidoEn(cornerBlock)) {
-                    continue;
-                }
-#endif
                 ivec3 boxSec = smp >> FIELD_LATTICE_LOG;   // la seccion dentro de la caja (0..BOX-1)
                 ivec3 ls = smp & FIELD_LATTICE_MASK;
                 vec4 m = fieldSample(originSec + boxSec, ls);
@@ -493,9 +432,6 @@ vec4 orgCampoGrad(vec3 blockWorld, out vec3 grad, bool conGradiente) {
                     // que convierte la caja en AUTORIDAD en vez de un aporte que se suma. Sin ella el
                     // `max` tapaba la sombra que el march de oclusion ya calculaba. (x_x)
                     cobertura += w * m.a;
-#ifdef ORG_SAMPLING_SALTA_SOLIDOS
-                    sumaPesos += w;
-#endif
                 }
                 // [DELTA] LUMINA 2.0 P5 (2026-11-18): LA DERIVADA. El peso de este corner en `d/dx` es
                 // `(dx == 1 ? +1 : -1) * wy * wz`; idem en Y y Z. Se calcula SIEMPRE que se pida (con
@@ -523,15 +459,6 @@ vec4 orgCampoGrad(vec3 blockWorld, out vec3 grad, bool conGradiente) {
     // [DELTA] LUMINA 2.0 P5 (2026-11-18): el gradiente se ESCALA por el fade para que en el borde de
     // la caja la direccion se apague a la vez que la autoridad (si no, un mob en el limite recibiria
     // un `N.L` de un campo que ya casi no manda).
-    // [DELTA] LUMINA (2026-11-30): RENORMALIZACION por los corners que SI se leyeron (ver el
-    // comentario de `ORG_SAMPLING_SALTA_SOLIDOS`). Con el muestreo completo `sumaPesos` vale 1 y esto
-    // es la identidad; con corners saltados, la cara toma el valor del lado del AIRE en entero.
-#ifdef ORG_SAMPLING_SALTA_SOLIDOS
-    if (sumaPesos > 0.0001) {
-        light /= sumaPesos;
-        cobertura /= sumaPesos;
-    }
-#endif
     grad = sumaGrad * fade;
     return vec4(light, clamp(cobertura, 0.0, 1.0) * fade);
 }
