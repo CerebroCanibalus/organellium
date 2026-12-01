@@ -24,6 +24,11 @@ param(
     [string]$Daytime = '18000',
     [string]$ExtraD = '',
     [string]$ExtraCfg = '',
+    # [DELTA] LUMINA (2026-11-30): EL TOPE DE FPS DEL BANCO, COMO PARAMETRO. Los 30 fps del banco
+    # tapan cualquier diferencia de coste GPU por debajo de 33 ms, asi que un A/B de RENDIMIENTO
+    # (p. ej. `lumina.enabled=false`) necesita el cliente sin tope de regimen. 260 = practicamente
+    # sin tope (el maximo del juego). (o_-)
+    [int]$MaxFps = 30,
     # [DELTA] S5-V3h (2026-11-23, pedido del General): FOV del cliente para ZOOM. Se escribe en
     # `options.txt` (`fov:0.0` = 30 grados, el minimo del juego; `0.5` = 70). Con un FOV pequeno el
     # charco de una fuente a 128 bloques llena el encuadre y se ven sus detalles.
@@ -184,6 +189,12 @@ if (-not [string]::IsNullOrWhiteSpace($ExtraCfg)) {
 # banco no puedan divergir. (o_-)
 . (Join-Path $Pri 'scripts/lib/opciones_juego.ps1')
 Set-OpcionesPrueba -RunDir $run
+# [DELTA] LUMINA (2026-11-30): el tope de regimen, si se pide uno distinto del banco (30). Es el
+# interruptor de los A/B de RENDIMIENTO: con 30 fps el frame esta topado y un coste de 2-5 ms no se
+# ve; con 260 el `p50` de `[perfil]` es coste de verdad. (o_-)
+if ($MaxFps -ne 30) {
+    Set-Opciones -RunDir $run -Valores ([ordered]@{ maxFps = [string]$MaxFps; enableVsync = 'false' }) -Etiqueta ('regimen ' + $MaxFps + ' fps, vsync off (A/B de tasa)')
+}
 # [DELTA] S5-V3h (2026-11-23): EL FOV DEL ZOOM (si se pide). `Set-Opciones` es el mismo escritor sin
 # BOM que usa el resto: escribirlo a mano con `Set-Content -Encoding UTF8` tira el archivo entero. (o_-)
 if (-not [string]::IsNullOrWhiteSpace($Fov)) {
