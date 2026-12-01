@@ -349,18 +349,24 @@ uint orgWordMuestreo(int slot, int word) {
     return t.r | (t.g << 8) | (t.b << 16) | (t.a << 24);
 }
 
-/** Es un cubo lleno la celda del bloque dado (espacio de `blockWorld`, relativo a la camara)? (o_-) */
-bool orgBloqueSolidoEn(vec3 blockWorld) {
-    vec3 local = floor(blockWorld) - u_OrgField.xyz;
-    vec3 sec = floor(local / 16.0);
-    if (any(lessThan(sec, vec3(0.0)))
-            || any(greaterThanEqual(sec, vec3(float(ORG_BOX_X), float(ORG_BOX_Y), float(ORG_BOX_Z))))) {
+/**
+ * Es un cubo lleno la celda de la grilla del indice de muestra dado (ENTERO, dentro de la caja)?
+ *
+ * <p>[DELTA] LUMINA (2026-11-30): SE PIDE POR INDICE Y NO POR POSICION. La version de la primera
+ * corrida recibia la posicion del corner (`u_OrgField.xyz + smp`) y hacia `floor(pos) - origen`:
+ * `origen` lleva la parte FRACCIONARIA de la camara, asi que `floor()` redondeaba hacia abajo y la
+ * celda consultada era la de UN BLOQUE POR DEBAJO. MEDIDO: el arreglo no movio un pixel (94,4
+ * antes y despues). Con el indice entero no hay redondeo que valga. (x_x)</p>
+ */
+bool orgSolidoSmp(ivec3 smp) {
+    ivec3 sec = smp >> FIELD_LATTICE_LOG;        // la seccion dentro de la caja (0..BOX-1)
+    ivec3 l = smp & FIELD_LATTICE_MASK;
+    if (any(lessThan(sec, ivec3(0)))
+            || any(greaterThanEqual(sec, ivec3(ORG_BOX_X, ORG_BOX_Y, ORG_BOX_Z)))) {
         return false;                   // fuera de la caja: sin dato => NO se salta (mejor que oscurecer de mas)
     }
-    ivec3 s = ivec3(sec);
-    ivec3 l = ivec3(local - sec * 16.0);
     int idx = (l.y << 8) | (l.z << 4) | l.x;
-    ivec3 worldSec = ivec3(u_OrgFieldSec.xyz) + s;
+    ivec3 worldSec = ivec3(u_OrgFieldSec.xyz) + sec;
     int slot = orgRingSlot(worldSec);
     uint w = orgWordMuestreo(slot, idx >> 4);
     return ((w >> uint((idx & 15) * 2)) & 3u) >= 3u;
@@ -479,8 +485,7 @@ vec4 orgCampoGrad(vec3 blockWorld, out vec3 grad, bool conGradiente) {
                 // march no ve, porque termina un bloque antes-, y para la cara OPUESTA es una
                 // mentira. Se salta y el peso que queda se renormaliza abajo.
 #ifdef ORG_SAMPLING_SALTA_SOLIDOS
-                vec3 cornerBlock = u_OrgField.xyz + vec3(smp) * float(FIELD_SAMPLE_STEP);
-                if (orgBloqueSolidoEn(cornerBlock)) {
+                if (orgSolidoSmp(smp)) {
                     continue;
                 }
 #endif
