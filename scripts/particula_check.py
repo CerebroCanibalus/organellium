@@ -88,11 +88,18 @@ def sondas_del_log(carpeta):
 
 
 def main():
-    if len(sys.argv) < 3:
-        print("uso: python scripts/particula_check.py <carpeta-vanilla> <carpeta-extrema>")
+    args = [a for a in sys.argv[1:]]
+    control = None
+    if "--control" in args:
+        i = args.index("--control")
+        control = [int(v) for v in args[i + 1:i + 5]]
+        del args[i:i + 5]
+    if len(args) < 2:
+        print("uso: python scripts/particula_check.py <carpeta-vanilla> <carpeta-extrema>"
+              " [--control x y ancho alto]")
         return 2
-    a = sys.argv[1].rstrip("/\\")
-    b = sys.argv[2].rstrip("/\\")
+    a = args[0].rstrip("/\\")
+    b = args[1].rstrip("/\\")
 
     ruta_esc = os.path.join(a, "escena.json")
     if not os.path.exists(ruta_esc):
@@ -170,7 +177,14 @@ def main():
 
     # control duro: la pared del fondo (terreno)
     pared = None
-    for r in esc.get("regiones", []):
+    regiones = esc.get("regiones", [])
+    if control is not None:
+        # [DELTA] R3-particulas (2026-11-30): la region de control se puede fijar por CLI. Hace falta
+        # porque la ventana buena se elige MIRANDO la primera foto (donde el charco de la redstone es de
+        # medio tono), y el `escena.json` de ese brazo se escribe antes de verla. (o_-)
+        regiones = [dict(nombre="pared", x=control[0], y=control[1], ancho=control[2], alto=control[3],
+                         que="control por CLI")]
+    for r in regiones:
         if r.get("nombre") != "pared":
             continue
         x0, y0 = int(r["x"]), int(r["y"])

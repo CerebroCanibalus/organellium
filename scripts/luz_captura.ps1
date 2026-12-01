@@ -1722,60 +1722,56 @@ elseif ($Escena -eq 'mob') {
 elseif ($Escena -eq 'particula') {
     # ============ R3-particulas: LA PARTICULA OBEDECE LA MISMA LEY (2026-11-30) ============
     #
-    # QUE MIDE: el ultimo cabo de R3. `particle.vsh` leia SOLO el lightmap de vanilla
+    # QUE MIDE (el ultimo cabo de R3): `particle.vsh` leia SOLO el lightmap de vanilla
     # (`Color * texelFetch(Sampler2, UV2/16, 0)`), asi que una particula en una zona oscura con el preset
-    # `extrema` seguia brillando mientras el suelo ya estaba a negro. Ahora la particula compone igual que
-    # el terreno y las entidades: cielo + (nuestro campo si manda, vanilla de bloque si no) y el bloque
-    # de oscuridad de D0.
+    # `extrema` seguia brillando mientras el suelo ya estaba a negro. Ahora compone como el terreno y las
+    # entidades: cielo + (nuestro campo si manda, vanilla de bloque si no) y el bloque de oscuridad de D0.
     #
-    # MONTAJE: la MISMA sala sellada de la escena `mob` (piso y=298, techo y=303, paredes en el
-    # perimetro, UNA antorcha en 3,299,2) y sin mob: aqui lo unico que se mide son PARTICULAS. El suelo va
-    # en el aire (landmine 242) y la columna 290..310 se limpia para que no quede la plataforma de otra
-    # escena delante. Primero el `tp`, despues los `fill` (landmine 178/241).
+    # **LA CAMARA TIENE QUE ESTAR EN LA MISMA SECCION QUE LAS PARTICULAS** (medido el 30-11): el vendor
+    # reescribe `SingleQuadParticle.render` y DESCARTA la particula si la seccion de su posicion no se
+    # visito el frame anterior (`SingleQuadParticleM:123-125`, `section.getLastFrame() != frame`). En la
+    # version anterior de esta escena el grupo caia en la seccion vecina (la esquina oscura) y la foto
+    # salia VACIA aunque el log decia `Displaying particle`. Ahora la camara va DENTRO de la seccion
+    # oscura y mira hacia ella, con el grupo 4 bloques delante. Control del experimento (`part-ctrl3`):
+    # grupo delante (misma seccion) VISIBLE, grupo en la esquina (otra seccion) INVISIBLE, misma foto.
     #
-    # LAS PARTICULAS: `minecraft:dust` BLANCO (sprite opaco, color 1,1,1 => el pixel mide la LUZ y no la
-    # textura) con `scale:4` (el maximo: cuadros de 0,3 bloques) y `speed 0` (no se mueven). OJO: `flame`
-    # NO sirve para esta medida, su `getLightColor` SUMA hasta 15 niveles con la edad
-    # (`FlameParticle:37-40`) => a media vida es full-bright y el cociente saldria 1,0 siempre.
+    # EL CONTROL DE LA LEY va en la MISMA foto: una antorcha de REDSTONE (nivel 7) en la pared del fondo,
+    # lejos del grupo (9,6 bloques => nivel de bloque 0 en vanilla), asi que su charco es de medio tono y
+    # se hunde con `extrema` (es TERRENO: la ley de D0, ya medida en `mob`). El grupo esta a 9,6 bloques
+    # de esa antorcha: oscuro, sin fuente que lo tape.
     #
-    # POR QUE DOS GRUPOS DE 30 Y NO UN CHORRO (medido el 30-11, `part-vanilla` y `part-vanilla2`):
-    #  (a) la foto CON NOMBRE se toma en el frame siguiente al comando (~1 s) y la del ARNES ~7 s
-    #      despues, asi que un efecto de vida corta tiene que estar VIVO en la primera;
-    #  (b) el culling del vendor (`ParticleEngineMixin.add`, `particleCulling=2` en
-    #      `vulkanmod_settings.json`) solo deja **64 particulas POR CLASE**: un chorro de 40 cada 5 ticks
-    #      llena el cupo con las PRIMERAS y el resto se descarta en silencio, y a la hora de la foto
-    #      quedan solo las viejas (que ademas se desvanecen con la edad: `setSpriteFromAge`). MEDIDO:
-    #      el chorro de 2.400 dejo **0 px > 10** en la ventana; las dos rafagas de 240 dejaron 540.
-    # Con 60 (2 grupos de 30, uno 10 ticks antes del disparo y otro justo antes) el cupo no se toca y hay
-    # particulas frescas en las dos edades posibles de la captura. (x_x)
+    # LAS PARTICULAS: `minecraft:dust` BLANCO (`scale:2`, sprite opaco, color 1,1,1 => el pixel mide la
+    # LUZ y no la textura) y `speed 0`. OJO: `flame` NO sirve (su `getLightColor` SUMA hasta 15 niveles
+    # con la edad, `FlameParticle:37-40`: a media vida es full-bright y el cociente saldria 1,0). Y 60 en
+    # total, en dos grupos de 30: el culling del vendor deja **64 por clase** (`particleCulling=2`,
+    # landmine 247); un chorro mas grande se descarta en silencio.
     $Cmds = ('gamerule sendCommandFeedback false;gamerule doDaylightCycle false;' +
         'gamerule randomTickSpeed 0;gamerule doMobSpawning false;' +
         "time set $Daytime;weather clear;gamemode spectator;wait 20;")
-    $Cmds += 'tp @s 0.5 299 6.5 180 20;wait 40;'
-    $Cmds += 'fill -7 290 -7 7 310 7 minecraft:air;wait 3;'
-    $Cmds += 'fill -7 298 -7 7 298 7 minecraft:smooth_stone;wait 3;'
-    $Cmds += 'fill -7 299 -7 7 302 -7 minecraft:smooth_stone;wait 2;'
-    $Cmds += 'fill -7 299 7 7 302 7 minecraft:smooth_stone;wait 2;'
-    $Cmds += 'fill -7 299 -7 -7 302 7 minecraft:smooth_stone;wait 2;'
-    $Cmds += 'fill 7 299 -7 7 302 7 minecraft:smooth_stone;wait 2;'
-    $Cmds += 'fill -7 303 -7 7 303 7 minecraft:smooth_stone;wait 3;'
-    $Cmds += 'setblock 3 299 2 minecraft:torch;wait 10;'
-    # La sonda del sitio: si el campo NO tiene dato ahi, el verificador lo publica (es la premisa).
-    $Cmds += 'organellium lumina sonda -5 300 -5 6;wait 20;'
-    $tanda = 'particle minecraft:dust{color:[1.0,1.0,1.0],scale:4.0} -5 300.5 -5 0.45 0.45 0.45 0 15;wait 1;'
+    $Cmds += 'tp @s -8 299 -1.5 180 8;wait 40;'
+    $Cmds += 'fill -12 290 -12 12 310 12 minecraft:air;wait 3;'
+    $Cmds += 'fill -12 298 -12 12 298 12 minecraft:smooth_stone;wait 3;'
+    $Cmds += 'fill -12 299 -12 12 302 -12 minecraft:smooth_stone;wait 2;'
+    $Cmds += 'fill -12 299 12 12 302 12 minecraft:smooth_stone;wait 2;'
+    $Cmds += 'fill -12 299 -12 -12 302 12 minecraft:smooth_stone;wait 2;'
+    $Cmds += 'fill 12 299 -12 12 302 12 minecraft:smooth_stone;wait 2;'
+    $Cmds += 'fill -12 303 -12 12 303 12 minecraft:smooth_stone;wait 3;'
+    $Cmds += 'setblock -1 299 -11 minecraft:redstone_torch;wait 10;'
+    # La sonda del sitio del grupo: publica el nivel y la autoridad del CAMPO ahi (la premisa).
+    $Cmds += 'organellium lumina sonda -8 300 -5 6;wait 20;'
+    $tanda = 'particle minecraft:dust{color:[1.0,1.0,1.0],scale:2.0} -8 300.5 -5.5 0.5 0.5 0.5 0 15;wait 1;'
     $Cmds += ($tanda * 2) + 'wait 10;' + ($tanda * 2)
     $Cmds += 'organellium shot particula;wait 20;'
 
-    $vistas = @([ordered]@{ nombre = 'particula'; x = 0.5; y = 299.0; z = 6.5; yaw = 180; pitch = 20 })
-    # La ventana del grupo: 30 px de radio cubre el cubo de 0,9 bloques (spread 0,45) a 12,7 bloques, y
-    # al ser pequena el 95 % de los pixeles cae DENTRO de las particulas (no en el fondo oscuro).
+    $vistas = @([ordered]@{ nombre = 'particula'; x = -8.0; y = 299.0; z = -1.5; yaw = 180; pitch = 8 })
+    # La ventana del grupo: 30 px de radio a 4 bloques (0,3 bloques por cuadro => 58 px por bloque).
     $medidas = @(
-        [ordered]@{ nombre = 'rafaga'; x = -5.0; y = 300.5; z = -5.0; radio = 30; que = 'el grupo de particulas' })
-    # El control duro: la PARED del fondo es TERRENO (la ley de D0, ya medida en `mob`: 0,64..0,74).
+        [ordered]@{ nombre = 'rafaga'; x = -8.0; y = 300.5; z = -5.5; radio = 30; que = 'el grupo de particulas' })
+    # El control: el charco de la antorcha de redstone en la pared del fondo (TERRENO).
     $regiones = @(
-        [ordered]@{ nombre = 'pared'; x = 1240; y = 200; ancho = 120; alto = 120
-            que = 'la pared del fondo (terreno): el control de que la ley entro en la sala' })
-    $sondas = @([ordered]@{ x = -5; y = 300; z = -5; que = 'bloque de la rafaga' })
+        [ordered]@{ nombre = 'pared'; x = 1420; y = 460; ancho = 120; alto = 120
+            que = 'el charco de la redstone (terreno): el control de que la ley entro en la sala' })
+    $sondas = @([ordered]@{ x = -8; y = 300; z = -5; que = 'bloque del grupo' })
 
     $ticksEscena = 0
     foreach ($paso in $Cmds.Split(';')) {
@@ -1800,7 +1796,7 @@ elseif ($Escena -eq 'particula') {
     [System.IO.File]::WriteAllText($rutaJson, ($layout | ConvertTo-Json -Depth 8),
         (New-Object System.Text.UTF8Encoding($false)))
     Write-Host ('[captura] layout -> ' + $rutaJson)
-    Write-Host '[captura] escena=particula (sala sellada: rafaga de dust en la zona oscura; R3 por cociente entre presets)'
+    Write-Host '[captura] escena=particula (sala oscura: grupo de dust en la SECCION de la camara; antorcha de redstone como control)'
 }
 elseif ($Escena -ne 'ninguna') {
     throw ("escena desconocida: '" + $Escena + "' (sala|pasillo|dinamica|dinamica64|noche|dimension|cristal|cueva|material|planicie|l128|gate128|estres|reemplazo|mob|particula|ninguna)")
