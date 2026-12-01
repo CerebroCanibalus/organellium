@@ -57,15 +57,34 @@ import static org.lwjgl.vulkan.VK10.vkCmdPipelineBarrier;
 public final class OrganelliumFarField {
 
     /**
-     * Kill-switch del far tier (default ON).
+     * Kill-switch del far tier (default **OFF** desde el 01-12: ver {@link #PEDIDO}).
      *
      * <p>[DELTA] LUMINA (2026-10-21): con el motor LUMINA OFF, el far tier esta OFF (el juego va
      * a la luz de vanilla).</p>
+     *
+     * <p>[DELTA] LUMINA (2026-12-01) **LA MAQUINARIA CORRE AUNQUE EL JUGADOR LO APAGUE.** El
+     * interruptor del jugador es {@link #PEDIDO}, y el apagon REAL es {@code K_FAR = 0} (el splat
+     * no lee ni el gather ni el rebote). Aqui se quedo `ENABLED` con el motor: apagar el far tier NO
+     * puede borrar sus imagenes, porque el SPLAT las bindea SIEMPRE (descriptor fijo, landmine 224).
+     * MEDIDO el 01-12: con `organellium.light.far=false` el bind de `gatherImage()` era null =>
+     * `NullPointerException` en CADA frame (3.844 en 4 minutos), el splat no corria NUNCA
+     * (`splats=0`) y con el se morian la luz dinamica del jugador y la de las entidades. Un
+     * interruptor que rompe otra cosa no es un interruptor. (x_x)</p>
      */
     public static final boolean ENABLED =
-            team.visceral.organellium.glue.config.LuminaConfig.engineEnabled()
-                    && team.visceral.organellium.glue.config.OrganelliumFlags
-                            .getBoolean("organellium.light.far", true);
+            team.visceral.organellium.glue.config.LuminaConfig.engineEnabled();
+
+    /**
+     * [DELTA] LUMINA (2026-12-01): **LO QUE PIDE EL JUGADOR.** Default OFF por decision del
+     * General: con la cola apagada la luz se ve y se degrada MUCHO mejor (su veredicto del 01-12,
+     * con la cola encendida y apagada delante). La cola es el resplandor de hasta 2x el nivel de
+     * cada emisor (28-30 bloques para una antorcha) en celdas de 8: con miles de emisores se lee
+     * como velo y como charcos cuadrados. Lo que se PIERDE al apagarla: no hay luz propia fuera de
+     * la caja (+-128 bloques). Se puede volver a encender con `organellium.light.far=true`. (o_-)
+     */
+    public static final boolean PEDIDO =
+            team.visceral.organellium.glue.config.OrganelliumFlags
+                    .getBoolean("organellium.light.far", false);
 
     /**
      * [DELTA] P7 (2026-10-20): LA ESCALA GLOBAL DEL FAR TIER. Default 1.0.
@@ -85,9 +104,10 @@ public final class OrganelliumFarField {
      * laguito inundaba 100 bloques ("eso no tiene sentido"). Con 4 el resplandor se ve hasta ~50-60
      * bloques y muere donde debe; el knob sigue siendo el multiplicador global para el A/B.</p>
      */
-    public static final float GAIN =
-            team.visceral.organellium.glue.config.OrganelliumFlags
-                    .getFloat("organellium.light.far.gain", 4.0f);
+    public static final float GAIN = PEDIDO
+            ? team.visceral.organellium.glue.config.OrganelliumFlags
+                    .getFloat("organellium.light.far.gain", 4.0f)
+            : 0.0f;
 
     /**
      * [DELTA] S5-P1c (2026-11-22) **EL EXPONENTE DE LA COLA (`alfa`).**
@@ -168,9 +188,14 @@ public final class OrganelliumFarField {
      * <p>Antes era 0.45 porque el far tier era un termino ADITIVO con su propia escala. Ahora el
      * composito toma el MAXIMO de las dos capas (una sola luz) y este valor es la escala global de la
      * capa del far tier (0 = apagado; 1 = tal cual).
+     *
+     * <p>[DELTA] LUMINA (2026-12-01): **ESTE ES EL APAGADO REAL.** Con {@link #PEDIDO} en false vale
+     * 0 y el splat ni lee el gather ni el rebote (`if (pc.kFar > 0.0)`), asi que la maquinaria puede
+     * seguir viva (sus imagenes son el binding fijo del splat) sin aportar un solo texel. (o_-)</p>
      */
-    public static final float K_FAR =
-            Float.parseFloat(System.getProperty("organellium.light.far.weight", "1.0"));
+    public static final float K_FAR = PEDIDO
+            ? Float.parseFloat(System.getProperty("organellium.light.far.weight", "1.0"))
+            : 0.0f;
 
     /**
      * [DELTA] P8 (2026-10-21): el A/B de la autoridad del near tier. Default TRUE (el fix activo):
@@ -185,9 +210,15 @@ public final class OrganelliumFarField {
      * [DELTA] P8 (2026-10-21): EL PESO DEL REBOTE EN LA COMPOSICION (no el de salto, que es
      * {@link #BOUNCE_WEIGHT}). Default 1.0. 0 = sin rebote (la luz que dobla una esquina
      * desaparece y el muro tapa siempre) => es el A/B del rebote.
+     *
+     * <p>[DELTA] LUMINA (2026-12-01): con la cola apagada tambien vale 0. El rebote del far tier se
+     * SUMA en el splat fuera del `if (pc.kFar > 0.0)`, asi que apagar solo `K_FAR` dejaria su termino
+     * vivo (leyendo un atlas que ya nadie escribe). (x_x)</p>
      */
-    public static final float BOUNCE_SCALE = team.visceral.organellium.glue.config.OrganelliumFlags
-            .getFloat("organellium.light.far.bounceScale", 1.0f);
+    public static final float BOUNCE_SCALE = PEDIDO
+            ? team.visceral.organellium.glue.config.OrganelliumFlags
+                    .getFloat("organellium.light.far.bounceScale", 1.0f)
+            : 0.0f;
 
     /** El radio del NEAR TIER (el del emisor): a partir de aqui, el gather actua. Se actualiza con
      *  `OrganelliumField.range()` (el tope real del near tier) en cada gather. */
@@ -609,6 +640,9 @@ public final class OrganelliumFarField {
         // DONDE entra (landmine 131: sin el valor efectivo en el log, "no cambia nada" y "el knob no
         // llego" son la misma foto). (o_-)
         return "farTier: gather celdas=" + (ATLAS_W * ATLAS_H) + " gain=" + GAIN
+                // [DELTA] LUMINA (2026-12-01): `pedido` es el interruptor del jugador. Sin el,
+                // `gain=0 k_far=0` no dice si es una eleccion o un flag que no llego. (o_-)
+                + " pedido=" + PEDIDO
                 + " rampa=" + NEAR_REACH + "->" + Math.round(NEAR_REACH * 2.5f) + " reach=" + REACH
                 + " busqueda=" + BUSQUEDA + " alfa=" + String.format(java.util.Locale.ROOT, "%.2f", ALFA)
                 + " cadencia=" + CADENCIA_MS + "ms"
