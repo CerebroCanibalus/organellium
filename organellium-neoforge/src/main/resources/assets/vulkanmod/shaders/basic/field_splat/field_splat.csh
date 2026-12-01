@@ -192,8 +192,15 @@ void main() {
         // luz de OTRO sitio) => se ve luz filtrada lejos y luego la correcta (el parpadeo). Con la
         // mascara, un tile sin hornear vale 0 (oscuro) en vez de la luz ajena.
         // (OJO: la luz DINAMICA si se splatea igual: no depende del horneado.)
+        //
+        // [DELTA] LUMINA (2026-12-01): **`tileConDato` ES LA DIFERENCIA ENTRE "NO HAY LUZ" Y "NO LO SE".**
+        // Se lee UNA vez por muestra y lo usan las dos puertas: aqui (que tile se lee) y en `farAllowed`
+        // (si la cola tiene permiso para hablar). Landmine 257: con solo `baked.a == 0` la duda se
+        // interpretaba como "aqui no hay emisor" y el far tier pintaba su propia ley en las secciones
+        // que aun no se habian horneado. (???)
+        bool tileConDato = tileValido(int(slot));
         uvec4 baked = uvec4(0u);
-        if (tileValido(int(slot))) {
+        if (tileConDato) {
             baked = imageLoad(fieldA, texel);
         }
         uint bakedMax = max(baked.r, max(baked.g, baked.b));
@@ -339,7 +346,32 @@ void main() {
         //
         // OJO: la cobertura se marca ANTES de la oclusion (en el horneado) => un emisor tapado por
         // un muro SIGUE contando => el near tier manda ahi => EL MURO TAPA.
-        float farAllowed = (baked.a == 0u) ? 1.0 : 0.0;
+        //
+        // [DELTA] LUMINA (2026-12-01) **LA COLA NO HABLA DONDE EL NUCLEO ES UNA DUDA (landmine 257).**
+        //
+        // EL DEFECTO MEDIDO: "al alejarme se ilumina alrededor de las fuentes de luz". En `planicie`,
+        // misma escena, mismo far tier (`gain=4 rampa=15->38`) y los mismos 16 emisores, la unica
+        // diferencia entre las dos corridas era cuantos tiles estaban horneados (`tilesValidos`
+        // 3857 -> 4751) y el anillo de 50-60 de luma en r=13..21 (fondo 32) estaba en la primera y NO
+        // en la segunda. Empezaba en el BORDE DE SECCION (16 bloques): exactamente las secciones que
+        // aun no se habian horneado.
+        //
+        // LA CAUSA: un tile sin hornear se lee como `baked = 0`, o sea COBERTURA CERO, y la regla de
+        // arriba ("cobertura 0 => el near tier calla aqui") no distingue eso de "esta seccion no tiene
+        // ningun emisor que la alcance". Son dos hechos distintos y la cola solo tiene derecho al
+        // segundo. Es la landmine 209 al reves: alli una duda no dejaba pasar luz; aqui una duda
+        // DEJABA PINTAR.
+        //
+        // LA REGLA: la cola habla si (a) la cobertura es 0 Y (b) el tile tiene dato (`tileConDato`,
+        // el bit de la mascara de tiles validos que ya se lee arriba). Si la seccion esta sin hornear,
+        // `farAllowed` = 0 => `chosen` = 0 y el alfa de autoridad no se reclama (linea de abajo) =>
+        // el vertex entrega la luz de BLOQUE DE VANILLA, que es continua y no tiene escalones de
+        // celda de 8. Es el mismo contrato de R2 ("una seccion sin hornear da cobertura 0 => vanilla,
+        // y asi no hay agujeros negros mientras el horneado alcanza"), que esta puerta incumplia.
+        //
+        // NO se pierde cola lejana: fuera del anillo no hay muestras (el splat solo recorre la caja) y
+        // dentro, en cuanto la seccion se hornea, `marcarMascara` la vuelve a componer y la cola habla.
+        float farAllowed = (baked.a == 0u && tileConDato) ? 1.0 : 0.0;
         // [DELTA] D2 (2026-11-20) **EL FAR TIER SE INTERPOLA: TRILINEAL, NO VECINO MAS PROXIMO.**
         //
         // EL DEFECTO (mismo reporte: "campo de irradiancia cuadrado feo"; el General pide que "debe ser
