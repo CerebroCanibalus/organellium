@@ -58,8 +58,8 @@ vec4 orgLuzEntidad(vec3 camRelPos, ivec2 lightUV) {
     // [DELTA] (2026-11-14) EL FADE va a su propio varying (el alfa vuelve a 1.0, que es
     // el del modelo): lo usa el fragment para el GATE del sombreado por cara.
     v_OrgFade = fld.a;
-    // [DELTA] R3 (2026-11-24) UNA LEY POR MUESTRA, CORTE BINARIO: el MISMO contrato que `terrain.vsh`
-    // desde R2. Donde la cobertura manda (`fld.a >= 0.5`) la entidad entrega NUESTRO campo (color,
+    // [DELTA] R3 (2026-11-24) LA BANDA DEL DUENO: el MISMO contrato que `terrain.vsh`
+    // desde R2. Donde la cobertura manda (`orgPesoDueno(fld.a)`; el corte seco de nivel 7,5 paso a una banda convexa de 3 bloques el 2026-12-01) la entidad entrega NUESTRO campo (color,
     // alcance, oclusion y SU sombra); donde no, la luz de bloque de vanilla TAL CUAL: sin `tono` y sin
     // sumar nada encima. Antes era `mix(vanilla*tono, nuestro, cobertura)` y en el borde de la caja las
     // dos leyes se sumaban, que es el "la luz se ve sobrepuesta" del reporte, con dos leyes que hay que
@@ -78,7 +78,7 @@ vec4 orgLuzEntidad(vec3 camRelPos, ivec2 lightUV) {
     // entidades estan bugeadas de luz"). Y solo puede REDUCIR: el sesgo es 0,55 de ambiente, asi que
     // la cara que no ve la fuente se queda al 10 % y ninguna cara supera el 100 % (G8 intacta).
     vec3 propio = orgPropio(fld.rgb) * orgDifusoEntidad(camRelPos, Normal);
-    vec3 bloque = (fld.a >= 0.5) ? propio : block;
+    vec3 bloque = mix(block, propio, orgPesoDueno(fld.a));
     // [DELTA] R3b (2026-11-24) **LOS NIVELES DE OSCURIDAD (D0) TAMBIEN MANDAN EN LA ENTIDAD.**
     //
     // QUE HACE: re-parametriza la luz que esta entidad YA tiene (cielo + aporte); no suma nada. Es el

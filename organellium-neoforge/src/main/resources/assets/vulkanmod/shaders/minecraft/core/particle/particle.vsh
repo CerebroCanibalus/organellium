@@ -58,8 +58,9 @@ void main() {
     //
     // AHORA: la composicion del terreno (`terrain.vsh`) recortada a lo que una particula puede
     // aportar. El lightmap se parte en CIELO (la columna del cielo) y BLOQUE (lo que le sobra), y el
-    // termino de bloque lo manda NUESTRO campo donde su cobertura manda (`fld.a >= 0.5`) y vanilla
-    // TAL CUAL donde no: el corte binario de R2/R3a, sin `tono` y sin sumar dos leyes.
+    // termino de bloque lo manda NUESTRO campo donde su cobertura manda (`orgPesoDueno(fld.a)`) y
+    // vanilla TAL CUAL donde no: la banda convexa de R2/R3a (2026-12-01: el corte seco de nivel 7,5
+    // paso a una rampa de 3 bloques), sin `tono` y sin sumar dos leyes.
     // SIN DIFUSO: una particula es un billboard y no tiene normal util (`orgDifusoEntidad` devolveria
     // 1,0 igualmente, pero no pedimos el gradiente). (o_-)
     vec4 orgFull4 = texelFetch(Sampler2, UV2 / 16, 0);
@@ -70,7 +71,7 @@ void main() {
     bool plena = orgPlenaLuz(orgFull4.rgb, sky);
     vec4 fld = plena ? vec4(0.0) : orgFieldMaskCerca(Position.xyz);
     vec3 propio = orgPropio(fld.rgb);
-    vec3 aporte = (fld.a >= 0.5) ? propio : bloque;
+    vec3 aporte = mix(bloque, propio, orgPesoDueno(fld.a));
     vec3 luz = sky + aporte;
     // [DELTA] R3-particulas (2026-11-30): LOS NIVELES DE OSCURIDAD (D0) TAMBIEN MANDAN AQUI.
     // Es el MISMO bloque que `terrain.vsh` y los 11 `.vsh` de entidad (`Oscuridad.luzDe` en Java), con

@@ -253,8 +253,14 @@ class TinteCristalTest {
         // un tinte escondido. (o_-)
         assertTrue(vsh.contains("cielo * mix(u_OrgNoche, 1.0, sol)"),
                 "el cielo solo se escala por la oscuridad NOCTURNA, y solo donde no hay sol");
-        assertTrue(vsh.contains("aporte = propio * mix(vec3(1.0), Color.rgb, 0.5);"),
+        // [DELTA] LUMINA (2026-12-01): el aporte es una MEZCLA CONVEXA, asi que el tinte del bloque tiene
+        // que ir SOLO en el extremo nuestro (`propio * mix(1, Color, 0.5)`) y el extremo de vanilla
+        // queda TAL CUAL. Se sigue vigilando lo mismo: el tinte no toca el cielo y no toca la ley de
+        // vanilla. (o_-)
+        assertTrue(vsh.contains("aporte = mix(suyo, propio * mix(vec3(1.0), Color.rgb, 0.5), orgPesoDueno(fld.a));"),
                 "el tinte del bloque solo toca NUESTRO aporte, y a media fuerza (al 100 % el agua se"
-                        + " apaga): es la rama donde manda el campo");
+                        + " apaga): es el extremo nuestro de la banda");
+        assertTrue(vsh.contains("vec3 suyo = Color.rgb * blockTerm;"),
+                "y el extremo de vanilla va TAL CUAL (su color del vertice UNA vez, sin tinte nuestro)");
     }
 }

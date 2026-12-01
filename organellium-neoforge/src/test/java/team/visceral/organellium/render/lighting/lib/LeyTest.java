@@ -227,12 +227,12 @@ class LeyTest {
     }
 
     /**
-     * **R3: LA ENTIDAD ENTREGA UNA SOLA LEY, CON EL MISMO CORTE QUE EL TERRENO.**
+     * **R3: LA ENTIDAD ENTREGA UNA SOLA LEY, CON LA MISMA BANDA QUE EL TERRENO.**
      *
      * <p>Los 11 shaders de entidad que componen luz hacian `mix(vanilla*tono, nuestro, cobertura)`: en el
      * borde de la caja (cobertura entre 0 y 1) las DOS leyes se sumaban, que es el "la luz se ve
-     * sobrepuesta" del reporte y la misma clase de defecto que R2 cerro en el terreno. Ahora el corte es
-     * BINARIO y con el MISMO umbral (`fld.a >= 0.5`): donde manda el campo se entrega nuestro termino
+     * sobrepuesta" del reporte y la misma clase de defecto que R2 cerro en el terreno. Ahora el traspaso
+     * es la BANDA del dueno (`orgPesoDueno`, 2026-12-01; antes un corte seco en 0,5): donde manda el campo se entrega nuestro termino
      * (con el difuso por cara), donde no, la luz de bloque de vanilla TAL CUAL, sin `tono`.</p>
      *
      * <p>Se vigilan las dos formas del codigo: la explicita (`lightMapColor = ...`) y la del ayudante
@@ -252,10 +252,13 @@ class LeyTest {
             String src = new String(java.nio.file.Files.readAllBytes(java.nio.file.Path.of(ruta)),
                     java.nio.charset.StandardCharsets.UTF_8);
             String codigo = src.replaceAll("(?m)//.*$", "");
-            assertTrue(codigo.contains(">= 0.5) ? "),
-                    c + ": falta el corte BINARIO por cobertura (`>= 0.5) ? ... : ...`)");
-            assertTrue(codigo.contains(": block") || codigo.contains(": orgBlock"),
-                    c + ": la rama de VANILLA tiene que entregar su luz de bloque TAL CUAL");
+            assertTrue(codigo.contains("mix(block, propio, orgPesoDueno(fld.a))")
+                            || codigo.contains("mix(orgBlock, orgOwn, orgPesoDueno(orgFld.a))"),
+                    c + ": falta la BANDA del dueno por cobertura (`mix(vanilla, nuestro, orgPesoDueno)`),"
+                            + " que es la MISMA que la del terreno");
+            assertTrue(codigo.contains("mix(block, propio") || codigo.contains("mix(orgBlock, orgOwn"),
+                    c + ": la mezcla tiene que llevar la ley de VANILLA como primer extremo (TAL CUAL)"
+                            + " y el termino propio de la entidad como el otro");
             assertTrue(codigo.contains("propio") || codigo.contains("orgOwn"),
                     c + ": la rama NUESTRA tiene que entregar el termino propio de la entidad");
             assertFalse(codigo.contains("mix(block * tono"),
@@ -265,18 +268,18 @@ class LeyTest {
             n++;
         }
         assertEquals(11, n, "son 11 los shaders de entidad que componen luz");
-        System.out.printf(Locale.ROOT, "[r3] %d shaders de entidad con UNA ley y corte binario%n", n);
+        System.out.printf(Locale.ROOT, "[r3] %d shaders de entidad con UNA ley y la banda del dueno%n", n);
     }
 
     /**
-     * **[DELTA] R3-particulas (2026-11-30): LA PARTICULA ENTREGA UNA SOLA LEY, CON EL MISMO CORTE.**
+     * **[DELTA] R3-particulas (2026-11-30): LA PARTICULA ENTREGA UNA SOLA LEY, CON LA MISMA BANDA.**
      *
      * <p>El shader de particulas tambien escribe la luz en el VERTICE (`vertexColor` en vez de
      * `lightMapColor`), asi que es donde se cuela una segunda ley sin que nadie lo note: si multiplica
      * el campo por la cobertura o mezcla vanilla con `tono`, el humo de una antorcha y el suelo que pisa
      * se apagan distinto.</p>
      *
-     * <p>Se vigila lo mismo que en las entidades: corte BINARIO por cobertura, la rama de vanilla TAL
+     * <p>Se vigila lo mismo que en las entidades: la banda del dueno por cobertura, la ley de vanilla TAL
      * CUAL, el termino propio en la rama nuestra, y que la cobertura no MULTIPLIQUE ninguna de las dos.
      * Los comentarios se quitan antes de mirar (landmine 240).</p>
      */
@@ -286,16 +289,15 @@ class LeyTest {
         String src = new String(java.nio.file.Files.readAllBytes(java.nio.file.Path.of(ruta)),
                 java.nio.charset.StandardCharsets.UTF_8);
         String codigo = src.replaceAll("(?m)//.*$", "");
-        assertTrue(codigo.contains(">= 0.5) ? "),
-                "particle.vsh: falta el corte BINARIO por cobertura (`>= 0.5) ? ... : ...`)");
-        assertTrue(codigo.contains(": bloque"),
-                "particle.vsh: la rama de VANILLA tiene que entregar su luz de bloque TAL CUAL");
-        assertTrue(codigo.contains("? propio"),
-                "particle.vsh: la rama NUESTRA tiene que entregar `orgPropio(fld.rgb)`");
+        assertTrue(codigo.contains("mix(bloque, propio, orgPesoDueno(fld.a))"),
+                "particle.vsh: falta la BANDA del dueno por cobertura"
+                        + " (`mix(bloque, propio, orgPesoDueno(fld.a))`)");
+        assertTrue(codigo.contains("vec3 propio = orgPropio(fld.rgb);"),
+                "particle.vsh: el termino NUESTRO tiene que ser `orgPropio(fld.rgb)`");
         assertFalse(codigo.contains("* cobertura"),
                 "particle.vsh: la cobertura no puede MULTIPLICAR una de las dos leyes (eso es la rama)");
         assertTrue(codigo.contains("orgPlenaLuz"),
                 "particle.vsh: falta el gate de PLENA LUZ (lo full-bright no lleva campo)");
-        System.out.println("[r3] la particula entrega UNA ley con el corte del terreno");
+        System.out.println("[r3] la particula entrega UNA ley con la banda del terreno");
     }
 }

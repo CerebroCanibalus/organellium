@@ -364,27 +364,37 @@ void main() {
         // reporte. Y obliga a que dos leyes coincidan en cada borde, en las mismas unidades y con el
         // mismo acabado: de ahi la clase entera de las landmines 193/194/199/200/142.
         //
-        // QUE HAY AHORA: UNA ley por muestra y un corte BINARIO. `fld.a` es la cobertura del horneado
-        // multiplicada por el `fade` del borde (ver `orgCampoGrad`), o sea: 1 donde un emisor alcanza
-        // esta muestra y estamos dentro de la caja. Ahi manda LUMINA (su color, su oclusion, su
-        // sombra) y vanilla no aporta NADA. Donde no llega (`< 0.5`: sin emisor que alcance, ultimos
-        // bloques del borde de la caja, o seccion sin dato) manda VANILLA, con su termino de bloque
-        // EXACTO (`Color.rgb * blockTerm`): sin `tono` nuestro, sin `fade` y sin sumar nada encima.
+        // QUE HAY AHORA: UNA composicion de la luz de bloque con DUENO. `fld.a` es la cobertura del
+        // horneado multiplicada por el `fade` del borde (ver `orgCampoGrad`), o sea el NIVEL de
+        // nuestro campo donde un emisor alcanza esta muestra y estamos dentro de la caja. Con
+        // cobertura >= 0,2 (nivel 3) manda LUMINA (su color, su oclusion, su sombra) y vanilla no
+        // aporta NADA. Con cobertura 0 (sin emisor que alcance, ultimos bloques del borde de la caja,
+        // o seccion sin dato) manda VANILLA, con su termino de bloque EXACTO (`Color.rgb *
+        // blockTerm`): sin `tono` nuestro, sin `fade` y sin sumar nada encima. En medio, la BANDA de
+        // 3 bloques que reparte el traspaso (2026-12-01, ver `ORG_DUENO_BANDA`).
         //
         // EL CIELO NO CAMBIA DE DUENO: sigue siendo `Color.rgb * skyTerm` de vanilla (hora, luna,
         // tormenta, vision nocturna, ceguera, gamma), que es lo que hace que de dia el pixel sea
         // identico a vanilla con o sin nuestro campo: la puerta de R2. (o_-)
         vec3 cielo = Color.rgb * skyTerm;
-        vec3 aporte;   // la luz de bloque ENTREGADA: una sola ley por muestra. (o_-)
-        if (fld.a >= 0.5) {
+        // [DELTA] LUMINA (2026-12-01): **EL TRASPASO A VANILLA ES UNA BANDA, NO UN CORTE SECO.** Ver el
+        // bloque de `ORG_DUENO_BANDA` en `organellium_ley.glsl` (medido: 35 de luma en UN bloque en el
+        // corte de nivel 7,5). `aporte` sigue siendo UNA cifra por muestra; lo que cambia es que en el
+        // ultimo tramo del alcance (nivel 3 y por debajo) se entrega la mezcla CONVEXA de las dos leyes
+        // -nunca la suma- y el escalon se reparte en 3 bloques.
+        //
+        // LA RAMA: `orgPropio` solo se calcula si HAY campo que componer. La composicion por vertice es
+        // el coste conocido de LUMINA (~10 ms/frame medidos) y sumarle `orgPropio` a los vertices que
+        // hoy ni la tocan (todo el mundo a oscuras) seria pagar por nada. (o_-)
+        vec3 suyo = Color.rgb * blockTerm;
+        vec3 aporte = suyo;   // la luz de bloque ENTREGADA: una sola cifra por muestra
+        if (fld.a > 0.0) {
             // NUESTRO: la irradiancia del horneado (color de la fuente dominante + oclusion + sombra
             // de entidades), tenida a MEDIA FUERZA con el color del bloque para que el agua y la
             // hierba conserven su tinte (ver "EL TINTE DEL BLOQUE", mas abajo). (o_-)
             vec3 propio = orgPropio(fld.rgb) * orgEntityShadow(preWavePos);
-            aporte = propio * mix(vec3(1.0), Color.rgb, 0.5);
-        } else {
             // DE VANILLA: su parte de bloque, con el color del vertice UNA vez (como vanilla). (o_-)
-            aporte = Color.rgb * blockTerm;
+            aporte = mix(suyo, propio * mix(vec3(1.0), Color.rgb, 0.5), orgPesoDueno(fld.a));
         }
         vec3 total = cielo + aporte;
         // [DELTA] D0 (2026-11-24) LOS NIVELES DE OSCURIDAD (la ley esta en `Oscuridad.java`).

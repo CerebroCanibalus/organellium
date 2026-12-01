@@ -81,8 +81,8 @@ void main() {
     // aqui; manda el lightmap de vanilla tal cual (ver `orgPlenaLuz`). (o_-)
     bool orgPlena = orgPlenaLuz(orgFull, orgSky);
     vec4 orgFld = orgPlena ? vec4(0.0) : orgFieldMaskCerca(Position.xyz);
-    // [DELTA] R3 (2026-11-24) UNA LEY POR MUESTRA, CORTE BINARIO: el MISMO contrato que `terrain.vsh`
-    // desde R2. Donde la cobertura manda (`fld.a >= 0.5`) la entidad entrega NUESTRO campo (color,
+    // [DELTA] R3 (2026-11-24) LA BANDA DEL DUENO: el MISMO contrato que `terrain.vsh`
+    // desde R2. Donde la cobertura manda (`orgPesoDueno(fld.a)`; el corte seco de nivel 7,5 paso a una banda convexa de 3 bloques el 2026-12-01) la entidad entrega NUESTRO campo (color,
     // alcance, oclusion y SU sombra); donde no, la luz de bloque de vanilla TAL CUAL: sin `tono` y sin
     // sumar nada encima. Antes era `mix(vanilla*tono, nuestro, cobertura)` y en el borde de la caja las
     // dos leyes se sumaban, que es el "la luz se ve sobrepuesta" del reporte, con dos leyes que hay que
@@ -104,7 +104,7 @@ void main() {
     // [DELTA] (2026-11-14) EL FADE va a su propio varying: el alfa de este vec4 vuelve a
     // 1.0 (es el del modelo). Lo usa el fragment para el GATE del sombreado por cara.
     v_OrgFade = orgFld.a;
-    vec3 orgAporte = (orgFld.a >= 0.5) ? orgOwn : orgBlock;
+    vec3 orgAporte = mix(orgBlock, orgOwn, orgPesoDueno(orgFld.a));
     lightMapColor = vec4(orgSky + orgAporte, 1.0);
     // [DELTA] R3b (2026-11-24) **LOS NIVELES DE OSCURIDAD (D0) TAMBIEN MANDAN EN LA ENTIDAD.**
     //

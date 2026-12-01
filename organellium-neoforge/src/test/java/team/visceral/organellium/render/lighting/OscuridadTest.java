@@ -313,7 +313,7 @@ class OscuridadTest {
      * en su UBO del vertice.</p>
      *
      * <p>Se vigilan las dos cosas que pueden faltar sin dar error: el bloque de la ley (una vez) y el
-     * miembro del UBO (una vez). El tercer cabo, la composicion (corte binario, `orgPropio`, plena luz),
+     * miembro del UBO (una vez). El tercer cabo, la composicion (la banda del dueno, `orgPropio`, plena luz),
      * lo vigila `LeyTest.laParticulaEntregaUnaSolaLeyConElCorteDelTerreno`.</p>
      */
     @Test
@@ -327,8 +327,8 @@ class OscuridadTest {
         assertEquals(canonica, leyNormalizada(src, false),
                 "particle.vsh: la ley de oscuridad no es la del terreno (una particula en una cueva se"
                         + " apagaria distinto que el suelo que la rodea)");
-        assertTrue(src.contains("fld.a >= 0.5"),
-                "particle.vsh: falta el corte binario del campo a vanilla (el MISMO que R2/R3a)");
+        assertTrue(src.contains("orgPesoDueno(fld.a)"),
+                "particle.vsh: falta la BANDA del dueno del campo a vanilla (la MISMA que R2/R3a)");
         System.out.println("[oscuridad] la PARTICULA entrega la misma ley que el terreno y las entidades");
     }
 

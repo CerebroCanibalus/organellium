@@ -102,8 +102,9 @@ void main() {
         vec4 fld = orgFieldMaskTerreno(preWavePos);
         // El termino de BLOQUE de vanilla (ver `terrain.vsh`: alli esta el porque de cada pieza y de
         // las unidades). [DELTA] R2 (2026-11-24): **LA LUZ DE BLOQUE TIENE UN DUENO.** `fld.a` es la
-        // cobertura del horneado por el `fade` del borde; a partir de 0,5 manda LUMINA (sin sumar
-        // nada de vanilla encima) y por debajo manda VANILLA con su termino de bloque EXACTO. Se van
+        // cobertura del horneado por el `fade` del borde; desde el 2026-12-01 el traspaso es una BANDA
+        // de 3 bloques (`orgPesoDueno`): con nivel 3 o mas manda LUMINA (sin sumar nada de vanilla
+        // encima) y con cobertura 0 manda VANILLA con su termino de bloque EXACTO. Se van
         // `autoridad`, `fade` como segunda mezcla, `compuesto` y el `tono` de la pata de vanilla: eran
         // dos leyes que habia que hacer coincidir en cada borde. (o_-)
         vec3 full = sample_lightmap2(Sampler2, Position.a).rgb;
@@ -115,12 +116,14 @@ void main() {
             blockTerm = vec3(0.0);
         }
         vec3 cielo = Color.rgb * skyTerm;
-        vec3 aporte;
-        if (fld.a >= 0.5) {
+        // [DELTA] LUMINA (2026-12-01): la BANDA del dueno, igual que en `terrain.vsh` (alli esta el
+        // porque y la medida). Un cambio que llega a uno solo de los dos miente en la mitad de la
+        // pantalla: este shader pinta el borde/LOD. (o_-)
+        vec3 suyo = Color.rgb * blockTerm;
+        vec3 aporte = suyo;
+        if (fld.a > 0.0) {
             vec3 propio = orgPropio(fld.rgb) * orgEntityShadow(preWavePos);
-            aporte = propio * mix(vec3(1.0), Color.rgb, 0.5);
-        } else {
-            aporte = Color.rgb * blockTerm;
+            aporte = mix(suyo, propio * mix(vec3(1.0), Color.rgb, 0.5), orgPesoDueno(fld.a));
         }
         vec3 total = cielo + aporte;
         // [DELTA] D0 (2026-11-24) LOS NIVELES DE OSCURIDAD (la ley esta en `Oscuridad.java`).

@@ -2,9 +2,16 @@
 //
 // OJO AL NOMBRE: esta clase se llamaba asi porque probaba una RAMPA CONTINUA de autoridad
 // (`smoothstep(0, 0.10, nivelN)`). Esa rampa se borro con R2 (`docs/plans/luz-estado-unico.md` 8) y lo
-// que se prueba ahora es su sustituta: un CORTE BINARIO por muestra y UNA SOLA LEY entregada. El nombre
-// del fichero se conserva porque media docena de documentos lo citan por el, y renombrarlo dejaria esas
-// citas mentirosas sin avisar. (x_x)
+// que se prueba ahora es su sustituta: la luz de bloque tiene DUENO por muestra. El nombre del fichero
+// se conserva porque media docena de documentos lo citan por el, y renombrarlo dejaria esas citas
+// mentirosas sin avisar. (x_x)
+//
+// [DELTA] LUMINA (2026-12-01) **Y EL TRASPASO ES UNA BANDA, NO UN CORTE SECO.** El corte binario de R2
+// estaba en `fld.a >= 0.5`, o sea en NIVEL 7,5: ahi nuestra ley y la de vanilla no valen lo mismo, y
+// MEDIDO en la foto `planicie` `lagK-plan8-fabrica` el pozo caia 78 -> 42 de luma **en UN bloque**
+// (nivel 7 nuestro, nivel 6 de vanilla). Reporte del General: "practicamente puedes contar los bloques
+// sobre los que iluminan". Ahora el ultimo tramo del alcance (3 bloques, nivel 3) entrega la mezcla
+// CONVEXA de las dos leyes: nunca la suma, nunca mas luz que la mayor de las dos.
 //
 // POR QUE ES UN GATE: la composicion vieja hacia `compuesto = suyo*(1-autoridad) + propio`; con la
 // autoridad cerca de 0 eso SUMA nuestra luz ENCIMA de la de vanilla, y el `fade` del borde volvia a
@@ -27,6 +34,8 @@ class AutoridadContinuaTest {
 
     private static final Path INCLUDE = Path.of(
             "src/main/resources/assets/vulkanmod/shaders/include/organellium_field.glsl");
+    private static final Path INCLUDE_LEY = Path.of(
+            "src/main/resources/assets/vulkanmod/shaders/include/organellium_ley.glsl");
     private static final Path TERRENO = Path.of(
             "src/main/resources/assets/vulkanmod/shaders/basic/terrain/terrain.vsh");
     private static final Path FADE = Path.of(
@@ -36,12 +45,26 @@ class AutoridadContinuaTest {
     private static final Path FADE_FSH = Path.of(
             "src/main/resources/assets/vulkanmod/shaders/basic/terrain/terrain_fade.fsh");
 
-    /** El corte, tal cual el shader: por encima manda LUMINA, por debajo manda vanilla. (o_-) */
-    private static final double CORTE = 0.5;
+    /**
+     * La BANDA del dueno, tal cual el shader: `ORG_DUENO_BANDA` = 0,20, o sea **nivel 3**. Por encima
+     * manda LUMINA entera; con cobertura 0 manda vanilla entera; en medio, mezcla CONVEXA. (o_-)
+     */
+    private static final double BANDA = 0.20;
 
-    /** La luz de bloque ENTREGADA por la composicion de R2: UNA de las dos, nunca una mezcla. (o_-) */
+    /** `smoothstep(0, BANDA, cobertura)`: el peso de NUESTRA ley. Espejo de `orgPesoDueno`. (o_-) */
+    private static double peso(double cobertura) {
+        double t = Math.max(0.0, Math.min(1.0, cobertura / BANDA));
+        return t * t * (3.0 - 2.0 * t);
+    }
+
+    /**
+     * La luz de bloque ENTREGADA: la mezcla CONVEXA de las dos leyes. Convexa es el contrato: el
+     * resultado esta SIEMPRE entre las dos y nunca por encima de la mayor, que es lo que separa esto de
+     * la suma que R2 quito. (o_-)
+     */
     private static double entregado(double nuestra, double vanilla, double cobertura) {
-        return cobertura >= CORTE ? nuestra : vanilla;
+        double w = peso(cobertura);
+        return vanilla * (1.0 - w) + nuestra * w;
     }
 
     /**
@@ -54,6 +77,9 @@ class AutoridadContinuaTest {
     void dondeMandamosNosotrosNoEntraNadaDeVanilla() {
         assertEquals(0.0, entregado(0.0, 0.9, 1.0), 1e-12,
                 "un muro tapado (nuestra luz 0) tiene que quedar NEGRO aunque vanilla ilumine 0,9");
+        assertEquals(0.0, entregado(0.0, 0.9, BANDA), 1e-12,
+                "y en el borde de la banda (nivel 3) tambien: la banda solo reparte el ULTIMO tramo, no"
+                        + " devuelve el medio tono a vanilla");
         assertEquals(0.35, entregado(0.35, 0.9, 1.0), 1e-12,
                 "donde mandamos se entrega NUESTRA cifra, no una mezcla con la de vanilla");
         System.out.printf(Locale.ROOT, "[dueno] sombra nuestra=0,0 vanilla=0,9 -> %.3f%n",
@@ -65,27 +91,32 @@ class AutoridadContinuaTest {
     void sinDatoSeEntregaVanillaTalCual() {
         assertEquals(0.9, entregado(0.0, 0.9, 0.0), 1e-12,
                 "sin emisor que alcance, el pixel tiene que ser EXACTAMENTE vanilla");
-        assertEquals(0.9, entregado(0.8, 0.9, 0.49), 1e-12,
-                "y el ultimo tramo del borde de la caja (cobertura por debajo del corte) tambien");
+        assertEquals(0.9, entregado(0.8, 0.9, 0.0), 1e-12,
+                "y con cobertura 0 el peso es CERO exacto: ni un 1 % de nuestra ley se cuela fuera del"
+                        + " alcance (seria un agujero negro en el borde de la caja)");
     }
 
     /**
-     * **UNA SOLA LEY: NUNCA LA SUMA.** Se recorre la rejilla de las dos leyes y se exige que el
-     * resultado sea IDENTICO a una de ellas. Es la forma de decir "no hay dos luces a la vez" sin
-     * depender de ningun umbral ni de ningun acabado. (o_-)
+     * **NUNCA MAS LUZ QUE LA MAYOR DE LAS DOS.** Se recorre la rejilla de las dos leyes y todas las
+     * coberturas, y se exige que el resultado este ENTRE ellas: convexo. Es la forma de decir "no hay
+     * dos luces a la vez" sin depender de ningun acabado ni de ningun umbral. (o_-)
      */
     @Test
-    void laComposicionEntregaUnaSolaLeyYNuncaLaSuma() {
+    void laComposicionNuncaSumaYEsConvexa() {
         double peorExceso = 0.0;
         for (int v = 0; v <= 40; v++) {
             for (int p = 0; p <= 40; p++) {
                 double van = v / 40.0;
                 double pro = p / 40.0;
-                for (double c : new double[]{0.0, 0.25, CORTE, 0.75, 1.0}) {
-                    double e = entregado(pro, van, c);
-                    double esperado = c >= CORTE ? pro : van;
-                    assertEquals(esperado, e, 1e-12,
-                            "cobertura " + c + ": se entrego " + e + " y no una de las dos leyes");
+                for (int c = 0; c <= 20; c++) {
+                    double cobertura = c / 20.0;
+                    double e = entregado(pro, van, cobertura);
+                    assertTrue(e >= Math.min(van, pro) - 1e-12,
+                            "cobertura " + cobertura + ": se entrego " + e + ", menos que la ley mas"
+                                    + " debil de las dos (eso deja agujeros)");
+                    assertTrue(e <= Math.max(van, pro) + 1e-12,
+                            "cobertura " + cobertura + ": se entrego " + e + ", mas que la ley mas"
+                                    + " fuerte de las dos (eso es la SUMA que R2 quito)");
                     peorExceso = Math.max(peorExceso, e - Math.max(van, pro));
                 }
             }
@@ -93,6 +124,49 @@ class AutoridadContinuaTest {
         System.out.printf(Locale.ROOT, "[dueno] exceso maximo sobre la mayor de las dos leyes: %.3e%n",
                 peorExceso);
         assertTrue(peorExceso <= 1e-12, "la composicion no puede dar mas luz que la mayor de las dos leyes");
+    }
+
+    /**
+     * **EL PESO ES MONOTONO Y CRUZA LA BANDA UNA SOLA VEZ.** Un peso que oscile con la cobertura dibuja
+     * ANILLOS alrededor del emisor (el anillo es el defecto del 2026-11-30): subir la cobertura no puede
+     * bajar nuestra parte nunca. (o_-)
+     */
+    @Test
+    void elPesoEsMonotonoYCruzaLaBandaUnaSolaVez() {
+        double anterior = -1.0;
+        for (int c = 0; c <= 200; c++) {
+            double cobertura = c / 200.0;
+            double w = peso(cobertura);
+            assertTrue(w >= anterior - 1e-12,
+                    "el peso BAJO al subir la cobertura (" + cobertura + "): eso es un anillo");
+            anterior = w;
+        }
+        assertEquals(0.0, peso(0.0), 1e-12, "sin cobertura, cero nuestro");
+        assertEquals(1.0, peso(BANDA), 1e-12, "en el techo de la banda, todo nuestro");
+        assertEquals(1.0, peso(1.0), 1e-12, "y por encima, todo nuestro");
+    }
+
+    /**
+     * **LA BANDA VIVE EN EL ULTIMO TRAMO DEL ALCANCE, NUNCA EN LOS MEDIOS TONOS.**
+     *
+     * <p>[DELTA] LUMINA (2026-12-01) El corte de R2 estaba en `fld.a >= 0.5` = nivel 7,5, y ahi las dos
+     * leyes se separan: MEDIDO en la foto `planicie` `lagK-plan8-fabrica`, el pozo caia 78 de luma en
+     * r=7 (nuestro) y 42 en r=8 (vanilla): 35 de luma en UN bloque, que es "puedes contar los bloques".
+     * La banda tiene que acabar en nivel 3 o menos, donde las dos leyes ya son pequeñas y el reparto no
+     * se ve. Si alguien la sube otra vez al medio tono, este test lo dice con el numero delante.</p>
+     */
+    @Test
+    void laBandaViveEnElUltimoTramoDelAlcance() throws Exception {
+        String inc = Files.readString(INCLUDE_LEY);
+        assertTrue(inc.contains("#define ORG_DUENO_BANDA 0.20"),
+                "organellium_ley.glsl: falta (o cambio) `ORG_DUENO_BANDA 0.20`; si el cambio es"
+                        + " deliberado, mueve tambien el numero de este gate");
+        assertEquals(3.0, BANDA * 15.0, 1e-9,
+                "la banda tiene que acabar en el NIVEL 3 (tres bloques del alcance del emisor)");
+        assertTrue(BANDA < 0.5 - 1e-9,
+                "0,5 es nivel 7,5: ahi las dos leyes se separan 35 de luma en un bloque (medido)");
+        assertTrue(inc.contains("float orgPesoDueno(float cobertura)"),
+                "organellium_ley.glsl: falta `orgPesoDueno`, el unico sitio donde vive la banda");
     }
 
     /**
@@ -115,25 +189,28 @@ class AutoridadContinuaTest {
     }
 
     /**
-     * **EL CORTE ESTA EN LOS DOS SHADERS DE TERRENO, Y LAS DOS RAMAS SON LAS MISMAS.**
+     * **EL TRASPASO ES UNA BANDA EN LOS DOS SHADERS DE TERRENO, Y LAS DOS RAMAS SON LAS MISMAS.**
      *
      * <p>Son dos ficheros (el normal y el del borde/LOD) y un cambio que llega a uno solo miente en la
-     * mitad de la pantalla. Y el corte tiene que ser un UMBRAL sobre la cobertura (`fld.a`), no una
-     * rampa: una rampa es lo que sumaba las dos leyes en la transicion.</p>
+     * mitad de la pantalla. Y el traspaso tiene que salir de la MISMA funcion (`orgPesoDueno`), no de un
+     * numero repetido en cada shader: es lo que hacia que el corte de R2 se pudiera mover en uno y no en
+     * el otro. (o_-)</p>
      */
     @Test
-    void elCorteEsBinarioYEstaEnLosDosShadersDeTerreno() throws Exception {
+    void elTraspasoEsUnaBandaEnLosDosShadersDeTerreno() throws Exception {
         for (Path p : new Path[]{TERRENO, FADE}) {
             String src = leer(p);
             String nombre = p.getFileName().toString();
-            assertTrue(src.contains("if (fld.a >= 0.5)"),
-                    nombre + ": falta el corte binario de la propiedad (`if (fld.a >= 0.5)`)");
-            assertTrue(src.contains("aporte = propio * mix(vec3(1.0), Color.rgb, 0.5);"),
-                    nombre + ": la rama NUESTRA tiene que entregar `propio` con el tinte del bloque a"
-                            + " media fuerza (al 100 % el agua se apaga, ver el comentario del tinte)");
-            assertTrue(src.contains("aporte = Color.rgb * blockTerm;"),
-                    nombre + ": la rama de VANILLA tiene que entregar su termino de bloque exacto, con"
-                            + " el color del vertice UNA vez");
+            assertTrue(src.contains("orgPesoDueno(fld.a)"),
+                    nombre + ": falta la BANDA del dueno (`orgPesoDueno(fld.a)`); el corte seco en 0,5"
+                            + " se fue el 2026-12-01 (35 de luma en un bloque, medido)");
+            assertTrue(src.contains("vec3 suyo = Color.rgb * blockTerm;"),
+                    nombre + ": la ley de VANILLA tiene que estar calculada: es un extremo de la mezcla"
+                            + " y lleva el color del vertice UNA vez");
+            assertTrue(src.contains(
+                            "aporte = mix(suyo, propio * mix(vec3(1.0), Color.rgb, 0.5), orgPesoDueno(fld.a));"),
+                    nombre + ": el traspaso es `mix(vanilla, nuestro, peso)`: CONVEXO y con el tinte del"
+                            + " bloque a media fuerza en el termino propio");
             assertTrue(src.contains("vec3 total = cielo + aporte;"),
                     nombre + ": el total es CIELO (de vanilla) + UNA luz de bloque, no dos");
             assertTrue(src.contains("vec3 cielo = Color.rgb * skyTerm;"),

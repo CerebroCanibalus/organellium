@@ -40,6 +40,44 @@
  * `Ley.sueloAcabado()`. (Los dos pasos a gris solos dan 0,0588; la opcion de brillo lo sube a 0,0995.) */
 #define ORG_LEY_SUELO 0.0995
 
+// [DELTA] LUMINA (2026-12-01) **LA BANDA DEL DUENO: EL TRASPASO A VANILLA SE REPARTE EN 3 BLOQUES.**
+//
+// QUE ERA: `fld.a >= 0.5` en los 13 shaders que componen luz. `fld.a` es el NIVEL del horneado (el
+// alfa = nivel/15, marcado ANTES del march de oclusion) multiplicado por el `fade` del borde, asi que
+// 0,5 es **nivel 7,5**: la propiedad de la luz de bloque cambiaba de dueno a SEIS bloques del emisor,
+// en plena rampa del charco y con las dos leyes en valores DISTINTOS.
+//
+// POR QUE ESTABA MAL (MEDIDO en la foto `planicie` `lagK-plan8-fabrica`): el perfil radial de un pozo
+// de antorcha cae 78 de luma en r=7 (NUESTRO, nivel 7) y 42 en r=8 (VANILLA, nivel 6): **35 de luma en
+// UN bloque**, y a partir de ahi el pozo se acaba. Reporte del General: "necesitan mucha mas
+// difuminacion de los bordes, practicamente puedes contar los bloques sobre los que iluminan".
+//
+// QUE HACE AHORA: en vez de un corte seco, una BANDA de 3 bloques (`ORG_DUENO_BANDA` = nivel 3) donde
+// el aporte de bloque es la mezcla CONVEXA de las dos leyes. Convexo es la clave: `mix(suyo, nuestro,
+// t)` nunca da mas luz que la mayor de las dos, asi que NO es la suma que R2 quito (la vieja
+// `suyo*(1-autoridad) + propio` sumaba `propio` encima porque no llevaba coeficiente). Y las dos leyes
+// son la MISMA cantidad -la irradiancia de bloque de vanilla-, asi que interpolarlas no inventa luz:
+// solo reparte el traspaso.
+//
+// FUERA DE LA BANDA NO CAMBIA NADA: con cobertura >= 0,2 (nivel 3) el peso es 1 y manda LUMINA entera
+// (su color, su oclusion, su sombra de entidades) sin una gota de vanilla; con cobertura 0 el peso es
+// 0 y manda la luz de BLOQUE DE VANILLA tal cual, que es lo que evita los agujeros negros mientras el
+// horneado alcanza (contrato de R2).
+//
+// POR QUE EN EL NIVEL Y NO EN LA ENERGIA: el nivel es lo unico que las dos leyes comparten numero a
+// numero; el brillo ya pasa por curvas distintas (nosotros restamos el suelo, vanilla lo lleva dentro).
+// Gate: `AutoridadContinuaTest` (convexidad, banda monotona y que en la banda no quede autoridad
+// partida) y `LeyTest` (los 13 shaders usan la MISMA banda). (o_-)
+#define ORG_DUENO_BANDA 0.20
+
+/**
+ * El peso de NUESTRA ley en la composicion de la luz de bloque: 1 dentro del alcance (manda LUMINA),
+ * 0 fuera (manda vanilla) y una rampa de 3 bloques en el ultimo tramo. (o_-)
+ */
+float orgPesoDueno(float cobertura) {
+    return smoothstep(0.0, ORG_DUENO_BANDA, clamp(cobertura, 0.0, 1.0));
+}
+
 /** La curva de nivel de vanilla: f/(4-3f). Se aplica al nivel NORMALIZADO (0..1). (o_-) */
 float orgCurvaNivel(float x) {
     float f = clamp(x, 0.0, 1.0);

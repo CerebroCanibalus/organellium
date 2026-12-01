@@ -121,11 +121,14 @@ class FieldProbeEmpaquetadoTest {
         for (Path p : new Path[]{TERRAIN, TERRAIN_FADE}) {
             String s = leer(p);
             // [DELTA] R2 (2026-11-24): `nivelN` ya no existe (era la entrada de la rampa de autoridad).
-            // Lo que queda es `fld.a` como COBERTURA, y sigue siendo 0..1: se usa como umbral contra
-            // 0,5, no como nivel. Lo que no puede volver es la doble normalizacion. (o_-)
-            assertTrue(s.contains("if (fld.a >= 0.5)"),
-                    p.getFileName() + ": `fld.a` se lee TAL CUAL (0..1 y cobertura); `fieldSample` ya"
-                            + " lo normalizo y dividir otra vez deja el charco a negro");
+            // Lo que queda es `fld.a` como COBERTURA, y sigue siendo 0..1: entra en `orgPesoDueno` tal
+            // cual, no como nivel. Lo que no puede volver es la doble normalizacion.
+            // [DELTA] LUMINA (2026-12-01): el umbral que se miraba aqui (0,5) es ahora la BANDA del
+            // dueno; el gate sigue exigiendo que la cobertura se LEA TAL CUAL. (o_-)
+            assertTrue(s.contains("orgPesoDueno(fld.a)"),
+                    p.getFileName() + ": `fld.a` se lee TAL CUAL (0..1 y cobertura) y entra en"
+                            + " `orgPesoDueno`; `fieldSample` ya lo normalizo y dividir otra vez deja el"
+                            + " charco a negro");
             assertFalse(s.contains("15.0 / 255.0"),
                     p.getFileName() + ": `fld.a * 15/255` es el nivel falso que apago el mundo el 18-11");
             assertFalse(s.contains("fld.a * 15.0"),
