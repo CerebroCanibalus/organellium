@@ -1337,6 +1337,23 @@ public static final int ATLAS_H_TOTAL = ATLAS_H;
      * de ocupacion era la de cortesia. `>0` = el fantasma existia y esta puerta lo paro. (x_x)
      */
     private static int sinGrillaBake;
+
+    /**
+     * [DELTA] LUMINA (2026-11-30): <b>LA PUERTA DEL HORNEADO SIN REJILLA</b>, con interruptor.
+     *
+     * <p>ON (defecto): una seccion cuya rejilla de ocupacion es todavia la de cortesia (ceros porque
+     * el chunk no estaba) NO se hornea; el composito entrega vanilla hasta que el dato llegue, y el
+     * paso "no lo se -&gt; lo se" (`VoxelOccupancyBuffer.invalidaTile`) la re-encola sola. OFF: el
+     * comportamiento anterior (se hornea a ciegas y la rejilla vacia se lee como aire).</p>
+     *
+     * <p>POR QUE HAY INTERRUPTOR: la puerta cambia CUANTO se hornea (medido en el banco: 30.000
+     * secciones sacadas de la cola en 40 s), y su efecto VISUAL en partida esta SIN MEDIR. Si el
+     * jugador reporta "la luz tarda en salir", `organellium.light.field.esperarGrilla=false` en el
+     * archivo del motor devuelve el comportamiento viejo sin recompilar. (o_-)</p>
+     */
+    static final boolean ESPERAR_GRILLA =
+            team.visceral.organellium.glue.config.OrganelliumFlags.getBoolean(
+                    "organellium.light.field.esperarGrilla", true);
     /** [DELTA] S5-V39: la espera mas larga que ha necesitado una seccion, en frames. */
     private static int esperaMax;
 
@@ -4359,6 +4376,13 @@ public static final int ATLAS_H_TOTAL = ATLAS_H;
         // y esa fue justo la trampa de `rebote=`). Aqui se ve el valor con el que se horneo.
         Initializer.LOGGER.info("[OrganelliumField] penumbra={} (0=off, 1=solo extendidas, 2=todas)",
                 PENUMBRA_MODO);
+        // [DELTA] LUMINA (2026-11-30): la puerta del horneado sin rejilla, EN EL LOG. Un camino que
+        // no dice si esta encendido ni cuanto trabaja es un camino que miente (landmine 131), y esta
+        // puerta cambia CUANTO se hornea: si alguien reporta "la luz tarda en salir", este es el
+        // primer numero que hay que mirar. (o_-)
+        Initializer.LOGGER.info("[OrganelliumField] esperarGrilla={} (ON = una seccion sin rejilla "
+                        + "NO se hornea: entrega vanilla hasta que llegue el dato)",
+                ESPERAR_GRILLA);
         // [DELTA] LUMINA 2.0 P2 (2026-11-18): LOS FLAGS DEL INSTRUMENTO, EN EL LOG.
         //
         // POR QUE: el modo debug viaja en `u_OrgField.w` (2 = campo, 3 = mascara de sombra, 4 = crudos,
@@ -4993,7 +5017,8 @@ public static final int ATLAS_H_TOTAL = ATLAS_H;
                 {
                     int slotEm = VoxelOccupancyBuffer.ringSlot(wx, wy, wz);
                     int turno = turnoEmisores(slotEm, vecindadLista(wx, wy, wz), bakeStamp);
-                    if (turno == HORNEAR && !EstadoSeccion.tieneOcupacion(slotEm, wx, wy, wz)) {
+                    if (ESPERAR_GRILLA && turno == HORNEAR
+                            && !EstadoSeccion.tieneOcupacion(slotEm, wx, wy, wz)) {
                         // [DELTA] LUMINA (2026-11-30) **NO SE HORNEA A CIEGAS: ES EL FANTASMA.**
                         //
                         // MEDIDO en la escena `fantasma1` (30-11): con una losa maciza sellada y la
