@@ -323,6 +323,13 @@ public final class OrganelliumField {
     private static long splatsVacios;
 
     /**
+     * [DELTA] LUMINA PERF (2026-12-01): frames en que el splat NO se pudo componer porque faltaba una
+     * imagen. No deberia pasar NUNCA (`prepararImagenes` corre antes), pero el dia que pase quiero el
+     * numero en el log en vez de un `DEVICE_LOST` sin causa. (x_x)
+     */
+    private static long splatsSinImagen;
+
+    /**
      * [DELTA] S4 (2026-11-20) **LA MASCARA ES DE `SLOTS` BITS, NO DE 256.**
      *
      * <p>Habia TRES arrays de 8 ints (256 bits) y un limite de 256 escrito a mano. Con la caja a
@@ -2102,6 +2109,12 @@ public static final int ATLAS_H_TOTAL = ATLAS_H;
                 // frames por diseno (acumula un salto de luz por frame), pero con la cola apagada su
                 // peso es 0: sigue haciendo el pase sobre las 8.192 celdas para sumar CERO. MEDIDO:
                 // con la mascara ya arreglada, este tramo es lo que quedaba de los 3 ms. (x_x)
+                //
+                // [DELTA] LUMINA PERF (2026-12-01, CORRECCION): **PERO SUS IMAGENES SE CREAN
+                // SIEMPRE.** Apagar el pase sin preparar las imagenes dejo `bounceImage()` en null y
+                // el splat -que las enlaza aunque su peso sea 0- reventaba con NPE y `DEVICE_LOST` a
+                // los 6 s de sesion. La preparacion va aparte del pase, y el splat la comprueba. (x_x)
+                OrganelliumFarField.prepararImagenes();
                 if (FAR_APORTA) {
                     OrganelliumFarField.updateBounce(cb);
                 }
@@ -2378,7 +2391,7 @@ public static final int ATLAS_H_TOTAL = ATLAS_H;
                                 // (cuantas secciones por frame y cuanto duro el bloque mas caro, con
                                 // cuantas secciones dentro) y cuantas veces el chunk NO estaba cargado.
                                 // Los dos numeros que separan "espera" de "volumen". (x_x)
-                                + "rejilla[{}] {} emisoresCortes={} albedo={} "
+                                + "rejilla[{}] {} {} emisoresCortes={} albedo={} "
                                 + EstadoSeccion.stats(),
                         SectionEmitters.totalInBox(), SectionEmitters.sectionsWithEmittersInBox(),
                         staleSections(), tilesValidos(), bakes, queueCount,
@@ -2436,6 +2449,7 @@ public static final int ATLAS_H_TOTAL = ATLAS_H;
                         sinGrillaBake, VoxelOccupancyBuffer.datosTardios(),
                         haloDesconocido, haloPeor, VoxelOccupancyBuffer.medidor(),
                         VoxelOccupancyBuffer.ventanaGrilla(), ChunksCargados.stats(),
+                        VoxelOccupancyBuffer.censoColumnas(),
                         SectionEmitters.cortes(), SectionEmitters.albedoSaltado());
                 // [DELTA] LUMINA PERF (2026-12-01): los motivos se cierran DESPUES de publicarlos.
                 // Antes se reiniciaban antes del log y salia siempre `ninguno` (el contador
@@ -5925,6 +5939,17 @@ public static final int ATLAS_H_TOTAL = ATLAS_H;
         }
         if (splatBits == 0) {
             splatsVacios++;
+            return;
+        }
+        // [DELTA] LUMINA PERF (2026-12-01) **UNA IMAGEN NULA NO LLEGA AL `bindResources`.**
+        //
+        // MEDIDO: `bounceImage()` en null llego al bind y el `NullPointerException` NO se queda en
+        // "no se ve el rebote": rompe el command buffer a medio grabar y el envio devuelve
+        // `VK_ERROR_DEVICE_LOST` (cliente muerto a los 6 s, con un frame de 869 ms). Aqui se corta el
+        // pase: sin las seis imagenes no hay nada que componer, y el vertex entrega vanilla. (x_x)
+        if (image == null || composite == null || albedoImage == null || giImage == null
+                || OrganelliumFarField.gatherImage() == null || OrganelliumFarField.bounceImage() == null) {
+            splatsSinImagen++;
             return;
         }
         // [DELTA] LUMINA 2.0 P6-bis (2026-11-18): LA DIFUSION, ANTES DEL SPLAT (que la suma).

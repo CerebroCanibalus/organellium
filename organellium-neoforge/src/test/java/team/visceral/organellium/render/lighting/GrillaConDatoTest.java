@@ -93,7 +93,52 @@ class GrillaConDatoTest {
         assertFalse(ensure.contains("rebuildCursor"),
                 "`ensureAnchor` no puede tocar `rebuildCursor`: reiniciarlo deja el barrido "
                         + "round-robin sin llegar nunca al final de la caja (el bug de P6 de "
-                        + "`SectionEmitters`)");
+                        + "`SectionEmitters`)"); 
+    }
+
+    /**
+     * **2-bis) EL BARRIDO NO GASTA UN INTENTO EN UNA COLUMNA QUE NO TIENE MUNDO (01-12, noche).**
+     *
+     * <p>MEDIDO con el censo y los contadores por consumidor: la caja es un CUADRADO de 20x20 columnas
+     * y el mundo cargado es un CIRCULO, asi que `columnas=303/400` (76 %, que es pi/4: la firma
+     * geometrica) y el 71 % de los 25.042 pedidos del barrido se iban a esas esquinas, que no pueden
+     * tener dato NUNCA. Su sello se queda invalido, el barrido las vuelve a pedir y el presupuesto que
+     * le falta al resto de la caja se queda ahi. Con el campo encendido el cliente no aguantaba una
+     * sesion de 40 s; apagado hacia 39 s a 385 fps. (x_x)</p>
+     */
+    @Test
+    void elBarridoNoGastaIntentosEnUnaColumnaSinMundo() throws Exception {
+        String src = leer(BUFFER);
+        String barrido = entre(src, "private static int nextStaleSlot()", "public static int ringSlot(");
+        assertTrue(barrido.contains("if (!columnaConMundo(x, z)) {"),
+                "`nextStaleSlot` tiene que consultar el censo de columnas antes de devolver un slot");
+        assertTrue(barrido.contains("saltadosSinMundo++;"),
+                "y el salto tiene que CONTARSE: una puerta sin contador es una puerta que miente");
+        int iFiltro = barrido.indexOf("if (!columnaConMundo(x, z)) {");
+        int iCont = barrido.indexOf("continue;", iFiltro);
+        assertTrue(iCont > iFiltro, "la columna sin mundo se SALTA (continue), no se devuelve");
+    }
+
+    /**
+     * **2-ter) SIN CENSO NO SE FILTRA NADA.** El censo se refresca cada segundo; en los primeros
+     * frames no hay dato, y un "no se" no puede dejar la caja entera sin barrer (es la leccion de la
+     * landmine 209: un "no lo se" no se convierte en "aqui no hay nada"). (o_-)
+     */
+    @Test
+    void sinCensoNoSeFiltraNada() throws Exception {
+        String src = leer(BUFFER);
+        String col = entre(src, "private static boolean columnaConMundo(", "private static int nextStaleSlot(");
+        assertTrue(col.contains("if (!censoListo) {"),
+                "`columnaConMundo` tiene que mirar si el censo esta listo");
+        assertTrue(col.contains("return true;"),
+                "y sin censo tiene que devolver TRUE (no filtrar), o la caja se queda sin barrer "
+                        + "durante el primer segundo de cada sesion");
+        String tick = entre(src, "public static void tick(LevelReader level", "public static String censoColumnas()");
+        assertTrue(tick.contains("refrescarCenso(level);"),
+                "el censo se refresca desde el tick, que es donde esta el `LevelReader`");
+        assertFalse(tick.contains("2_000_000_000L"),
+                "el censo se refresca cada SEGUNDO: con 2 s la luz tarda de mas en salir al entrar a "
+                        + "una zona nueva");
     }
 
     /**

@@ -547,6 +547,77 @@ public final class VoxelOccupancyBuffer {
                 uploads++;
             }
         }
+        // [DELTA] LUMINA PERF (2026-12-01) **EL CENSO DE LAS COLUMNAS: ¿HAY MUNDO DEBAJO DE LA CAJA?**
+        //
+        // MEDIDO con los contadores por consumidor (`q-chunks`): el 71 % de los pedidos del barrido de
+        // la rejilla vuelven SIN chunk, y el brazo con el campo encendido no aguanta una sesion de
+        // 40 s mientras el apagado hace 39 s a 385 fps. Antes de arreglar la politica de reintento hay
+        // que saber si la caja esta sobre terreno sin cargar (un defecto de TAMANO) o si pedimos mal
+        // (un defecto de POLITICA). Son arreglos distintos y este numero los separa: cuantas de las
+        // 400 columnas de la caja tienen chunk AHORA MISMO. (x_x)
+        long ahoraCenso = System.nanoTime();
+        if (ahoraCenso - censoNs > 1_000_000_000L) {
+            censoNs = ahoraCenso;
+            refrescarCenso(level);
+        }
+    }
+
+    /** El ultimo censo de columnas de la caja ("columnas=presentes/400"). (o_-) */
+    public static String censoColumnas() {
+        return censoCols;
+    }
+
+    private static final int COLS = BOX_X * BOX_Z;
+    private static final boolean[] COL_HAY = new boolean[COLS];
+    private static boolean censoListo;
+    private static long saltadosSinMundo;
+    private static String censoCols = "columnas=?";
+    private static long censoNs;
+
+    /**
+     * [DELTA] LUMINA PERF (2026-12-01) **EL CENSO DE LAS COLUMNAS, Y PARA QUE SIRVE.**
+     *
+     * <p>MEDIDO (`censo`, mundo congelado): `columnas=303/400`. La caja es un CUADRADO de 20x20
+     * columnas y el mundo cargado es un CIRCULO (la distancia de vista del servidor integrado, 10
+     * chunks) => las esquinas del cuadrado NO tienen mundo. 303/400 = 76 %, que es pi/4: la firma
+     * geometrica del defecto.</p>
+     *
+     * <p>Y esas esquinas sin mundo se reintentaban PARA SIEMPRE: su sello queda invalido, el barrido
+     * las vuelve a pedir, `hasChunk` dice que no, y vuelta a empezar. MEDIDO con los contadores por
+     * consumidor: el 71 % de los 25.042 pedidos del barrido de la rejilla iban a parar a columnas sin
+     * chunk, y ese es el presupuesto que le falta al resto de la caja. Con la caja en ese estado el
+     * brazo con el campo encendido no aguanta una sesion de 40 s (el apagado hace 39 s a 385 fps).</p>
+     *
+     * <p>Este censo cuesta 400 `hasChunk` cada 1 s (nada) y es la unica fuente de "esta columna tiene
+     * mundo": el barrido lo consulta antes de gastar un intento. (x_x)</p>
+     */
+    private static void refrescarCenso(LevelReader level) {
+        if (originSx == Integer.MIN_VALUE || !(level instanceof net.minecraft.world.level.Level lvl)) {
+            censoListo = false;
+            censoCols = "columnas=?";
+            return;
+        }
+        net.minecraft.world.level.chunk.ChunkSource src = lvl.getChunkSource();
+        int hay = 0;
+        for (int x = 0; x < BOX_X; x++) {
+            for (int z = 0; z < BOX_Z; z++) {
+                boolean h = src.hasChunk(originSx + x, originSz + z);
+                COL_HAY[z * BOX_X + x] = h;
+                if (h) {
+                    hay++;
+                }
+            }
+        }
+        censoListo = true;
+        censoCols = "columnas=" + hay + "/" + COLS + " saltados=" + saltadosSinMundo;
+    }
+
+    /** La columna de esa posicion de caja tiene mundo (y si no lo sabemos, se deja pasar). (o_-) */
+    private static boolean columnaConMundo(int x, int z) {
+        if (!censoListo) {
+            return true;                       // sin censo todavia: no se filtra nada
+        }
+        return COL_HAY[z * BOX_X + x];
     }
 
     /**
@@ -611,6 +682,17 @@ public final class VoxelOccupancyBuffer {
             int sz = originSz + z;
             int rslot = ringSlot(sx, sy, sz);
             if (slotStamp[rslot] != SectionEmitters.sectionStamp(sx, sy, sz)) {
+                // [DELTA] LUMINA PERF (2026-12-01): **SI LA COLUMNA NO TIENE MUNDO, NO SE GASTA UN
+                // INTENTO.** MEDIDO: las esquinas del cuadrado de la caja caen fuera del circulo de
+                // chunks cargados (303/400 columnas), y ahi el barrido gastaba el 71 % de sus 25.042
+                // peticiones: pedir `hasChunk` y `getChunk` de una seccion que no puede tener dato,
+                // una y otra vez, porque su sello se queda invalido para siempre. Aqui se salta con
+                // una consulta al censo (un boolean, coste cero) y el presupuesto se queda para las
+                // secciones que SI pueden hornearse. (x_x)
+                if (!columnaConMundo(x, z)) {
+                    saltadosSinMundo++;
+                    continue;
+                }
                 staleCursor = (pos + 1) % SLOTS;
                 return pos;
             }

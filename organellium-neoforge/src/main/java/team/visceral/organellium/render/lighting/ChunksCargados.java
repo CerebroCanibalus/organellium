@@ -34,20 +34,37 @@ public final class ChunksCargados {
     private static long pedidos;
     private static long ausentes;
 
+    // [DELTA] LUMINA PERF (2026-12-01) **QUIEN PIDE, POR SEPARADO.**
+    //
+    // MEDIDO en el banco: `ausentes` es el 64-83 % de los pedidos y NO baja con el tiempo (por ventana:
+    // 100|43|63|73|86|86|87|84|83|83|82 %). O sea que la caja pasa la vida pidiendo secciones cuyo
+    // chunk no esta. Un total no dice QUE pieza hace esas peticiones ni donde esta el arreglo: los tres
+    // consumidores son el barrido de la rejilla, el barrido de emisores y el reintento de secciones.
+    // Contar por consumidor ANTES de tocar nada es el metodo que ya funciono con `EstadoSeccion`. (x_x)
+    private static final String[] ORIGEN = {"grilla", "emisores", "reintento"};
+    private static final long[] PEDIDOS = new long[3];
+    private static final long[] AUSENTES = new long[3];
+
     private ChunksCargados() {
+    }
+
+    /** Atajo del barrido de la rejilla (origen 0). (o_-) */
+    public static LevelChunk de(LevelReader level, int sx, int sz) {
+        return de(level, sx, sz, 0);
     }
 
     /**
      * El chunk de esa columna, o {@code null} si no esta cargado ahora mismo.
      *
-     * @param level el nivel del que se lee (en el cliente, {@code ClientLevel}).
-     * @param sx    columna de chunk en X.
-     * @param sz    columna de chunk en Z.
+     * @param origen 0 = barrido de la rejilla, 1 = barrido de emisores, 2 = reintento de secciones.
      */
-    public static LevelChunk de(LevelReader level, int sx, int sz) {
+    public static LevelChunk de(LevelReader level, int sx, int sz, int origen) {
+        int o = (origen >= 0 && origen < ORIGEN.length) ? origen : 0;
         pedidos++;
+        PEDIDOS[o]++;
         if (!(level instanceof Level lvl)) {
             ausentes++;
+            AUSENTES[o]++;
             return null;
         }
         ChunkSource src = lvl.getChunkSource();
@@ -55,6 +72,7 @@ public final class ChunksCargados {
             // [DELTA] LUMINA PERF: la respuesta barata. Un chunk que no esta NO se pide desde el
             // hilo de render: pedirlo es lo que mete la generacion del mundo dentro del frame. (x_x)
             ausentes++;
+            AUSENTES[o]++;
             return null;
         }
         ChunkAccess access = src.getChunk(sx, sz, ChunkStatus.FULL, false);
@@ -62,16 +80,28 @@ public final class ChunksCargados {
             return chunk;
         }
         ausentes++;
+        AUSENTES[o]++;
         return null;
     }
 
-    /** Cuantas veces se pidio y cuantas no estaban. Sin esto, "no hay dato" es una hipotesis. (o_-) */
+    /** Cuantas veces se pidio y cuantas no estaban, POR CONSUMIDOR. (o_-) */
     public static String stats() {
-        return "chunks: pedidos=" + pedidos + " ausentes=" + ausentes;
+        StringBuilder sb = new StringBuilder("chunks: pedidos=").append(pedidos)
+                .append(" ausentes=").append(ausentes).append(" |");
+        for (int i = 0; i < ORIGEN.length; i++) {
+            long p = PEDIDOS[i];
+            sb.append(' ').append(ORIGEN[i]).append('=').append(AUSENTES[i]).append('/').append(p);
+            if (p > 0) {
+                sb.append('(').append(Math.round(100.0 * AUSENTES[i] / p)).append("%)");
+            }
+        }
+        return sb.toString();
     }
 
     public static void reiniciarContadores() {
         pedidos = 0;
         ausentes = 0;
+        java.util.Arrays.fill(PEDIDOS, 0L);
+        java.util.Arrays.fill(AUSENTES, 0L);
     }
 }

@@ -193,8 +193,7 @@ public final class OrganelliumFarField {
      * 0 y el splat ni lee el gather ni el rebote (`if (pc.kFar > 0.0)`), asi que la maquinaria puede
      * seguir viva (sus imagenes son el binding fijo del splat) sin aportar un solo texel. (o_-)</p>
      */
-    public static final float K_FAR = PEDIDO
-            ? Float.parseFloat(System.getProperty("organellium.light.far.weight", "1.0"))
+    public static final float K_FAR = PEDIDO            ? Float.parseFloat(System.getProperty("organellium.light.far.weight", "1.0"))
             : 0.0f;
 
     /**
@@ -474,6 +473,28 @@ public final class OrganelliumFarField {
 
     public static boolean ready() {
         return gather != null;
+    }
+
+    /**
+     * [DELTA] LUMINA PERF (2026-12-01) **LAS IMAGENES DEL FAR TIER SE CREAN AUNQUE SUS PASES NO
+     * CORRAN.**
+     *
+     * <p>MEDIDO Y SUFRIDO (`sinEsquinas`, sesion de 30 s que se corto a los 6): el brazo con el campo
+     * encendido moria con `NullPointerException` en `OrganelliumField.splat` linea 6009
+     * ({@code bounceImage().getImageView()}) y detras un {@code VK_ERROR_DEVICE_LOST}, con un frame de
+     * 869 ms. La causa era el arreglo de rendimiento que apago {@code updateBounce} cuando la cola no
+     * aporta: `bounceA`/`bounceB` solo se creaban DENTRO de ese pase, asi que el splat -que las
+     * ENLAZA aunque no sumen nada- recibia null, y enlazar null rompe el command buffer que despues se
+     * envia: el resultado no es "no se ve el rebote", es el cliente muerto.</p>
+     *
+     * <p>Es la MISMA forma de la landmine 264 (un interruptor que apaga lo que otra pieza bindea), y
+     * esta vez la escribi yo una hora despues de citarla. Por eso la preparacion va APARTE del pase:
+     * esto se llama siempre desde el tick y el splat comprueba el resultado antes de enlazar.</p>
+     *
+     * @return true si las dos imagenes existen ya.
+     */
+    public static boolean prepararImagenes() {
+        return ensureImages() & ensureBounceImages();
     }
 
     private static boolean ensureImages() {
