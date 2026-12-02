@@ -314,6 +314,14 @@ public final class OrganelliumField {
     /** Frames en que el composito se quedo dormido (telemetria: es el ahorro). */
     private static long splatsSaltados;
 
+
+    /**
+     * [DELTA] LUMINA PERF (2026-12-01): frames en que el splat NO se despacho porque la mascara
+     * estaba vacia. Es ahorro puro: esos frames costaban 3-7 ms de tarjeta para escribir cero
+     * muestras (ver `splat`). (o_-)
+     */
+    private static long splatsVacios;
+
     /**
      * [DELTA] S4 (2026-11-20) **LA MASCARA ES DE `SLOTS` BITS, NO DE 256.**
      *
@@ -349,6 +357,47 @@ public final class OrganelliumField {
     /** Todas las secciones: cuando cambia algo de la caja entera. (o_-) */
     private static void mascaraCompleta() {
         java.util.Arrays.fill(SPLAT_MASK, -1);
+    }
+
+    /**
+     * [DELTA] LUMINA PERF (2026-12-01) **POR QUE SE LLENA LA MASCARA ENTERA, CONTADO POR MOTIVO.**
+     *
+     * <p>MEDIDO con el reloj de tarjeta: el `splat` es el 90 % del coste del campo (3-10 ms) y su
+     * telemetria dice `splatSecciones=8000/8000` SIEMPRE, o sea que recorre las ocho mil secciones
+     * en vez de las que cambiaron. La mascara tiene siete puertas y sin un contador por puerta se
+     * arregla la que no es (ya paso una vez: se quito `dynSources &gt; 0` y el contador siguio en
+     * 8000 porque la llenaba otra). Es el mismo patron que funciono con `EstadoSeccion`: contar
+     * antes de tocar. (x_x)</p>
+     */
+    private static final long[] MOTIVO_MASCARA = new long[8];
+    private static final String[] MOTIVO_NOMBRE = {
+            "fuentesDistintas", "cajaMovida", "primerFrame", "mundoCambio",
+            "cacheNuevas", "giVivo", "enCaliente", "reboteSinAsentar"};
+
+    private static void mascaraCompleta(int motivo) {
+        if (motivo >= 0 && motivo < MOTIVO_MASCARA.length) {
+            MOTIVO_MASCARA[motivo]++;
+        }
+        java.util.Arrays.fill(SPLAT_MASK, -1);
+    }
+
+    /** Los motivos de la mascara completa, para la telemetria. Cadena vacia si no hubo. (o_-) */
+    public static String motivosMascara() {
+        StringBuilder sb = new StringBuilder();
+        for (int i = 0; i < MOTIVO_MASCARA.length; i++) {
+            if (MOTIVO_MASCARA[i] > 0) {
+                if (sb.length() > 0) {
+                    sb.append(',');
+                }
+                sb.append(MOTIVO_NOMBRE[i]).append('=').append(MOTIVO_MASCARA[i]);
+            }
+        }
+        return sb.length() == 0 ? "ninguno" : sb.toString();
+    }
+
+    /** Cierra la ventana de los motivos (la llama la telemetria al publicar). (o_-) */
+    public static void reiniciarMotivosMascara() {
+        java.util.Arrays.fill(MOTIVO_MASCARA, 0L);
     }    /** La firma de las fuentes dinamicas del ultimo splat. */
     private static int lastSplatFirma;
 
@@ -2148,11 +2197,25 @@ public static final int ATLAS_H_TOTAL = ATLAS_H;
                 // bloques suma a muchas secciones), las fuentes dinamicas tambien barren una zona, y las
                 // secciones del cache cambian `fieldA` sin pasar por la cola. Una seccion de menos es
                 // luz vieja en pantalla: ante la duda, todo a 1.
-                if (dynSources > 0 || dynSources != lastSplatSources || originMoved || firstTime
-                        || worldChanged || cachedCount > cachedBefore
-                        || giVivo || enCaliente
-                        || !OrganelliumFarField.estable()) {
-                    mascaraCompleta();
+                // [DELTA] LUMINA PERF (2026-12-01): CADA PUERTA, CONTADA. La mascara completa es lo
+                // que hace que el splat recorra las 8.000 secciones (el 90 % del coste del campo):
+                // sin saber cual la llena, se arregla la que no es. (x_x)
+                if (dynSources != lastSplatSources) {
+                    mascaraCompleta(0);
+                } else if (originMoved) {
+                    mascaraCompleta(1);
+                } else if (firstTime) {
+                    mascaraCompleta(2);
+                } else if (worldChanged) {
+                    mascaraCompleta(3);
+                } else if (cachedCount > cachedBefore) {
+                    mascaraCompleta(4);
+                } else if (giVivo) {
+                    mascaraCompleta(5);
+                } else if (enCaliente) {
+                    mascaraCompleta(6);
+                } else if (!OrganelliumFarField.estable()) {
+                    mascaraCompleta(7);
                 }
                 lastSplatFirma = (dynSources == 0) ? lastSplatFirma : DynLightSplatSources.firma();
                 long tSplat = MedidorCampo.t();
@@ -2260,6 +2323,7 @@ public static final int ATLAS_H_TOTAL = ATLAS_H;
                 double msMaxImp = bakeMsVentanaMax;
                 int bakesImp = bakesVentana;
                 reiniciarVentanaBakes();
+                // [DELTA] LUMINA PERF (2026-12-01): los motivos de la mascara son de ESTA ventana. (o_-)
                 // [DELTA] P6 (2026-10-20): EL INDICE DEL JUGADOR DENTRO DE LA CAJA. Es EL numero que
                 // demuestra si el campo lo cubre: si sale fuera (o negativo), el campo NO existe para el
                 // jugador (su luz y sus sombras son 0) y el mundo se ve 100% vanilla. La caja es de
@@ -2275,7 +2339,7 @@ public static final int ATLAS_H_TOTAL = ATLAS_H;
                                 + "grillaBuilds={} grillaEvic={} grillaBudget={} sinCertificado={} grillaFaltan={} "
                                 + "coalescidos={} vuelcos={} descartados={} "
                                 + "splats={} dormidos={} splatSecciones={}/" + SLOTS
-                                + " reboteRestante={} "
+                                + " reboteRestante={} mascaraCompleta[{}] {} "
                                 + "atlasEntero={} albedo={} cache={} bricks={} gi={} "
                                 + "horneadoMax={}@{}ms horneadoVentana={} presupuesto={}ms "
                                 + "prioridad={} jugadorEnLaCaja=({},{},{}) validez={} diferidas={} "
@@ -2301,6 +2365,7 @@ public static final int ATLAS_H_TOTAL = ATLAS_H;
                         VoxelOccupancyBuffer.faltantes(),
                         coalescidos, vuelcos, descartados,
                         splats, splatsSaltados, splatBits, OrganelliumFarField.restantes(),
+                        motivosMascara(),
                         campoListo(), SectionAlbedo.stats()
                                 + " tinteVistos(" + SectionEmitters.tinteVistos() + ")",
                         // [DELTA] LUMINA 2.0 P2b (2026-11-18): LAS SECCIONES QUE VINIERON DEL CACHE.
@@ -2348,6 +2413,10 @@ public static final int ATLAS_H_TOTAL = ATLAS_H;
                         haloDesconocido, haloPeor, VoxelOccupancyBuffer.medidor(),
                         VoxelOccupancyBuffer.ventanaGrilla(), ChunksCargados.stats(),
                         SectionEmitters.cortes(), SectionEmitters.albedoSaltado());
+                // [DELTA] LUMINA PERF (2026-12-01): los motivos se cierran DESPUES de publicarlos.
+                // Antes se reiniciaban antes del log y salia siempre `ninguno` (el contador
+                // mentia igual que la puerta que tenia que vigilar). (x_x)
+                reiniciarMotivosMascara();
                 // [DELTA] LUMINA PERF (2026-12-01): la ventana de la rejilla se cierra al publicarla. (o_-)
                 VoxelOccupancyBuffer.reiniciarVentana();
                 SectionEmitters.reiniciarCortes();
@@ -5818,6 +5887,22 @@ public static final int ATLAS_H_TOTAL = ATLAS_H;
             return;
         }
         lastSplatSources = sourceCount;
+        // [DELTA] LUMINA PERF (2026-12-01) **LA SALIDA POR MASCARA VACIA VA ANTES DE LAS BARRERAS.**
+        //
+        // MEDIDO con el reloj de tarjeta: este pase cuesta 2,5-3 ms SIEMPRE, con mascara vacia
+        // (`splatSecciones=0/8000`) y con mascara llena. Y el despacho por lista no lo movio. La
+        // razon es que las dos transiciones de layout del atlas (131 MB) se hacian ANTES de mirar la
+        // mascara: `transitionLayout` con el mismo layout emite la barrera de memoria igual. O sea
+        // que el coste no era el compute: era el TRAMITE de la imagen, pagado en todos los frames.
+        // Aqui se mira la mascara antes de tocar nada. (x_x)
+        splatBits = 0;
+        for (int m : SPLAT_MASK) {
+            splatBits += Integer.bitCount(m);
+        }
+        if (splatBits == 0) {
+            splatsVacios++;
+            return;
+        }
         // [DELTA] LUMINA 2.0 P6-bis (2026-11-18): LA DIFUSION, ANTES DEL SPLAT (que la suma).
         gi(cb);
         try (MemoryStack stack = stackPush()) {
@@ -5878,6 +5963,7 @@ public static final int ATLAS_H_TOTAL = ATLAS_H;
             for (int m : SPLAT_MASK) {
                 splatBits += Integer.bitCount(m);
             }
+            // [DELTA] LUMINA PERF (2026-12-01): ya se comprobo arriba, antes de las barreras. (o_-)
             SPLAT_PUSH.flip();
             // [DELTA] P2-fix (2026-10-20): EL PIPELINE TIENE QUE BINDearSE (si no, el dispatch corre
             // con el pipeline que quedara bindeado antes, con el descriptor set de otro => crash).
