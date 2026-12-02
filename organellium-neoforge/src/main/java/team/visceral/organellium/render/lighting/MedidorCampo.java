@@ -51,12 +51,32 @@ public final class MedidorCampo {
     public static final int SPLAT = 6;
     /** El blur del composito. (o_-) */
     public static final int BLUR = 7;
-    /** Marcar sucias las secciones al mover la caja (`markDirty*` del tick del campo). (o_-) */
-    public static final int SUCIO = 8;
+    /**
+     * [DELTA] LUMINA PERF (2026-12-02) **MARCAR SUCIO, EN TRES MOTIVOS.**
+     *
+     * <p>POR QUE SE PARTIO: la pieza unica `sucio` dio 252,97 ms en UN frame del arranque (medido,
+     * `lago-final` 11:58:35). Saber que "marcar" cuesta 253 ms no dice donde esta el arreglo: caben
+     * tres culpables muy distintos -el marco entero de la primera vez, la capa que entra al mover la
+     * caja, o la contabilidad de la cola- y cada uno se arregla de otra forma. Y si el numero sale de
+     * ESPERAR el candado que tiene el hilo del servidor (los `fill` de la escena meten miles de
+     * eventos de bloque), el arreglo no es optimizar el bucle: es no compartir el candado.</p>
+     *
+     * <p>Se miden por separado: {@link #SUCIO_TODO} (las 8.000 de la primera vez),
+     * {@link #SUCIO_MUEVE} (la capa que entra) y {@link #SUCIO_COLA} (cancelar pendientes + volcar
+     * las diferidas). {@link #SUCIO_ESPERA} es el tiempo que se pasa DENTRO del candado antes de
+     * entrar: si esa pieza se lleva el pico, el trabajo no es nuestro. (x_x)</p>
+     */
+    public static final int SUCIO_TODO = 8;
+    /** La capa que ENTRA al mover la caja (`markDirtyOnBoxMove`). (o_-) */
+    public static final int SUCIO_MUEVE = 9;
+    /** La contabilidad de la cola al moverse (`cancelarPendientesReasignados` + `volcarDiferidas`). (o_-) */
+    public static final int SUCIO_COLA = 10;
+    /** Lo que se ESPERA el candado de la cola (lo tiene el hilo del servidor con los eventos de bloque). (x_x) */
+    public static final int SUCIO_ESPERA = 11;
     /** Cuantas piezas hay. (o_-) */
-    public static final int N = 9;
+    public static final int N = 12;
     private static final String[] NOMBRE = {"grilla", "emisores", "validez", "cache", "horneado",
-        "lejos", "splat", "blur", "sucio"};
+        "lejos", "splat", "blur", "sucioTodo", "sucioMueve", "sucioCola", "sucioEspera"};
 
     /**
      * Histograma del TOTAL por frame: 0,25 ms por bin hasta 128 ms.

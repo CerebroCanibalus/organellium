@@ -1445,6 +1445,16 @@ public static final int ATLAS_H_TOTAL = ATLAS_H;
     private static final boolean[] DIRTY = new boolean[SLOTS];
 
     /**
+     * [DELTA] LUMINA PERF (2026-12-02) <b>EL BORRADOR DEL "ESTA SECCION ENTRA".</b>
+     *
+     * <p>Existe para que mover la caja recorra la cola UNA vez. Antes se llamaba a
+     * {@code removeQueueSlot(slot)} por cada seccion que entraba y cada llamada barria la cola
+     * entera: con 400 que entran y 8.000 en cola son 3,2 millones de vueltas, y cada una con dos
+     * divisiones (`ringSlot`). Solo se toca bajo `DIRTY_LOCK`. (x_x)</p>
+     */
+    private static final boolean[] ENTRAN_SLOTS = new boolean[SLOTS];
+
+    /**
      * [DELTA] P7-fix (2026-10-20): EL TOPE DE LA COLA DE HORNEADO.
      *
      * <p>SON 2 x SLOTS, no SLOTS: la cola puede tener DOS entradas del mismo slot (la de la seccion
@@ -2105,11 +2115,15 @@ public static final int ATLAS_H_TOTAL = ATLAS_H;
                 // [DELTA] LUMINA (2026-12-01): el COSTE DE MARCAR (`markDirty*` recorre la caja y
                 // consulta los sellos) va a su propia pieza del medidor. Es el candidato numero uno al
                 // tiron de "moverme entre chunks": se paga ENTERO en el frame en que la caja se mueve.
-                long tSucio = MedidorCampo.t();
+                // [DELTA] LUMINA PERF (2026-12-02): el COSTE DE MARCAR va partido en TRES motivos
+                // (ver `MedidorCampo.SUCIO_*`). La pieza unica daba 252,97 ms y no decia cual de los
+                // tres caminos pagaba el frame: marcarlo todo, la capa que entra, o la cola.
+                long tCancela = MedidorCampo.t();
                 // [DELTA] P2b-2 / S4-duodecies: LA CAJA SE MOVIO. Solo se cancelan los pendientes
                 // cuyo slot lo ocupa YA otra seccion (`cancelarPendientesReasignados`); los que
                 // siguen teniendo su tile se guardan, que por la mascara se tiraban TODOS. (x_x)
                 cancelarPendientesReasignados();
+                MedidorCampo.suma(MedidorCampo.SUCIO_COLA, tCancela);
                 int oldX = lastOriginSx;
                 int oldY = lastOriginSy;
                 int oldZ = lastOriginSz;
@@ -2122,23 +2136,27 @@ public static final int ATLAS_H_TOTAL = ATLAS_H;
                 // secciones que siguen dentro conservan su luz: solo hay que re-hornear la columna que
                 // entra (y el halo de la que sale, que es la que pierde a su vecino).
                 int marked;
+                long tMarca = MedidorCampo.t();
                 if (firstTime || rangeMoved) {
                     marked = markDirtyAllSections();
+                    MedidorCampo.suma(MedidorCampo.SUCIO_TODO, tMarca);
                 } else {
                     marked = markDirtyOnBoxMove(oldX, oldY, oldZ);
+                    MedidorCampo.suma(MedidorCampo.SUCIO_MUEVE, tMarca);
                 }
                 // [DELTA] S5-C1 (2026-11-23): ESTA es la unica causa que pide la rafaga de 128: la capa
                 // que ENTRA (su tile es de otra seccion y su mascara se apaga). Se pide por SECCIONES
                 // marcadas, no por frame: la rafaga dura exactamente lo que dura la capa. Una colada de
                 // lava NO pasa por aqui y se drena al techo estable. (⌒‿⌒)
                 rafagaRestante = Math.max(rafagaRestante, marked);
-                MedidorCampo.suma(MedidorCampo.SUCIO, tSucio);
                 // [DELTA] S5-D2 (2026-11-23): al mover la caja, las DIFERIDAS vuelven a la cola. Las
                 // que salieron de la caja se descartan en el bake (comprueba el AABB); no se queda
                 // nada colgado con coordenadas de la caja vieja. (o_-)
+                long tVolcar = MedidorCampo.t();
                 synchronized (DIRTY_LOCK) {
                     volcarDiferidas();
                 }
+                MedidorCampo.suma(MedidorCampo.SUCIO_COLA, tVolcar);
                 // [DELTA] 2026-10-19: TELEMETRIA del movimiento de caja. Es el instrumento del bug
                 // "formas de bloques que fluctuan": el ancla (VoxelOccupancyProbe) puede OSCILAR en un
                 // borde de seccion y esto se dispara por frame (256 secciones sucias cada vez). Sin esta
@@ -3035,7 +3053,13 @@ public static final int ATLAS_H_TOTAL = ATLAS_H;
             order[i] = order[best];
             order[best] = tmp;
         }
+        // [DELTA] LUMINA PERF (2026-12-02): cuanto de este bloque es ESPERAR el candado. El hilo del
+        // servidor lo toma con cada evento de bloque (los `fill` de una escena meten miles) y con la
+        // caja entera por marcar el frame puede quedarse aqui quieto: eso no se arregla optimizando
+        // el bucle, se arregla no compartiendo el candado. (x_x)
+        long tEspera = MedidorCampo.t();
         synchronized (DIRTY_LOCK) {
+            MedidorCampo.suma(MedidorCampo.SUCIO_ESPERA, tEspera);
             queueCount = 0;
             for (int i = 0; i < SLOTS; i++) {
                 DIRTY[i] = false;
@@ -3264,7 +3288,9 @@ public static final int ATLAS_H_TOTAL = ATLAS_H;
                 dist[best] = td;
             }
         }
+        long tEspera2 = MedidorCampo.t();
         synchronized (DIRTY_LOCK) {
+            MedidorCampo.suma(MedidorCampo.SUCIO_ESPERA, tEspera2);
             // [DELTA] P6 (2026-10-20): EL SCROLL DE LA MASCARA (la pieza que faltaba).
             //
             // EL ATLAS ES UN ANILLO (el "scroll"): el slot de una seccion es su posicion de MUNDO
@@ -3289,15 +3315,32 @@ public static final int ATLAS_H_TOTAL = ATLAS_H;
             // Primero se sacan las entradas que ya no estan en la caja: hornearlas es trabajo tirado
             // (el compute las descarta) y ocupan el slot del anillo de la seccion que ENTRO.
             dropStaleQueue(nx, ny, nz);
+            // [DELTA] LUMINA PERF (2026-12-02) **LA COLA SE RECORRE UNA VEZ, NO UNA POR SECCION.**
+            //
+            // MEDIDO (`lago-sucio`, 12:48:56): `sucioMueve=166,78 ms` en el frame del movimiento, y
+            // `sucioEspera` no llega ni a 0,05 ms => no era el candado, era el bucle. La version
+            // anterior llamaba a `removeQueueSlot(slot)` por seccion y cada llamada barria la cola
+            // entera con dos divisiones por entrada: 400 que entran x 8.000 en cola = 3,2 millones.
+            // Ahora se marcan los slots que entran y se compacta la cola UNA sola vez. El resultado
+            // es el MISMO (las entradas de esos slots salen y `DIRTY` se apaga), con una pasada.
+            for (int i = 0; i < n; i++) {
+                ENTRAN_SLOTS[VoxelOccupancyBuffer.ringSlot(marks[i * 3], marks[i * 3 + 1],
+                        marks[i * 3 + 2])] = true;
+            }
+            if (n > 0) {
+                sacarDeLaCola(ENTRAN_SLOTS);   // sin secciones que entran no hay nada que sacar
+            }
             for (int i = 0; i < n; i++) {
                 int wx = marks[i * 3];
                 int wy = marks[i * 3 + 1];
                 int wz = marks[i * 3 + 2];
                 int slot = VoxelOccupancyBuffer.ringSlot(wx, wy, wz);
-                // La entrada VIEJA de ese slot (la de la seccion que salio) se saca: si se dejara,
-                // la seccion que entra no se podria encolar (la bandera DIRTY sigue levantada) y su
-                // luz no se calcularia NUNCA (su tile se queda NEGRO PARA SIEMPRE).
-                removeQueueSlot(slot);
+                // La entrada VIEJA de ese slot (la de la seccion que salio) ya salio en la pasada de
+                // arriba; aqui solo se apaga la bandera del slot (que es de la seccion que salio) y se
+                // invalida el tile. Si la bandera quedara levantada, la seccion que entra no se podria
+                // encolar y su luz no se calcularia NUNCA.
+                ENTRAN_SLOTS[slot] = false;
+                DIRTY[slot] = false;
                 BAKED[slot] = false;
                 // [DELTA] S5-V6 (2026-11-23) **AQUI NO SE DIFIERE, Y ERA EL BUG DE "LA LUZ NO
                 // VUELVE".**
@@ -3408,14 +3451,23 @@ public static final int ATLAS_H_TOTAL = ATLAS_H;
      * encolar (la bandera DIRTY sigue levantada) => su tile se queda NEGRO PARA SIEMPRE (el
      * sintoma "la luz desaparece y no vuelve").
      */
-    private static void removeQueueSlot(int slot) {
+    /**
+     * [DELTA] LUMINA PERF (2026-12-02): **SACA DE LA COLA TODOS LOS SLOTS MARCADOS, EN UNA PASADA.**
+     *
+     * <p>Es el sustituto del bucle que sacaba la cola una vez POR SECCION entrante. Misma
+     * semantica (sale toda entrada cuyo slot este marcado y su `DIRTY` se apaga), pero O(queueCount)
+     * en vez de O(entrantes x queueCount). Se llama con `DIRTY_LOCK` tomado. (o_-)</p>
+     */
+    private static void sacarDeLaCola(boolean[] slots) {
         int w = 0;
         for (int i = 0; i < queueCount; i++) {
             int wx = QUEUE[i * 3];
             int wy = QUEUE[i * 3 + 1];
             int wz = QUEUE[i * 3 + 2];
-            if (VoxelOccupancyBuffer.ringSlot(wx, wy, wz) == slot) {
-                continue;                       // la entrada vieja de este slot
+            int slot = VoxelOccupancyBuffer.ringSlot(wx, wy, wz);
+            if (slots[slot]) {
+                DIRTY[slot] = false;
+                continue;
             }
             if (w != i) {
                 QUEUE[w * 3] = wx;
@@ -3425,7 +3477,6 @@ public static final int ATLAS_H_TOTAL = ATLAS_H;
             w++;
         }
         queueCount = w;
-        DIRTY[slot] = false;
     }
 
     // ------------------------------------------------------------------ [DELTA] P4: EL CACHE

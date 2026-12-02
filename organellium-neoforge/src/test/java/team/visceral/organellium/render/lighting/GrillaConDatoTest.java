@@ -188,7 +188,10 @@ class GrillaConDatoTest {
         assertTrue(probe.contains("MedidorCampo.suma(MedidorCampo.EMISORES, tEmisores);"),
                 "y el de emisores, que hace el mismo recorrido");
         String campo = leer(CAMPO);
-        for (String pieza : new String[]{"CACHE", "HORNEADO", "LEJOS", "SPLAT", "BLUR", "SUCIO"}) {
+        // [DELTA] LUMINA PERF (2026-12-02): `sucio` se partio en tres motivos + la espera del candado.
+        // La pieza unica daba 252,97 ms sin decir cual de los caminos pagaba el frame (medido).
+        for (String pieza : new String[]{"CACHE", "HORNEADO", "LEJOS", "SPLAT", "BLUR",
+                "SUCIO_TODO", "SUCIO_MUEVE", "SUCIO_COLA", "SUCIO_ESPERA"}) {
             assertTrue(campo.contains("MedidorCampo.suma(MedidorCampo." + pieza),
                     "falta la pieza " + pieza + " en el medidor: el reparto del pico quedaria "
                             + "incompleto");
