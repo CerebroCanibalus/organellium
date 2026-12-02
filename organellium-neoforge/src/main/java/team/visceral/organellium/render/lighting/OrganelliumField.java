@@ -330,6 +330,16 @@ public final class OrganelliumField {
     private static long splatsSinImagen;
 
     /**
+     * [DELTA] LUMINA PERF (2026-12-01): estado del atlas de sombra de entidades, para no borrarlo
+     * cuando ya esta vacio (ver `shadowEntities`). `sombrasVacias` cuenta los frames ahorrados. (o_-)
+     */
+    private static int sombraProyectores;
+    private static int sombraOrigenX = Integer.MIN_VALUE;
+    private static int sombraOrigenY = Integer.MIN_VALUE;
+    private static int sombraOrigenZ = Integer.MIN_VALUE;
+    private static long sombrasVacias;
+
+    /**
      * [DELTA] S4 (2026-11-20) **LA MASCARA ES DE `SLOTS` BITS, NO DE 256.**
      *
      * <p>Habia TRES arrays de 8 ints (256 bits) y un limite de 256 escrito a mano. Con la caja a
@@ -2384,7 +2394,7 @@ public static final int ATLAS_H_TOTAL = ATLAS_H;
                                 + "coalescidos={} vuelcos={} descartados={} "
                                 + "splats={} dormidos={} splatSecciones={}/" + SLOTS
                                 + " reboteRestante={} mascaraCompleta[{}] "
-                                + "atlasEntero={} transiciones[hechas={} evitadas={}] albedo={} cache={} bricks={} gi={} "
+                                + "atlasEntero={} transiciones[hechas={} evitadas={}] sombrasVacias={} albedo={} cache={} bricks={} gi={} "
                                 + "horneadoMax={}@{}ms horneadoVentana={} presupuesto={}ms "
                                 + "prioridad={} jugadorEnLaCaja=({},{},{}) validez={} diferidas={} "
                                 + "sinEmisores={} esperaMax={} dudas={} reparadas={} "
@@ -2410,7 +2420,7 @@ public static final int ATLAS_H_TOTAL = ATLAS_H;
                         coalescidos, vuelcos, descartados,
                         splats, splatsSaltados, splatBits, OrganelliumFarField.restantes(),
                         motivosMascara(),
-                        campoListo(), transicionesHechas, transicionesEvitadas, SectionAlbedo.stats()
+                        campoListo(), transicionesHechas, transicionesEvitadas, sombrasVacias, SectionAlbedo.stats()
                                 + " tinteVistos(" + SectionEmitters.tinteVistos() + ")",
                         // [DELTA] LUMINA 2.0 P2b (2026-11-18): LAS SECCIONES QUE VINIERON DEL CACHE.
                         // Sin este numero, "el cache no se nota" no distingue "no hay cache" de "hay
@@ -5564,6 +5574,32 @@ public static final int ATLAS_H_TOTAL = ATLAS_H;
         if (shadowAtlas == null || shadowPipeline == null) {
             return;
         }
+        // [DELTA] LUMINA PERF (2026-12-01) **EL ATLAS DE SOMBRA NO SE BORRA SI YA ESTA VACIO.**
+        //
+        // MEDIDO con los cinco tramos de tarjeta: el tramo `fuentes` -lo que hay entre cerrar el
+        // horneado y el compute del compuesto- se lleva 2,5-2,8 ms del frame, y este pase es lo que
+        // hay dentro. El CLEAR no distingue "no hay ninguna entidad que proyecte" de "hay 40": borra
+        // el atlas ENTERO en todos los frames (con el cubo de 4 son 67 millones de texeles, ~9 GB/s
+        // de escritura a 135 fps) para dejarlo en blanco.
+        //
+        // Condicion de salida, y por que es segura: si este frame no hay proyectores, el frame
+        // anterior tampoco, la caja no se movio y el atlas esta ya en SHADER_READ_ONLY, entonces el
+        // atlas YA ES el que toca (vacio) y nadie lo va a leer mal. El `layout` importa: el vendor NO
+        // conoce VK_IMAGE_LAYOUT_GENERAL al bindear como sampler y el cliente revienta en el primer
+        // dibujo del terreno (medido el 21-10), asi que nunca se sale dejandolo en GENERAL. (x_x)
+        int nAhora = EntityShadowSources.ENABLED ? EntityShadowSources.count() : 0;
+        boolean movido = VoxelOccupancyBuffer.originSx() != sombraOrigenX
+                || VoxelOccupancyBuffer.originSy() != sombraOrigenY
+                || VoxelOccupancyBuffer.originSz() != sombraOrigenZ;
+        if (nAhora == 0 && sombraProyectores == 0 && !movido
+                && shadowAtlas.getCurrentLayout() == VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL) {
+            sombrasVacias++;
+            return;
+        }
+        sombraProyectores = nAhora;
+        sombraOrigenX = VoxelOccupancyBuffer.originSx();
+        sombraOrigenY = VoxelOccupancyBuffer.originSy();
+        sombraOrigenZ = VoxelOccupancyBuffer.originSz();
         try (MemoryStack stack = stackPush()) {
             // [DELTA] P8-bis (2026-10-21): EL ATLAS DE SOMBRA VUELVE A GENERAL ANTES DE ESCRIBIRLO.
             //
