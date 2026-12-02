@@ -1024,6 +1024,41 @@ public static final int ATLAS_H_TOTAL = ATLAS_H;
         // o la clave vieja `organellium.light.shadow.lattice`); el valor effective lo decide
         // `LuminaConfig.lightResolution()` (que ya aplica el -D > archivo > default y recorta a 1/2/4).
         int n = team.visceral.organellium.glue.config.LuminaConfig.lightResolution();
+        // [DELTA] LUMINA PERF (2026-12-02) **EL ATLAS DE SOMBRA PEDIA 2 GB, Y EL PASE ESTA APAGADO.**
+        //
+        // MEDIDO con `[memoria]` (el inventario nuevo de arriba): con `organellium.lumina.resolution=4`
+        // (el default) el atlas salia de **46.080 x 46.080 = 2.025 MB**. La cuenta: el lado del tile es
+        // `ceil(sqrt(16N)) * 16N` (N=4 => 512) y las filas son `ceil(sqrt(SLOTS))` = 90 para la caja de
+        // 20 => 90 * 512. Con la caja vieja (256 secciones, 16 filas) eran 16 * 512 = 8.192 = 67 MB,
+        // que es lo que decia el comentario del include. Al crecer la caja, el atlas crecio SIN QUE
+        // NADIE LO MIRARA (el coste va como N^4 x filas^2) y como el pase esta APAGADO por defecto
+        // (`organellium.lumina.entityShadows=false`) no habia sintoma: solo 2 GB de VRAM reservados.
+        //
+        // DOS ARREGLOS, con el mismo dato:
+        //   1. SOMBRAS APAGADAS => atlas de 1x1 y `N = 0` en el UBO. El shader (que ya recibe N)
+        //      devuelve "sin sombra" sin tocar la imagen, asi que el tamano no importa. Ahorro: los
+        //      2.025 MB enteros.
+        //   2. SOMBRAS ENCENDIDAS => el lattice se RECORTA hasta que el atlas quepa en 8.192 px
+        //      (67 MB). Con la caja de 20 eso deja N=1 (5.760 = 33 MB): el "1 byte por 4 bloques" no
+        //      cabe en ninguna tarjeta junto a una caja de 8.000 secciones, y es mejor decirlo en el log
+        //      que pedir 2 GB y que el driver devuelva un error silencioso.
+        if (!team.visceral.organellium.render.lighting.EntityShadowSources.ENABLED) {
+            SHADOW_LATTICE = 0;                 // 0 = apagado (el shader lo lee y no muestrea)
+            SHADOW_SUB = 16;
+            SHADOW_GRID = 4;
+            SHADOW_TILE_W = 64;
+            SHADOW_TILE_H = 64;
+            SHADOW_ATLAS_W = 1;
+            SHADOW_ATLAS_H = 1;
+            SHADOW_TEXELS = 1;
+            shadowDebug = false;
+            return;
+        }
+        // El recorte: mientras el atlas pase de `SHADOW_ATLAS_MAX`, se baja el lattice (4 -> 2 -> 1).
+        int pedido = n;
+        while (n > 1 && ladoDelAtlas(n) > SHADOW_ATLAS_MAX) {
+            n /= 2;
+        }
         SHADOW_LATTICE = n;
         SHADOW_SUB = 16 * n;
         SHADOW_GRID = (int) Math.ceil(Math.sqrt(SHADOW_SUB));
@@ -1032,9 +1067,31 @@ public static final int ATLAS_H_TOTAL = ATLAS_H;
         SHADOW_ATLAS_W = SHADOW_TILES_ROW * SHADOW_TILE_W;
         SHADOW_ATLAS_H = SHADOW_TILES_ROW * SHADOW_TILE_H;
         SHADOW_TEXELS = SHADOW_ATLAS_W * SHADOW_ATLAS_H;
+        if (n != pedido) {
+            Initializer.LOGGER.warn("[OrganelliumField] sombra: lattice {} pedido NO cabe "
+                            + "({} px de lado, el tope es {}); se usa {} ({} px, {} MB)",
+                    pedido, ladoDelAtlas(pedido), SHADOW_ATLAS_MAX, n, SHADOW_ATLAS_W,
+                    (SHADOW_ATLAS_W * (long) SHADOW_ATLAS_H) / (1024 * 1024));
+        }
         // El modo debug de la sombra (instrumento): el mismo camino de lectura (el -D manda).
         shadowDebug = "true".equalsIgnoreCase(flagString("organellium.light.shadow.debug"));
     }
+
+    /**
+     * [DELTA] LUMINA PERF (2026-12-02): el lado del atlas de sombra para un lattice dado.
+     *
+     * <p>{@code filas * tile}, con {@code tile = ceil(sqrt(16N)) * 16N}. Es la MISMA cuenta que el
+     * include GLSL (`organellium_shadow.glsl`), y esta aqui para poder preguntar "cabe?" antes de
+     * crear la imagen. (o_-)</p>
+     */
+    private static int ladoDelAtlas(int n) {
+        int sub = 16 * n;
+        int grid = (int) Math.ceil(Math.sqrt(sub));
+        return SHADOW_TILES_ROW * grid * sub;
+    }
+
+    /** [DELTA] LUMINA PERF (2026-12-02): el tope de lado del atlas de sombra (8192 px = 67 MB). */
+    private static final int SHADOW_ATLAS_MAX = 8192;
 
     /**
      * [DELTA] P8-ter (2026-10-21): lee un flag de la LUZ: -D explicito, luego el archivo del
@@ -4912,6 +4969,13 @@ public static final int ATLAS_H_TOTAL = ATLAS_H;
                 .createVulkanImage();
         Initializer.LOGGER.info("[OrganelliumField] campo {}x{} ({}) listo: {} muestras, {} B, slot {}",
                 ATLAS_W, ATLAS_H, "R8G8B8A8_UINT", TOTAL_SAMPLES, BYTES, SLOT);
+        // [DELTA] LUMINA PERF (2026-12-02): EL INVENTARIO DE MEMORIA, EN EL LOG.
+        //
+        // POR QUE: el objeto del punto 4 de `lumina-rendimiento-2.md` es la MEMORIA ("que corra en PCs
+        // mucho peores"), y hasta hoy el numero que se citaba era una cuenta a mano sobre las
+        // constantes. Un presupuesto que no esta en el log no se puede vigilar: si manana una imagen
+        // nueva entra sin que nadie mire, aparece en esta linea. Se publica UNA vez, al crear el campo.
+        logMemoria();
         // [DELTA] P8-ter (2026-10-21): el nivel de la sombra (el flag `organellium.light.shadow.lattice`).
         // Se loguea SIEMPRE (no es un instrumento): es el valor con el que se creo el atlas, y sin el
         // no se puede explicar un "la sombra sale corrida" (el sintoma de un layout divergente).
@@ -4951,6 +5015,44 @@ public static final int ATLAS_H_TOTAL = ATLAS_H;
         Initializer.LOGGER.info("[OrganelliumField] flags: vecinas={} diferirAtras={}",
                 FILTRAR_VECINAS, DIFERIR_ATRAS);
         return true;
+    }
+
+    /**
+     * [DELTA] LUMINA PERF (2026-12-02) <b>LA MEMORIA DEL CAMPO, EN UNA LINEA.</b>
+     *
+     * <p><b>POR QUE EXISTE</b>: el objetivo del punto 4 es que esto quepa en PCs malos, y hasta hoy el
+     * numero era una cuenta a mano sobre las constantes. Aqui se suman las IMAGENES REALES (cada una
+     * con su ancho, alto y bytes por texel) y los arrays grandes de la CPU. Si manana entra una imagen
+     * nueva sin que nadie mire, aparece en esta linea.</p>
+     *
+     * <p><b>LO QUE SE VE CON ESTO</b>: el campo son CINCO atlas del mismo tamano (horneado, compuesto,
+     * temporal del difuminado, albedo y GI) mas el atlas de sombra. Con la caja de 20 son 5 x 131 MB =
+     * 655 MB de tarjeta, y con la de 24 son 1,13 GB. Dos de esas cinco (GI y albedo) existen por
+     * funciones que estan APAGADAS por defecto: la GI y el rebote fino. (x_x)</p>
+     */
+    private static void logMemoria() {
+        long gpuCampo = mb(image) + mb(composite) + mb(blurImage) + mb(albedoImage) + mb(giImage);
+        long gpuSombra = mb(shadowAtlas);
+        long heap = SectionAlbedo.BYTES + VoxelOccupancyBuffer.BYTES + SectionEmitters.BYTES;
+        Initializer.LOGGER.info("[memoria] LUMINA caja={} ({} secciones): campo={} MB "
+                        + "compuesto={} MB temporal={} MB albedo={} MB gi={} MB (2 apagadas por defecto: gi y rebote) "
+                        + "sombra={} MB | GPU total={} MB | heap: albedoCP={} MB grilla={} MB emisores={} MB = {} MB",
+                BOX_X, SLOTS, MB(image), MB(composite), MB(blurImage), MB(albedoImage), MB(giImage),
+                MB(shadowAtlas), MBf(gpuCampo + gpuSombra), MBf(SectionAlbedo.BYTES),
+                MBf(VoxelOccupancyBuffer.BYTES), MBf(SectionEmitters.BYTES), MBf(heap));
+    }
+
+    /** Bytes reales de una imagen del campo (0 si no existe todavia). (o_-) */
+    private static long mb(VulkanImage img) {
+        return img == null ? 0L : (long) img.width * img.height * img.formatSize;
+    }
+
+    private static String MB(VulkanImage img) {
+        return MBf(mb(img));
+    }
+
+    private static String MBf(long bytes) {
+        return String.format(java.util.Locale.ROOT, "%.2f", bytes / (1024.0 * 1024.0));
     }
 
     /**
