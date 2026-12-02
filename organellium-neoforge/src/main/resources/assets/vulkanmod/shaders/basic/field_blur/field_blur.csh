@@ -57,6 +57,22 @@ void main() {
         return;
     }
 
+    // [DELTA] LUMINA PERF (2026-12-02): **LA MASCARA SE MIRA ANTES DE LEER EL TEXEL.**
+    //
+    // MEDIDO: el `imageLoad` estaba ANTES del test de la mascara, asi que cada frame se leian los
+    // 32,7 millones de texeles del atlas (131 MB por pasada, dos pasadas) para luego devolver el
+    // 99,9 % sin tocarlos. En regimen la mascara tiene OCHO tiles de 8.000 (`splatSecciones=8/8000`):
+    // el trabajo util es 2.048 pixeles. En una GPU de 100 GB/s eso eran ~5 ms por frame tirados.
+    //
+    // El tile y la muestra no necesitan la imagen (son aritmetica de la coordenada), asi que el test
+    // se puede hacer primero. El decode es el MISMO de abajo; no cambia ni un valor. (o_-)
+    int tileX0 = p.x / TILE_W;
+    int tileY0 = p.y / TILE_H;
+    int slot0 = tileY0 * TILES_PER_ROW + tileX0;
+    if ((pc.mask[slot0 >> 5] & (1u << (slot0 & 31u))) == 0u) {
+        return;                       // el splat no recompuso este tile => no se difumina
+    }
+
     uvec4 centro = imageLoad(srcField, p);
 
     // El tile y la muestra dentro de el (el decode espejo del horneado).
