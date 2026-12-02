@@ -1835,11 +1835,29 @@ public static final int ATLAS_H_TOTAL = ATLAS_H;
      * @param dynSources cuantas fuentes dinamicas hay este frame (0 = ninguna).
      * @param camX la posicion de la camara en el mundo.
      */
+    /**
+     * [DELTA] LUMINA PERF (2026-12-01): MARCA DE TARJETA dentro del campo (ver `FrameTimer.MARCAS`).
+     *
+     * <p>Se llama SIEMPRE, corra o no el pase: una marca que falta tumba la lectura de las ocho. Un
+     * tramo de 0,00 ms no es un error, es la verdad (ese pase no corrio). (o_-)</p>
+     */
+    private static void marcaGpu(VkCommandBuffer cb, int marca) {
+        if (cb == null) {
+            return;
+        }
+        net.vulkanmod.vulkan.FrameTimer t = net.vulkanmod.vulkan.FrameTimer.instance();
+        if (t != null) {
+            t.cmdMarca(cb, net.vulkanmod.vulkan.Renderer.getCurrentFrame(), marca);
+        }
+    }
+
     public static void tick(VkCommandBuffer cb, int dynSources, double camX, double camY, double camZ,
                             float lx, float ly, float lz) {
         if (!ENABLED || cb == null) {
             return;
         }
+        // [DELTA] LUMINA PERF (2026-12-01): entrada del reparto de la TARJETA (ver `FrameTimer.MARCAS`). (o_-)
+        marcaGpu(cb, net.vulkanmod.vulkan.FrameTimer.M_ENTRADA);
         // [DELTA] S5-D2 (2026-11-23): la camara y la mirada del frame. Se guardan aqui porque
         // `pushDirty` (que puede llegar desde el mixin de cambio de bloque) no las tiene. Al girar
         // mas de ~25 grados, las secciones DIFERIDAS vuelven a la cola: lo de atras se hornea cuando
@@ -1963,6 +1981,9 @@ public static final int ATLAS_H_TOTAL = ATLAS_H;
             java.util.Arrays.fill(SPLAT_MASK, 0);
             long tHorneado = MedidorCampo.t();
             bake(cb, range);
+            // [DELTA] LUMINA PERF (2026-12-01): marca de TARJETA al cerrar el horneado. INCONDICIONAL:
+            // una marca que falta tumba la lectura de las ocho (ver `FrameTimer.MARCAS`). (o_-)
+            marcaGpu(cb, net.vulkanmod.vulkan.FrameTimer.M_HORNEADO);
             MedidorCampo.suma(MedidorCampo.HORNEADO, tHorneado);
             team.visceral.organellium.render.sonda.Perfil.suma(
                     team.visceral.organellium.render.sonda.Perfil.HORNEADO, tHorneado);
@@ -2110,6 +2131,11 @@ public static final int ATLAS_H_TOTAL = ATLAS_H;
                     && OrganelliumFarField.estable();
             if (dormir) {
                 splatsSaltados++;
+                // [DELTA] LUMINA PERF (2026-12-01): el pase no corrio, pero las DOS marcas se escriben
+                // igual: el tramo sale ~0, que es la verdad (no hubo trabajo). Si se saltaran, la
+                // lectura de las ocho fallaria y se perderia la medida de TODOS los tramos. (x_x)
+                marcaGpu(cb, net.vulkanmod.vulkan.FrameTimer.M_SPLAT);
+                marcaGpu(cb, net.vulkanmod.vulkan.FrameTimer.M_BLUR);
             } else {
                 if (giVivo) {
                     giFramesRestantes--;
@@ -2131,12 +2157,16 @@ public static final int ATLAS_H_TOTAL = ATLAS_H;
                 lastSplatFirma = (dynSources == 0) ? lastSplatFirma : DynLightSplatSources.firma();
                 long tSplat = MedidorCampo.t();
                 splat(cb, dynSources);
+                // [DELTA] LUMINA PERF (2026-12-01): marca de TARJETA al cerrar el splat. (o_-)
+                marcaGpu(cb, net.vulkanmod.vulkan.FrameTimer.M_SPLAT);
                 MedidorCampo.suma(MedidorCampo.SPLAT, tSplat);
                 team.visceral.organellium.render.sonda.Perfil.suma(
                         team.visceral.organellium.render.sonda.Perfil.SPLAT, tSplat);
                 // [DELTA] (2026-11-14) EL DIFUMINADO DEL COMPOSITO: la sombra suave (y el borde del charco).
                 long tBlur = MedidorCampo.t();
                 blur(cb);
+                // [DELTA] LUMINA PERF (2026-12-01): marca de TARJETA al cerrar el difuminado. (o_-)
+                marcaGpu(cb, net.vulkanmod.vulkan.FrameTimer.M_BLUR);
                 MedidorCampo.suma(MedidorCampo.BLUR, tBlur);
                 team.visceral.organellium.render.sonda.Perfil.suma(
                         team.visceral.organellium.render.sonda.Perfil.BLUR, tBlur);
@@ -2196,6 +2226,10 @@ public static final int ATLAS_H_TOTAL = ATLAS_H;
             if (!dormir && BrickAtlasGpu.activo()) {
                 repartirBricks(cb);
             }
+            // [DELTA] LUMINA PERF (2026-12-01): fin del reparto de la TARJETA dentro del campo, FUERA
+            // del `if` de los bricks: con la feature apagada (el default) esa marca no se escribia
+            // NUNCA y la lectura de las ocho fallaba entera (`n/a` en todo). (x_x)
+            marcaGpu(cb, net.vulkanmod.vulkan.FrameTimer.M_FIN_CAMPO);
             if (shadowAtlas != null) {
                 VTextureSelector.bindOwnedTexture(SLOT_SHADOW, shadowAtlas);
             }
