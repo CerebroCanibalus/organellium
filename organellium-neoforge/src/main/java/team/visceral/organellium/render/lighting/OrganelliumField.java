@@ -2057,6 +2057,11 @@ public static final int ATLAS_H_TOTAL = ATLAS_H;
             // AHORA: se recalcula cuando el MUNDO cambia de verdad (un emisor nuevo, un bloque
             // colocado/roto) o cuando la caja se mueve (las celdas son de mundo).
             boolean worldChanged = (worldVersion != lastFarVersion);
+            // [DELTA] LUMINA PERF (2026-12-01): ¿la luz lejana puede cambiar el compuesto? Con la cola
+            // apagada (default desde 01-12) sus DOS pesos son 0, asi que no. Y entonces un cambio de
+            // mundo no justifica recomponer nada: el horneado ya marca sus secciones. (o_-)
+            final boolean FAR_APORTA = OrganelliumFarField.K_FAR > 0.0f
+                    || OrganelliumFarField.BOUNCE_SCALE > 0.0f;
             // [DELTA] P3-fix: la mascara de tiles validos se sube ANTES de que la lean el far tier y
             // el composito (los dos la necesitan). Va fuera del `if` del far tier porque el composito
             // la usa siempre.
@@ -2093,7 +2098,13 @@ public static final int ATLAS_H_TOTAL = ATLAS_H;
                 // [DELTA] P7.4 (2026-10-20): EL REBOTE corre TODOS los frames (es lo que acumula los
                 // saltos: cada frame la luz recorre una celda mas => los rebotes de 2, 3 y 4 saltos
                 // salen gratis, con un frame de retardo por salto, que es el retardo que aceptamos).
-                OrganelliumFarField.updateBounce(cb);
+                // [DELTA] LUMINA PERF (2026-12-01): EL REBOTE NO CORRE SI NO APORTA. Corre todos los
+                // frames por diseno (acumula un salto de luz por frame), pero con la cola apagada su
+                // peso es 0: sigue haciendo el pase sobre las 8.192 celdas para sumar CERO. MEDIDO:
+                // con la mascara ya arreglada, este tramo es lo que quedaba de los 3 ms. (x_x)
+                if (FAR_APORTA) {
+                    OrganelliumFarField.updateBounce(cb);
+                }
                 // [DELTA] S4-ter (2026-11-20) LA TELEMETRIA DEL FAR TIER, CADA 3 s.
                 //
                 // POR QUE: el `gathers=1` que se veia era el del PRIMER tick (esa linea se imprime una
@@ -2137,6 +2148,15 @@ public static final int ATLAS_H_TOTAL = ATLAS_H;
                         Initializer.LOGGER.info(sb.toString());
                     }
                 }
+            }
+            // [DELTA] LUMINA PERF (2026-12-01): la version se pone al dia cuando el far NO APORTA.
+            // No basta con `!ENABLED` (que es "motor encendido", no "el jugador lo quiere"): con la
+            // cola apagada `K_FAR` y `BOUNCE_SCALE` valen 0 y el splat no suma NADA de esa fuente,
+            // asi que un cambio de mundo no cambia el compuesto. Antes la marca solo se ponia al dia
+            // en un gather (5/s) y entre medias `worldChanged` era true en TODOS los frames. (x_x)
+            if (!OrganelliumFarField.ENABLED
+                    || (OrganelliumFarField.K_FAR <= 0.0f && OrganelliumFarField.BOUNCE_SCALE <= 0.0f)) {
+                lastFarVersion = worldVersion;
             }
             team.visceral.organellium.render.sonda.Perfil.suma(
                     team.visceral.organellium.render.sonda.Perfil.LEJOS, tLejos);
@@ -2206,7 +2226,10 @@ public static final int ATLAS_H_TOTAL = ATLAS_H;
                     mascaraCompleta(1);
                 } else if (firstTime) {
                     mascaraCompleta(2);
-                } else if (worldChanged) {
+                } else if (worldChanged && FAR_APORTA) {
+                    // [DELTA] LUMINA PERF (2026-12-01): solo si la luz lejana APORTA. Con la cola
+                    // apagada (K_FAR y BOUNCE_SCALE a 0, el default) un cambio de mundo no cambia el
+                    // compuesto: llenar la mascara era pagar 8.000 secciones por nada. (x_x)
                     mascaraCompleta(3);
                 } else if (cachedCount > cachedBefore) {
                     mascaraCompleta(4);
@@ -2214,7 +2237,8 @@ public static final int ATLAS_H_TOTAL = ATLAS_H;
                     mascaraCompleta(5);
                 } else if (enCaliente) {
                     mascaraCompleta(6);
-                } else if (!OrganelliumFarField.estable()) {
+                } else if (!OrganelliumFarField.estable() && FAR_APORTA) {
+                    // y el rebote sin asentar es lo mismo: si su peso es 0, no hay nada que esperar.
                     mascaraCompleta(7);
                 }
                 lastSplatFirma = (dynSources == 0) ? lastSplatFirma : DynLightSplatSources.firma();
@@ -2339,7 +2363,7 @@ public static final int ATLAS_H_TOTAL = ATLAS_H;
                                 + "grillaBuilds={} grillaEvic={} grillaBudget={} sinCertificado={} grillaFaltan={} "
                                 + "coalescidos={} vuelcos={} descartados={} "
                                 + "splats={} dormidos={} splatSecciones={}/" + SLOTS
-                                + " reboteRestante={} mascaraCompleta[{}] {} "
+                                + " reboteRestante={} mascaraCompleta[{}] "
                                 + "atlasEntero={} albedo={} cache={} bricks={} gi={} "
                                 + "horneadoMax={}@{}ms horneadoVentana={} presupuesto={}ms "
                                 + "prioridad={} jugadorEnLaCaja=({},{},{}) validez={} diferidas={} "
