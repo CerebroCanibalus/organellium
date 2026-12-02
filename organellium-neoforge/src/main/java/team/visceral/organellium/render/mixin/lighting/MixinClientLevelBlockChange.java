@@ -66,6 +66,9 @@ public class MixinClientLevelBlockChange {
      */
     @Inject(method = "setServerVerifiedBlockState", at = @At("HEAD"))
     private void organellium$blockChanged(BlockPos pos, BlockState state, int flags, CallbackInfo ci) {
-        OrganelliumField.noteBlockChange(pos.getX(), pos.getY(), pos.getZ());
+        // [DELTA] LUMINA PERF (2026-12-02): en HEAD el estado VIEJO todavia esta en el mundo, asi que
+        // aqui se puede comparar. El fuego envejece y la lava cambia de nivel sin cambiar de luz:
+        // esos cambios ya no marcan 27 secciones sucias (medido: eran el 68 % del frame de tarjeta). (o_-)
+        OrganelliumField.noteBlockChange((ClientLevel) (Object) this, pos, state);
     }
 }

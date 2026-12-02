@@ -722,6 +722,29 @@ public final class OrganelliumField {
             Integer.getInteger("organellium.light.field.bakeMaxCola", 1024);
 
     /**
+     * [DELTA] LUMINA PERF (2026-12-02): **EL TOPE DEL HORNEADO, MEDIDO EN LA TARJETA Y NO EN LA CPU.**
+     *
+     * <p>MEDIDO (`build/perfil/fuego-ab.log`, 01:21:45-01:21:59, 441 bloques de fuego densos, tope
+     * en 8 secciones/frame): el tramo de TARJETA del horneado valio 3,62 -&gt; 9,96 -&gt; 28,18 -&gt;
+     * 64,98 ms y el frame entero 75,83 ms (13 fps). El reloj que racionaba era
+     * {@code System.nanoTime()} del ENCOLADO: esas 8 secciones cuestan 0,07 ms de CPU y 65 ms de
+     * GPU (unos 8 ms POR SECCION con 64 emisores dentro). O sea: el presupuesto medía lo unico que
+     * no era el coste. (x_x)</p>
+     *
+     * <p>Ahora el tope mira tambien el TRAMO REAL del frame anterior
+     * ({@link net.vulkanmod.vulkan.FrameTimer#tramosCampo()}, de la marca de entrada a la del
+     * horneado, que es el primer pase del frame) y recorta las secciones por frame para caber en
+     * {@link #BAKE_GPU_MS}. Nunca baja de 1: la cola avanza siempre, aunque sea despacio.</p>
+     */
+    private static final double BAKE_GPU_MS =
+            Double.parseDouble(System.getProperty("organellium.light.field.bakeGpuMs", "1.5"));
+
+    /** Coste medido por seccion en la tarjeta (media movil). -1 = sin medida todavia. (o_-) */
+    private static double msSeccionGpu = -1;
+    /** Secciones que se hornearon en el frame anterior (denominador del tramo). (o_-) */
+    private static int seccionesUltimoFrame;
+
+    /**
      * [DELTA] S5-C1: LA POLITICA DEL PRESUPUESTO, en una funcion PURA (se prueba sin GPU).
      *
      * <p>Se hornea hasta {@code maxRafaga} mientras quede capa que entro; si no, hasta
@@ -747,6 +770,48 @@ public final class OrganelliumField {
             return Math.min(pendientes, maxEstable);
         }
         return Math.min(pendientes, bakesPorFrame);
+    }
+
+    /**
+     * [DELTA] LUMINA PERF (2026-12-02): CUANTAS SECCIONES CABEN EN LA TARJETA. Funcion PURA: la
+     * puerta se prueba sin GPU (`CabeEnLaTarjetaTest`).
+     *
+     * <p>El tramo del frame anterior dice lo que costo hornear {@code secciones}. Con el objetivo en
+     * ms, el tope es el cociente, y NUNCA por debajo de 1: dejar la cola a cero seria peor (las
+     * secciones se quedan con luz vieja para siempre). (o_-)</p>
+     */
+    public static int cabeEnLaTarjeta(int actual, double msTramo, int secciones, double objetivoMs) {
+        if (actual < 1 || secciones <= 0 || msTramo <= 0 || objetivoMs <= 0) {
+            return actual;
+        }
+        double porSeccion = msTramo / secciones;
+        if (porSeccion <= 0) {
+            return actual;
+        }
+        int cabe = (int) Math.floor(objetivoMs / porSeccion);
+        if (cabe < 1) {
+            cabe = 1;
+        }
+        return Math.min(actual, cabe);
+    }
+
+    /**
+     * [DELTA] LUMINA PERF (2026-12-02): lee el tramo del horneado del frame anterior y recorta el
+     * tope si la tarjeta no da. Sin tramo (campo dormido, marcas incompletas) no toca nada. (o_-)
+     */
+    private static int ajustarPorTarjeta(int budget) {
+        double[] tramos = net.vulkanmod.vulkan.FrameTimer.tramosCampo();
+        if (tramos == null || tramos.length < 1 || seccionesUltimoFrame <= 0) {
+            return budget;
+        }
+        double ms = tramos[0];                    // entrada del frame -> marca del horneado
+        if (ms <= 0) {
+            return budget;
+        }
+        double porSeccion = ms / seccionesUltimoFrame;
+        msSeccionGpu = (msSeccionGpu < 0) ? porSeccion : (msSeccionGpu * 0.5 + porSeccion * 0.5);
+        return cabeEnLaTarjeta(budget, msSeccionGpu * seccionesUltimoFrame, seccionesUltimoFrame,
+                BAKE_GPU_MS);
     }
 
     /**
@@ -1820,6 +1885,29 @@ public static final int ATLAS_H_TOTAL = ATLAS_H;
     private static final long[] SLOT_MS = new long[VoxelOccupancyBuffer.SLOTS];
     /** Cuantos cambios de bloque se acumularon en la ventana (telemetria). (o_-) */
     private static long coalescidos;
+
+    /**
+     * [DELTA] LUMINA PERF (2026-12-02): **CAMBIOS QUE NO TOCAN LA LUZ Y AUN ASI LA REHORNEABAN.**
+     *
+     * <p>MEDIDO en la partida del General (`run-client.log`, 00:39-00:40, con 3.361 emisores de
+     * fuego y lava): los tramos de TARJETA del campo dieron `horneado=3,66  fuentes=1,20
+     * splat=1,04  blur=2,55 ms` (p50) = 8,87 ms sobre un frame de 13,45 ms: el 68 % del frame era
+     * el campo, y el horneado no bajaba nunca porque la cola no se vaciaba (`pendientes=1.436..
+     * 1.749` con el tope en 8 secciones/frame).</p>
+     *
+     * <p>LA CAUSA: el fuego y la lava CAMBIAN DE ESTADO SIN CAMBIAR DE LUZ. Un bloque de fuego
+     * envejece (`age` 0..15), la lava cambia de nivel, el trigo crece: cada uno de esos cambios
+     * llega al cliente por `setServerVerifiedBlockState` y se trataba como si la luz hubiera
+     * cambiado =&gt; 27 secciones sucias (la seccion y su halo) y dos relecturas de 4.096 bloques.
+     * Con 3.000 bloques ardiendo eso es un chorro continuo que el tope de 8 no alcanza.</p>
+     *
+     * <p>LA REGLA (exacta, no una aproximacion): la luz del campo es funcion de (a) lo que EMITE el
+     * bloque, (b) lo que OCLUYE y (c) el albedo del rebote. Si `getLightEmission()` y
+     * {@link VoxelOccupancy#codigoDe} no cambian -y el rebote esta apagado, que es el default- el
+     * horneado daria BIT A BIT el mismo resultado. Saltarselo no es "no actualizar la luz": es no
+     * rehornear algo que ya esta bien. (o_-)</p>
+     */
+    private static long neutros;
     // [DELTA] S5-V43 (2026-11-24) **EL CAMBIO ACUMULADO SE VUELCA O SE PIERDE.**
     //
     // MEDIDO en la escena `estres`: la mitad de las secciones quedaba con el tile NEGRO
@@ -2392,11 +2480,11 @@ public static final int ATLAS_H_TOTAL = ATLAS_H;
                                 + "seccionesViejas={} tilesValidos={} hornados={} pendientes={} "
                                 + "apagados={} huerfanos={} grillaRefrescos={} grillaCambios={} "
                                 + "grillaBuilds={} grillaEvic={} grillaBudget={} sinCertificado={} grillaFaltan={} "
-                                + "coalescidos={} vuelcos={} descartados={} "
+                                + "coalescidos={} neutros={} vuelcos={} descartados={} "
                                 + "splats={} dormidos={} splatSecciones={}/" + SLOTS
                                 + " reboteRestante={} mascaraCompleta[{}] "
                                 + "atlasEntero={} transiciones[hechas={} evitadas={}] sombrasVacias={} albedo={} cache={} bricks={} gi={} "
-                                + "horneadoMax={}@{}ms horneadoVentana={} presupuesto={}ms "
+                                + "horneadoMax={}@{}ms horneadoVentana={} presupuesto={}ms tarjeta={}ms/s "
                                 + "prioridad={} jugadorEnLaCaja=({},{},{}) validez={} diferidas={} "
                                 + "sinEmisores={} esperaMax={} dudas={} reparadas={} "
                                 + "sinGrillaHornado={} datosTardios={} "
@@ -2418,7 +2506,7 @@ public static final int ATLAS_H_TOTAL = ATLAS_H;
                         VoxelOccupancy.builds(), VoxelOccupancy.evictions(),
                         VoxelOccupancy.budgetEfectivo(), VoxelOccupancyBuffer.certificadosSinDato(),
                         VoxelOccupancyBuffer.faltantes(),
-                        coalescidos, vuelcos, descartados,
+                        coalescidos, neutros, vuelcos, descartados,
                         splats, splatsSaltados, splatBits, OrganelliumFarField.restantes(),
                         motivosMascara(),
                         campoListo(), transicionesHechas, transicionesEvitadas, sombrasVacias, SectionAlbedo.stats()
@@ -2447,6 +2535,7 @@ public static final int ATLAS_H_TOTAL = ATLAS_H;
                         // proposito: el orden de los argumentos de un log de 30 numeros se rompe solo.
                         bakesMaxImp, String.format(java.util.Locale.ROOT, "%.2f", msMaxImp),
                         bakesImp, String.format(java.util.Locale.ROOT, "%.1f", bakeMsActual),
+                        String.format(java.util.Locale.ROOT, "%.2f", msSeccionGpu),
                         PRIORIDAD_CERCANIA ? "cerca" : "lifo",
                         pxs - VoxelOccupancyBuffer.originSx(),
                         pys - VoxelOccupancyBuffer.originSy(),
@@ -2491,6 +2580,57 @@ public static final int ATLAS_H_TOTAL = ATLAS_H;
             team.visceral.organellium.render.sonda.Perfil.suma(
                     team.visceral.organellium.render.sonda.Perfil.CAMPO, tPerfil);
         }
+    }
+
+    /**
+     * [DELTA] LUMINA PERF (2026-12-02): EL CAMBIO CON SU ESTADO VIEJO *Y* EL NUEVO, PARA PODER
+     * DECIDIR SI TOCA LA LUZ.
+     *
+     * <p>Ver {@link #neutros}. Se llama desde `ClientLevel.setServerVerifiedBlockState` en HEAD, que
+     * es el unico punto donde el estado VIEJO todavia esta en el mundo (despues ya no existe).</p>
+     */
+    public static void noteBlockChange(LevelReader level, net.minecraft.core.BlockPos pos,
+                                       net.minecraft.world.level.block.state.BlockState nuevo) {
+        if (!ENABLED || level == null || pos == null || nuevo == null) {
+            return;
+        }
+        net.minecraft.world.level.block.state.BlockState viejo = level.getBlockState(pos);
+        if (laLuzNoCambia(viejo, nuevo, level, pos)) {
+            neutros++;
+            return;                       // la luz ya es la que va a quedar: no hay nada que rehornear
+        }
+        noteBlockChange(pos.getX(), pos.getY(), pos.getZ());
+    }
+
+    /**
+     * [DELTA] LUMINA PERF (2026-12-02): "ESTE CAMBIO NO PUEDE MOVER LA LUZ". Funcion PURA (salvo la
+     * cache por estado de {@link VoxelOccupancy}), para poder fijarla en un test.
+     *
+     * <p>Las tres cosas que el horneado lee de un bloque: lo que emite, lo que ocluye y (solo con el
+     * rebote encendido) su albedo. Si las tres son iguales, el resultado del horneado es el mismo y
+     * marcarlo sucio es trabajo tirado. (o_-)</p>
+     */
+    public static boolean laLuzNoCambia(net.minecraft.world.level.block.state.BlockState viejo,
+                                        net.minecraft.world.level.block.state.BlockState nuevo,
+                                        LevelReader level, net.minecraft.core.BlockPos pos) {
+        if (viejo == nuevo) {
+            return true;
+        }
+        if (viejo.getBlock() != nuevo.getBlock()) {
+            // OTRO BLOQUE = otro EMISOR aunque la emision coincida (glowstone y linterna marina dan
+            // 15 y no tienen el mismo color): que lo decida el horneado y no una tabla. (o_-)
+            return false;
+        }
+        if (viejo.getLightEmission() != nuevo.getLightEmission()) {
+            return false;                 // se encendio o se apago algo (antorcha, horno, lava, fuego)
+        }
+        if (VoxelOccupancy.codigoDe(viejo, level, pos.getX(), pos.getY(), pos.getZ())
+                != VoxelOccupancy.codigoDe(nuevo, level, pos.getX(), pos.getY(), pos.getZ())) {
+            return false;                 // cambio lo que TAPA (muro, cristal, agua, losa)
+        }
+        // El rebote (GI) mira el ALBEDO. Con el apagado -el default- no entra en la cuenta; si se
+        // enciende, un cambio de color sin cambio de emision TAMBIEN cambia la luz que se ve.
+        return !GI_ENABLED || viejo.getMapColor(level, pos) == nuevo.getMapColor(level, pos);
     }
 
     /**
@@ -5207,6 +5347,9 @@ public static final int ATLAS_H_TOTAL = ATLAS_H;
             // `markDirtyOnBoxMove`; una cola de mundo se drena a `BAKE_MAX_ESTABLE`. (⌒‿⌒)
             budget = presupuestoDeFrame(pending(), rafagaRestante, BAKES_PER_FRAME, BAKE_MAX,
                     BAKE_MAX_ESTABLE, BAKE_MAX_COLA);
+            // [DELTA] LUMINA PERF (2026-12-02): y el tope de la TARJETA, que es el que manda con
+            // fuego denso (8 secciones = 65 ms medidos; ver `BAKE_GPU_MS`). (x_x)
+            budget = ajustarPorTarjeta(budget);
             // [DELTA] S5-C3 (2026-11-23): con MUCHAS luces la cola no se vacia con 2 ms; la
             // histeresis sube el techo mientras la cola siga alta y lo devuelve cuando se calma.
             bakeMsActual = ajustarPresupuesto(bakeMsActual, pending(), BAKE_BUDGET_MS,
@@ -5529,6 +5672,8 @@ public static final int ATLAS_H_TOTAL = ATLAS_H;
             // por encima del techo", asi que hay que publicar lo que de verdad costo: bakes del frame,
             // ms del frame y el peor de la ventana de telemetria.
             double msFrame = (System.nanoTime() - bakeInicioNs) / 1_000_000.0;
+            // [DELTA] LUMINA PERF (2026-12-02): el denominador del tramo de tarjeta del proximo frame.
+            seccionesUltimoFrame = bakesEsteFrame;
             if (bakesEsteFrame > bakesVentanaMax) {
                 bakesVentanaMax = bakesEsteFrame;
                 bakeMsVentanaMax = msFrame;
