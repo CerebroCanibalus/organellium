@@ -12,10 +12,20 @@
 
 layout (local_size_x = 64) in;
 
-// 256 slots x 128 uint32. El 256 esta HARDCODEADO a proposito: la alternativa es un push constant, y
-// el layout del pipeline es una API que no se puede verificar sin otra corrida. A cambio, Java
-// ASSERTA que su SLOTS vale 256 (si alguien cambia la caja, el build lo dice -- ver VoxelOccupancyProbe).
-const uint SLOTS = 8000u;   // [DELTA] S5-L128: BOX 20x20x20 (VoxelOccupancyProbe lo asserta)
+// [DELTA] LUMINA PERF (2026-12-02): EL SLOTS VIENE DEL MISMO DEFINE QUE EL RESTO DEL CAMPO.
+// Antes estaba cableado a 8000 y `VoxelOccupancyProbe` lanzaba si la caja cambiaba ("fallar fuerte y
+// temprano"): el precio era que la sonda NO se podia usar con cajas de 16 o 24. Ahora deriva del
+// define que inyecta Java (`VoxelOccupancyBuffer.definesDeCaja`), igual que el atlas.
+#ifndef ORG_CAJA_X
+#define ORG_CAJA_X 20
+#endif
+#ifndef ORG_CAJA_Y
+#define ORG_CAJA_Y 20
+#endif
+#ifndef ORG_CAJA_Z
+#define ORG_CAJA_Z 20
+#endif
+const uint SLOTS = uint(ORG_CAJA_X * ORG_CAJA_Y * ORG_CAJA_Z);
 // [DELTA] (2026-11-14) 256 palabras por slot (2 bits por voxel), no 128. El probe sigue siendo
 // generico (suma, popcount y palabras no cero), asi que el checksum de la CPU solo tiene que
 // recorrer el MISMO numero de palabras: `VoxelOccupancyBuffer.checksum`.

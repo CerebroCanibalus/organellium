@@ -429,13 +429,9 @@ public final class VoxelOccupancyProbe {
             return false;
         }
         try {
-            if (VoxelOccupancyBuffer.SLOTS != 8000) {
-                // [DELTA] S5-L128: el shader hardcodea SLOTS=4096 (BOX 16x16x16). Si la caja cambia,
-                // hay que cambiarlo en los DOS lados; fallar fuerte y temprano es mejor que leer fuera
-                // de rango en silencio. (o_-)
-                throw new IllegalStateException("SLOTS=" + VoxelOccupancyBuffer.SLOTS
-                        + " pero occupancy_probe.csh hardcodea 8000");
-            }
+            // [DELTA] LUMINA PERF (2026-12-02): el throw del 8000 se va con el espejo. El shader ya
+            // deriva SLOTS del MISMO define que Java (`ORG_CAJA_*`), asi que la discrepancia es
+            // imposible por construccion y la sonda funciona con cajas de 16, 20 y 24. (o_-)
             pipeline = new ComputePipeline("basic/occupancy_probe/occupancy_probe",
                     new int[]{VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER},
                     0);

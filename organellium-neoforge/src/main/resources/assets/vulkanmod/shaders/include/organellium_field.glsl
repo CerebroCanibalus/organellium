@@ -53,9 +53,24 @@
 // distancia caian en el mismo tile => luz de otra seccion). Sintoma medido: R=0 en el instrumento para
 // todo lo que estuviera a mas de 64 bloques del origen en Y, con el atlas correcto. La puerta
 // `SinEscaleraTest.losCuatroEspejosDeLaCajaDicenElMismoNumero` ahora compara ESTE fichero tambien. (x_x)
-const int ORG_BOX_X = 20;
-const int ORG_BOX_Y = 20;
-const int ORG_BOX_Z = 20;
+// [DELTA] LUMINA PERF (2026-12-02): **EL NUMERO YA NO SE ESCRIBE AQUI.** El valor llega como
+// `ORG_CAJA_*` desde Java (`VoxelOccupancyBuffer.definesDeCaja`) y estos nombres son un ALIAS del
+// mismo define que usa el atlas. Antes eran dos copias del mismo 20 y ya se pago una vez: al subir
+// `BOX_Y` 4->16 se cambio el del atlas y no este, y la luz salia de otra seccion. Con un solo define
+// ese fallo deja de ser posible. El `#ifndef` es la reserva para las compilaciones que no pasan por el
+// motor (los tests de SPIR-V). (^_^)
+#ifndef ORG_CAJA_X
+#define ORG_CAJA_X 20
+#endif
+#ifndef ORG_CAJA_Y
+#define ORG_CAJA_Y 20
+#endif
+#ifndef ORG_CAJA_Z
+#define ORG_CAJA_Z 20
+#endif
+const int ORG_BOX_X = ORG_CAJA_X;
+const int ORG_BOX_Y = ORG_CAJA_Y;
+const int ORG_BOX_Z = ORG_CAJA_Z;
 
 // [DELTA] (2026-11-14) LA RESOLUCION DEL CAMPO: 16 muestras por eje de seccion = **1 muestra por
 // bloque**. Antes eran 8 (1 cada 2 bloques). El paso entre muestras es `SAMPLE_STEP` bloques y el

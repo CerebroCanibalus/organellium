@@ -212,8 +212,16 @@ class SinEscaleraTest {
                 "SHADOW_TILES_ROW tiene que ser ceil(sqrt(SLOTS))");
 
         String atlas = leer(SHADERS.resolve("include/organellium_atlas.glsl"));
-        assertTrue(atlas.contains("const int SHADOW_TILES_ROW = " + filas + ";"),
-                "el shader dice otra cosa que Java: `slot / SHADOW_TILES_ROW` leeria fuera del atlas");
+        // [DELTA] LUMINA PERF (2026-12-02): las filas del atlas de sombra ya no son un literal: el
+        // shader deriva de `ORG_SOMBRA_FILAS` (lo inyecta Java) y la reserva tiene que decir lo mismo
+        // que `SHADOW_TILES_ROW`. Con la caja a 24 son 118: si el shader se quedara en 90, cada seccion
+        // leeria la sombra de otra.
+        assertTrue(atlas.contains("const int SHADOW_TILES_ROW = ORG_SOMBRA_FILAS;"),
+                "SHADOW_TILES_ROW tiene que derivar del define (no un 90 cableado)");
+        assertTrue(atlas.contains("#define ORG_SOMBRA_FILAS " + filas),
+                "la reserva de ORG_SOMBRA_FILAS tiene que ser ceil(sqrt(SLOTS)) = " + filas);
+        assertTrue(VoxelOccupancyBuffer.definesDeCaja().contains("#define ORG_SOMBRA_FILAS " + filas),
+                "los defines que publica Java tienen que traer las filas de sombra");
 
         String bloom = leer(JAVA.resolve("OrganelliumBloom.java"));
         assertTrue(bloom.contains("SLOTS = VoxelOccupancyBuffer.SLOTS"),
@@ -226,14 +234,21 @@ class SinEscaleraTest {
         // cambio solo el del atlas: el `ext` del terreno siguio en 4 secciones y el anillo paso a
         // `sy & 3`, que COLISIONA con 16 (luz de otra seccion, R=0 en el instrumento por encima de
         // y=64). Medido hoy. Esta comparacion es lo que lo habria cazado en el build. (x_x)
+        //
+        // [DELTA] LUMINA PERF (2026-12-02): ya NO hay dos numeros que comparar. Los dos ficheros
+        // derivan de `ORG_CAJA_*` (el define que inyecta Java), asi que la puerta exige el ALIAS y la
+        // reserva se comprueba en `CajaInyectadaTest` (que la compara con VoxelOccupancyBuffer).
         String campo = leer(SHADERS.resolve("include/organellium_field.glsl"));
+        String atlasSrc = leer(SHADERS.resolve("include/organellium_atlas.glsl"));
         for (String eje : new String[]{"X", "Y", "Z"}) {
-            String esperado = "const int ORG_BOX_" + eje + " = "
-                    + (eje.equals("X") ? VoxelOccupancyBuffer.BOX_X
-                       : eje.equals("Y") ? VoxelOccupancyBuffer.BOX_Y : VoxelOccupancyBuffer.BOX_Z) + ";";
-            assertTrue(campo.contains(esperado),
-                    "organellium_field.glsl dice otra caja que Java en " + eje
-                            + " (buscaba `" + esperado + "`): el terreno leeria otra seccion");
+            String alias = "const int ORG_BOX_" + eje + " = ORG_CAJA_" + eje + ";";
+            assertTrue(campo.contains(alias),
+                    "organellium_field.glsl tiene que derivar de ORG_CAJA_" + eje + " (buscaba `"
+                            + alias + "`): con un numero propio volveria a haber dos verdades");
+            String delAtlas = "const int BOX_" + eje + " = ORG_CAJA_" + eje + ";";
+            assertTrue(atlasSrc.contains(delAtlas),
+                    "organellium_atlas.glsl tiene que derivar del mismo define (buscaba `"
+                            + delAtlas + "`)");
         }
     }
 }

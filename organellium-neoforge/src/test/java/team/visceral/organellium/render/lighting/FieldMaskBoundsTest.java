@@ -96,10 +96,13 @@ class FieldMaskBoundsTest {
         assertTrue(atlas.contains("const uint SLOTS = uint(BOX_X * BOX_Y * BOX_Z);"),
                 "el atlas tiene que derivar SLOTS de BOX_X*BOX_Y*BOX_Z (una formula, no un numero)");
 
+        // [DELTA] LUMINA PERF (2026-12-02): la caja ya no es un literal en el shader: el numero de
+        // RESERVA vive en `#define ORG_CAJA_*` (el que inyecta Java cuando compila) y `BOX_*` lo
+        // deriva. Se compara la reserva, que es lo que usaria una compilacion sin defines.
         int slots = VoxelOccupancyBuffer.SLOTS;
-        int boxX = entero(atlas, "const int BOX_X = (\\d+);");
-        int boxY = entero(atlas, "const int BOX_Y = (\\d+);");
-        int boxZ = entero(atlas, "const int BOX_Z = (\\d+);");
+        int boxX = entero(atlas, "#define ORG_CAJA_X (\\d+)");
+        int boxY = entero(atlas, "#define ORG_CAJA_Y (\\d+)");
+        int boxZ = entero(atlas, "#define ORG_CAJA_Z (\\d+)");
         assertEquals(slots, boxX * boxY * boxZ, "BOX_X*BOX_Y*BOX_Z tiene que ser SLOTS");
     }
 

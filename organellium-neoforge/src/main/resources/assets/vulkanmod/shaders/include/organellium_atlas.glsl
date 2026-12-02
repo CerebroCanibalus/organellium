@@ -34,7 +34,14 @@
  * mas caro (lattice 4 daria 16.384 px de lado = 1 GB) => el lattice por defecto es 1 (2.048 px, 4 MB).
  * Espejo en `organellium_shadow.glsl` y en `OrganelliumField.SHADOW_TILES_ROW`. (o_-)</p>
  */
-const int SHADOW_TILES_ROW = 90;   // [DELTA] S5-L128: ceil(sqrt(8000)) con BOX=20 (x_x)
+// [DELTA] LUMINA PERF (2026-12-02): LAS FILAS DEL ATLAS DE SOMBRA TAMBIEN VIENEN DE JAVA.
+// Era `const int SHADOW_TILES_ROW = 90;` (el ceil(sqrt(8000)) de la caja de 20). Con una caja mayor el
+// numero cambia (24^3 => 118) y, si el shader se queda con el viejo, coloca los tiles de sombra en otro
+// sitio que Java: cada seccion lee la sombra de OTRA. El valor lo inyecta `VoxelOccupancyBuffer`.
+#ifndef ORG_SOMBRA_FILAS
+#define ORG_SOMBRA_FILAS 90
+#endif
+const int SHADOW_TILES_ROW = ORG_SOMBRA_FILAS;
 /**
  * [DELTA] (2026-11-14) LA RESOLUCION DEL CAMPO, EN UN SOLO SITIO: <b>1 muestra por bloque</b>.
  *
@@ -60,11 +67,28 @@ const int SAMPLE_STEP = 16 / LATTICE;
 const int TILE_W = LATTICE * LATTICE;
 const int TILE_H = LATTICE;
 const int TILES_PER_ROW = 16;
-// ESPEJO de `VoxelOccupancyBuffer.BOX_X/Y/Z` (ver el comentario de `organellium_field.glsl`).
-// [DELTA] S4 (2026-11-20): 16x4x16 = +-128 bloques en XZ. (o_-)
-const int BOX_X = 20;
-const int BOX_Y = 20;
-const int BOX_Z = 20;
+// [DELTA] LUMINA PERF (2026-12-02): **EL TAMANO DE LA CAJA YA NO ESTA CABLEADO AQUI.**
+//
+// QUE CAMBIA: era `const int BOX_X = 20;` (un espejo del numero de Java, en tres sitios). Ahora el
+// valor llega como `#define` desde Java (`VoxelOccupancyBuffer.BOX_X`) al compilar, y el fallback de
+// abajo es solo para las compilaciones que NO pasan por el motor (los tests de SPIR-V, que compilan
+// el fuente tal cual): asi el shader sigue compilando solo y el valor no se duplica en el codigo.
+//
+// POR QUE: la caja tiene que poder crecer (16^3, 20^3, 24^3...). Con el numero escrito aqui, subirla
+// en Java dejaba el shader con el viejo y la luz caia en la seccion equivocada -- el fallo clasico de
+// esta casa (landmines 106/111): compila, corre, y dibuja otra cosa. (^_^)
+#ifndef ORG_CAJA_X
+#define ORG_CAJA_X 20
+#endif
+#ifndef ORG_CAJA_Y
+#define ORG_CAJA_Y 20
+#endif
+#ifndef ORG_CAJA_Z
+#define ORG_CAJA_Z 20
+#endif
+const int BOX_X = ORG_CAJA_X;
+const int BOX_Y = ORG_CAJA_Y;
+const int BOX_Z = ORG_CAJA_Z;
 // [DELTA] S4 (2026-11-20): ver el comentario de arriba (`SLOTS` se declara aqui, despues de BOX_*).
 const uint SLOTS = uint(BOX_X * BOX_Y * BOX_Z);
 /** [DELTA] (2026-11-14) 2 bits por voxel: 4096 voxeles x 2 / 32 = 256 palabras por seccion. (o_-) */

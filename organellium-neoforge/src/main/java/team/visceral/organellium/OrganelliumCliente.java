@@ -89,6 +89,22 @@ public final class OrganelliumCliente {
         // model loaders, compat bootstrap, settings screen). Con gl = no se carga ni se toca.
         if ("vulkan".equalsIgnoreCase(System.getProperty("organellium.render.backend", "gl"))) {
             LOGGER.info("[VulkanBackend] backend=vulkan -> bootstrap net.vulkanmod.Initializer");
+            // [DELTA] LUMINA PERF (2026-12-02): LA CAJA AL COMPILADOR, ANTES DE QUE NAZCA EL RENDERER.
+            // El include GLSL ya no lleva el numero escrito: lo recibe como `#define` (ver
+            // `ShaderDefines` y `VoxelOccupancyBuffer.definesDeCaja`). Tiene que ir ANTES del
+            // `new Initializer(...)` porque ese constructor es el que acaba compilando shaders; si se
+            // pusiera despues, el terreno se compilaria con el valor de reserva y habria DOS verdades.
+            net.vulkanmod.vulkan.shader.SPIRVUtils.setOrgDefines(
+                    team.visceral.organellium.render.lighting.VoxelOccupancyBuffer.definesDeCaja()); // (^_^)
+            // [DELTA] LUMINA PERF (2026-12-02): la caja efectiva, en el log. Sin esta linea no hay forma
+            // de saber si la clave del archivo llego (el sintoma de que NO llega es silencioso: el
+            // default, y el campo con otra caja que la que el jugador cree).
+            LOGGER.info("[caja] campo {}x{}x{} = {} secciones (clave `{}`, se lee al arrancar)",
+                    team.visceral.organellium.render.lighting.VoxelOccupancyBuffer.BOX_X,
+                    team.visceral.organellium.render.lighting.VoxelOccupancyBuffer.BOX_Y,
+                    team.visceral.organellium.render.lighting.VoxelOccupancyBuffer.BOX_Z,
+                    team.visceral.organellium.render.lighting.VoxelOccupancyBuffer.SLOTS,
+                    team.visceral.organellium.render.lighting.VoxelOccupancyBuffer.CLAVE_CAJA);
             new net.vulkanmod.Initializer(modEventBus, modContainer);
 
             // [DELTA] LUMINA (2026-10-21) + MENU UNIFICADO (2026-10-22): con Vulkan, Opciones -> Video

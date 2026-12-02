@@ -37,6 +37,52 @@ public class SPIRVUtils {
     private static long compiler;
     private static long options;
 
+    /**
+     * [DELTA] LUMINA PERF (2026-12-02) <b>DEFINES DEL MOTOR QUE SE INSERTAN AL COMPILAR.</b>
+     *
+     * <p><b>POR QUE EXISTE</b>: la CAJA del campo era un numero escrito a mano en el include GLSL
+     * (`const int BOX_X = 20`) y otro en Java. Con el numero cableado en los dos lados, agrandar la
+     * caja en Java dejaba el shader con el viejo y la luz caia en la seccion equivocada (la familia de
+     * las landmines 106/111: compila, corre y dibuja otra cosa). Ahora el valor viaja desde
+     * `VoxelOccupancyBuffer` como `#define` y hay UNA sola fuente.</p>
+     *
+     * <p><b>DONDE SE INSERTA</b>: justo DESPUES de la linea `#version`, que en GLSL tiene que ser la
+     * primera directiva. Anteponerlo rompe la compilacion con un error que no dice nada del define.</p>
+     *
+     * <p><b>Y LA CACHE</b>: la clave de SPIR-V es un hash del FUENTE ya reescrito, asi que cambiar el
+     * prefijo invalida las entradas viejas sola. Si se sirviera un shader cacheado con la caja anterior,
+     * el sintoma seria "la luz esta corrida" solo en instalaciones con cache. (o_-)</p>
+     */
+    private static volatile String orgDefines = "";
+
+    /** Fija los defines del motor. Idempotente: llamarlo dos veces con lo mismo no cuesta nada. */
+    public static void setOrgDefines(String defines) {
+        String nuevo = defines == null ? "" : defines.trim();
+        if (nuevo.isEmpty()) {
+            return;
+        }
+        if (!nuevo.equals(orgDefines)) {
+            orgDefines = nuevo;
+        }
+    }
+
+    /** El prefijo de defines vigente (para la telemetria y las puertas). */
+    public static String orgDefines() {
+        return orgDefines;
+    }
+
+    /**
+     * Mete el prefijo de defines DESPUES de `#version` (ver {@link #orgDefines}). La aritmetica de
+     * texto vive en {@link ShaderDefines}, que se prueba sin natives.
+     */
+    static String conDefinesDelMotor(String source) {
+        String defines = orgDefines;
+        if (defines.isEmpty()) {
+            return source;
+        }
+        return ShaderDefines.insertar(source, defines);
+    }
+
     private static final ShaderIncluder SHADER_INCLUDER = new ShaderIncluder();
     private static final ShaderReleaser SHADER_RELEASER = new ShaderReleaser();
 
@@ -103,6 +149,9 @@ public class SPIRVUtils {
         long startTime = System.nanoTime();
 
         source = rewriteLegacyReservedIdentifiers(source);
+        // [DELTA] LUMINA PERF (2026-12-02): los defines del motor (la CAJA) entran AQUI, antes de la
+        // clave de cache, para que un cambio de caja invalide los SPIR-V guardados. (^_^)
+        source = conDefinesDelMotor(source);
 
         // [DELTA] (2026-10-28) Cache de SPIR-V en disco (paso 3 del track de render: 12,5 % de las
         // muestras de `main` eran shaderc, y se repetia en cada arranque). La clave cubre fuente,

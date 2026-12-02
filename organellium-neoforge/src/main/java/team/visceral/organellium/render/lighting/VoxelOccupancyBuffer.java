@@ -51,22 +51,88 @@ public final class VoxelOccupancyBuffer {
     // escalera) deja de abrir un agujero: el near tier ya cubre ese rango y ademas con la oclusion
     // EXACTA (1 bloque), que es justo lo que la cola no tenia.
     //
-    // EL PRECIO (declarado): el atlas del campo pasa de 4.096x256 a 4.096x1.024 texeles (~16 MB por
-    // imagen) y el horneado cubre 1.024 secciones en vez de 256. El anillo sigue siendo potencia de 2
-    // (16), asi que las mascaras `& (BOX_X - 1)` siguen siendo validas. (⌒‿⌒)
-    public static final int BOX_X = 20;
-    // [DELTA] S5-L128 (2026-11-23): EL VOLUMEN DE CALIDAD ES +-128 EN X, Y y Z. X y Z ya eran 16
-    // (256 bloques = +-128); Y era 4 (+-32) y por eso una luz alta/baja caia al far tier coarso y
-    // perdia sombra/color/bloom. Sube a 16 (4096 secciones). TIENE que ser POTENCIA DE DOS: el anillo
-    // despeja con `sy & (BOX_Y-1)` y 6 colisiono (medido `expected 1 but was 3`). El coste (atlas 67 MB,
-    // 1a horneada 4x) lo paga el cache; el readback es POR SECCION desde S5-L128. (o_-)
-    public static final int BOX_Y = 20;
-    public static final int BOX_Z = 20;
+    // EL PRECIO (declarado): con caja 20 el atlas del campo es 4.096x8.000 texeles (131 MB
+    // por imagen) y el horneado cubre 8.000 secciones. Las mascaras ya NO usan `& (BOX-1)`:
+    // la caja se recorre con `%` (`orgModCaja`, positiva para cualquier tamano). (o_-)
+    //
+    // [DELTA] LUMINA PERF (2026-12-02): **LA CAJA ES ELEGIBLE** (`organellium.light.field.box`).
+    //
+    // El numero ya no esta cableado: sale del archivo del motor, con estos valores probados:
+    //   16 = 4.096 secciones, atlas 4.096x4.096   (67 MB)  -> tarjetas de 2-3 GB
+    //   20 = 8.000 secciones, atlas 4.096x8.000  (131 MB)  -> el de siempre (default)
+    //   24 = 13.824 secciones, atlas 4.096x13.824 (226 MB) -> el MAYOR que cabe sin repartir el
+    //        atlas: pide 13.824 px de alto y muchas tarjetas paran en 16.384; 26^3 pediria 17.584.
+    //
+    // OJO: se lee UNA vez, al arrancar. Cambiarla exige reiniciar (los shaders se compilan con
+    // este numero y el atlas se dimensiona con el).
+    private static final int CAJA_ELEGIDA = cajaElegida();
+    public static final int BOX_X = CAJA_ELEGIDA;
+    public static final int BOX_Y = CAJA_ELEGIDA;
+    public static final int BOX_Z = CAJA_ELEGIDA;
     /** 256 secciones: 128x64x128 bloques. */
     public static final int SLOTS = BOX_X * BOX_Y * BOX_Z;
     public static final int INTS_PER_SLOT = VoxelOccupancy.WORDS32_PER_SECTION;
     /** [DELTA] (2026-11-14) 256 KB (antes 128 KB): 2 bits por voxel, no 1. (o_-) */
     public static final int BYTES = SLOTS * INTS_PER_SLOT * Integer.BYTES;
+
+    /**
+     * [DELTA] LUMINA PERF (2026-12-02) <b>LOS DEFINES QUE EL COMPILADOR INYECTA EN LOS SHADERS.</b>
+     *
+     * <p><b>POR QUE</b>: la caja estaba escrita a mano en el include GLSL (`const int BOX_X = 20`) y
+     * aqui. Dos espejos del mismo numero: cambiar uno deja el otro con el valor viejo y la luz cae en
+     * la seccion equivocada (landmines 106/111: compila, corre y dibuja otra cosa). Ahora el shader
+     * declara `const int BOX_X = ORG_BOX_X;` y este metodo es la UNICA fuente del valor.</p>
+     *
+     * <p><b>QUIEN LO INSTALA</b>: el cliente, al arrancar (`OrganelliumCliente.onModSetup`) y el propio
+     * campo antes de crear sus pipelines. Si nadie lo instalara (los tests de SPIR-V compilan el
+     * fuente tal cual), el `#ifndef` del include deja los valores de siempre: un shader se compila
+     * solo y no depende de una clase que quizas no se ha cargado. (o_-)</p>
+     */
+    public static String definesDeCaja() {
+        // [DELTA] LUMINA PERF (2026-12-02): tambien las FILAS DEL ATLAS DE SOMBRA, que era otro espejo
+        // cableado (`const int SHADOW_TILES_ROW = 90;`, el ceil(sqrt(8000)) de la caja vieja). Con la
+        // caja a 24 son 118: si el shader se queda en 90, coloca los tiles de sombra en otro sitio que
+        // Java y cada seccion lee la sombra de otra (la luz sale corrida, y el sintoma parece del
+        // horneado). Es `ceil(sqrt(SLOTS))`, el mismo numero que `OrganelliumField.SHADOW_TILES_ROW`.
+        int filasSombra = (int) Math.ceil(Math.sqrt(SLOTS));
+        return "#define ORG_CAJA_X " + BOX_X
+                + "\n#define ORG_CAJA_Y " + BOX_Y
+                + "\n#define ORG_CAJA_Z " + BOX_Z
+                + "\n#define ORG_SOMBRA_FILAS " + filasSombra;
+    }
+
+    /** [DELTA] LUMINA PERF (2026-12-02): la clave del archivo del motor que elige la caja. */
+    public static final String CLAVE_CAJA = "organellium.light.field.box";
+
+    /**
+     * El tamano pedido en el archivo del motor, normalizado.
+     *
+     * <p>Se lee UNA vez (en el clinit de esta clase) y manda para todo: `SLOTS`, el atlas, los buffers
+     * y los `#define` que reciben los shaders. Cambiarla exige reiniciar el cliente.</p>
+     */
+    private static int cajaElegida() {
+        return normalizarCaja(team.visceral.organellium.glue.config.OrganelliumFlags
+                .getInt(CLAVE_CAJA, 20));
+    }
+
+    /**
+     * **NORMALIZA LA CAJA A LOS TAMANOS PROBADOS: 16, 20 o 24.**
+     *
+     * <p>Por que no cualquier numero: cada valor mueve el atlas (13.824 secciones piden 13.824 px de
+     * alto, y muchas tarjetas paran en 16.384), la memoria (67 / 131 / 226 MB por imagen) y el trabajo
+     * del horneado. Los tres estan medidos; un 17 o un 23 no aportan nada y no estan probados, asi que
+     * se redondean al siguiente conocido. Un valor absurdo cae en 16 o 24, nunca rompe el arranque.
+     * (o_-)</p>
+     */
+    public static int normalizarCaja(int pedida) {
+        if (pedida <= 16) {
+            return 16;
+        }
+        if (pedida <= 20) {
+            return 20;
+        }
+        return 24;
+    }
 
     private static StorageBuffer buffer;
 
