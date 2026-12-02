@@ -1097,10 +1097,11 @@ public static final int ATLAS_H_TOTAL = ATLAS_H;
     // un par de KB; el General lo dijo claro: la luz es para GPU, la CPU esta en el worldgen).
     private static VulkanImage shadowAtlas;
     private static ComputePipeline shadowPipeline;
-    // [DELTA] P8-ter (2026-10-21): 12 palabras (48 bytes): orgX, orgY, orgZ, range, count, k, strict,
-    // mode, lattice, atlasW, atlasH, pad1. TIENE QUE COINCIDIR con el bloque de push constant de
-    // `field_shadow.csh` (los tres o ninguno).
-    private static final int SHADOW_PUSH_SIZE = 12 * Integer.BYTES;
+    // [DELTA] P8-ter (2026-10-21): 12 palabras + [DELTA] 2026-12-02: 4 mas = 16 (64 bytes):
+    // orgX, orgY, orgZ, range, count, k, strict, mode, lattice, atlasW, atlasH, pad1,
+    // nSlots (cuantos tiles borrar; 0 = ninguno, <0 = no cabe la lista), pad2, pad3, pad4.
+    // TIENE QUE COINCIDIR con el bloque de push constant de `field_shadow.csh` (los tres o ninguno).
+    private static final int SHADOW_PUSH_SIZE = 16 * Integer.BYTES;
     private static final ByteBuffer SHADOW_PUSH =
             ByteBuffer.allocateDirect(SHADOW_PUSH_SIZE).order(ByteOrder.nativeOrder());
     private static long shadowRuns;
@@ -5635,6 +5636,14 @@ public static final int ATLAS_H_TOTAL = ATLAS_H;
             SHADOW_PUSH.putInt(SHADOW_ATLAS_W);
             SHADOW_PUSH.putInt(SHADOW_ATLAS_H);
             SHADOW_PUSH.putInt(0);
+            // [DELTA] LUMINA PERF (2026-12-02): CUANTOS TILES HAY QUE BORRAR. 0 = ninguno, -1 = la
+            // lista no cabe (se barre el atlas entero como antes). El bloque son 16 palabras y la
+            // declaracion del shader tiene que decir lo mismo (los tres o ninguno). (o_-)
+            int nSlots = EntityShadowSources.slotCount();
+            SHADOW_PUSH.putInt(nSlots);
+            SHADOW_PUSH.putInt(0);
+            SHADOW_PUSH.putInt(0);
+            SHADOW_PUSH.putInt(0);
             SHADOW_PUSH.flip();
 
             shadowPipeline.bind(cb);
@@ -5652,7 +5661,14 @@ public static final int ATLAS_H_TOTAL = ATLAS_H;
             // lattice 4 el atlas es de 67 MB (67 millones de texeles) => en 1D serian 1.048.576
             // workgroups, y el limite de `maxComputeWorkGroupCount[0]` es 65535 (el minimo que
             // garantiza la spec) => en 1D podria fallar en un driver. En 2D son 128x128 = 16.384.
-            shadowPipeline.dispatch(cb, SHADOW_ATLAS_W / 64, SHADOW_ATLAS_H / 64, 1);
+            // [DELTA] LUMINA PERF (2026-12-02): UN GRUPO POR TILE DE LA LISTA, no el atlas entero.
+            // Con cinco entidades son ~135 tiles (27 secciones por entidad, dos frames) de 4.096
+            // texeles = 0,55 M en vez de 33 M. Si la lista no cabe, se barre todo como antes. (x_x)
+            if (nSlots > 0) {
+                shadowPipeline.dispatch(cb, nSlots, 1, 1);
+            } else {
+                shadowPipeline.dispatch(cb, SHADOW_ATLAS_W / 64, SHADOW_ATLAS_H / 64, 1);
+            }
 
             int n = EntityShadowSources.count();
             // [DELTA] P8-bis (2026-10-21): LA PROYECCION SOLO SI HAY ENTIDADES, PERO LA
@@ -5695,6 +5711,12 @@ public static final int ATLAS_H_TOTAL = ATLAS_H;
             SHADOW_PUSH.putInt(SHADOW_ATLAS_W);
             SHADOW_PUSH.putInt(SHADOW_ATLAS_H);
             SHADOW_PUSH.putInt(0);
+            // el bloque son 16 palabras: la proyeccion no usa la lista de tiles, pero el push tiene el
+            // mismo tamano o `pushConstants` manda 4 bytes de menos y el shader lee corrido. (o_-)
+            SHADOW_PUSH.putInt(0);
+            SHADOW_PUSH.putInt(0);
+            SHADOW_PUSH.putInt(0);
+            SHADOW_PUSH.putInt(0);
             SHADOW_PUSH.flip();
             shadowPipeline.pushConstants(cb, SHADOW_PUSH);
             shadowPipeline.dispatch(cb, 1, 1, 1);
@@ -5704,8 +5726,11 @@ public static final int ATLAS_H_TOTAL = ATLAS_H;
             // del mob no se veía y no habia ni un numero que dijera por que).
             if (shadowRuns % 60 == 1) {
                 Initializer.LOGGER.info("[EntityShadow] entidades={} cajas={} (ultimo frame) -> se "
-                        + "proyectan {} silueta(s) [ultima pos={}]", EntityShadowSources.count(),
-                        EntityShadowSources.cubes(), n, EntityShadowSources.lastPos());
+                        + "proyectan {} silueta(s) [ultima pos={}] tilesABorrar={} ({})",
+                        EntityShadowSources.count(), EntityShadowSources.cubes(), n,
+                        EntityShadowSources.lastPos(), EntityShadowSources.slotCount(),
+                        EntityShadowSources.slotCount() < 0 ? "no cabe: atlas entero"
+                                : "de " + (SHADOW_TILES_ROW * SHADOW_TILES_ROW));
             }
             }   // fin del "si hay entidades"
             // [DELTA] P8-bis (2026-10-21): LA BARRERA Y EL LAYOUT DE LA SOMBRA. El compute la

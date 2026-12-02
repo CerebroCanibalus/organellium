@@ -67,6 +67,13 @@ layout (push_constant) uniform ShadowPush {
     uint atlasW;
     uint atlasH;
     uint pad1;
+    // [DELTA] LUMINA PERF (2026-12-02): CUANTOS TILES HAY QUE BORRAR (0 = ninguno, -1 = no cabe la
+    // lista => se barre el atlas entero como antes). El bloque son 16 palabras: el mismo tamano que
+    // `SHADOW_PUSH` de Java o `pushConstants` manda 4 bytes de menos y esto lee corrido. (o_-)
+    uint nSlots;
+    uint pad2;
+    uint pad3;
+    uint pad4;
 } pc;
 
 // [DELTA] P8 (2026-10-21): los limites del SSBO de entidades (el espejo de `EntityShadowSources`).
@@ -75,6 +82,9 @@ const int ENT_HEADER_UINTS = 8;
 const int ENT_MAX_CUBES = 12;
 const int ENT_CUBE_UINTS = 6;
 const int ENT_CUBE_BASE = ENT_MAX * ENT_HEADER_UINTS;
+// [DELTA] LUMINA PERF (2026-12-02): LA ZONA 3 = la lista de tiles a borrar (espejo de
+// `EntityShadowSources.SLOT_ZONE_BASE`, que es MAX*HEADER_UINTS + MAX*MAX_CAJAS*CUBE_UINTS). (o_-)
+const int ENT_SLOT_BASE = ENT_MAX * ENT_HEADER_UINTS + ENT_MAX * ENT_MAX_CUBES * ENT_CUBE_UINTS;
 
 // [DELTA] P8-bis (2026-10-21): EL ATLAS DE SOMBRA A RESOLUCION DE BLOQUE.
 //
@@ -217,6 +227,38 @@ void main() {
     // `vkCmdClearColorImage`: el clear nativo + sus transiciones de layout mataban la GPU
     // (VK_ERROR_DEVICE_LOST en el primer frame, medido el 2026-10-21).
     if (pc.mode == 0u) {
+        // [DELTA] LUMINA PERF (2026-12-02) **SE BORRAN SOLO LOS TILES QUE SE ESCRIBIERON.**
+        //
+        // MEDIDO: esto borraba 5.760 x 5.760 = 33 MB en CADA frame para luego proyectar cinco
+        // siluetas, y ese borrado es el grueso del tramo `fuentes` (2,5-3,4 ms de tarjeta). La CPU
+        // manda en `ent[ENT_SLOT_BASE + i]` los slots del anillo que tocaron las entidades de ESTE
+        // frame y las del anterior (una entidad que se va tiene que dejar de tener sombra). Un
+        // workgroup por tile: 64 hilos barren las columnas y cada uno recorre las filas.
+        //
+        // Si `nSlots` viene negativo (la lista no cabe), se hace el barrido completo de antes: nunca
+        // se queda una sombra sin borrar. (x_x)
+        if (int(pc.nSlots) > 0) {
+            uint idT = gl_WorkGroupID.x;
+            if (idT >= pc.nSlots) {
+                return;
+            }
+            int slotT = int(ent[ENT_SLOT_BASE + int(idT)]);
+            if (slotT < 0) {
+                return;
+            }
+            int TILE = shadowTile();
+            int tileX = slotT % SHADOW_TILES_ROW;
+            int tileY = slotT / SHADOW_TILES_ROW;
+            for (int c = int(gl_LocalInvocationID.x); c < TILE; c += 64) {
+                for (int r = 0; r < TILE; r++) {
+                    imageStore(shadowAtlas, ivec2(tileX * TILE + c, tileY * TILE + r), vec4(0.0));
+                }
+            }
+            return;
+        }
+        if (pc.nSlots == 0u) {
+            return;                            // no hay nada que borrar (ni entidades ni restos)
+        }
         // [DELTA] P8-ter (2026-10-21): EL CLEAR ES 2D. Con el lattice 4 el atlas tiene 67 millones de
         // texeles => en 1D serian 1.048.576 workgroups (el limite de `maxComputeWorkGroupCount[0]` es
         // 65535, el minimo que garantiza la spec) => el dispatch es (ATLAS_W/64, ATLAS_H/64, 1).

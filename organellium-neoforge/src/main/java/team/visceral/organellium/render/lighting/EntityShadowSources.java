@@ -109,8 +109,106 @@ public final class EntityShadowSources {
         return lastX + "," + lastY + "," + lastZ;
     }
 
+    // [DELTA] LUMINA PERF (2026-12-02): LA ZONA 3 del buffer (la lista de tiles a borrar). Va ANTES de
+    // `BYTES` porque `BYTES` la cuenta, y Java no deja referenciar hacia adelante. (o_-)
+    public static final int SLOT_ZONE_BASE = MAX * HEADER_UINTS + MAX * MAX_CAJAS * CUBE_UINTS;
+    public static final int SLOT_ZONE_UINTS = 4096;
+
     public static final int BYTES =
-            (MAX * HEADER_UINTS + MAX * MAX_CAJAS * CUBE_UINTS) * Integer.BYTES;
+            (SLOT_ZONE_BASE + SLOT_ZONE_UINTS) * Integer.BYTES;
+
+    // ================================================================================================
+    // [DELTA] LUMINA PERF (2026-12-02) **LA LISTA DE TROZOS DE ATLAS QUE HAY QUE BORRAR.**
+    //
+    // MEDIDO: el pase de sombra borraba el atlas ENTERO en cada frame (5.760 x 5.760 = 33 MB con el
+    // cubo por defecto) para despues proyectar CINCO siluetas. Ese borrado es el grueso del tramo
+    // `fuentes` (2,5-3,4 ms de tarjeta). Lo que hay que borrar es solo lo que se escribio el frame
+    // anterior, y eso lo sabe la CPU: cada entidad escribe en el tile de SU seccion y en el de sus 26
+    // vecinas (la sombra cae a menos de `range` bloques, o sea como mucho una seccion de distancia).
+    //
+    // LA UNION CON EL FRAME ANTERIOR NO ES OPCIONAL: si un mob se va de la caja y solo se borrara lo
+    // de este frame, su sombra se quedaria pintada PARA SIEMPRE. Por eso se limpian las dos listas.
+    //
+    // La lista va en la MISMA zona del buffer de entidades (zona 3), asi NO hay que anadir un recurso
+    // al pipeline: anadir uno exige tocar la tabla de Java y el shader a la vez, y si no cuadra el
+    // pase queda muerto toda la sesion (landmine 224). Si no cabe (muchisimas entidades), se manda -1
+    // y el pase hace el barrido completo de antes: nunca se queda una sombra sin borrar. (x_x)
+    // ================================================================================================
+
+    private static final int[] POS = new int[MAX * 3];
+    private static final int[] SLOTS_AHORA = new int[SLOT_ZONE_UINTS];
+    private static final int[] SLOTS_ANTES = new int[SLOT_ZONE_UINTS];
+    private static final long[] SLOT_STAMP = new long[VoxelOccupancyBuffer.SLOTS];
+    private static long stampSlots;
+    private static int nSlotsAntes;
+    private static int lastSlotCount;
+
+    /** Cuantos tiles hay que borrar: 0 = ninguno, <0 = no cabe la lista (barrido completo). (o_-) */
+    public static int slotCount() {
+        return lastSlotCount;
+    }
+
+    /**
+     * Las secciones de las entidades de este frame (con sus 26 vecinas) MAS las del frame anterior,
+     * en slots del anillo. Escribe la lista en la zona 3 del staging. (o_-)
+     */
+    private static void construirListaDeTiles(int nEntidades) {
+        stampSlots++;
+        int total = 0;
+        boolean noCabe = false;
+        for (int i = 0; i < nEntidades; i++) {
+            int sx = Math.floorDiv(POS[i * 3], 16);
+            int sy = Math.floorDiv(POS[i * 3 + 1], 16);
+            int sz = Math.floorDiv(POS[i * 3 + 2], 16);
+            // El halo sale del ALCANCE real (`halo()`, el mismo que usa el horneado): con el default
+            // son 15 bloques = 1 seccion; con un alcance mayor la sombra llega mas lejos y hay que
+            // borrar mas. Cablear 1 aqui seria el tipico "numero que vive en dos sitios" (landmine
+            // 175) y la sombra quedaria pintada donde nadie la borra. (x_x)
+            int h = Math.max(1, Math.min(4, OrganelliumField.halo()));
+            for (int dy = -h; dy <= h; dy++) {
+                for (int dz = -h; dz <= h; dz++) {
+                    for (int dx = -h; dx <= h; dx++) {
+                        int slot = VoxelOccupancyBuffer.ringSlot(sx + dx, sy + dy, sz + dz);
+                        if (slot < 0 || slot >= VoxelOccupancyBuffer.SLOTS) {
+                            continue;
+                        }
+                        if (SLOT_STAMP[slot] == stampSlots) {
+                            continue;
+                        }
+                        SLOT_STAMP[slot] = stampSlots;
+                        if (total >= SLOT_ZONE_UINTS) {
+                            noCabe = true;
+                            continue;
+                        }
+                        SLOTS_AHORA[total++] = slot;
+                    }
+                }
+            }
+        }
+        for (int i = 0; i < nSlotsAntes; i++) {
+            int slot = SLOTS_ANTES[i];
+            if (slot < 0 || slot >= VoxelOccupancyBuffer.SLOTS || SLOT_STAMP[slot] == stampSlots) {
+                continue;
+            }
+            SLOT_STAMP[slot] = stampSlots;
+            if (total >= SLOT_ZONE_UINTS) {
+                noCabe = true;
+                continue;
+            }
+            SLOTS_AHORA[total++] = slot;
+        }
+        if (noCabe) {
+            lastSlotCount = -1;
+            nSlotsAntes = 0;
+            return;
+        }
+        for (int i = 0; i < total; i++) {
+            STAGING_I.put(SLOT_ZONE_BASE + i, SLOTS_AHORA[i]);
+        }
+        System.arraycopy(SLOTS_AHORA, 0, SLOTS_ANTES, 0, total);
+        nSlotsAntes = total;
+        lastSlotCount = total;
+    }
 
     /**
      * [DELTA] P8-ter (2026-10-21): EL FLAG DE LA SOMBRA DE ENTIDADES (default OFF: es un A/B, lo
@@ -404,6 +502,9 @@ public final class EntityShadowSources {
                 lastX = (int) ex;
                 lastY = (int) ey;
                 lastZ = (int) ez;
+                POS[n * 3] = (int) ex;
+                POS[n * 3 + 1] = (int) ey;
+                POS[n * 3 + 2] = (int) ez;
                 STAGING_I.put(base + 3, 1);      // flags: tiene cajas
                 STAGING_I.put(base + 4, shape.length);
                 // El yaw del CUERPO. OJO: las cajas YA van rotadas (abajo), asi que aqui solo se
@@ -450,6 +551,7 @@ public final class EntityShadowSources {
         }
         lastCount = n;
         lastCubes = cubes;
+        construirListaDeTiles(n);
         STAGING.position(0).limit(BYTES);
         buffer().reset();
         buffer().recordCopyCmd(STAGING);
