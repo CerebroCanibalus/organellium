@@ -787,6 +787,33 @@ public class OrganelliumGameOptionPages {
                         .setImpact(OptionImpact.MEDIUM)
                         .setFlags(OptionFlag.REQUIRES_GAME_RESTART)
                         .build())
+                .add(OptionImpl.createBuilder(team.visceral.organellium.glue.config.CajaCalidad.class, luminaOpts)
+                        .setId(StandardOptions.Option.LUMINA_BOX)
+                        .setName(Component.translatable("organellium.options.lumina.box.name"))
+                        .setTooltip(Component.translatable("organellium.options.lumina.box.tooltip"))
+                        .setControl(option -> new CyclingControl<>(option,
+                                team.visceral.organellium.glue.config.CajaCalidad.class))
+                        // [DELTA] LUMINA PERF (2026-12-02): la caja NO vive en el archivo de LUMINA,
+                        // vive en el del MOTOR (`organellium-engine.properties`), que es de donde la
+                        // lee `VoxelOccupancyBuffer` al arrancar. El binding escribe ahi: si se guardara
+                        // en el otro archivo, el menu ensenaria un valor y el motor usaria otro.
+                        .setBinding((opts, value) -> {
+                                    try {
+                                        team.visceral.organellium.glue.config.EngineAutoConfig.writeUserValue(
+                                                team.visceral.organellium.render.lighting.VoxelOccupancyBuffer.CLAVE_CAJA,
+                                                Integer.toString(value.secciones));
+                                    } catch (java.io.IOException e) {
+                                        org.slf4j.LoggerFactory.getLogger("Organellium")
+                                                .error("[caja] no se pudo guardar el alcance de la luz", e);
+                                    }
+                                },
+                                opts -> team.visceral.organellium.glue.config.CajaCalidad.de(
+                                        team.visceral.organellium.glue.config.OrganelliumFlags.getInt(
+                                                team.visceral.organellium.render.lighting.VoxelOccupancyBuffer.CLAVE_CAJA,
+                                                20)))
+                        .setImpact(OptionImpact.HIGH)
+                        .setFlags(OptionFlag.REQUIRES_GAME_RESTART)
+                        .build())
                 .build());
 
         return new OptionPage(StandardOptions.Pages.LUMINA,

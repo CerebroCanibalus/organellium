@@ -117,5 +117,9 @@ public final class StandardOptions {
         public static final ResourceLocation LUMINA_RESOLUTION = ResourceLocation.fromNamespaceAndPath(OrganelliumConstants.MODID, "lumina_resolution");
         public static final ResourceLocation LUMINA_ENTITY_SHADOWS = ResourceLocation.fromNamespaceAndPath(OrganelliumConstants.MODID, "lumina_entity_shadows");
         public static final ResourceLocation LUMINA_BLOCK_SHADOWS = ResourceLocation.fromNamespaceAndPath(OrganelliumConstants.MODID, "lumina_block_shadows");
+    // [DELTA] LUMINA PERF (2026-12-02): el ALCANCE del campo de luz (16/20/24 secciones = +-128/160/192
+    // bloques). Es la palanca de memoria del atlas (67/131/226 MB) y va aparte de la resolucion, que es
+    // otra cosa: la resolucion dice con que finura se muestrea DENTRO de la caja.
+    public static final ResourceLocation LUMINA_BOX = ResourceLocation.fromNamespaceAndPath(OrganelliumConstants.MODID, "lumina_box");
     }
 }
