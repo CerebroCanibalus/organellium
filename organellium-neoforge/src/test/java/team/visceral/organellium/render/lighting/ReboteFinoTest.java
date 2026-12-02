@@ -17,6 +17,7 @@
 package team.visceral.organellium.render.lighting;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.io.IOException;
@@ -364,14 +365,19 @@ class ReboteFinoTest {
     }
 
     /**
-     * **EL PUSH CONSTANT DEL SPLAT SON 16 UINTS, COMO LOS QUE MANDA JAVA.**
+     * **EL PUSH CONSTANT DEL SPLAT SON 8 UINTS, Y LA MASCARA YA NO ESTA AHI.**
      *
      * <p>MEDIDO (al implementar F15): anadir un miembro al struct del GLSL y no al buffer de Java deja
-     * el `mask[8]` del shader leyendo 4 bytes corrida y el descriptor sin sentido. No hay error de
-     * compilacion y no hay excepcion: solo basura. Los dos lados se cuentan aqui. (x_x)</p>
+     * un miembro leyendo 4 bytes corrida y el descriptor sin sentido. No hay error de compilacion y no
+     * hay excepcion: solo basura. Los dos lados se cuentan aqui.</p>
+     *
+     * <p>[DELTA] LUMINA PERF (2026-12-02): la mascara (250 uints = 1.000 B) viajaba en este push, y el
+     * minimo garantizado por la API son 128 B. Ahora vive en un SSBO (binding 10) y el struct se queda
+     * en los 8 uints de parametros. Esta puerta vigila las dos cosas: el numero y que la mascara NO
+     * vuelva al push. (^_^)</p>
      */
     @Test
-    void elPushConstantDelSplatSonDieciseisUints() throws IOException {
+    void elPushConstantDelSplatSonOchoUintsYLaMascaraVaEnBuffer() throws IOException {
         String glsl = new String(Files.readAllBytes(SPLAT), StandardCharsets.UTF_8).replace("\r\n", "\n");
         int ini = glsl.indexOf("uniform SplatPush {");
         int fin = glsl.indexOf("} pc;", ini);
@@ -382,24 +388,23 @@ class ReboteFinoTest {
             if (l.startsWith("//") || l.isEmpty() || l.startsWith("layout")) {
                 continue;
             }
-            // `uint mask[8];` son OCHO uints, no uno
-            int corchete = l.indexOf('[');
-            if (corchete > 0) {
-                int cierra = l.indexOf(']', corchete);
-                uints += Integer.parseInt(l.substring(corchete + 1, cierra).trim());
-            } else if (l.endsWith(";") && (l.startsWith("uint ") || l.startsWith("int ") || l.startsWith("float "))) {
+            // Un array aqui es la mascara volviendo al push: no cabe en el minimo (128 B).
+            assertFalse(l.contains("["), "un array en el push del splat: si es la mascara, va en el"
+                    + " buffer (binding 10); si es otro dato, mira el limite de 128 B. Linea: " + l);
+            if (l.endsWith(";") && (l.startsWith("uint ") || l.startsWith("int ") || l.startsWith("float "))) {
                 uints++;
             }
         }
         System.out.printf(Locale.ROOT, "[rebote] el push constant del splat: %d uints (%d bytes)%n",
                 uints, uints * 4);
-        // [DELTA] S4 (2026-11-20): el numero de uints de la mascara sale de SLOTS, no del literal 8.
-        // Con la caja a 16x4x16 son 32 (1.024 bits) y el push pasa de 64 a 160 B; el struct del GLSL y
-        // SPLAT_PUSH tienen que crecer JUNTOS o la mascara se lee corrida sin un solo error.
-        int maskInts = (VoxelOccupancyBuffer.SLOTS + 31) / 32;
-        assertEquals(8 + maskInts, uints, "el struct del push constant del splat tiene que ser de"
-                + " 8 + ceil(SLOTS/32) uints: es lo que escribe Java en SPLAT_PUSH (org, org, org, count,"
-                + " kFar, reboteFar, strict, reboteFino, mask[SLOTS bits]). Un miembro de mas y la mascara"
-                + " se lee corrida, sin error");
+        // orgX, orgY, orgZ, count, kFar, bounceScale, strict, reboteFinoK
+        assertEquals(8, uints, "el struct del push constant del splat son los 8 uints de parametros:"
+                + " orgX, orgY, orgZ, count, kFar, bounceScale, strict, reboteFinoK. La mascara NO va"
+                + " aqui (son 250 uints contra un minimo garantizado de 128 B)");
+        // Y el buffer de la mascara, declarado en el mismo shader.
+        assertTrue(glsl.contains("readonly buffer SuciosMask"), "el splat tiene que declarar el buffer"
+                + " de la mascara de tiles sucios (`SuciosMask`)");
+        assertTrue(glsl.contains("uint sucios[];"), "el array del buffer es de tamano RUNTIME: el"
+                + " tamano lo pone Java desde SLOTS (asi la caja puede crecer)");
     }
 }

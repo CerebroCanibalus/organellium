@@ -72,11 +72,21 @@ layout (push_constant) uniform SplatPush {
     // anadiera uno mas, Java (SPLAT_PUSH_SIZE = 64 B) mandaria 4 bytes de menos y `mask[8]` leeria
     // corrida (gate: ReboteFinoTest.elPushConstantDelSplatSonDieciseisUints). (x_x)
     uint reboteFinoK;
-    // [DELTA] (2026-11-15) LA MASCARA DE SECCIONES SUCIAS: 256 bits, uno por TILE del atlas (el
-    // `slot` del anillo coincide con el indice del bit). La pone la CPU cada frame; ver el early-out
-    // de `main`. 8 uints = 32 B (el push pasa de 32 a 64 B, sobra: el limite es 128).
-    uint mask[250];   // [DELTA] S5-L128: ceil(8000/32) con BOX=20; ReboteFinoTest fija el push (x_x)
+    // [DELTA] (2026-11-15) LA MASCARA DE SECCIONES SUCIAS: un bit por TILE del atlas (el `slot` del
+    // anillo coincide con el indice del bit). La pone la CPU cada frame; ver el early-out de `main`.
+    //
+    // [DELTA] LUMINA PERF (2026-12-02): **YA NO VIAJA EN EL PUSH: ES UN BUFFER (binding 10).**
+    // Con la caja de 20^3 la mascara son 250 uints = 1.000 B, y el push pasaba de 1.032 B mientras el
+    // minimo garantizado por la API son 128 (256 en casi todo escritorio) y NADA comprobaba el limite.
+    // Ademas la mascara CRECE con la caja (24^3 => 1.728 B, 32^3 => 4.096 B), asi que la caja grande
+    // era imposible con la mascara aqui dentro. El struct se queda en los 8 uints de los parametros.
+    // Ver `SuciosMask` mas abajo (tiene que ir DESPUES de este bloque para no partir el struct). (^_^)
 } pc;
+
+// [DELTA] LUMINA PERF (2026-12-02): LA MASCARA DE TILES SUCIOS, en un SSBO que sube Java.
+layout (std430, binding = 10) readonly buffer SuciosMask {
+    uint sucios[];        // un bit por tile: los que el splat recompone este frame
+};
 
 // [DELTA] P2: la oclusion, el anillo y el layout del atlas, en un include COMPARTIDO con el
 // horneado (las dos copias tienen que decir EXACTAMENTE lo mismo, o la luz de la mano se ve distinta
@@ -169,7 +179,8 @@ void main() {
     // 131.072 muestras x2 imagenes para volver a dejar 254 tiles iguales. Con la mascara, el grupo sale
     // en 4 instrucciones. La CPU solo deja fuera una seccion si NADA de lo que lee cambio (ni su
     // horneado, ni el far tier, ni el rebote, ni las fuentes dinamicas); si hay duda, manda todo a 1.
-    if ((pc.mask[slot >> 5] & (1u << (slot & 31u))) == 0u) {
+    // [DELTA] LUMINA PERF (2026-12-02): la mascara se lee del BUFFER (binding 10), no del push.
+    if ((sucios[slot >> 5] & (1u << (slot & 31u))) == 0u) {
         return;
     }
     int tileX = int(slot) % TILES_PER_ROW;

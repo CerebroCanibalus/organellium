@@ -38,7 +38,9 @@ class FieldBlurRadioTest {
     @Test
     void respetaLaMascaraDelSplatParaNoAcumular() throws Exception {
         String k = kernel();
-        assertTrue(k.contains("pc.mask[slot >> 5] & (1u << (slot & 31u))"),
+        // [DELTA] LUMINA PERF (2026-12-02): la mascara salio del push constant y vive en el buffer
+        // `SuciosMask` (binding 2). El contrato es el mismo: mirar el bit ANTES de difuminar.
+        assertTrue(k.contains("sucios[slot >> 5] & (1u << (slot & 31u))"),
                 "el blur tiene que saltarse los tiles que el splat no recompuso: sin eso el suavizado "
                         + "se acumula sobre si mismo cada frame");
         assertTrue(k.contains("slot = tileY * TILES_PER_ROW + tileX"),

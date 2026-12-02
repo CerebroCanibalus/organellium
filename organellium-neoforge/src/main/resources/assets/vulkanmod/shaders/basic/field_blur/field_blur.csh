@@ -40,10 +40,24 @@ layout (binding = 1, rgba8ui) uniform writeonly uimage2D dstField;
 layout (push_constant) uniform BlurPush {
     uint axis;            // 0 = horizontal (lx dentro de la fila), 1 = vertical (lz dentro del tile)
     uint primerasFilas;   // cuantas filas del atlas son CAMPO (las de abajo son la ESCALERA: no se tocan)
-    // [DELTA] (2026-11-15) LA MISMA MASCARA QUE EL SPLAT (256 bits = un tile por bit). Sin ella, el
-    // blur difuminaria tiles que el splat NO recompuso y el suavizado se ACUMULARIA frame a frame.
-    uint mask[32];
 } pc;
+
+// [DELTA] LUMINA PERF (2026-12-02): **LA MASCARA SALE DEL PUSH CONSTANT Y VIVE EN UN BUFFER.**
+//
+// POR QUE (medido en el codigo, y es un fallo latente que ya estaba aqui): la mascara son
+// ceil(SLOTS/32) = 250 uints (1.000 B) y viajaba en el push junto a los dos parametros, o sea 1.008 B
+// por comando. El minimo que la API obliga a soportar son 128 B (en escritorio casi todas dan 256) y
+// el codigo NO comprobaba el limite en ningun sitio: en una tarjeta que no lo acepte, el pipeline no
+// se crea y el campo se queda muerto. Y habia un desajuste peor: ESTE shader declaraba `mask[32]`
+// (128 B) mientras Java empujaba 250 uints, asi que leia fuera de su propio array declarado (el
+// indice llega a 249). Aqui no reventaba; en otro driver no esta medido.
+//
+// Y es el PRERREQUISITO de la caja configurable: la mascara crece con la caja (24^3 => 1.728 B,
+// 32^3 => 4.096 B), asi que ninguna caja mayor que la de hoy cabe en el push. Un buffer no tiene ese
+// techo y su tamano lo deriva Java de SLOTS. (^_^)
+layout (std430, binding = 2) readonly buffer SuciosMask {
+    uint sucios[];        // un bit por TILE del atlas: lo pone la CPU con la misma mascara que el splat
+};
 
 #include "organellium_atlas.glsl"
 
@@ -69,7 +83,7 @@ void main() {
     int tileX0 = p.x / TILE_W;
     int tileY0 = p.y / TILE_H;
     int slot0 = tileY0 * TILES_PER_ROW + tileX0;
-    if ((pc.mask[slot0 >> 5] & (1u << (slot0 & 31u))) == 0u) {
+    if ((sucios[slot0 >> 5] & (1u << (slot0 & 31u))) == 0u) {
         return;                       // el splat no recompuso este tile => no se difumina
     }
 
@@ -88,7 +102,7 @@ void main() {
     // resultado y el suavizado se acumularia frame a frame (la luz se desparrama sola). El tile sale de
     // la MISMA cuenta que usa el splat para el bit: slot = tileY * TILES_PER_ROW + tileX.
     int slot = tileY * TILES_PER_ROW + tileX;
-    if ((pc.mask[slot >> 5] & (1u << (slot & 31u))) == 0u) {
+    if ((sucios[slot >> 5] & (1u << (slot & 31u))) == 0u) {
         return;
     }
 

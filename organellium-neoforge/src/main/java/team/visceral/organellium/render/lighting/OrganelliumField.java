@@ -1159,7 +1159,10 @@ public static final int ATLAS_H_TOTAL = ATLAS_H;
     // cada frame => la luz se desparramaria sola (dos pasadas de 4/1/1 por frame, sin nada que la
     // devuelva a su sitio; el splat solo reescribe los que recompone). Con la mascara, cada tile se
     // difumina EXACTAMENTE la vez que se recompone.
-    private static final int BLUR_PUSH_SIZE = (2 + MASK_INTS) * Integer.BYTES;
+    // [DELTA] LUMINA PERF (2026-12-02): LOS DOS PARAMETROS, NADA MAS. La mascara (250 uints = 1.000 B)
+    // viajaba aqui y el push llegaba a 1.008 B: por encima del minimo garantizado (128 B) y de lo que
+    // dan casi todas las de escritorio (256), y sin una sola comprobacion. Ahora es un SSBO.
+    private static final int BLUR_PUSH_SIZE = 2 * Integer.BYTES;
     private static final ByteBuffer BLUR_PUSH =
             ByteBuffer.allocateDirect(BLUR_PUSH_SIZE).order(ByteOrder.nativeOrder());
     private static ComputePipeline bakePipeline;
@@ -1302,8 +1305,11 @@ public static final int ATLAS_H_TOTAL = ATLAS_H;
      * fuentes dinamicas hay). Los rellenos sobran (el compute los exige a 4 bytes).
      * [DELTA] P3 (2026-10-20): despues del `count` va `kFar` (el peso de la luz TRANSPORTADA, un
      * float) => el push pasa a {orgX, orgY, orgZ, count, kFar, pad, pad, pad}.
+     * [DELTA] LUMINA PERF (2026-12-02): **LA MASCARA YA NO VIAJA AQUI.** Son los OCHO uints de
+     * parametros (32 B); la mascara de tiles sucios va en un SSBO (`dirtyMaskBuffer`), que no tiene el
+     * techo del push y cuyo tamano sale de `SLOTS`. Con la mascara dentro el push era de 1.032 B.
      */
-    private static final int SPLAT_PUSH_SIZE = (8 + MASK_INTS) * Integer.BYTES;
+    private static final int SPLAT_PUSH_SIZE = 8 * Integer.BYTES;
     private static final ByteBuffer SPLAT_PUSH =
             ByteBuffer.allocateDirect(SPLAT_PUSH_SIZE).order(ByteOrder.nativeOrder());
 
@@ -1657,6 +1663,23 @@ public static final int ATLAS_H_TOTAL = ATLAS_H;
     private static final ByteBuffer BAKED_STAGING =
             ByteBuffer.allocateDirect(MASK_INTS * Integer.BYTES).order(ByteOrder.nativeOrder());
     private static StorageBuffer bakedMaskBuffer;
+
+    /**
+     * [DELTA] LUMINA PERF (2026-12-02) <b>LA MASCARA DE TILES SUCIOS, EN UN BUFFER.</b>
+     *
+     * <p><b>QUE ARREGLA</b>: viajaba en los push constants del splat y del blur (250 uints = 1.000 B,
+     * 1.032 B con los parametros). El minimo que la API obliga a soportar son 128 B y en escritorio casi
+     * todas dan 256, o sea que el limite se pasaba por 4x y <b>NADIE lo comprobaba</b>: en una tarjeta
+     * que lo rechace el pipeline no se crea y el campo se queda muerto. Ademas el blur declaraba
+     * {@code mask[32]} mientras Java empujaba 250 uints: leia fuera de su array declarado.</p>
+     *
+     * <p><b>POR QUE ES EL PRERREQUISITO DE LA CAJA CONFIGURABLE</b>: la mascara crece con la caja
+     * (24^3 = 1.728 B, 32^3 = 4.096 B). En un buffer el tamano lo deriva Java de {@code SLOTS} y no hay
+     * techo. (^_^)</p>
+     */
+    private static StorageBuffer dirtyMaskBuffer;
+    private static final ByteBuffer DIRTY_STAGING =
+            ByteBuffer.allocateDirect(MASK_INTS * Integer.BYTES).order(ByteOrder.nativeOrder());
     /** [DELTA] P4-fix: el ultimo numero de tiles validos que se logueo (para no spamear). */
     private static int lastValidosLog = -1;
     private static long lastValidosLogNs;
@@ -5093,6 +5116,10 @@ public static final int ATLAS_H_TOTAL = ATLAS_H;
                         // [DELTA] P6-bis (2026-11-18): LA GI (binding 8 del shader).
                         VK_DESCRIPTOR_TYPE_STORAGE_IMAGE,
                         // [DELTA] S5-V (2026-11-23): la validez (binding 9 del shader). (o_-)
+                        VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,
+                        // [DELTA] LUMINA PERF (2026-12-02): LA MASCARA DE TILES SUCIOS (binding 10).
+                        // Salió del push constant: 250 uints (1.000 B) no caben en el minimo del push
+                        // (128 B) y crecen con la caja. En un buffer no hay techo. (^_^)
                         VK_DESCRIPTOR_TYPE_STORAGE_BUFFER},
                 SPLAT_PUSH_SIZE);
         // [DELTA] LUMINA 2.0 P6-bis (2026-11-18): EL KERNEL DE LA GI. 4 imagenes (compuesto, horneado,
@@ -5102,10 +5129,11 @@ public static final int ATLAS_H_TOTAL = ATLAS_H;
                         VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE,
                         VK_DESCRIPTOR_TYPE_STORAGE_BUFFER},
                 GI_PUSH_SIZE);
-        // [DELTA] (2026-11-14) EL DIFUMINADO DEL COMPOSITO: 2 imagenes (src y dst), 2 uints de push.
-        // NO lleva SSBO: solo lee y escribe el atlas.
+        // [DELTA] (2026-11-14) EL DIFUMINADO DEL COMPOSITO: 2 imagenes (src y dst) + la mascara de
+        // tiles sucios (binding 2, SSBO desde LUMINA PERF 2026-12-02) y 2 uints de push (8 B).
         blurPipeline = new ComputePipeline("basic/field_blur/field_blur",
-                new int[]{VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE},
+                new int[]{VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE,
+                        VK_DESCRIPTOR_TYPE_STORAGE_BUFFER},
                 BLUR_PUSH_SIZE);
         // [DELTA] P1 LUMINA-P (2026-11-17, noche 12): LA REDUCCION. Dos storage images (el nivel N y
         // el N+1) y 16 B de push. Sin SSBO: la reduccion no necesita ni mundo ni emisores, solo el
@@ -5221,6 +5249,40 @@ public static final int ATLAS_H_TOTAL = ATLAS_H;
     /** El buffer de la mascara (lo lee el far tier). */
     static StorageBuffer bakedMaskBuffer() {
         return bakedMaskBuffer;
+    }
+
+    /**
+     * [DELTA] LUMINA PERF (2026-12-02): SUBE LA MASCARA DE TILES SUCIOS AL BUFFER (binding 10 del splat,
+     * binding 2 del blur).
+     *
+     * <p><b>POR QUE UN BUFFER Y NO EL PUSH</b>: ver el comentario de {@link #dirtyMaskBuffer}. La
+     * barrera TRANSFERENCIA -> COMPUTE es la misma que la de {@code uploadBakedMask}: sin ella la GPU
+     * puede leer la mascara del frame anterior y recomponer tiles que no tocaban (la luz se difumina
+     * sobre si misma). (o_-)</p>
+     */
+    private static void subirMascaraSucia(VkCommandBuffer cb) {
+        try {
+            DIRTY_STAGING.clear();
+            for (int i = 0; i < SPLAT_MASK.length; i++) {
+                DIRTY_STAGING.putInt(SPLAT_MASK[i]);
+            }
+            DIRTY_STAGING.flip();
+            if (dirtyMaskBuffer == null) {
+                dirtyMaskBuffer = new StorageBuffer(MASK_INTS * Integer.BYTES,
+                        net.vulkanmod.vulkan.memory.MemoryTypes.HOST_MEM);
+            }
+            dirtyMaskBuffer.reset();
+            dirtyMaskBuffer.recordCopyCmd(DIRTY_STAGING);
+            try (MemoryStack stack = stackPush()) {
+                VkBufferMemoryBarrier.Buffer inBarrier = VkBufferMemoryBarrier.calloc(1, stack);
+                fillBarrier(inBarrier.get(0), dirtyMaskBuffer.getId(), 0L, VK_WHOLE_SIZE,
+                        VK_ACCESS_TRANSFER_WRITE_BIT, VK_ACCESS_SHADER_READ_BIT);
+                vkCmdPipelineBarrier(cb, VK_PIPELINE_STAGE_TRANSFER_BIT,
+                        VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, 0, null, inBarrier, null);
+            }
+        } catch (Throwable t) {
+            Initializer.LOGGER.error("[OrganelliumField] fallo la subida de la mascara de tiles sucios", t);
+        }
     }
 
     /**
@@ -6192,6 +6254,10 @@ public static final int ATLAS_H_TOTAL = ATLAS_H;
         }
         // [DELTA] LUMINA 2.0 P6-bis (2026-11-18): LA DIFUSION, ANTES DEL SPLAT (que la suma).
         gi(cb);
+        // [DELTA] LUMINA PERF (2026-12-02): LA MASCARA AL BUFFER, ANTES DEL COMPUTE (binding 10).
+        // El blur la reusa: corre despues de esto en el mismo command buffer y la barrera de la subida
+        // (TRANSFER -> COMPUTE) ya la deja visible para los dos.
+        subirMascaraSucia(cb);
         try (MemoryStack stack = stackPush()) {
             // [DELTA] 2026-10-19: LA BARRERA ENTRE EL HORNEADO Y EL SPLAT. El horneado escribe A (y B)
             // y el splat LEE A: sin la barrera, el splat puede leer A a medias => la luz dinamica sale
@@ -6241,16 +6307,10 @@ public static final int ATLAS_H_TOTAL = ATLAS_H;
             // [DELTA] P6-bis (2026-11-18): CON LA GI ENCENDIDA, EL REBOTE DE UN BLOQUE VA A CERO: es su
             // PRIMERA iteracion. Dejarlos a la vez cuenta el primer rebote dos veces.
             SPLAT_PUSH.putInt((BOUNCE_FINE_ENABLED && !GI_ENABLED) ? PaseLuz.REBOTE_FINO_K : 0);
-            // [DELTA] (2026-11-15) LA MASCARA: las secciones cuyo tile hay que recomponer (256 bits).
-            // Sin esto el splat reescribia 131.072 muestras x2 imagenes para dejar 254 tiles iguales.
-            for (int m : SPLAT_MASK) {
-                SPLAT_PUSH.putInt(m);
-            }
-            splatBits = 0;
-            for (int m : SPLAT_MASK) {
-                splatBits += Integer.bitCount(m);
-            }
-            // [DELTA] LUMINA PERF (2026-12-01): ya se comprobo arriba, antes de las barreras. (o_-)
+            // [DELTA] LUMINA PERF (2026-12-02): LA MASCARA YA NO VIAJA EN EL PUSH. Va en
+            // `dirtyMaskBuffer` (binding 10), que sube `subirMascaraSucia` unas lineas mas arriba.
+            // Aqui solo se cuenta para la telemetria (el conteo bueno ya se hizo antes de las
+            // barreras, que es donde se decide si hay algo que hacer).
             SPLAT_PUSH.flip();
             // [DELTA] P2-fix (2026-10-20): EL PIPELINE TIENE QUE BINDearSE (si no, el dispatch corre
             // con el pipeline que quedara bindeado antes, con el descriptor set de otro => crash).
@@ -6277,7 +6337,10 @@ public static final int ATLAS_H_TOTAL = ATLAS_H;
                     new ComputePipeline.StorageImageResource(giImage.getImageView()),
                     // [DELTA] S5-V (2026-11-23): LA VALIDEZ (binding 9). Si la rejilla de una seccion
                     // no se ha barrido, su oclusion es OPACA en vez de "aire". (⌒‿⌒)
-                    new ComputePipeline.BufferResource(ValidezSlots.buffer().getId(), 0, VK_WHOLE_SIZE));
+                    new ComputePipeline.BufferResource(ValidezSlots.buffer().getId(), 0, VK_WHOLE_SIZE),
+                    // [DELTA] LUMINA PERF (2026-12-02): LA MASCARA DE TILES SUCIOS (binding 10), la
+                    // que antes viajaba en el push constant. (^_^)
+                    new ComputePipeline.BufferResource(dirtyMaskBuffer.getId(), 0, VK_WHOLE_SIZE));
             // [DELTA] P8-bis (2026-10-21): el atlas de sombra (binding 7) YA NO se bindea aqui: la
             // sombra la aplica el VERTEX del terreno (a resolucion de bloque), no el splat.
             // Un workgroup por seccion de la caja: el compute deduce la seccion de MUNDO del
@@ -6305,7 +6368,7 @@ public static final int ATLAS_H_TOTAL = ATLAS_H;
      */
     private static void blur(VkCommandBuffer cb) {
         if (!BLUR_ENABLED || !blurFresh || composite == null || blurImage == null
-                || blurPipeline == null) {
+                || blurPipeline == null || dirtyMaskBuffer == null) {
             return;
         }
         blurFresh = false;                 // se consume: si el splat no corre, no se vuelve a difuminar
@@ -6326,17 +6389,17 @@ public static final int ATLAS_H_TOTAL = ATLAS_H;
             blurPipeline.bind(cb);
 
             // ---- pasada 1: B -> T (horizontal, dentro de cada fila de 16)
+            // [DELTA] LUMINA PERF (2026-12-02): el push son los DOS parametros (axis, filas); la
+            // mascara va en el buffer (binding 2), la misma que subio el splat este frame. (o_-)
             BLUR_PUSH.clear();
             BLUR_PUSH.putInt(0);
             BLUR_PUSH.putInt(BLUR_FILAS);
-            for (int m : SPLAT_MASK) {
-                BLUR_PUSH.putInt(m);
-            }
             BLUR_PUSH.flip();
             blurPipeline.pushConstants(cb, BLUR_PUSH);
             blurPipeline.bindResources(cb,
                     new ComputePipeline.StorageImageResource(composite.getImageView()),
-                    new ComputePipeline.StorageImageResource(blurImage.getImageView()));
+                    new ComputePipeline.StorageImageResource(blurImage.getImageView()),
+                    new ComputePipeline.BufferResource(dirtyMaskBuffer.getId(), 0, VK_WHOLE_SIZE));
             blurPipeline.dispatch(cb, ATLAS_W / 64, BLUR_FILAS, 1);
 
             // ---- barrera entre las dos pasadas: T escrita -> T leida, y B leida -> B escrita
@@ -6353,14 +6416,12 @@ public static final int ATLAS_H_TOTAL = ATLAS_H;
             BLUR_PUSH.clear();
             BLUR_PUSH.putInt(1);
             BLUR_PUSH.putInt(BLUR_FILAS);
-            for (int m : SPLAT_MASK) {
-                BLUR_PUSH.putInt(m);
-            }
             BLUR_PUSH.flip();
             blurPipeline.pushConstants(cb, BLUR_PUSH);
             blurPipeline.bindResources(cb,
                     new ComputePipeline.StorageImageResource(blurImage.getImageView()),
-                    new ComputePipeline.StorageImageResource(composite.getImageView()));
+                    new ComputePipeline.StorageImageResource(composite.getImageView()),
+                    new ComputePipeline.BufferResource(dirtyMaskBuffer.getId(), 0, VK_WHOLE_SIZE));
             blurPipeline.dispatch(cb, ATLAS_W / 64, BLUR_FILAS, 1);
 
             // [DELTA] P1 LUMINA-P (2026-11-17, noche 12): LA PIRAMIDE, DESPUES DEL BLUR.
