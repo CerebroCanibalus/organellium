@@ -23,6 +23,7 @@ import java.nio.file.Path;
 
 import org.junit.jupiter.api.Test;
 
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class FieldBlurRadioTest {
@@ -36,15 +37,30 @@ class FieldBlurRadioTest {
     }
 
     @Test
-    void respetaLaMascaraDelSplatParaNoAcumular() throws Exception {
+    void respetaLoQueRecompusoElSplatParaNoAcumular() throws Exception {
         String k = kernel();
-        // [DELTA] LUMINA PERF (2026-12-02): la mascara salio del push constant y vive en el buffer
-        // `SuciosMask` (binding 2). El contrato es el mismo: mirar el bit ANTES de difuminar.
-        assertTrue(k.contains("sucios[slot >> 5] & (1u << (slot & 31u))"),
-                "el blur tiene que saltarse los tiles que el splat no recompuso: sin eso el suavizado "
-                        + "se acumula sobre si mismo cada frame");
-        assertTrue(k.contains("slot = tileY * TILES_PER_ROW + tileX"),
-                "el tile tiene que salir de las coordenadas del texel: el bit del splat es el MISMO slot");
+        // [DELTA] LUMINA PERF (2026-12-02): EL CONTRATO ES EL MISMO, LA FORMA ES OTRA.
+        //
+        // Antes el blur recorria TODO el atlas y se saltaba un tile mirando el bit de la mascara.
+        // Eso costaba 1.024.000 grupos de trabajo por frame (64 x 8.000 x 2 pasadas) para trabajar en
+        // 5-8 tiles (medido: `blurTiles=5`). Ahora el TILE SALE DE LA LISTA y el despacho solo cubre
+        // los tiles que el splat recompuso: la garantia de "no difuminar dos veces el mismo tile" pasa
+        // del `return` por texel al propio despacho. Si el shader volviera a la mascara, el despacho
+        // por lista le daria coordenadas que no son las suyas.
+        assertTrue(k.contains("tiles[gl_WorkGroupID.y]"),
+                "el tile del blur tiene que salir de la LISTA de tiles sucios");
+        assertFalse(sinComentarios(k).contains("sucios["),
+                "el shader volvio a leer la mascara de bits: el despacho por lista no la llena");
+    }
+
+    /** El fuente sin comentarios de linea (el arreglo se explica citando la mascara vieja). (o_-) */
+    private static String sinComentarios(String src) {
+        StringBuilder sb = new StringBuilder();
+        for (String linea : src.split("\n")) {
+            int c = linea.indexOf("//");
+            sb.append(c >= 0 ? linea.substring(0, c) : linea).append('\n');
+        }
+        return sb.toString();
     }
 
     /**

@@ -16,6 +16,7 @@
 // ASCII puro. (^_^)
 package team.visceral.organellium.render.lighting;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -68,31 +69,39 @@ class MascaraEnBufferTest {
      */
     @Test
     void laMascaraViveEnUnBufferDeTamanoRuntime() throws Exception {
-        for (Path f : List.of(SPLAT, BLUR)) {
-            String src = leer(f);
-            String push = bloqueDelPush(src);
-            for (String linea : push.split("\n")) {
-                String l = sinComentario(linea).trim();
-                if (l.isEmpty() || l.startsWith("layout")) {
-                    continue;
-                }
-                assertFalse(l.contains("["),
-                        f.getFileName() + ": hay un array DENTRO del push constant. La mascara va en el"
-                                + " buffer; si es otro dato, mira el limite de 128 B. Linea: " + l);
+        String splat = leer(SPLAT);
+        for (String linea : bloqueDelPush(splat).split("\n")) {
+            String l = sinComentario(linea).trim();
+            if (l.isEmpty() || l.startsWith("layout")) {
+                continue;
             }
-            assertTrue(src.contains("readonly buffer SuciosMask"),
-                    f.getFileName() + ": tiene que declarar el buffer de la mascara (`SuciosMask`)");
-            assertTrue(src.contains("uint sucios[];"),
-                    f.getFileName() + ": el array del buffer tiene que ser de tamano RUNTIME"
-                            + " (`uint sucios[];`), no un numero");
-            // Y las lecturas van al buffer, no al push.
-            assertFalse(src.contains("pc.mask["),
-                    f.getFileName() + ": queda una lectura de la mascara en el push (`pc.mask[`):"
-                            + " tiene que leer `sucios[`");
+            assertFalse(l.contains("["),
+                    SPLAT.getFileName() + ": hay un array DENTRO del push constant. La mascara va en el"
+                            + " buffer; si es otro dato, mira el limite de 128 B. Linea: " + l);
         }
+        assertTrue(splat.contains("readonly buffer SuciosMask"),
+                SPLAT.getFileName() + ": tiene que declarar el buffer de la mascara (`SuciosMask`)");
+        assertTrue(splat.contains("uint sucios[];"),
+                SPLAT.getFileName() + ": el array del buffer tiene que ser de tamano RUNTIME"
+                        + " (`uint sucios[];`), no un numero");
+        assertFalse(splat.contains("pc.mask["),
+                SPLAT.getFileName() + ": queda una lectura de la mascara en el push (`pc.mask[`)");
+
+        // [DELTA] LUMINA PERF (2026-12-02): **EL BLUR YA NO LEE LA MASCARA: LEE LA LISTA.**
+        // La mascara dice que tiles cambiaron, pero el shader no puede saber cuales son sin recorrer
+        // los 8.000. La lista los lleva en orden y el despacho cubre solo esos (0,5 % del lanzamiento).
+        // Las dos son de tamano RUNTIME: crecen con la caja por `SLOTS`, no por un numero escrito.
+        String blur = leer(BLUR);
+        assertTrue(blur.contains("readonly buffer TilesSucios"),
+                BLUR.getFileName() + ": tiene que declarar la LISTA de tiles sucios (`TilesSucios`)");
+        assertTrue(blur.contains("uint tiles[];"),
+                BLUR.getFileName() + ": la lista tiene que ser de tamano RUNTIME (`uint tiles[];`)");
+        assertFalse(blur.contains("pc.mask["),
+                BLUR.getFileName() + ": queda una lectura de la mascara en el push (`pc.mask[`)");
+
         // Los dos consumidores, con SU binding (el splat ya tenia 0..9 ocupados).
-        assertTrue(leer(SPLAT).contains("binding = 10"), "el splat lee la mascara en el binding 10");
-        assertTrue(leer(BLUR).contains("binding = 2"), "el blur lee la mascara en el binding 2");
+        assertTrue(splat.contains("binding = 10"), "el splat lee la mascara en el binding 10");
+        assertTrue(blur.contains("binding = 2"), "el blur lee la lista en el binding 2");
     }
 
     /**
@@ -125,15 +134,24 @@ class MascaraEnBufferTest {
         String java = leer(JAVA);
         assertTrue(java.contains("private static StorageBuffer dirtyMaskBuffer;"),
                 "falta el buffer de la mascara de tiles sucios");
+        assertTrue(java.contains("private static StorageBuffer dirtyListBuffer;"),
+                "falta el buffer de la LISTA de tiles sucios (lo que despacha el blur)");
         assertTrue(java.contains("private static void subirMascaraSucia(VkCommandBuffer cb)"),
                 "falta la subida de la mascara al buffer");
-        int bindeos = apariciones(java, "dirtyMaskBuffer.getId()");
-        assertTrue(bindeos >= 3, "el buffer tiene que bindearse en el splat (binding 10) y en las DOS"
-                + " pasadas del blur (binding 2): lo veo " + bindeos + " veces");
+        // [DELTA] LUMINA PERF (2026-12-02): LA MASCARA LA BINDEA UNO (el splat) y la LISTA EL BLUR EN
+        // SUS DOS PASADAS. Si el blur bindeara la mascara, el shader la leeria como lista de tiles y
+        // difuminaria tiles al azar; si no bindeara la lista, "Expected N resources, got N-1".
+        assertTrue(apariciones(java, "dirtyMaskBuffer.getId()") >= 1,
+                "el splat tiene que bindear la mascara (binding 10)");
+        // Dentro del blur: la LISTA en las dos pasadas (y en ningun otro sitio del metodo).
+        String cuerpoBlur = entre(java, "private static void blur(", "P1 LUMINA-P (2026-11-17, noche 12)");
+        assertEquals(2, apariciones(cuerpoBlur, "dirtyListBuffer.getId()"),
+                "las DOS pasadas del blur (horizontal y vertical) tienen que bindear la LISTA");
         assertTrue(java.contains("subirMascaraSucia(cb)"), "nadie sube la mascara al buffer");
-        // Y guardado: si el buffer no existe, el blur no se lanza (antes eso era un NPE en cada frame).
-        assertTrue(java.contains("|| blurPipeline == null || dirtyMaskBuffer == null"),
-                "el blur tiene que salir si el buffer no existe: sin la guarda es un NPE por frame");
+        // Y guardado: si la lista no existe (o esta vacia), el blur no se lanza.
+        assertTrue(java.contains("|| dirtyListBuffer == null || listaSuciosCount <= 0"),
+                "el blur tiene que salir si la lista no existe o esta vacia: sin la guarda, el despacho"
+                        + " leeria basura");
     }
 
     // ---------------------------------------------------------------- utilidades
@@ -196,8 +214,15 @@ class MascaraEnBufferTest {
         throw new AssertionError("no encuentro la declaracion: " + clave);
     }
 
-    private static int apariciones(String src, String clave) {
-        int n = 0;
+    /** El trozo entre dos marcas del fuente (para acotar una comprobacion a UN metodo). (o_-) */
+    private static String entre(String src, String desde, String hasta) {
+        int a = src.indexOf(desde);
+        assertTrue(a >= 0, "no encuentro `" + desde + "`");
+        int b = src.indexOf(hasta, a + desde.length());
+        return b < 0 ? src.substring(a) : src.substring(a, b);
+    }
+
+    private static int apariciones(String src, String clave) {        int n = 0;
         int i = src.indexOf(clave);
         while (i >= 0) {
             n++;

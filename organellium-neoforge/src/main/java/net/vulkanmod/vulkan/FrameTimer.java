@@ -67,28 +67,44 @@ public final class FrameTimer {
      *   0  inicio de frame
      *   2  entrada al tick del campo (antes de hornear)
      *   3  horneado encolado
-     *   4  fuentes listas (far tier, rebote, subidas, sombras, GI)  &lt;- 01-12 noche
-     *   5  splat encolado (o dormido)
-     *   6  difuminado encolado (o dormido)
-     *   7  fin del tick del campo
+     *   4  far tier cerrado (gather + rebote)                      &lt;- 02-12
+     *   5  subidas encoladas (mascara, fuentes dinamicas, sombras)   &lt;- 02-12
+     *   6  pase de sombra de entidades cerrado                      &lt;- 02-12
+     *   7  splat encolado (o dormido)
+     *   8  difuminado encolado (o dormido)
+     *   9  fin del tick del campo
      *   1  fin de frame   (va el ULTIMO en el indice, pero se escribe antes)
      * </pre>
      *
-     * <p>Los tramos que se publican: horneado 3-2, fuentes 4-3, splat 5-4, blur 6-5, resto 7-6.</p>
+     * <p>Los tramos que se publican: horneado 3-2, lejos 4-3, subidas 5-4, sombra 6-5, splat 7-6,
+     * blur 8-7, resto 9-8.</p>
      *
-     * <p><b>POR QUE LA MARCA DE `fuentes` (01-12 noche):</b> el tramo que se publicaba como `splat` era
-     * 4-3, o sea TODO lo que hay entre cerrar el horneado y cerrar el compuesto: el far tier, el
-     * rebote, la subida de la mascara, la subida de las fuentes dinamicas, las sombras de entidad y el
-     * compute. Con el compute dormido seguia valiendo 1,9-2,3 ms, asi que el nombre mentia: lo que se
-     * estaba midiendo era el TRAMITE. Ahora son cinco tramos y cada uno tiene un dueno. (x_x)</p>
+     * <p><b>POR QUE SE PARTIO `fuentes` (02-12):</b>`fuentes` valia 1,97-2,32 ms y era el tramo MAS
+     * GORDO del campo, pero por dentro mezclaba cuatro cosas que se arreglan distinto: el far tier, las
+     * subidas de CPU, el pase de sombra de las entidades y el tramite de imagenes. Con una sola cifra no
+     * se puede elegir que optimizar; la pieza se partio en tres y `lejos`/`subidas`/`sombra` dicen
+     * quien paga. (x_x)</p>
      */
-    public static final int MARCAS = 8;
+    public static final int MARCAS = 12;
     public static final int M_ENTRADA = 2;
     public static final int M_HORNEADO = 3;
-    public static final int M_FUENTES = 4;
-    public static final int M_SPLAT = 5;
-    public static final int M_BLUR = 6;
-    public static final int M_FIN_CAMPO = 7;
+    public static final int M_LEJOS = 4;
+    public static final int M_SUBIDAS = 5;
+    public static final int M_SOMBRA = 6;
+    public static final int M_SPLAT = 7;
+    public static final int M_BLUR = 8;
+    public static final int M_FIN_CAMPO = 9;
+
+    /**
+     * [DELTA] LUMINA PERF (2026-12-02) <b>CUANTOS TRAMOS SE PUBLICAN.</b>
+     *
+     * <p>Existe porque el 02-12 se anadieron dos tramos y el acumulador se quedo en cinco: el primer
+     * frame en juego murio con `ArrayIndexOutOfBoundsException: Index 5 out of bounds for length 5` en
+     * {@code tramo(5)}. Un numero que tiene que decir lo mismo en tres arrays y en el bucle de
+     * {@code maybeReport} no puede estar escrito tres veces: ahora todos lo derivan de aqui, y la
+     * puerta {@code TramosDelCampoTest} comprueba que la lista de marcas y este numero cuadran. (x_x)</p>
+     */
+    public static final int TRAMOS = 7;
 
     private final int framesNum;
     private final long queryPool;
@@ -106,9 +122,11 @@ public final class FrameTimer {
     // accumulators for the periodic report
     private double accWallMs, accCpuMs, accGpuMs;
     private double accUploadMs, accTerrainMs, accSetupMs;
-    // [DELTA] LUMINA PERF (2026-12-01): los CINCO tramos de GPU del campo, acumulados por ventana. (o_-)
-    private final double[] accTramo = new double[5];
-    private final int[] accTramoN = new int[5];
+    // [DELTA] LUMINA PERF (2026-12-01): los tramos de GPU del campo, acumulados por ventana.
+    // [DELTA] LUMINA PERF (2026-12-02): el tamano sale de `TRAMOS` (anadir un tramo y olvidar un array
+    // fue un crash en el primer frame: `Index 5 out of bounds for length 5`). (x_x)
+    private final double[] accTramo = new double[TRAMOS];
+    private final int[] accTramoN = new int[TRAMOS];
     private int samples;
     private long lastReportNanos = 0;
     private boolean anyGpuSample = false;
@@ -273,9 +291,9 @@ public final class FrameTimer {
             long d0 = t[1] - t[0];
             return (hay[0] && hay[1] && d0 > 0) ? (d0 * (double) timestampPeriod) / 1.0e6 : -1;
         }
-        double[] tramos = new double[5];
-        int[] desde = {M_HORNEADO, M_FUENTES, M_SPLAT, M_BLUR, M_FIN_CAMPO};
-        for (int i = 0; i < 5; i++) {
+        double[] tramos = new double[TRAMOS];
+        int[] desde = {M_HORNEADO, M_LEJOS, M_SUBIDAS, M_SOMBRA, M_SPLAT, M_BLUR, M_FIN_CAMPO};
+        for (int i = 0; i < TRAMOS; i++) {
             long d = t[desde[i]] - t[desde[i] - 1];
             tramos[i] = d < 0 ? -1 : (d * (double) timestampPeriod) / 1.0e6;
         }
@@ -342,9 +360,12 @@ public final class FrameTimer {
 
         // [DELTA] LUMINA PERF (2026-12-01) **EL REPARTO DE LA TARJETA DENTRO DEL CAMPO.** Es la linea
         // que dice DONDE se van los 4,4 ms; sin ella todo lo demas es una hipotesis. (o_-)
+        // [DELTA] LUMINA PERF (2026-12-02): `fuentes` se partio en `lejos` / `subidas` / `sombra`
+        // (ver `FrameTimer.MARCAS`): era el tramo mas gordo y no tenia dueno por dentro.
         Initializer.LOGGER.info(String.format(
-                "  GPU del campo: horneado=%s  fuentes=%s  splat=%s  blur=%s  resto=%s  (frame GPU %s)",
-                ms(tramo(0)), ms(tramo(1)), ms(tramo(2)), ms(tramo(3)), ms(tramo(4)), ms(gpu)));
+                "  GPU del campo: horneado=%s  lejos=%s  subidas=%s  sombra=%s  splat=%s  blur=%s  resto=%s  (frame GPU %s)",
+                ms(tramo(0)), ms(tramo(1)), ms(tramo(2)), ms(tramo(3)), ms(tramo(4)), ms(tramo(5)),
+                ms(tramo(6)), ms(gpu)));
 
         int pipelineBuilds = net.vulkanmod.vulkan.shader.GraphicsPipeline.consumeBuilds();
         double pipelineBuildMs = net.vulkanmod.vulkan.shader.GraphicsPipeline.consumeBuildMs();

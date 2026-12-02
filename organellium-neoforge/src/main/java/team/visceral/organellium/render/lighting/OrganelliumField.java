@@ -1152,6 +1152,18 @@ public static final int ATLAS_H_TOTAL = ATLAS_H;
      * se difuminaba y la costura se veia como un borde de 512 bloques. Se deriva. (x_x)</p>
      */
     private static final int BLUR_FILAS = ATLAS_H;
+
+    /**
+     * [DELTA] LUMINA PERF (2026-12-02) <b>CUANTOS GRUPOS DE TRABAJO TIENE UN TILE.</b>
+     *
+     * <p>El shader declara {@code local_size_x = 64} y cada grupo cubre 64 texeles de una FILA: un
+     * tile mide {@code TILE_W} de ancho (trozos de 64) por {@code TILE_H} de alto, o sea este numero
+     * de grupos. El despacho es {@code (BLUR_TROZOS_POR_TILE, tilesSucios)}: si el 64 de Java y el
+     * {@code local_size_x} del shader divergen, el difuminado deja franjas sin tocar (y no falla:
+     * pinta menos). La puerta `BlurPorListaTest` compara los dos numeros. (x_x)</p>
+     */
+    private static final int BLUR_GRUPO = 64;
+    private static final int BLUR_TROZOS_POR_TILE = (TILE_W / BLUR_GRUPO) * TILE_H;
     // [DELTA] (2026-11-15) EL PUSH CRECE PARA LLEVAR LA MASCARA DEL SPLAT (8 uints mas).
     //
     // POR QUE EL BLUR TAMBIEN LA NECESITA: el blur es B -> T -> B, o sea MODIFICA el composito. Si el
@@ -1690,6 +1702,26 @@ public static final int ATLAS_H_TOTAL = ATLAS_H;
     private static StorageBuffer dirtyMaskBuffer;
     private static final ByteBuffer DIRTY_STAGING =
             ByteBuffer.allocateDirect(MASK_INTS * Integer.BYTES).order(ByteOrder.nativeOrder());
+
+    /**
+     * [DELTA] LUMINA PERF (2026-12-02) <b>LA LISTA COMPACTA DE TILES SUCIOS (la que despacha el blur).</b>
+     *
+     * <p><b>POR QUE UNA LISTA Y NO LA MASCARA</b>: con la mascara, el despacho del difuminado tiene que
+     * recorrer el atlas entero (el shader no sabe que tiles estan puestos sin mirarlos uno a uno): 64 x
+     * 8.000 = 512.000 grupos por pasada y dos pasadas por frame, para trabajar en OCHO tiles. Con la
+     * lista, el despacho es {@code (64, nTiles)} = 512 grupos y el trabajo util es el mismo. El
+     * lanzamiento sobrante crece con la caja (con 24 son 1,77 millones).</p>
+     *
+     * <p><b>QUIEN LA LLENA</b>: {@code subirMascaraSucia}, de la MISMA mascara y en el MISMO frame que
+     * el splat. Las dos cosas tienen que salir del mismo dato o el blur difuminaria tiles que el splat
+     * no recompuso (y el suavizado se acumularia sobre si mismo). (o_-)</p>
+     */
+    private static StorageBuffer dirtyListBuffer;
+    private static final ByteBuffer LISTA_STAGING =
+            ByteBuffer.allocateDirect(VoxelOccupancyBuffer.SLOTS * Integer.BYTES)
+                    .order(ByteOrder.nativeOrder());
+    /** Cuantos tiles hay en la lista de este frame (lo que se despacha). (o_-) */
+    private static int listaSuciosCount;
     /** [DELTA] P4-fix: el ultimo numero de tiles validos que se logueo (para no spamear). */
     private static int lastValidosLog = -1;
     private static long lastValidosLogNs;
@@ -2337,6 +2369,8 @@ public static final int ATLAS_H_TOTAL = ATLAS_H;
             team.visceral.organellium.render.sonda.Perfil.suma(
                     team.visceral.organellium.render.sonda.Perfil.LEJOS, tLejos);
             MedidorCampo.suma(MedidorCampo.LEJOS, tLejos);
+            // [DELTA] LUMINA PERF (2026-12-02): marca del far tier. Incondicional (ver `FrameTimer`).
+            marcaGpu(cb, net.vulkanmod.vulkan.FrameTimer.M_LEJOS);
             // [DELTA] P2 (2026-10-20): EL SPLAT DE LA LUZ DINAMICA (despues del horneado: lee el campo
             // horneado y escribe el composito). Las fuentes se suben por transferencia y el compute las
             // lee; la barrera de la subida la pone el propio splat.
@@ -2349,7 +2383,13 @@ public static final int ATLAS_H_TOTAL = ATLAS_H;
             if (EntityShadowSources.ENABLED) {
                 EntityShadowSources.upload(cb, camX, camY, camZ);
             }
+            // [DELTA] LUMINA PERF (2026-12-02): LAS SUBIDAS, CERRADAS AQUI. Este tramo es CPU->GPU
+            // (mascara, fuentes dinamicas, sombras de entidad) y antes vivia dentro de `fuentes`
+            // mezclado con el pase de sombra, que es trabajo de tarjeta de otra clase. (o_-)
+            marcaGpu(cb, net.vulkanmod.vulkan.FrameTimer.M_SUBIDAS);
             shadowEntities(cb);
+            // [DELTA] LUMINA PERF (2026-12-02): y el pase de sombra, cerrado aparte.
+            marcaGpu(cb, net.vulkanmod.vulkan.FrameTimer.M_SOMBRA);
             // [DELTA] (2026-11-14) EL COMPOSITO DUERME CUANDO NADA CAMBIA (ver `SLEEP_ENABLED`).
             //
             // POR QUE AQUI: `nearChanged` ya dice si el near tier cambio este frame (incluye los bakes
@@ -2379,7 +2419,6 @@ public static final int ATLAS_H_TOTAL = ATLAS_H;
                 // [DELTA] LUMINA PERF (2026-12-01): el pase no corrio, pero las TRES marcas se escriben
                 // igual: el tramo sale ~0, que es la verdad (no hubo trabajo). Si se saltaran, la
                 // lectura fallaria y se perderia la medida de TODOS los tramos. (x_x)
-                marcaGpu(cb, net.vulkanmod.vulkan.FrameTimer.M_FUENTES);
                 marcaGpu(cb, net.vulkanmod.vulkan.FrameTimer.M_SPLAT);
                 marcaGpu(cb, net.vulkanmod.vulkan.FrameTimer.M_BLUR);
             } else {
@@ -2419,12 +2458,9 @@ public static final int ATLAS_H_TOTAL = ATLAS_H;
                     mascaraCompleta(7);
                 }
                 lastSplatFirma = (dynSources == 0) ? lastSplatFirma : DynLightSplatSources.firma();
-                // [DELTA] LUMINA PERF (2026-12-01) **LA MARCA QUE SEPARA EL TRAMITE DEL COMPUTE.**
-                // Todo lo de arriba (far tier, rebote, subida de la mascara, subida de las fuentes,
-                // sombras de entidad, GI) se publicaba junto al splat en un solo tramo de 1,9-2,3 ms
-                // que NO bajaba aunque el compute durmiera: era el tramite, con el nombre cambiado.
-                // Desde aqui: `fuentes` = hasta esta marca, `splat` = de aqui al cierre del pase. (x_x)
-                marcaGpu(cb, net.vulkanmod.vulkan.FrameTimer.M_FUENTES);
+                // [DELTA] LUMINA PERF (2026-12-01): la marca que separa el tramite del compute.
+                // [DELTA] LUMINA PERF (2026-12-02): el tramite ya no es un solo tramo: `lejos`,
+                // `subidas` y `sombra` se cierran cada uno en su sitio (ver `FrameTimer.MARCAS`).
                 long tSplat = MedidorCampo.t();
                 splat(cb, dynSources);
                 // [DELTA] LUMINA PERF (2026-12-01): marca de TARJETA al cerrar el splat. (o_-)
@@ -2545,7 +2581,7 @@ public static final int ATLAS_H_TOTAL = ATLAS_H;
                                 + "apagados={} huerfanos={} grillaRefrescos={} grillaCambios={} "
                                 + "grillaBuilds={} grillaEvic={} grillaBudget={} sinCertificado={} grillaFaltan={} "
                                 + "coalescidos={} neutros={} vuelcos={} descartados={} "
-                                + "splats={} dormidos={} splatSecciones={}/" + SLOTS
+                                + "splats={} dormidos={} splatSecciones={}/" + SLOTS + " blurTiles={}"
                                 + " reboteRestante={} mascaraCompleta[{}] "
                                 + "atlasEntero={} transiciones[hechas={} evitadas={}] sombrasVacias={} albedo={} cache={} bricks={} gi={} "
                                 + "horneadoMax={}@{}ms horneadoVentana={} presupuesto={}ms tarjeta={}ms/s "
@@ -2571,7 +2607,7 @@ public static final int ATLAS_H_TOTAL = ATLAS_H;
                         VoxelOccupancy.budgetEfectivo(), VoxelOccupancyBuffer.certificadosSinDato(),
                         VoxelOccupancyBuffer.faltantes(),
                         coalescidos, neutros, vuelcos, descartados,
-                        splats, splatsSaltados, splatBits, OrganelliumFarField.restantes(),
+                        splats, splatsSaltados, splatBits, listaSuciosCount, OrganelliumFarField.restantes(),
                         motivosMascara(),
                         campoListo(), transicionesHechas, transicionesEvitadas, sombrasVacias, SectionAlbedo.stats()
                                 + " tinteVistos(" + SectionEmitters.tinteVistos() + ")",
@@ -5322,15 +5358,39 @@ public static final int ATLAS_H_TOTAL = ATLAS_H;
                 DIRTY_STAGING.putInt(SPLAT_MASK[i]);
             }
             DIRTY_STAGING.flip();
+            // [DELTA] LUMINA PERF (2026-12-02): LA LISTA COMPACTA, de la MISMA mascara y en la MISMA
+            // pasada. Se recorre tres veces (una por palabra) solo cuando hay bits: en regimen son 250
+            // enteros, o sea nada. El orden es el de los slots, que es estable entre frames.
+            LISTA_STAGING.clear();
+            int n = 0;
+            for (int w = 0; w < SPLAT_MASK.length; w++) {
+                int bits = SPLAT_MASK[w];
+                while (bits != 0) {
+                    int b = Integer.numberOfTrailingZeros(bits);
+                    LISTA_STAGING.putInt((w << 5) + b);
+                    bits &= bits - 1;
+                    n++;
+                }
+            }
+            listaSuciosCount = Math.min(n, VoxelOccupancyBuffer.SLOTS);
+            LISTA_STAGING.flip();
             if (dirtyMaskBuffer == null) {
                 dirtyMaskBuffer = new StorageBuffer(MASK_INTS * Integer.BYTES,
                         net.vulkanmod.vulkan.memory.MemoryTypes.HOST_MEM);
             }
             dirtyMaskBuffer.reset();
             dirtyMaskBuffer.recordCopyCmd(DIRTY_STAGING);
+            if (dirtyListBuffer == null) {
+                dirtyListBuffer = new StorageBuffer(VoxelOccupancyBuffer.SLOTS * Integer.BYTES,
+                        net.vulkanmod.vulkan.memory.MemoryTypes.HOST_MEM);
+            }
+            dirtyListBuffer.reset();
+            dirtyListBuffer.recordCopyCmd(LISTA_STAGING);
             try (MemoryStack stack = stackPush()) {
-                VkBufferMemoryBarrier.Buffer inBarrier = VkBufferMemoryBarrier.calloc(1, stack);
+                VkBufferMemoryBarrier.Buffer inBarrier = VkBufferMemoryBarrier.calloc(2, stack);
                 fillBarrier(inBarrier.get(0), dirtyMaskBuffer.getId(), 0L, VK_WHOLE_SIZE,
+                        VK_ACCESS_TRANSFER_WRITE_BIT, VK_ACCESS_SHADER_READ_BIT);
+                fillBarrier(inBarrier.get(1), dirtyListBuffer.getId(), 0L, VK_WHOLE_SIZE,
                         VK_ACCESS_TRANSFER_WRITE_BIT, VK_ACCESS_SHADER_READ_BIT);
                 vkCmdPipelineBarrier(cb, VK_PIPELINE_STAGE_TRANSFER_BIT,
                         VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, 0, null, inBarrier, null);
@@ -6423,7 +6483,7 @@ public static final int ATLAS_H_TOTAL = ATLAS_H;
      */
     private static void blur(VkCommandBuffer cb) {
         if (!BLUR_ENABLED || !blurFresh || composite == null || blurImage == null
-                || blurPipeline == null || dirtyMaskBuffer == null) {
+                || blurPipeline == null || dirtyListBuffer == null || listaSuciosCount <= 0) {
             return;
         }
         blurFresh = false;                 // se consume: si el splat no corre, no se vuelve a difuminar
@@ -6444,8 +6504,8 @@ public static final int ATLAS_H_TOTAL = ATLAS_H;
             blurPipeline.bind(cb);
 
             // ---- pasada 1: B -> T (horizontal, dentro de cada fila de 16)
-            // [DELTA] LUMINA PERF (2026-12-02): el push son los DOS parametros (axis, filas); la
-            // mascara va en el buffer (binding 2), la misma que subio el splat este frame. (o_-)
+            // [DELTA] LUMINA PERF (2026-12-02): el push son los DOS parametros (axis, filas); la LISTA
+            // de tiles sucios va en el buffer (binding 2) y el DESPACHO solo cubre esos tiles.
             BLUR_PUSH.clear();
             BLUR_PUSH.putInt(0);
             BLUR_PUSH.putInt(BLUR_FILAS);
@@ -6454,8 +6514,8 @@ public static final int ATLAS_H_TOTAL = ATLAS_H;
             blurPipeline.bindResources(cb,
                     new ComputePipeline.StorageImageResource(composite.getImageView()),
                     new ComputePipeline.StorageImageResource(blurImage.getImageView()),
-                    new ComputePipeline.BufferResource(dirtyMaskBuffer.getId(), 0, VK_WHOLE_SIZE));
-            blurPipeline.dispatch(cb, ATLAS_W / 64, BLUR_FILAS, 1);
+                    new ComputePipeline.BufferResource(dirtyListBuffer.getId(), 0, VK_WHOLE_SIZE));
+            blurPipeline.dispatch(cb, BLUR_TROZOS_POR_TILE, listaSuciosCount, 1);
 
             // ---- barrera entre las dos pasadas: T escrita -> T leida, y B leida -> B escrita
             VulkanImage.transitionLayout(stack, cb, blurImage, 0,
@@ -6476,8 +6536,8 @@ public static final int ATLAS_H_TOTAL = ATLAS_H;
             blurPipeline.bindResources(cb,
                     new ComputePipeline.StorageImageResource(blurImage.getImageView()),
                     new ComputePipeline.StorageImageResource(composite.getImageView()),
-                    new ComputePipeline.BufferResource(dirtyMaskBuffer.getId(), 0, VK_WHOLE_SIZE));
-            blurPipeline.dispatch(cb, ATLAS_W / 64, BLUR_FILAS, 1);
+                    new ComputePipeline.BufferResource(dirtyListBuffer.getId(), 0, VK_WHOLE_SIZE));
+            blurPipeline.dispatch(cb, BLUR_TROZOS_POR_TILE, listaSuciosCount, 1);
 
             // [DELTA] P1 LUMINA-P (2026-11-17, noche 12): LA PIRAMIDE, DESPUES DEL BLUR.
             //

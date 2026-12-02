@@ -55,56 +55,53 @@ layout (push_constant) uniform BlurPush {
 // Y es el PRERREQUISITO de la caja configurable: la mascara crece con la caja (24^3 => 1.728 B,
 // 32^3 => 4.096 B), asi que ninguna caja mayor que la de hoy cabe en el push. Un buffer no tiene ese
 // techo y su tamano lo deriva Java de SLOTS. (^_^)
-layout (std430, binding = 2) readonly buffer SuciosMask {
-    uint sucios[];        // un bit por TILE del atlas: lo pone la CPU con la misma mascara que el splat
+// [DELTA] LUMINA PERF (2026-12-02): **LA LISTA DE TILES SUCIOS, NO LA MASCARA DE BITS.**
+//
+// QUE CAMBIA: era `uint sucios[]` (un bit por tile) y el despacho recorria el atlas ENTERO
+// (64 x 8.000 = 512.000 grupos por pasada, dos pasadas por frame) para acabar trabajando en los
+// tiles que el splat habia tocado: en regimen, OCHO. Ahora la CPU escribe la lista compacta y el
+// despacho es (64, nTiles) = 512 grupos. El trabajo util es el mismo; el lanzamiento, 1.000 veces
+// menor. Con la caja de 24 el atlas crece a 13.824 filas y la cuenta vieja era 1,77 millones.
+//
+// OJO: la lista la escribe `subirMascaraSucia` en el MISMO frame que el splat, y esta pasada corre
+// despues en el mismo command buffer, asi que no puede estar desfasada. (o_-)
+layout (std430, binding = 2) readonly buffer TilesSucios {
+    uint tiles[];         // el slot del atlas de cada tile a difuminar, en orden
 };
 
 #include "organellium_atlas.glsl"
 
 void main() {
-    ivec2 p = ivec2(gl_GlobalInvocationID.xy);
+    // [DELTA] LUMINA PERF (2026-12-02): **EL TILE SALE DE LA LISTA, NO DE LA COORDENADA.**
+    //
+    // El trabajo por invocacion es EXACTAMENTE el de antes (un texel, el kernel de siempre): lo unico
+    // que cambia es como se llega a el. `gl_WorkGroupID.y` es el indice en la lista y
+    // `gl_WorkGroupID.x` es el trozo de 64 pixeles dentro del tile (TILE_W / ancho de grupo trozos
+    // por fila, TILE_H filas).
+    uint slot = tiles[gl_WorkGroupID.y];
+    int tileX = int(slot) % TILES_PER_ROW;
+    int tileY = int(slot) / TILES_PER_ROW;
+    int porFila = TILE_W / int(gl_WorkGroupSize.x);
+    uint trozo = gl_WorkGroupID.x;
+    ivec2 p = ivec2(tileX * TILE_W + int(trozo % uint(porFila)) * int(gl_WorkGroupSize.x)
+                            + int(gl_LocalInvocationID.x),
+                    tileY * TILE_H + int(trozo / uint(porFila)));
     if (p.y >= int(pc.primerasFilas)) {
         return;                       // la escalera por profundidad no se difumina (es otra rejilla)
-    }
-    int ancho = TILES_PER_ROW * TILE_W;
-    if (p.x >= ancho || p.x < 0) {
-        return;
-    }
-
-    // [DELTA] LUMINA PERF (2026-12-02): **LA MASCARA SE MIRA ANTES DE LEER EL TEXEL.**
-    //
-    // MEDIDO: el `imageLoad` estaba ANTES del test de la mascara, asi que cada frame se leian los
-    // 32,7 millones de texeles del atlas (131 MB por pasada, dos pasadas) para luego devolver el
-    // 99,9 % sin tocarlos. En regimen la mascara tiene OCHO tiles de 8.000 (`splatSecciones=8/8000`):
-    // el trabajo util es 2.048 pixeles. En una GPU de 100 GB/s eso eran ~5 ms por frame tirados.
-    //
-    // El tile y la muestra no necesitan la imagen (son aritmetica de la coordenada), asi que el test
-    // se puede hacer primero. El decode es el MISMO de abajo; no cambia ni un valor. (o_-)
-    int tileX0 = p.x / TILE_W;
-    int tileY0 = p.y / TILE_H;
-    int slot0 = tileY0 * TILES_PER_ROW + tileX0;
-    if ((sucios[slot0 >> 5] & (1u << (slot0 & 31u))) == 0u) {
-        return;                       // el splat no recompuso este tile => no se difumina
     }
 
     uvec4 centro = imageLoad(srcField, p);
 
     // El tile y la muestra dentro de el (el decode espejo del horneado).
-    int tileX = p.x / TILE_W;
     int remX = p.x - tileX * TILE_W;
-    int tileY = p.y / TILE_H;
     int remY = p.y - tileY * TILE_H;
     int lx = remX % LATTICE;
     int ly = remX / LATTICE;
 
-    // [DELTA] (2026-11-15) SOLO SE DIFUMINAN LOS TILES QUE EL SPLAT RECOMPUSO.
-    // El blur es B -> T -> B: si tocara un tile que no se recompuso, lo difuminaria SOBRE SU PROPIO
-    // resultado y el suavizado se acumularia frame a frame (la luz se desparrama sola). El tile sale de
-    // la MISMA cuenta que usa el splat para el bit: slot = tileY * TILES_PER_ROW + tileX.
-    int slot = tileY * TILES_PER_ROW + tileX;
-    if ((sucios[slot >> 5] & (1u << (slot & 31u))) == 0u) {
-        return;
-    }
+    // [DELTA] (2026-11-15) EL BLUR ES B -> T -> B Y SOLO TOCA LO QUE RECOMPUSO EL SPLAT.
+    // Si tocara un tile que no se recompuso, lo difuminaria SOBRE SU PROPIO resultado y el suavizado
+    // se acumularia frame a frame (la luz se desparrama sola). Eso ahora lo garantiza la LISTA: el
+    // despacho no llega a ningun tile que no este en ella. (o_-)
 
     ivec2 a = p;
     ivec2 b = p;
