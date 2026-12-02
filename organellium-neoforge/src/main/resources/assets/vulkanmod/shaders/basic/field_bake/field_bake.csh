@@ -505,6 +505,24 @@ void main() {
                         if (i255 == 0u) {
                             continue;
                         }
+                        // [DELTA] LUMINA PERF (2026-12-02): **SI NO PUEDE GANAR, NO SE MARCHA.**
+                        //
+                        // Lo que se escribe al final es `maxW` (la intensidad es el MAXIMO de los
+                        // aportes) y el color de ESA fuente: `sumW` solo se usa como "hay luz". La
+                        // transmision del march solo puede BAJAR el aporte (`tr/255 <= 1`), asi que
+                        // un candidato con `i255 <= maxW` no puede mejorar el resultado ni aunque su
+                        // rayo salga limpio. El march es lo caro; esto lo salta.
+                        //
+                        // ES EXACTO, y tambien para `maxNivel` (`w` crece con `i255`, asi que el
+                        // descartado no puede tener mas nivel que el que ya manda) y para `covered`
+                        // (se marca arriba, antes de este corte). (o_-)
+                        //
+                        // Y ES ADAPTATIVO: cuanto mas iluminada esta la muestra, antes llega a un
+                        // `maxW` alto y mas candidatos se saltan. Un lago de lava satura a la
+                        // primera; una antorcha sola en un pasillo no descarta casi nada.
+                        if (i255 <= maxW) {
+                            continue;
+                        }
                         // [DELTA] C1b: OCLUSION. Se prueba DESPUES del falloff: si el aporte ya es 0, el
                         // march seria trabajo tirado. Es lo que hace que una antorcha NO ilumine a traves
                         // de la pared.
