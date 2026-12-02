@@ -515,7 +515,7 @@ public final class SectionEmitters {
             // AHORA: el chunk se pide UNA vez por seccion y los bloques se leen del `LevelChunkSection`
             // (la paleta) => el mismo trabajo que hace `VoxelOccupancy.build` (que ya era rapido).
             // [DELTA] LUMINA PERF (2026-12-01): sin esperar al chunk (ver `ChunksCargados`). (x_x)
-            LevelChunk chunk = ChunksCargados.de(level, sx, sz);
+            LevelChunk chunk = ChunksCargados.de(level, sx, sz, 1);
             LevelChunkSection section = null;
             if (chunk != null) {
                 int index = level.getSectionIndexFromSectionY(sy);
@@ -1038,7 +1038,7 @@ public final class SectionEmitters {
                 continue;
             }
             // [DELTA] LUMINA PERF (2026-12-01): sin esperar al chunk (ver `ChunksCargados`). (x_x)
-            LevelChunk chunk = ChunksCargados.de(level, sx, sz);
+            LevelChunk chunk = ChunksCargados.de(level, sx, sz, 2);
             if (chunk == null) {
                 continue;
             }

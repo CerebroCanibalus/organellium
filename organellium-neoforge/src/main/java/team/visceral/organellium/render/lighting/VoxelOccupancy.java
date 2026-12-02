@@ -319,7 +319,7 @@ public final class VoxelOccupancy {
         // [DELTA] LUMINA PERF (2026-12-01): el chunk SIN ESPERAR. `getChunk(..., false)` no pide el
         // chunk pero si lo espera cuando esta generandose, y eso se paga en el hilo de render (el
         // pico de 40 ms del A/B corto cayo en la ventana en la que el mundo generaba). (x_x)
-        LevelChunk chunk = ChunksCargados.de(level, sx, sz);
+        LevelChunk chunk = ChunksCargados.de(level, sx, sz, 0);
         if (chunk == null) {
             return null;
         }
