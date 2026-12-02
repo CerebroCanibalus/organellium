@@ -5083,6 +5083,10 @@ public static final int ATLAS_H_TOTAL = ATLAS_H;
         if (pipelineFailed) {
             return false;
         }
+        // [DELTA] LUMINA PERF (2026-12-02): la caja al compilador, idempotente. El cliente ya lo hizo
+        // antes de nacer el renderer; aqui se repite por si este camino se usa desde otro sitio (un
+        // test de integracion, un reload). Dos llamadas con el mismo valor no cuestan nada. (o_-)
+        net.vulkanmod.vulkan.shader.SPIRVUtils.setOrgDefines(VoxelOccupancyBuffer.definesDeCaja());
         // [DELTA] S4 (2026-11-20): AQUI HABIA `if (SLOTS != 256) throw ...` porque el shader llevaba
         // `const uint SLOTS = 256u` escrito a mano y con la caja grande habria escrito fuera de rango.
         // MEDIDO: con la caja a 16x4x16 eso fue exactamente lo que paso -"el horneado fallo:
