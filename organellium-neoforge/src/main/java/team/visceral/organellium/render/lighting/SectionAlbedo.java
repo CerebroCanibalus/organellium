@@ -9,9 +9,16 @@
 //
 // COMO VIAJA: la CPU lo llena EN LA MISMA PASADA que descubre los emisores (`SectionEmitters.writeSlot`
 // ya recorre los 4096 bloques de la seccion; anadir una lectura de MapColor por bloque no abre una
-// segunda pasada), queda en este array de host (4 MB) y sube POR SECCION con el MISMO compute de
+// segunda pasada), queda en el array de host y sube POR SECCION con el MISMO compute de
 // subida del cache (`field_upload.csh`, que escribe donde le apunten el binding: aqui, la imagen de
 // albedo). Sin imagen nueva de por medio, sin pipeline nuevo, sin tocar el vertex.
+//
+// [DELTA] LUMINA PERF (2026-12-02): EL ARRAY DE HOST SON 1 BYTE POR MUESTRA CUANDO NADIE MIRA EL
+// COLOR. Con la GI y el rebote apagados (el default) `SectionEmitters` no calcula el MapColor y
+// escribe el NEUTRO en todas las celdas: 94 MB de RAM guardaban una constante. Ahora se guarda solo el
+// ALFA (31 MB), que es lo unico que viaja siempre (la marca de "subido" y el indice del tinte del
+// cristal), y el rgb se entrega como NEUTRO. Al encender el rebote en caliente, `activarColor` aloca
+// los 4 bytes y siembra los mismos valores (la imagen de la GPU no cambia). (^_^)
 //
 // EL ALFA DEL ALBEDO ES LA MARCA DE "SUBIDO": la imagen nace sin limpiar, y el splat no puede leer
 // basura de una seccion que todavia no subio => `pon` escribe 0xFF000000 y el splat descarta los
@@ -30,10 +37,43 @@ public final class SectionAlbedo {
 
     public static final int SECTIONS = OrganelliumField.SLOTS;
     public static final int SAMPLES = OrganelliumField.SAMPLES_PER_SECTION;
-    public static final int BYTES = SECTIONS * SAMPLES * Integer.BYTES;
 
-    /** El albedo entero: ARGB con el alfa a 255 (la marca de "subido"). 4 MB de host. */
-    private static final int[] DATA = new int[SECTIONS * SAMPLES];
+    /**
+     * [DELTA] LUMINA PERF (2026-12-02) <b>EL COLOR SOLO SE GUARDA SI ALGUIEN LO MIRA.</b>
+     *
+     * <p><b>POR QUE EXISTE</b>: este array eran 4 bytes por muestra (125 MB con la caja de 20) y el
+     * COLOR que lleva (el {@code MapColor}) solo lo gastan la GI y el rebote fino. Con los dos
+     * apagados -el default- {@code SectionEmitters} ni siquiera calcula el MapColor: escribe el NEUTRO
+     * {@code 0x7F7F7F} en todas las celdas (ver su comentario de {@code albedoUtil}). O sea que 94 MB
+     * de RAM guardaban una CONSTANTE. Aqui se guarda solo el ALFA (1 byte por muestra, 31 MB), que es
+     * lo que si viaja siempre: la marca de "subido" y el indice del tinte del cristal.</p>
+     *
+     * <p><b>EL CONTRATO ES EL MISMO</b>: {@link #muestra} devuelve {@code NEUTRO | alfa}, que es
+     * EXACTAMENTE lo que el productor escribia con el color apagado. Si el jugador enciende el rebote
+     * en caliente, {@link #activarColor()} pasa a {@link #DATA} copiando esos mismos valores (la
+     * imagen de la GPU no cambia ni un byte); a partir de ahi cada seccion que se rebarra trae su
+     * color de verdad. (^_^)</p>
+     */
+    private static final boolean CON_COLOR =
+            OrganelliumField.GI_ENABLED || OrganelliumField.BOUNCE_FINE_ENABLED;
+
+    /** El neutro del albedo: el mismo literal que `SectionEmitters` escribe sin color. (o_-) */
+    public static final int NEUTRO = 0x7F7F7F;
+
+    /** Lo que ocupa el albedo de host AHORA (4 B/muestra con color, 1 B/muestra sin el). (o_-) */
+    public static final int BYTES = SECTIONS * SAMPLES * (CON_COLOR ? Integer.BYTES : 1);
+
+    /** El albedo entero: ARGB con el alfa a 255 (la marca de "subido"). Solo si se usa el color. */
+    private static int[] DATA = CON_COLOR ? new int[SECTIONS * SAMPLES] : null;
+
+    /**
+     * [DELTA] LUMINA PERF (2026-12-02): el ALFA por muestra (el modo barato: 1 byte).
+     *
+     * <p>224 + ordinal = tine con ese color, 255 = subido y neutro, 0 = sin subir. Es el UNICO dato
+     * del albedo que se usa con la GI y el rebote apagados, porque el tinte del cristal lo lee del
+     * alfa y el color que lo acompania es una constante. Se suelta (a null) al activar el color.</p>
+     */
+    private static byte[] ALFA = CON_COLOR ? null : new byte[SECTIONS * SAMPLES];
 
     private static final boolean[] SUCIA = new boolean[SECTIONS];
     private static final int[] QUEUE = new int[SECTIONS];
@@ -129,15 +169,21 @@ public final class SectionAlbedo {
         // [DELTA] (2026-11-19, T3-e) LA PISADA, quedandose con el ULTIMO contexto: si el alfa se borra
         // despues de escribirse, el log lo dice una vez por sesion (fue el testigo que encontro la
         // colision de slots). Sin stacktrace: en un mundo normal no debe salir nunca. (o_-)
-        int previo = (DATA[idx] >>> 24) & 0xFF;
+        int previo = alfaDe(idx);
         if (tinte < 0 && previo >= ALFA_TINTE_BASE && previo <= ALFA_TINTE_TOPE && !testigoPisada) {
             testigoPisada = true;
             net.vulkanmod.Initializer.LOGGER.warn("[SectionAlbedo] PISADA: alfa {} borrado por una "
                     + "escritura neutra en rslot={} s={} | contexto: {}", previo, rslot, s,
                     SectionEmitters.ctx());
         }
-        ajustarTenidos(DATA[idx], ahora);          // (o_-) el contador se lleva al dia en la escritura
-        DATA[idx] = ahora;
+        ajustarTenidos(previo << 24, ahora);        // (o_-) el contador se lleva al dia en la escritura
+        // [DELTA] LUMINA PERF (2026-12-02): en el modo barato solo se guarda el alfa; el rgb es el
+        // NEUTRO, que es lo que `SectionEmitters` escribe con el color apagado. (o_-)
+        if (DATA != null) {
+            DATA[idx] = ahora;
+        } else {
+            ALFA[idx] = (byte) alfa;
+        }
         if (!SUCIA[rslot]) {
             SUCIA[rslot] = true;
             QUEUE[(colaHead + colaCount) % SECTIONS] = rslot;
@@ -150,9 +196,9 @@ public final class SectionAlbedo {
     public static void limpiar(int rslot) {
         int enTramo = 0;
         for (int i = rslot * SAMPLES; i < (rslot + 1) * SAMPLES; i++) {
-            ajustarTenidos(DATA[i], 0);            // (o_-) limpiar tambien descuenta lo que tina
-            int al = (DATA[i] >>> 24) & 0xFF;
+            int al = alfaDe(i);
             if (al >= ALFA_TINTE_BASE && al <= ALFA_TINTE_TOPE) {
+                tenidos--;                      // (o_-) limpiar tambien descuenta lo que tina
                 enTramo++;
             }
         }
@@ -163,7 +209,11 @@ public final class SectionAlbedo {
             net.vulkanmod.Initializer.LOGGER.warn("[SectionAlbedo] LIMPIEZA que borra {} celdas "
                     + "TINTADAS (rslot={})", enTramo, rslot);
         }
-        java.util.Arrays.fill(DATA, rslot * SAMPLES, (rslot + 1) * SAMPLES, 0);
+        if (DATA != null) {
+            java.util.Arrays.fill(DATA, rslot * SAMPLES, (rslot + 1) * SAMPLES, 0);
+        } else {
+            java.util.Arrays.fill(ALFA, rslot * SAMPLES, (rslot + 1) * SAMPLES, (byte) 0);
+        }
         if (!SUCIA[rslot]) {
             SUCIA[rslot] = true;
             QUEUE[(colaHead + colaCount) % SECTIONS] = rslot;
@@ -183,9 +233,58 @@ public final class SectionAlbedo {
         return slot;
     }
 
-    /** Una muestra, para el staging de la subida. */
+    /**
+     * Una muestra, para el staging de la subida.
+     *
+     * <p>[DELTA] LUMINA PERF (2026-12-02): en el modo barato (GI y rebote apagados) el rgb que se
+     * entrega es el {@link #NEUTRO}, que es el mismo que el productor habria escrito: la imagen de la
+     * GPU sale BYTE A BYTE igual que antes y el ahorro es solo de RAM. (o_-)</p>
+     */
     public static int muestra(int rslot, int s) {
-        return DATA[rslot * SAMPLES + s];
+        int idx = rslot * SAMPLES + s;
+        return DATA != null ? DATA[idx] : (NEUTRO | ((ALFA[idx] & 0xFF) << 24));
+    }
+
+    /**
+     * [DELTA] LUMINA PERF (2026-12-02): <b>EL COLOR SE ENCIENDE EN CALIENTE SIN REBARRA EL MUNDO.</b>
+     *
+     * <p>Se llama al encender el rebote (`OrganelliumField.setBounce(true)`). Aloca el array de ARGB y
+     * lo rellena desde el alfa: <b>los valores son los mismos que el modo barato ya entrega</b>
+     * ({@code NEUTRO | alfa}), asi que la imagen de la GPU no cambia y no hay que resubir ni una
+     * seccion. A partir de aqui, cada seccion que se vuelva a barrer escribe su {@code MapColor} de
+     * verdad (el productor mira {@code albedoUtil}).</p>
+     *
+     * <p>El orden importa: si el productor empezara a escribir colores ANTES de que exista el array,
+     * esos colores se perderian (escribiria en el alfa). Por eso esto se llama ANTES de tocar los
+     * flags de {@code OrganelliumField}. (x_x)</p>
+     */
+    public static synchronized void activarColor() {
+        if (DATA != null) {
+            return;
+        }
+        int[] nuevo = new int[SECTIONS * SAMPLES];
+        for (int i = 0; i < nuevo.length; i++) {
+            nuevo[i] = NEUTRO | ((ALFA[i] & 0xFF) << 24);
+        }
+        DATA = nuevo;
+        ALFA = null;
+        net.vulkanmod.Initializer.LOGGER.info("[SectionAlbedo] color ACTIVADO en caliente: {} MB de "
+                + "heap (el modo barato eran {} MB). El rgb de las celdas ya sembradas es el NEUTRO; "
+                + "las secciones que se rebarrran traen su color real.", MBf(BYTES), MBf((long) SECTIONS * SAMPLES));
+    }
+
+    /** Si el albedo guarda el color de verdad (GI o rebote fino encendidos). (o_-) */
+    public static boolean conColor() {
+        return DATA != null;
+    }
+
+    /** El ALFA de una muestra del array vivo (el dato que SIEMPRE existe). (o_-) */
+    private static int alfaDe(int idx) {
+        return DATA != null ? (DATA[idx] >>> 24) & 0xFF : ALFA[idx] & 0xFF;
+    }
+
+    private static String MBf(long bytes) {
+        return String.format(java.util.Locale.ROOT, "%.2f", bytes / (1024.0 * 1024.0));
     }
 
     public static String stats() {
@@ -202,15 +301,16 @@ public final class SectionAlbedo {
         int enArray = -1;
         if (CENSO) {
             enArray = 0;
-            for (int v : DATA) {
-                int al = (v >>> 24) & 0xFF;
+            for (int i = 0; i < SECTIONS * SAMPLES; i++) {
+                int al = alfaDe(i);
                 if (al >= ALFA_TINTE_BASE && al <= ALFA_TINTE_TOPE) {
                     enArray++;
                 }
             }
         }
         return "albedo[sucias=" + colaCount + " escrituras=" + escrituras
-                + " tenidos=" + tenidos + " enArray=" + enArray + "]";
+                + " tenidos=" + tenidos + " enArray=" + enArray
+                + " color=" + (DATA != null ? "4B" : "1B") + "]";
     }
 
     /**

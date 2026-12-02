@@ -165,7 +165,13 @@ class TinteCristalTest {
         int tenida = SectionAlbedo.muestra(slot, muestra);
         assertEquals(SectionAlbedo.ALFA_TINTE_BASE + azul, (tenida >>> 24) & 0xFF,
                 "el alfa es 224 + ordinal: el shader saca de ahi QUE color filtra");
-        assertEquals(0xAB1B1B, tenida & 0xFFFFFF, "y el color del bloque viaja intacto");
+        // [DELTA] LUMINA PERF (2026-12-02): EL RGB SOLO VIAJA CON EL COLOR ENCENDIDO. Con la GI y el
+        // rebote apagados (el default) el albedo de host guarda 1 byte por muestra y el rgb que se
+        // entrega es el NEUTRO, que es EXACTAMENTE lo que `SectionEmitters` escribe en ese modo
+        // (`albedoUtil` en false => no calcula el MapColor). El byte que se guarda en los dos modos es
+        // el ALFA, que es el unico que usan el tinte y la marca de "subido". (o_-)
+        assertEquals(SectionAlbedo.conColor() ? 0xAB1B1B : SectionAlbedo.NEUTRO, tenida & 0xFFFFFF,
+                "con color, el MapColor del bloque viaja intacto; sin el, el neutro del productor");
 
         SectionAlbedo.pon(slot, muestra + 1, 0x7F7F7F, -1);
         assertEquals(0xFF, (SectionAlbedo.muestra(slot, muestra + 1) >>> 24) & 0xFF,
@@ -173,8 +179,8 @@ class TinteCristalTest {
 
         // Y 0 sigue significando "sin subir" (la landmine de la imagen que no nace a cero).
         SectionAlbedo.limpiar(slot + 1);
-        assertEquals(0, SectionAlbedo.muestra(slot + 1, 0),
-                "limpiar deja 0: sin dato, sin tinte y sin rebote");
+        assertEquals(0, (SectionAlbedo.muestra(slot + 1, 0) >>> 24) & 0xFF,
+                "limpiar deja el ALFA a 0: sin dato, sin tinte y sin rebote");
 
         // Los 16 caben en el rango y el ultimo no pisa el 255 de "neutro".
         assertTrue(SectionAlbedo.ALFA_TINTE_BASE + 15 < 0xFF,

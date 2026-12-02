@@ -204,6 +204,15 @@ public final class OrganelliumField {
     private static final int GI_FRAMES = 24;
     private static int giFramesRestantes;
     private static VulkanImage giImage;
+
+    /**
+     * [DELTA] LUMINA PERF (2026-12-02): la imagen de la GI ya se dejo en GENERAL al menos una vez.
+     *
+     * <p>Con la GI apagada la imagen es de 1x1 y no la escribe nadie, pero el splat la BINDEA igual
+     * (el descriptor set tiene un binding fijo): una imagen en UNDEFINED en un storage image es un
+     * error de validacion y en algunos drivers un fallo real. Una barrera, una sola vez.</p>
+     */
+    private static boolean giLayoutListo;
     private static ComputePipeline giPipeline;
     // [DELTA] LUMINA 2.0 (2026-11-18): 6 OTRA VEZ. El septimo era `saltoMax255` (el tope del salto) y
     // se fue con la inyeccion: el salto es ahora un termino mas de la misma media, con pesos que suman 1.
@@ -1378,7 +1387,7 @@ public static final int ATLAS_H_TOTAL = ATLAS_H;
      * parametros (32 B); la mascara de tiles sucios va en un SSBO (`dirtyMaskBuffer`), que no tiene el
      * techo del push y cuyo tamano sale de `SLOTS`. Con la mascara dentro el push era de 1.032 B.
      */
-    private static final int SPLAT_PUSH_SIZE = 8 * Integer.BYTES;
+    private static final int SPLAT_PUSH_SIZE = 9 * Integer.BYTES;
     private static final ByteBuffer SPLAT_PUSH =
             ByteBuffer.allocateDirect(SPLAT_PUSH_SIZE).order(ByteOrder.nativeOrder());
 
@@ -4943,13 +4952,13 @@ public static final int ATLAS_H_TOTAL = ATLAS_H;
         // [DELTA] LUMINA 2.0 P6-bis (2026-11-18): LA GI (el frame anterior y el actual son la misma
         // imagen: el kernel la lee como compuesto y la escribe como giOut en OTRA imagen... ojo, en
         // `giOut` escribe ESTA, y lee `composite`. Por eso el ping-pong no necesita dos buffers: el
-        // compuesto hace de "anterior" y esta de "actual". 4 MB.
-        giImage = VulkanImage.builder(ATLAS_W, ATLAS_H_TOTAL)
-                .setFormat(VK_FORMAT_R8G8B8A8_UINT)
-                .setUsage(VK_IMAGE_USAGE_STORAGE_BIT)
-                .setLinearFiltering(false)
-                .setClamp(false)
-                .createVulkanImage();
+        // compuesto hace de "anterior" y esta de "actual".
+        //
+        // [DELTA] LUMINA PERF (2026-12-02): **CON LA GI APAGADA ESTA IMAGEN ES DE 1x1.** Es una funcion
+        // que viene apagada de fabrica (`organellium.lumina.bounce=false`) y costaba 125 MB de
+        // tarjeta. El tamano de verdad lo pone `crearGiImage`, y `asegurarGiCompleta` lo crea si el
+        // jugador enciende la GI en caliente. (o_-)
+        crearGiImage(GI_ENABLED ? ATLAS_W : 1, GI_ENABLED ? ATLAS_H_TOTAL : 1);
         // [DELTA] P8 (2026-10-21): EL ATLAS DE SOMBRA DE LAS ENTIDADES.
         // [DELTA] P8-bis (2026-10-21): A RESOLUCION DE BLOQUE (1 byte por bloque, NO por muestra de
         // 2x2x2): la silueta del mob se ve con el detalle real (era "lo que mas duele"). 1 MB.
@@ -5035,10 +5044,14 @@ public static final int ATLAS_H_TOTAL = ATLAS_H;
         long gpuSombra = mb(shadowAtlas);
         long heap = SectionAlbedo.BYTES + VoxelOccupancyBuffer.BYTES + SectionEmitters.BYTES;
         Initializer.LOGGER.info("[memoria] LUMINA caja={} ({} secciones): campo={} MB "
-                        + "compuesto={} MB temporal={} MB albedo={} MB gi={} MB (2 apagadas por defecto: gi y rebote) "
-                        + "sombra={} MB | GPU total={} MB | heap: albedoCP={} MB grilla={} MB emisores={} MB = {} MB",
+                        + "compuesto={} MB temporal={} MB albedo={} MB gi={} MB "
+                        + "(gi y rebote apagados por defecto: su atlas es de 1x1) "
+                        + "sombra={} MB | GPU total={} MB | heap: albedoCP={} MB ({}) grilla={} MB "
+                        + "emisores={} MB = {} MB",
                 BOX_X, SLOTS, MB(image), MB(composite), MB(blurImage), MB(albedoImage), MB(giImage),
-                MB(shadowAtlas), MBf(gpuCampo + gpuSombra), MBf(SectionAlbedo.BYTES),
+                MB(shadowAtlas), MBf(gpuCampo + gpuSombra),
+                MBf(SectionAlbedo.BYTES),
+                SectionAlbedo.conColor() ? "4 B/muestra: la GI/rebote esta encendido" : "1 B/muestra: sin GI ni rebote",
                 MBf(VoxelOccupancyBuffer.BYTES), MBf(SectionEmitters.BYTES), MBf(heap));
     }
 
@@ -5053,6 +5066,45 @@ public static final int ATLAS_H_TOTAL = ATLAS_H;
 
     private static String MBf(long bytes) {
         return String.format(java.util.Locale.ROOT, "%.2f", bytes / (1024.0 * 1024.0));
+    }
+
+    /**
+     * [DELTA] LUMINA PERF (2026-12-02): crea {@code giImage} con el tamano que toca.
+     *
+     * @param w el ancho (1 cuando la GI esta apagada: nadie la escribe ni la lee)
+     * @param h el alto
+     */
+    private static void crearGiImage(int w, int h) {
+        giImage = VulkanImage.builder(w, h)
+                .setFormat(VK_FORMAT_R8G8B8A8_UINT)
+                .setUsage(VK_IMAGE_USAGE_STORAGE_BIT)
+                .setLinearFiltering(false)
+                .setClamp(false)
+                .createVulkanImage();
+        // La imagen nueva nace en UNDEFINED: el primer splat la deja en GENERAL antes de bindearla
+        // (una imagen NUNCA debe llegar al bind en UNDEFINED, aunque no se lea).
+        giLayoutListo = false;
+    }
+
+    /**
+     * [DELTA] LUMINA PERF (2026-12-02): <b>SI ALGUIEN ENCIENDE LA GI EN CALIENTE, LA IMAGEN DE VERDAD
+     * SE CREA AQUI.</b>
+     *
+     * <p>Con la GI apagada {@code giImage} es de 1x1 (el ahorro de 125 MB). Al encenderla, el kernel
+     * escribe {@code BOX_X x BOX_Y x BOX_Z} muestras: con una imagen de 1 texel todos esos
+     * {@code imageStore} caen fuera y se descartan EN SILENCIO (la landmine de "no se ve nada y no hay
+     * error"). Se recrea al tamano del atlas y se loguea.</p>
+     *
+     * @return true si hay una imagen del tamano del atlas lista para escribir
+     */
+    private static boolean asegurarGiCompleta() {
+        if (giImage != null && giImage.width == ATLAS_W) {
+            return true;
+        }
+        crearGiImage(ATLAS_W, ATLAS_H_TOTAL);
+        Initializer.LOGGER.info("[OrganelliumField] GI: imagen de {}x{} creada en caliente "
+                + "({} MB)", ATLAS_W, ATLAS_H_TOTAL, MB(giImage));
+        return true;
     }
 
     /**
@@ -6294,6 +6346,14 @@ public static final int ATLAS_H_TOTAL = ATLAS_H;
      * la corrida siguiente-). El log lo dice: `(en caliente, solo en memoria)`.</p>
      */
     public static void setBounce(boolean on) {
+        // [DELTA] LUMINA PERF (2026-12-02): ANTES DE ENCENDER NADA, PREPARAR LO QUE EL MODO BARATO NO
+        // TIENE: el array de color del albedo (1 byte -> 4) y la imagen de la GI (1x1 -> atlas). Los dos
+        // se crean AQUI y no en el primer frame para que el productor no escriba en un sitio que aun no
+        // existe. (x_x)
+        if (on) {
+            SectionAlbedo.activarColor();
+            asegurarGiCompleta();
+        }
         BOUNCE_FINE_ENABLED = on;
         GI_ENABLED = on;
         // La MISMA perilla: encender el rebote es encender la GI (el rebote de un bloque es su primera
@@ -6367,6 +6427,11 @@ public static final int ATLAS_H_TOTAL = ATLAS_H;
         }
         if (VoxelOccupancyBuffer.originSx() == Integer.MIN_VALUE) {
             return;
+        }
+        // [DELTA] LUMINA PERF (2026-12-02): si la GI se encendio en caliente, la imagen todavia puede
+        // ser la de 1x1 (el ahorro del modo apagado). Sin esto, el kernel escribe fuera y no se ve.
+        if (GI_ENABLED) {
+            asegurarGiCompleta();
         }
         try (MemoryStack stack = stackPush()) {
             // El COMPUESTO se LEE aqui (el splat lo reescribira despues: verde -> rojo del frame
@@ -6470,6 +6535,18 @@ public static final int ATLAS_H_TOTAL = ATLAS_H;
             return;
         }
         // [DELTA] LUMINA 2.0 P6-bis (2026-11-18): LA DIFUSION, ANTES DEL SPLAT (que la suma).
+        // [DELTA] LUMINA PERF (2026-12-02): y UNA barrera para que la imagen de la GI nunca llegue al
+        // bind en UNDEFINED (con la GI apagada es de 1x1 y no la escribe nadie, pero se bindea igual).
+        if (!giLayoutListo) {
+            try (MemoryStack stack = stackPush()) {
+                VulkanImage.transitionLayout(stack, cb, giImage, 0,
+                        giImage.getCurrentLayout(), VK_IMAGE_LAYOUT_GENERAL,
+                        VK_PIPELINE_STAGE_ALL_COMMANDS_BIT,
+                        VK_ACCESS_MEMORY_READ_BIT | VK_ACCESS_MEMORY_WRITE_BIT,
+                        VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_ACCESS_SHADER_READ_BIT);
+            }
+            giLayoutListo = true;
+        }
         gi(cb);
         // [DELTA] LUMINA PERF (2026-12-02): LA MASCARA AL BUFFER, ANTES DEL COMPUTE (binding 10).
         // El blur la reusa: corre despues de esto en el mismo command buffer y la barrera de la subida
@@ -6524,6 +6601,11 @@ public static final int ATLAS_H_TOTAL = ATLAS_H;
             // [DELTA] P6-bis (2026-11-18): CON LA GI ENCENDIDA, EL REBOTE DE UN BLOQUE VA A CERO: es su
             // PRIMERA iteracion. Dejarlos a la vez cuenta el primer rebote dos veces.
             SPLAT_PUSH.putInt((BOUNCE_FINE_ENABLED && !GI_ENABLED) ? PaseLuz.REBOTE_FINO_K : 0);
+            // [DELTA] LUMINA PERF (2026-12-02): LA GI ESTA ENCENDIDA (0/1). Con la GI apagada la
+            // imagen es de 1x1 y el shader NO la lee: fuera de la imagen, `imageLoad` devuelve un
+            // valor INDEFINIDO (no necesariamente 0), y ese valor entraria en la composicion como luz
+            // inventada. La puerta barata es no leer. (x_x)
+            SPLAT_PUSH.putInt(GI_ENABLED ? 1 : 0);
             // [DELTA] LUMINA PERF (2026-12-02): LA MASCARA YA NO VIAJA EN EL PUSH. Va en
             // `dirtyMaskBuffer` (binding 10), que sube `subirMascaraSucia` unas lineas mas arriba.
             // Aqui solo se cuenta para la telemetria (el conteo bueno ya se hizo antes de las

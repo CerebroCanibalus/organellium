@@ -365,7 +365,7 @@ class ReboteFinoTest {
     }
 
     /**
-     * **EL PUSH CONSTANT DEL SPLAT SON 8 UINTS, Y LA MASCARA YA NO ESTA AHI.**
+     * **EL PUSH CONSTANT DEL SPLAT SON 9 UINTS, Y LA MASCARA YA NO ESTA AHI.**
      *
      * <p>MEDIDO (al implementar F15): anadir un miembro al struct del GLSL y no al buffer de Java deja
      * un miembro leyendo 4 bytes corrida y el descriptor sin sentido. No hay error de compilacion y no
@@ -373,11 +373,11 @@ class ReboteFinoTest {
      *
      * <p>[DELTA] LUMINA PERF (2026-12-02): la mascara (250 uints = 1.000 B) viajaba en este push, y el
      * minimo garantizado por la API son 128 B. Ahora vive en un SSBO (binding 10) y el struct se queda
-     * en los 8 uints de parametros. Esta puerta vigila las dos cosas: el numero y que la mascara NO
+     * en los 9 uints de parametros (`giOn` entro el 02-12: con la GI apagada el shader no puede leer su imagen de 1x1). Esta puerta vigila las dos cosas: el numero y que la mascara NO
      * vuelva al push. (^_^)</p>
      */
     @Test
-    void elPushConstantDelSplatSonOchoUintsYLaMascaraVaEnBuffer() throws IOException {
+    void elPushConstantDelSplatSonNueveUintsYLaMascaraVaEnBuffer() throws IOException {
         String glsl = new String(Files.readAllBytes(SPLAT), StandardCharsets.UTF_8).replace("\r\n", "\n");
         int ini = glsl.indexOf("uniform SplatPush {");
         int fin = glsl.indexOf("} pc;", ini);
@@ -397,9 +397,9 @@ class ReboteFinoTest {
         }
         System.out.printf(Locale.ROOT, "[rebote] el push constant del splat: %d uints (%d bytes)%n",
                 uints, uints * 4);
-        // orgX, orgY, orgZ, count, kFar, bounceScale, strict, reboteFinoK
-        assertEquals(8, uints, "el struct del push constant del splat son los 8 uints de parametros:"
-                + " orgX, orgY, orgZ, count, kFar, bounceScale, strict, reboteFinoK. La mascara NO va"
+        // orgX, orgY, orgZ, count, kFar, bounceScale, strict, reboteFinoK, giOn
+        assertEquals(9, uints, "el struct del push constant del splat son los 9 uints de parametros:"
+                + " orgX, orgY, orgZ, count, kFar, bounceScale, strict, reboteFinoK, giOn. La mascara NO va"
                 + " aqui (son 250 uints contra un minimo garantizado de 128 B)");
         // Y el buffer de la mascara, declarado en el mismo shader.
         assertTrue(glsl.contains("readonly buffer SuciosMask"), "el splat tiene que declarar el buffer"

@@ -72,6 +72,11 @@ layout (push_constant) uniform SplatPush {
     // anadiera uno mas, Java (SPLAT_PUSH_SIZE = 64 B) mandaria 4 bytes de menos y `mask[8]` leeria
     // corrida (gate: ReboteFinoTest.elPushConstantDelSplatSonDieciseisUints). (x_x)
     uint reboteFinoK;
+    // [DELTA] LUMINA PERF (2026-12-02): LA GI ESTA ENCENDIDA (0/1). Con la GI apagada `giField` es
+    // una imagen de 1x1 (el ahorro de 125 MB de tarjeta) y leerla fuera de sus limites devuelve un
+    // valor INDEFINIDO por spec: con 0 aqui no se lee y no hay luz inventada. Espejo:
+    // `SPLAT_PUSH.putInt(GI_ENABLED ? 1 : 0)` en OrganelliumField. (o_-)
+    uint giOn;
     // [DELTA] (2026-11-15) LA MASCARA DE SECCIONES SUCIAS: un bit por TILE del atlas (el `slot` del
     // anillo coincide con el indice del bit). La pone la CPU cada frame; ver el early-out de `main`.
     //
@@ -503,7 +508,7 @@ void main() {
         }
         // [DELTA] LUMINA 2.0 P6-bis (2026-11-18): la GI (la difusion del frame anterior). Se lee por la
         // MISMA formula del tile que todo lo demas (el texel ya esta calculado arriba).
-        vec3 giVal = vec3(imageLoad(giField, texel).rgb) / 255.0;
+        vec3 giVal = (pc.giOn != 0u) ? vec3(imageLoad(giField, texel).rgb) / 255.0 : vec3(0.0);
         // ================= EL PRESUPUESTO DE ENERGIA DE LA GI (P6-quater) =================
         //
         // MEDIDO el 18-11 con el A/B en caliente (misma sesion, `-Escena sala-ab`): la GI tal cual daba
