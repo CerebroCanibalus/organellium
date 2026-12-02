@@ -67,20 +67,28 @@ public final class FrameTimer {
      *   0  inicio de frame
      *   2  entrada al tick del campo (antes de hornear)
      *   3  horneado encolado
-     *   4  splat encolado (o dormido)
-     *   5  difuminado encolado (o dormido)
-     *   6  fin del tick del campo
+     *   4  fuentes listas (far tier, rebote, subidas, sombras, GI)  &lt;- 01-12 noche
+     *   5  splat encolado (o dormido)
+     *   6  difuminado encolado (o dormido)
+     *   7  fin del tick del campo
      *   1  fin de frame   (va el ULTIMO en el indice, pero se escribe antes)
      * </pre>
      *
-     * <p>Los tramos que se publican: horneado 3-2, splat 4-3, blur 5-4, resto 6-5. (o_-)</p>
+     * <p>Los tramos que se publican: horneado 3-2, fuentes 4-3, splat 5-4, blur 6-5, resto 7-6.</p>
+     *
+     * <p><b>POR QUE LA MARCA DE `fuentes` (01-12 noche):</b> el tramo que se publicaba como `splat` era
+     * 4-3, o sea TODO lo que hay entre cerrar el horneado y cerrar el compuesto: el far tier, el
+     * rebote, la subida de la mascara, la subida de las fuentes dinamicas, las sombras de entidad y el
+     * compute. Con el compute dormido seguia valiendo 1,9-2,3 ms, asi que el nombre mentia: lo que se
+     * estaba midiendo era el TRAMITE. Ahora son cinco tramos y cada uno tiene un dueno. (x_x)</p>
      */
     public static final int MARCAS = 8;
     public static final int M_ENTRADA = 2;
     public static final int M_HORNEADO = 3;
-    public static final int M_SPLAT = 4;
-    public static final int M_BLUR = 5;
-    public static final int M_FIN_CAMPO = 6;
+    public static final int M_FUENTES = 4;
+    public static final int M_SPLAT = 5;
+    public static final int M_BLUR = 6;
+    public static final int M_FIN_CAMPO = 7;
 
     private final int framesNum;
     private final long queryPool;
@@ -98,9 +106,9 @@ public final class FrameTimer {
     // accumulators for the periodic report
     private double accWallMs, accCpuMs, accGpuMs;
     private double accUploadMs, accTerrainMs, accSetupMs;
-    // [DELTA] LUMINA PERF (2026-12-01): los cuatro tramos de GPU del campo, acumulados por ventana. (o_-)
-    private final double[] accTramo = new double[4];
-    private final int[] accTramoN = new int[4];
+    // [DELTA] LUMINA PERF (2026-12-01): los CINCO tramos de GPU del campo, acumulados por ventana. (o_-)
+    private final double[] accTramo = new double[5];
+    private final int[] accTramoN = new int[5];
     private int samples;
     private long lastReportNanos = 0;
     private boolean anyGpuSample = false;
@@ -202,7 +210,7 @@ public final class FrameTimer {
      * que delimita (ver {@link #MARCAS}): una marca que falta tumba la lectura de las ocho. (o_-)
      */
     public void cmdMarca(org.lwjgl.vulkan.VkCommandBuffer cmd, int frame, int marca) {
-        if (marca < 2 || marca >= MARCAS - 1) {
+        if (marca < 2 || marca >= MARCAS) {
             return;
         }
         vkCmdWriteTimestamp(cmd, VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, queryPool, frame * MARCAS + marca);
@@ -265,9 +273,9 @@ public final class FrameTimer {
             long d0 = t[1] - t[0];
             return (hay[0] && hay[1] && d0 > 0) ? (d0 * (double) timestampPeriod) / 1.0e6 : -1;
         }
-        double[] tramos = new double[4];
-        int[] desde = {M_HORNEADO, M_SPLAT, M_BLUR, M_FIN_CAMPO};
-        for (int i = 0; i < 4; i++) {
+        double[] tramos = new double[5];
+        int[] desde = {M_HORNEADO, M_FUENTES, M_SPLAT, M_BLUR, M_FIN_CAMPO};
+        for (int i = 0; i < 5; i++) {
             long d = t[desde[i]] - t[desde[i] - 1];
             tramos[i] = d < 0 ? -1 : (d * (double) timestampPeriod) / 1.0e6;
         }
@@ -335,8 +343,8 @@ public final class FrameTimer {
         // [DELTA] LUMINA PERF (2026-12-01) **EL REPARTO DE LA TARJETA DENTRO DEL CAMPO.** Es la linea
         // que dice DONDE se van los 4,4 ms; sin ella todo lo demas es una hipotesis. (o_-)
         Initializer.LOGGER.info(String.format(
-                "  GPU del campo: horneado=%s  splat=%s  blur=%s  resto=%s  (frame GPU %s)",
-                ms(tramo(0)), ms(tramo(1)), ms(tramo(2)), ms(tramo(3)), ms(gpu)));
+                "  GPU del campo: horneado=%s  fuentes=%s  splat=%s  blur=%s  resto=%s  (frame GPU %s)",
+                ms(tramo(0)), ms(tramo(1)), ms(tramo(2)), ms(tramo(3)), ms(tramo(4)), ms(gpu)));
 
         int pipelineBuilds = net.vulkanmod.vulkan.shader.GraphicsPipeline.consumeBuilds();
         double pipelineBuildMs = net.vulkanmod.vulkan.shader.GraphicsPipeline.consumeBuildMs();
@@ -388,7 +396,7 @@ public final class FrameTimer {
         lastReportNanos = now;
     }
 
-    /** Un tramo de GPU acumulado de la ventana (0=horneado 1=splat 2=blur 3=resto). -1 = sin datos. (o_-) */
+    /** Un tramo de GPU acumulado (0=horneado 1=fuentes 2=splat 3=blur 4=resto). -1 = sin datos. (o_-) */
     private double tramo(int i) {
         return accTramoN[i] > 0 ? accTramo[i] / accTramoN[i] : -1;
     }

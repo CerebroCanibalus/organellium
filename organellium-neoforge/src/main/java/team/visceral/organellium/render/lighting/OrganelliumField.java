@@ -2213,9 +2213,10 @@ public static final int ATLAS_H_TOTAL = ATLAS_H;
                     && OrganelliumFarField.estable();
             if (dormir) {
                 splatsSaltados++;
-                // [DELTA] LUMINA PERF (2026-12-01): el pase no corrio, pero las DOS marcas se escriben
+                // [DELTA] LUMINA PERF (2026-12-01): el pase no corrio, pero las TRES marcas se escriben
                 // igual: el tramo sale ~0, que es la verdad (no hubo trabajo). Si se saltaran, la
-                // lectura de las ocho fallaria y se perderia la medida de TODOS los tramos. (x_x)
+                // lectura fallaria y se perderia la medida de TODOS los tramos. (x_x)
+                marcaGpu(cb, net.vulkanmod.vulkan.FrameTimer.M_FUENTES);
                 marcaGpu(cb, net.vulkanmod.vulkan.FrameTimer.M_SPLAT);
                 marcaGpu(cb, net.vulkanmod.vulkan.FrameTimer.M_BLUR);
             } else {
@@ -2255,6 +2256,12 @@ public static final int ATLAS_H_TOTAL = ATLAS_H;
                     mascaraCompleta(7);
                 }
                 lastSplatFirma = (dynSources == 0) ? lastSplatFirma : DynLightSplatSources.firma();
+                // [DELTA] LUMINA PERF (2026-12-01) **LA MARCA QUE SEPARA EL TRAMITE DEL COMPUTE.**
+                // Todo lo de arriba (far tier, rebote, subida de la mascara, subida de las fuentes,
+                // sombras de entidad, GI) se publicaba junto al splat en un solo tramo de 1,9-2,3 ms
+                // que NO bajaba aunque el compute durmiera: era el tramite, con el nombre cambiado.
+                // Desde aqui: `fuentes` = hasta esta marca, `splat` = de aqui al cierre del pase. (x_x)
+                marcaGpu(cb, net.vulkanmod.vulkan.FrameTimer.M_FUENTES);
                 long tSplat = MedidorCampo.t();
                 splat(cb, dynSources);
                 // [DELTA] LUMINA PERF (2026-12-01): marca de TARJETA al cerrar el splat. (o_-)
@@ -2377,7 +2384,7 @@ public static final int ATLAS_H_TOTAL = ATLAS_H;
                                 + "coalescidos={} vuelcos={} descartados={} "
                                 + "splats={} dormidos={} splatSecciones={}/" + SLOTS
                                 + " reboteRestante={} mascaraCompleta[{}] "
-                                + "atlasEntero={} albedo={} cache={} bricks={} gi={} "
+                                + "atlasEntero={} transiciones[hechas={} evitadas={}] albedo={} cache={} bricks={} gi={} "
                                 + "horneadoMax={}@{}ms horneadoVentana={} presupuesto={}ms "
                                 + "prioridad={} jugadorEnLaCaja=({},{},{}) validez={} diferidas={} "
                                 + "sinEmisores={} esperaMax={} dudas={} reparadas={} "
@@ -2403,7 +2410,7 @@ public static final int ATLAS_H_TOTAL = ATLAS_H;
                         coalescidos, vuelcos, descartados,
                         splats, splatsSaltados, splatBits, OrganelliumFarField.restantes(),
                         motivosMascara(),
-                        campoListo(), SectionAlbedo.stats()
+                        campoListo(), transicionesHechas, transicionesEvitadas, SectionAlbedo.stats()
                                 + " tinteVistos(" + SectionEmitters.tinteVistos() + ")",
                         // [DELTA] LUMINA 2.0 P2b (2026-11-18): LAS SECCIONES QUE VINIERON DEL CACHE.
                         // Sin este numero, "el cache no se nota" no distingue "no hay cache" de "hay
@@ -6157,6 +6164,25 @@ public static final int ATLAS_H_TOTAL = ATLAS_H;
         if (!ENABLED || cb == null || image == null || composite == null) {
             return;
         }
+        // [DELTA] LUMINA PERF (2026-12-01) **SI YA ESTA EN "SOLO LECTURA", NO SE TOCA.**
+        //
+        // MEDIDO: con el campo encendido el frame de GPU es 7,50-7,66 ms; apagado, 1,82-1,85. La suma
+        // de los cinco tramos del tick del campo es 0,07 ms, y apagar el MUESTREO del vertice no mueve
+        // la aguja (7,17-8,24). O sea que los ~5,6 ms estan FUERA del tick, en algo que solo existe con
+        // el campo encendido.
+        //
+        // Este era el candidato: `VulkanImage.transitionLayout` NO compara layouts (`barrier.oldLayout(
+        // image.currentLayout)` y emite `vkCmdPipelineBarrier` igual), asi que esto movia el compuesto
+        // -131 MB- a SHADER_READ_ONLY EN TODOS LOS FRAMES, aunque ya estuviera ahi. En un frame donde
+        // nada escribio el compuesto (la mascara vacia, la cola a cero) el layout ya es el bueno y la
+        // barrera solo puede costar: no hay ninguna escritura de la que dependa el vertex.
+        //
+        // Es seguro: `bake` y `splat` dejan el compuesto en GENERAL cuando escriben, asi que si esta en
+        // SHADER_READ_ONLY es que nadie escribio y no hay dependencia que poner. (x_x)
+        if (composite.getCurrentLayout() == VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL) {
+            transicionesEvitadas++;
+            return;
+        }
         try (MemoryStack stack = stackPush()) {
             // [DELTA] P2 (2026-10-20): lo que lee el vertex es el COMPOSITO (B). El campo horneado (A)
             // NO se transiciona: se queda en GENERAL, que es lo que necesitan la sonda y el splat
@@ -6166,8 +6192,22 @@ public static final int ATLAS_H_TOTAL = ATLAS_H;
                     VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_ACCESS_SHADER_WRITE_BIT,
                     VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT | VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
                     VK_ACCESS_SHADER_READ_BIT);
+            transicionesHechas++;
         }
     }
+
+    /** Frames en que el compuesto ya estaba en solo-lectura y NO se emitio la barrera. (o_-) */
+    public static long transicionesEvitadas() {
+        return transicionesEvitadas;
+    }
+
+    /** Frames en que si hubo que transicionar (alguien escribio el compuesto). (o_-) */
+    public static long transicionesHechas() {
+        return transicionesHechas;
+    }
+
+    private static long transicionesEvitadas;
+    private static long transicionesHechas;
 
     /** Estructura de barrera de buffer: misma forma que usa el vendor en LodCulling.fillBufferBarrier. */
     private static void fillBarrier(VkBufferMemoryBarrier barrier, long buffer, long offset, long size,
