@@ -167,13 +167,16 @@ class PenumbraConoTest {
                 "la marca va en el bit 24 de `p1`: los canales de color usan 0..23 y nadie lee mas");
     }
 
-    /** El push constant gano el noveno uint (penumbra) y el decimo (pre-pase de vecinas). */
+    /**
+     * El push constant gano el noveno uint (penumbra), el decimo (pre-pase de vecinas) y el
+     * undecimo (los grupos de trabajo del reparto, LUMINA PERF 2026-12-02).
+     */
     @Test
     void elInterruptorViajaEnElPushConstant() {
         String campo = leer(Path.of(
                 "src/main/java/team/visceral/organellium/render/lighting/OrganelliumField.java"));
-        assertTrue(campo.contains("private static final int PUSH_SIZE = 10 * Integer.BYTES;"),
-                "el push del horneado tiene que ser de 10 uints (9 = penumbra, 10 = vecinas)");
+        assertTrue(campo.contains("private static final int PUSH_SIZE = 11 * Integer.BYTES;"),
+                "el push del horneado tiene que ser de 11 uints (9 = penumbra, 10 = vecinas, 11 = grupos)");
         assertTrue(campo.contains("PUSH.putInt(PENUMBRA_MODO);"),
                 "y el valor tiene que escribirse en el push");
         // [DELTA] S5-B1: el pre-pase de vecinas es apagable en caliente para el A/B.

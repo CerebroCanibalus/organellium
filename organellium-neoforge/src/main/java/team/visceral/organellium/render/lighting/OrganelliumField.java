@@ -739,6 +739,29 @@ public final class OrganelliumField {
     private static final double BAKE_GPU_MS =
             Double.parseDouble(System.getProperty("organellium.light.field.bakeGpuMs", "1.5"));
 
+    /**
+     * [DELTA] LUMINA PERF (2026-12-02): **CUANTOS GRUPOS DE TRABAJO HORNEA CADA SECCION.**
+     *
+     * <p>El dispatch del horneado era {@code (1,1,1)} = UN grupo de 64 hilos para 4.096 muestras: la
+     * seccion entera en serie sobre 1 de las 10 unidades de la tarjeta. Con 8 grupos son 512 hilos y
+     * 8 unidades; el reparto es exhaustivo (cada muestra la escribe un solo hilo), asi que la luz
+     * sale IDENTICA. Se puede bajar a 1 para el A/B ({@code organellium.light.field.bakeWg=1}).</p>
+     */
+    private static final int BAKE_WG = flagIntAcotado("organellium.light.field.bakeWg", 8, 1, 64);
+
+    /** Lee un flag entero del archivo o del -D, acotado y sin reventar el arranque si es basura. (o_-) */
+    private static int flagIntAcotado(String clave, int porDefecto, int min, int max) {
+        String v = flagString(clave);
+        if (v == null || v.isBlank()) {
+            return porDefecto;
+        }
+        try {
+            return Math.max(min, Math.min(max, Integer.parseInt(v.trim())));
+        } catch (NumberFormatException e) {
+            return porDefecto;
+        }
+    }
+
     /** Coste medido por seccion en la tarjeta (media movil). -1 = sin medida todavia. (o_-) */
     private static double msSeccionGpu = -1;
     /** Secciones que se hornearon en el frame anterior (denominador del tramo). (o_-) */
@@ -1067,7 +1090,7 @@ public static final int ATLAS_H_TOTAL = ATLAS_H;
     // (el cono de 5 rayos). Va en el push constant -y no en una constante de compilacion- para que el
     // A/B sea una corrida; y el espejo de CPU tiene que leer EL MISMO flag, o `[FieldProbe]` compara
     // un camino contra el otro y da DESAJUSTES en todas las muestras con silueta.
-    private static final int PUSH_SIZE = 10 * Integer.BYTES;
+    private static final int PUSH_SIZE = 11 * Integer.BYTES;
     private static final ByteBuffer PUSH = ByteBuffer.allocateDirect(PUSH_SIZE).order(ByteOrder.nativeOrder());
 
     private static VulkanImage image;
@@ -5579,6 +5602,8 @@ public static final int ATLAS_H_TOTAL = ATLAS_H;
                 // [DELTA] S5-B1: 1 = pre-pase de vecinas (default); 0 = el camino viejo (27 siempre).
                 // Va en el push para que el A/B sea UNA corrida y no un recompilado. (o_-)
                 PUSH.putInt(FILTRAR_VECINAS ? 1 : 0);
+                // [DELTA] LUMINA PERF (2026-12-02): los grupos que hornearan esta seccion (ver BAKE_WG).
+                PUSH.putInt(BAKE_WG);
                 PUSH.flip();
                 bakePipeline.pushConstants(cb, PUSH);
 
@@ -5594,7 +5619,7 @@ public static final int ATLAS_H_TOTAL = ATLAS_H;
                         // binding 5 y el ULTIMO de la lista). El shader dejo de declararla porque un
                         // slot sin dato ya no puede restar luz: el sello de Java manda. La barrera de
                         // `ValidezSlots` se queda (es gratis y la usan splat y bloom). (x_x)
-                bakePipeline.dispatch(cb, 1, 1, 1);
+                bakePipeline.dispatch(cb, BAKE_WG, 1, 1);
                 bakesTotal++;
                 bakesEsteFrame++;
                 // [DELTA] S5-C1 (2026-11-23): la rafaga se consume con los bakes, no con los frames:

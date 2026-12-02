@@ -140,6 +140,14 @@ layout (push_constant) uniform BakePush {
     // [DELTA] S5-B1 (2026-11-23): 1 = pre-pase de vecinas (default); 0 = recorrer las 27 siempre
     // (el camino viejo, para el A/B en caliente sin recompilar). (o_-)
     uint filtrar;
+    // [DELTA] LUMINA PERF (2026-12-02): **CUANTOS GRUPOS DE TRABAJO HORNEA ESTA SECCION.**
+    //
+    // MEDIDO (`fuego-tope`/`fuego-cono-off`): una seccion densa costaba 20-45 ms de TARJETA. La
+    // causa no era la ley: era que el dispatch era `(1,1,1)`, o sea UN grupo de 64 hilos para las
+    // 4.096 muestras. La seccion entera se horneaba en SERIE sobre 1 de las 10 unidades de la
+    // tarjeta (5 % de ella). Con este numero, el bucle de muestras se reparte entre N grupos.
+    // Java manda EL MISMO numero en el dispatch: si divergen, quedarian muestras sin escribir.
+    uint bakeWg;
 } pc;
 
 
@@ -275,15 +283,29 @@ void main() {
                         continue;
                     }
                     bool extendido = ((u1 >> 24) & 1u) != 0u;
-                    int dmin = 0;
-                    if (!extendido) {
-                        ivec3 ep = nsec * 16 + ivec3(int(u0 & 15u),
-                                int((u0 >> 4) & 15u), int((u0 >> 8) & 15u));
+                    ivec3 ep = nsec * 16 + ivec3(int(u0 & 15u),
+                            int((u0 >> 4) & 15u), int((u0 >> 8) & 15u));
+                    int dmin;
+                    if (extendido) {
+                        // [DELTA] LUMINA PERF (2026-12-02): **UN VOLUMEN TAMBIEN SE DESCARTA POR
+                        // DISTANCIA.** Antes esta rama no existia ("su AABB puede estar mas cerca que
+                        // su punto y decodificarlo seria duplicar la ley") y por eso un lago de lava
+                        // marcaba como alcanzables las 27 vecinas SIEMPRE: el emisor que fluctua era
+                        // el unico sin criba. La caja DA una cota inferior exacta: si su distancia
+                        // MINIMA al AABB de la seccion ya es >= reach, ningun bloque de aqui la
+                        // alcanza. Mismo criterio que el punto, misma ley, cero luz perdida. (o_-)
+                        uint aabb = (u0 >> 16u) & 0xFFFu;
+                        ivec3 base4 = ep & ivec3(~3);
+                        ivec3 boxMin = base4 + ivec3(int(aabb & 3u), int((aabb >> 2u) & 3u),
+                                int((aabb >> 4u) & 3u));
+                        ivec3 boxMax = base4 + ivec3(int((aabb >> 6u) & 3u), int((aabb >> 8u) & 3u),
+                                int((aabb >> 10u) & 3u));
+                        ivec3 ddL = max(max(secMin - boxMax, boxMin - secMax), ivec3(0));
+                        dmin = int(sqrt(float(ddL.x * ddL.x + ddL.y * ddL.y + ddL.z * ddL.z)));
+                    } else {
                         ivec3 dd = max(max(secMin - ep, ep - secMax), ivec3(0));
                         dmin = int(sqrt(float(dd.x * dd.x + dd.y * dd.y + dd.z * dd.z)));
                     }
-                    // Un extendido (lava/fuego) es conservador: su AABB puede estar mas cerca que
-                    // su punto y decodificarlo aqui seria duplicar la ley. Se deja pasar.
                     if (dmin < reach) {
                         atomicOr(vecinasOk, 1u << d);
                         break;      // con UNA que alcance, la vecina entra
@@ -295,7 +317,14 @@ void main() {
     barrier();
 
     // Las muestras de ESTA seccion, repartidas entre los 64 hilos del grupo.
-    for (uint s = gl_LocalInvocationID.x; s < SAMPLES_PER_SECTION; s += 64u) {
+    // [DELTA] LUMINA PERF (2026-12-02): LAS MUESTRAS SE REPARTEN ENTRE `pc.bakeWg` GRUPOS.
+    //
+    // Antes `s` empezaba en `gl_LocalInvocationID.x` y saltaba de 64 en 64: UN solo grupo hacia las
+    // 4.096 muestras en serie (64 por hilo). Ahora cada grupo toma su franja y salta `64 * grupos`,
+    // asi que el reparto es exhaustivo y sin solapes: cada muestra la escribe UN hilo. (o_-)
+    uint grupos = max(1u, pc.bakeWg);
+    for (uint s = gl_WorkGroupID.x * 64u + gl_LocalInvocationID.x;
+            s < SAMPLES_PER_SECTION; s += grupos * 64u) {
         int lx = int(s & uint(LATTICE_MASK));
         int lz = int((s >> uint(LATTICE_LOG)) & uint(LATTICE_MASK));
         int ly = int((s >> uint(2 * LATTICE_LOG)) & uint(LATTICE_MASK));
