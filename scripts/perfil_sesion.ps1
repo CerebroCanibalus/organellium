@@ -208,6 +208,20 @@ function Invoke-BrazoPerfil {
     Write-Host ""
     Write-Host ("=== BRAZO {0} (campo {1}) ===" -f $NombreArm, $(if ($CampoApagado) { 'OFF' } else { 'ON' })) -ForegroundColor Cyan
     Assert-SinCliente
+    # [DELTA] LUMINA PERF (2026-12-01) **EL RELOJ DE TARJETA, SIEMPRE.**
+    #
+    # MEDIDO hoy: el campo cuesta 4,4 ms de GPU y CERO de CPU, mientras `[campo]` (que mide CPU)
+    # decia 0,7-1,8 ms. O sea que TODAS las medidas de esta fase estaban mirando el 15 % del coste.
+    # El motor ya trae el reloj (`FrameTimer`) y solo lo enciende si existe este fichero en el
+    # gameDir, asi que el banco lo crea SIEMPRE: el resumen publica `GPU=` en cada ventana. (x_x)
+    foreach ($d in @(
+            (Join-Path $RepoRoot 'organellium-neoforge\run'),
+            (Join-Path $RepoRoot 'run'))) {
+        if (-not (Test-Path $d)) { New-Item -ItemType Directory -Path $d -Force | Out-Null }
+        if (-not (Test-Path (Join-Path $d 'moltenvk-diag'))) {
+            New-Item -ItemType File -Path (Join-Path $d 'moltenvk-diag') -Force | Out-Null
+        }
+    }
     # [DELTA] LUMINA PERF (2026-12-01): el tope de fps se quita ANTES de lanzar (el juego reescribe
     # `options.txt` al salir, asi que hacerlo despues no sirve de nada). (o_-)
     if ($SinTope) {
@@ -263,6 +277,18 @@ function Invoke-BrazoPerfil {
     $lineas = Get-Content $log -Encoding UTF8
     $res = Get-PerfilResumen -Lineas $lineas
     $md = Format-PerfilResumen -Resumen $res -Titulo ("PERFIL DE FRAME - brazo {0} (campo {1})" -f $NombreArm, $(if ($CampoApagado) { 'OFF' } else { 'ON' }))
+
+    # [DELTA] LUMINA PERF (2026-12-01) **LA TARJETA, EN EL RESUMEN.** Sin esta tabla no se puede
+    # saber si el frame esta limitado por GPU o por CPU, y ese dato decide si un arreglo puede servir:
+    # se midieron TRES hipotesis de CPU que no movian el coste porque el coste era de tarjeta. Se
+    # pega el bloque `Perf:` tal cual (lo escribe el motor cada 2 s) al final del resumen. (o_-)
+    $perf = @($lineas | Where-Object { $_ -match 'Perf: FPS=' } | Select-Object -Last 6)
+    if ($perf.Count -gt 0) {
+        $md += "`n## Tarjeta contra procesador (reloj del motor)`n"
+        $md += '```'
+        foreach ($p in $perf) { $md += $p.Trim() }
+        $md += '```'
+    }
 
     $outDir = Join-Path $RepoRoot 'build\perfil'
     if (-not (Test-Path $outDir)) { New-Item -ItemType Directory -Path $outDir -Force | Out-Null }
