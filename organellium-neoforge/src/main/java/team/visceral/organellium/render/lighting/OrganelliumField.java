@@ -2742,7 +2742,7 @@ public static final int ATLAS_H_TOTAL = ATLAS_H;
                 long[] dudas = SectionEmitters.dudasYReparaciones();
                 Initializer.LOGGER.info("[OrganelliumField] emisores={} seccionesConEmisores={} "
                                 + "seccionesViejas={} tilesValidos={} hornados={} pendientes={} "
-                                + "apagados={} huerfanos={} grillaRefrescos={} grillaCambios={} "
+                                + "apagados={} huerfanos={} rescatadas={} grillaRefrescos={} grillaCambios={} "
                                 + "grillaBuilds={} grillaEvic={} grillaBudget={} sinCertificado={} grillaFaltan={} "
                                 + "coalescidos={} neutros={} vuelcos={} descartados={} "
                                 + "splats={} dormidos={} splatSecciones={}/" + SLOTS + " blurTiles={}"
@@ -2765,7 +2765,7 @@ public static final int ATLAS_H_TOTAL = ATLAS_H;
                                 + EstadoSeccion.stats(),
                         SectionEmitters.totalInBox(), SectionEmitters.sectionsWithEmittersInBox(),
                         staleSections(), tilesValidos(), bakes, queueCount,
-                        invalidosEnCaja(), huerfanos(),
+                        invalidosEnCaja(), huerfanos(), rescatadas,
                         VoxelOccupancyBuffer.refreshCalls(), VoxelOccupancyBuffer.solidityChanges(),
                         VoxelOccupancy.builds(), VoxelOccupancy.evictions(),
                         VoxelOccupancy.budgetEfectivo(), VoxelOccupancyBuffer.certificadosSinDato(),
@@ -3347,6 +3347,8 @@ public static final int ATLAS_H_TOTAL = ATLAS_H;
             // [DELTA] LUMINA PERF (2026-12-03): otro mundo, otra cola: la urgencia no se hereda. (o_-)
             java.util.Arrays.fill(URGENTE, false);
             urgentesPendientes = 0;
+            // y el barrido de rescate empieza por el slot 0 del mundo nuevo. (o_-)
+            rescateCursor = 0;
             pendingBlocks = 0;
             // [DELTA] S5-D2 (2026-11-23): otro mundo, otra vista. Las diferidas no valen y la mirada
             // se olvida (hasta el primer tick del mundo nuevo no se difiere nada). (x_x)
@@ -5779,6 +5781,83 @@ public static final int ATLAS_H_TOTAL = ATLAS_H;
         return n;
     }
 
+    /**
+     * [DELTA] LUMINA PERF (2026-12-03) **UNA SECCION CON DATO Y SIN HORNEAR NO PUEDE QUEDARSE ASI.**
+     *
+     * <p>MEDIDO en la partida del General (sesion de las 14:10, `run-client.log`):</p>
+     *
+     * <pre>estado: listo=6653 sinGrilla=400 sinHornear=947 de 8000
+     * apagados=957 huerfanos=957   pendientes=0</pre>
+     *
+     * <p>947 secciones con rejilla y emisores, SIN hornear, y **la cola vacia**: nadie las iba a
+     * hornear. El composito entrega vanilla donde el tile no vale, asi que ~12 % de la caja era
+     * vanilla y las luces "aparecian en una cola lentisima" (solo las que un cambio de bloque
+     * volvia a encolar). Es el defecto que el propio contador denuncia en su javadoc:
+     * <b>`huerfanos` DEBE SER 0</b>.</p>
+     *
+     * <p>En vez de cazar el camino exacto que pierde la seccion (hay cuatro: la capa que entra, el
+     * `sinGrillaBake`, el reintento de emisores y el coalescer), el campo se revisa a si mismo:
+     * barrido round-robin de 1.024 slots por frame, y lo que este en `SIN_HORNEAR` se devuelve a la
+     * cola. Solo ese estado: las `sinGrilla` NO se encolan (se caerian otra vez en el mismo frame y
+     * se comerian el presupuesto), y las diferidas se respetan. Coste: leer 1.024 bits, una vez por
+     * frame. (o_-)</p>
+     */
+    private static void rescatarHuerfanos() {
+        int ox = VoxelOccupancyBuffer.originSx();
+        if (ox == Integer.MIN_VALUE) {
+            return;
+        }
+        int oy = VoxelOccupancyBuffer.originSy();
+        int oz = VoxelOccupancyBuffer.originSz();
+        synchronized (DIRTY_LOCK) {
+            if (queueCount >= QUEUE_MAX - RESCATE_MAX) {
+                return;                   // la cola ya tiene trabajo: no se añade mas presion
+            }
+            int fin = Math.min(SLOTS, rescateCursor + RESCATE_BARRIDO);
+            int devueltas = 0;
+            int s = rescateCursor;
+            for (; s < fin; s++) {
+                if (BAKED[s] || DIRTY[s]) {
+                    continue;
+                }
+                // El slot -> la posicion dentro de la caja, el MISMO convenio que `writeSlot`. (o_-)
+                int bx = s % BOX_X;
+                int rest = s / BOX_X;
+                int bz = rest % BOX_Z;
+                int by = rest / BOX_Z;
+                int wx = ox + bx;
+                int wy = oy + by;
+                int wz = oz + bz;
+                if (EstadoSeccion.estado(s, wx, wy, wz) != EstadoSeccion.SIN_HORNEAR) {
+                    continue;             // sin grilla, sin emisores o ya lista: no toca
+                }
+                if (DEFERRED_MARCA[s]) {
+                    continue;             // detras de la camara: se respeta el diferido
+                }
+                DIRTY[s] = true;
+                QUEUE[queueCount * 3] = wx;
+                QUEUE[queueCount * 3 + 1] = wy;
+                QUEUE[queueCount * 3 + 2] = wz;
+                queueCount++;
+                rescatadas++;
+                if (++devueltas >= RESCATE_MAX) {
+                    s++;
+                    break;
+                }
+            }
+            rescateCursor = (s >= SLOTS) ? 0 : s;
+        }
+    }
+
+    /** Cuantas secciones devuelve el rescate a la cola por frame (cuarto del ritmo estable). */
+    private static final int RESCATE_MAX = 16;
+    /** Cuantos slots mira el rescate por frame (8.000 / 1.024 = una vuelta cada 8 frames). */
+    private static final int RESCATE_BARRIDO = 1024;
+    /** Cursor del barrido de rescate (round-robin; no se reinicia al mover la caja). */
+    private static int rescateCursor;
+    /** Secciones que el rescate devolvio a la cola (telemetria: si crece, habia huerfanas). */
+    private static long rescatadas;
+
     private static void bake(VkCommandBuffer cb, int range) {
         // [DELTA] S5-V38 (2026-11-24): el sello del frame. Una seccion que espera al registro de
         // emisores se cuenta UNA vez por frame (`esperaFrame`), no una vez por vuelta del bucle. (x_x)
@@ -5786,6 +5865,8 @@ public static final int ATLAS_H_TOTAL = ATLAS_H;
         // [DELTA] P7-fix (2026-10-20): la lista de REINTENTO entra en la cola antes de hornear (si
         // quedo una seccion afuera porque la cola estaba llena, ahora tiene su turno).
         drainOverflow();
+        // [DELTA] LUMINA PERF (2026-12-03): y las que se quedaron SIN cola, tambien (ver el javadoc).
+        rescatarHuerfanos();
         if (pending() == 0) {
             bakesSkippedFrames++;
             return;
