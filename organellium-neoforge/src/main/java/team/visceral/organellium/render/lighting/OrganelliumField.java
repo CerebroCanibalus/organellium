@@ -3208,6 +3208,15 @@ public static final int ATLAS_H_TOTAL = ATLAS_H;
                             continue;       // fuera de la caja: sin dato
                         }
                         pushDirty(nx, ny, nz);
+                        // [DELTA] LUMINA PERF (2026-12-03) **EL HALO DE UN CAMBIO TAMBIEN ES URGENTE.**
+                        //
+                        // MEDIDO en la partida del General: al poner VARIAS luces "se bakean en una
+                        // cola muy, muy lenta". La seccion del cambio salia en 0 frames (urgencia),
+                        // pero su HALO competia con las 2.000-4.000 secciones de la caja por cercania
+                        // al centro, asi que el charco se quedaba cortado en el borde de seccion
+                        // durante segundos. El halo de un cambio son 26 secciones y todas estan a UN
+                        // bloque: se hornean ya o el cambio no se ve entero. (x_x)
+                        marcarUrgente(nx, ny, nz);
                     }
                 }
             }
@@ -4830,6 +4839,30 @@ public static final int ATLAS_H_TOTAL = ATLAS_H;
 
     /** [DELTA] LUMINA PERF (2026-12-03): secciones que la capa que ENTRA dejo sin hornear por vista. */
     private static long omitidasVista;
+
+    /**
+     * [DELTA] LUMINA PERF (2026-12-03): **PONE POR DELANTE UNA SECCION QUE YA ESTA EN LA COLA.**
+     *
+     * <p>La usan los cambios de bloque (su seccion y su halo). No encola nada: si la seccion no estaba
+     * en la cola, el llamante ya la encolo y el LIFO la deja arriba; esto es para que gane tambien a
+     * `PRIORIDAD_CERCANIA`, que es lo que dejo el halo esperando detras de miles de secciones. Tope
+     * `URGENTE_MAX` para que un `fill` de 20.000 bloques no convierta la cola entera en urgente. (o_-)
+     */
+    private static void marcarUrgente(int wx, int wy, int wz) {
+        synchronized (DIRTY_LOCK) {
+            if (urgentesPendientes >= URGENTE_MAX) {
+                return;
+            }
+            int slot = VoxelOccupancyBuffer.ringSlot(wx, wy, wz);
+            if (DIRTY[slot] && !URGENTE[slot]) {
+                URGENTE[slot] = true;
+                urgentesPendientes++;
+            }
+        }
+    }
+
+    /** Tope de secciones urgentes a la vez (un cambio son 27; un `fill`, muchos mas). */
+    private static final int URGENTE_MAX = 256;
 
     /**
      * [DELTA] LUMINA PERF (2026-12-03) **¿MERECE LA PENA HORNEAR ESTA SECCION AHORA?**
