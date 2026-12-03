@@ -363,6 +363,13 @@ public final class SectionEmitters {
     private static long dudasAbiertas;
 
     /**
+     * [DELTA] LUMINA PERF (2026-12-02): secciones declaradas SIN EMISORES de forma definitiva por
+     * estar fuera de la altura del mundo. Antes entraban en la cola de reintento (128 huecos) y
+     * competian con las que si podian contestar. (o_-)
+     */
+    private static long fueraDelMundoSecciones;
+
+    /**
      * [DELTA] P10b-2 (2026-11-18): EL SELLO IMPOSIBLE. {@link #sectionStamp} empaqueta 21 bits por eje
      * = 63 bits (0..62), asi que el bit 63 NUNCA se enciende: {@code Long.MIN_VALUE} no lo produce
      * ninguna seccion del mundo. Se usa para invalidar todos los sellos en el cambio de mundo sin
@@ -514,14 +521,46 @@ public final class SectionEmitters {
             //
             // AHORA: el chunk se pide UNA vez por seccion y los bloques se leen del `LevelChunkSection`
             // (la paleta) => el mismo trabajo que hace `VoxelOccupancy.build` (que ya era rapido).
+            // [DELTA] LUMINA PERF (2026-12-02) **"FUERA DEL MUNDO" NO ES UNA DUDA: ES UNA LISTA VACIA
+            // DEFINITIVA.** Una seccion por encima de 320 (o por debajo de -64) no tiene chunk que
+            // esperar ni bloque que leer: esperar a que "llegue" es esperar para siempre, y cada vuelta
+            // del barrido paga su `getChunk` fallido. Se escribe la lista vacia, se sella, se marca el
+            // bit y NO se encola para reintento. (x_x)
+            final boolean fueraDelMundo = level.isOutsideBuildHeight(sy << 4);
             // [DELTA] LUMINA PERF (2026-12-01): sin esperar al chunk (ver `ChunksCargados`). (x_x)
-            LevelChunk chunk = ChunksCargados.de(level, sx, sz, 1);
+            LevelChunk chunk = fueraDelMundo ? null : ChunksCargados.de(level, sx, sz, 1);
             LevelChunkSection section = null;
             if (chunk != null) {
                 int index = level.getSectionIndexFromSectionY(sy);
                 if (index >= 0 && index < chunk.getSectionsCount()) {
                     section = chunk.getSection(index);
                 }
+            }
+            if (section == null && fueraDelMundo) {
+                if (STAGING_I.get(base) != 0) {
+                    changed = true;
+                }
+                STAGING_I.put(base, 0);
+                SectionAlbedo.limpiar(rslot);          // ahi no hay bloque que refleje nada (o_-)
+                slotStamp[rslot] = sectionStamp(sx, sy, sz);
+                ValidezSlots.marcar(rslot, ValidezSlots.BIT_EMISORES);
+                long kHashFuera = net.minecraft.core.SectionPos.asLong(sx, sy, sz);
+                if (HASH_SECCION.size() >= HASH_SECCION_MAX && !HASH_SECCION.containsKey(kHashFuera)) {
+                    HASH_SECCION.clear();
+                }
+                HASH_SECCION.put(kHashFuera, hashDelSlot(rslot));
+                fueraDelMundoSecciones++;
+                if (changed || escritaSinChunk[rslot]) {
+                    if (escritaSinChunk[rslot]) {
+                        reparadas++;
+                        dudasAbiertas = Math.max(0, dudasAbiertas - 1);
+                        escritaSinChunk[rslot] = false;
+                    }
+                    OrganelliumField.markDirtyAroundWorld(sx, sy, sz);
+                }
+                writtenSinceReset++;
+                collected++;
+                return;
             }
             if (section == null) {
                 // Sin chunk (no cargado) o sin seccion: no hay emisores. Se escribe una lista VACIA
@@ -1594,7 +1633,8 @@ public final class SectionEmitters {
     public static String stats() {
         return "emisores: slots=" + collected + " conEmisores=" + sectionsWithEmitters
                 + " emisoresTotales=" + emittersTotal + " tinteVistos=" + tinteVistos
-                + " seccionesFaltantes=" + missingSections + " reparadas=" + reparadas + " bytes=" + BYTES;
+                + " seccionesFaltantes=" + missingSections + " reparadas=" + reparadas
+                + " fueraMundo=" + fueraDelMundoSecciones + " bytes=" + BYTES;
     }
 
     /** [DELTA] (2026-11-19, T3): cuantos bloques han devuelto un indice de tinte &gt;= 0. (o_-) */

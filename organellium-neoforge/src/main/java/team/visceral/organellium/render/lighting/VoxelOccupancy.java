@@ -200,6 +200,21 @@ public final class VoxelOccupancy {
     private static long queries;
     private static long builds;
     private static long evictions;
+
+    // [DELTA] LUMINA PERF (2026-12-02): POR QUE NO HABIA DATO, POR SEPARADO.
+    // `sinChunk` puede contestar manana (el chunk llega); `fueraAltura` no contestara NUNCA (la
+    // seccion esta fuera del mundo). Antes se contaban juntas en `reintentosGrilla` y no se sabia
+    // cual de las dos hacia el churn. (o_-)
+    private static long sinChunk;
+    private static long fueraAltura;
+
+    /** [DELTA] LUMINA PERF (2026-12-02): los dos motivos de "no hay rejilla". (o_-) */
+    public static final int REJILLA_DATO = 0;
+    /** El chunk de esa columna no esta cargado ahora mismo: puede llegar. (o_-) */
+    public static final int REJILLA_SIN_CHUNK = 1;
+    /** La seccion esta fuera de la altura del mundo: aire por definicion, no reintentar. (o_-) */
+    public static final int REJILLA_FUERA = 2;
+
     private static int solidBits;
 
     /** Observador para la eviccion por distancia. Lo fija el trabajo por frame. */
@@ -257,16 +272,59 @@ public final class VoxelOccupancy {
      * @return {@code false} si la seccion ⊘esta disponible (chunk ⊘cargado)
      */
     public static boolean copySection32(LevelReader level, int sx, int sy, int sz, int[] out) {
-        long[] sec = section(level, sx, sy, sz);
-        if (sec == null) {
-            return false;
+        return copySection32Estado(level, sx, sy, sz, out) != REJILLA_SIN_CHUNK;
+    }
+
+    /**
+     * [DELTA] LUMINA PERF (2026-12-02) <b>LA REJILLA DE UNA SECCION, CON TRES RESPUESTAS EN VEZ DE DOS.</b>
+     *
+     * <p><b>POR QUE</b>: pedir la rejilla contestaba si/no, y el "no" mezclaba dos cosas que no se
+     * parecen en nada:</p>
+     * <ul>
+     *   <li><b>el chunk no ha llegado todavia</b> => hay que reintentar (llegara);</li>
+     *   <li><b>la seccion esta FUERA de la altura del mundo</b> (por encima de 320 o por debajo de -64)
+     *       => no va a llegar NUNCA: es aire por definicion.</li>
+     * </ul>
+     *
+     * <p>Las dos se reintentaban igual, asi que la caja pasaba la vida pidiendo secciones que jamas
+     * pueden contestar. MEDIDO en la entrada al mundo (02-12): <b>489.557 reintentos en 30 s</b> y
+     * 4-8 ms por frame de barrido. Con la distincion, las de fuera se declaran VACIAS Y LISTAS (sello
+     * puesto, rejilla a cero, sin reintento) y solo las del chunk que falta se esperan. (x_x)</p>
+     */
+    public static int copySection32Estado(LevelReader level, int sx, int sy, int sz, int[] out) {
+        // La seccion esta fuera de la altura del mundo: rejilla VACIA y definitiva. Es la misma
+        // respuesta que daria una seccion de aire, y es la verdad: ahi no hay nada.
+        final boolean fuera = level.isOutsideBuildHeight(sy << 4);
+        final long[] sec = fuera ? null : section(level, sx, sy, sz);
+        final int estado = estadoRejilla(fuera, sec != null);
+        if (estado == REJILLA_FUERA) {
+            java.util.Arrays.fill(out, 0);
+            fueraAltura++;
+            return estado;
+        }
+        if (estado == REJILLA_SIN_CHUNK) {
+            sinChunk++;
+            return estado;
         }
         for (int i = 0; i < LONGS_PER_SECTION; i++) {
             long w = sec[i];
             out[i * 2] = (int) w;
             out[i * 2 + 1] = (int) (w >>> 32);
         }
-        return true;
+        return REJILLA_DATO;
+    }
+
+    /**
+     * [DELTA] LUMINA PERF (2026-12-02): la DECISION, como funcion pura (para el gate).
+     *
+     * <p>El orden importa: una seccion fuera del mundo TAMPOCO tiene chunk, y si se preguntara
+     * primero por el chunk caeria en "esperar" para siempre. Fuera del mundo manda. (o_-)</p>
+     */
+    static int estadoRejilla(boolean fueraDelMundo, boolean haySeccion) {
+        if (fueraDelMundo) {
+            return REJILLA_FUERA;
+        }
+        return haySeccion ? REJILLA_DATO : REJILLA_SIN_CHUNK;
     }
 
     /** @return la seccion (construida si hacia falta), o {@code null} si el chunk no esta cargado. */
@@ -633,7 +691,23 @@ public final class VoxelOccupancy {
                 + " consultas=" + queries
                 + " solidos=" + solidBits
                 + " evicciones=" + evictions
+                + " sinChunk=" + sinChunk
+                + " fueraAltura=" + fueraAltura
                 + " enabled=" + ENABLED;
+    }
+
+    /**
+     * [DELTA] LUMINA PERF (2026-12-02): cuantas secciones se declararon VACIAS por estar fuera de la
+     * altura del mundo (aire por definicion, sin reintento). Es el numero que dice cuanto churn se
+     * quito el corte del 02-12. (o_-)
+     */
+    public static long fueraAltura() {
+        return fueraAltura;
+    }
+
+    /** Las peticiones de rejilla que fallaron por el chunk (esas SI pueden contestar manana). (o_-) */
+    public static long sinChunk() {
+        return sinChunk;
     }
 
     /** [DELTA] (2026-11-30): las lecturas del MUNDO que pago el barrido (cache miss). (x_x) */

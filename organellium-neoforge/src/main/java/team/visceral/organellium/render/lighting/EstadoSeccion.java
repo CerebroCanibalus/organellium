@@ -132,7 +132,26 @@ public final class EstadoSeccion {
     /** Nueva foto (al empezar un recorrido de la caja). (o_-) */
     public static void reiniciar() {
         java.util.Arrays.fill(CUENTA, 0L);
+        // [DELTA] LUMINA PERF (2026-12-03): LA FOTO LLEVA FECHA.
+        //
+        // MEDIDO al medir el tiron: el `estado` se calcula SOLO al mover la caja, asi que la linea
+        // publicaba `listo=0 sinGrilla=7805` 30 s despues de un `tp`, cuando el campo ya estaba bien.
+        // Yo mismo lo lei como "el campo esta muerto". El numero no puede cambiar de semantica sin
+        // que la linea lo diga: ahora dice de cuando es. (x_x)
+        fotoMs = System.currentTimeMillis();
     }
+
+    /** Cuando se tomo la foto (ms de reloj). 0 = todavia no hay ninguna. (o_-) */
+    public static long fotoMs() {
+        return fotoMs;
+    }
+
+    /** La edad de la foto, en segundos (0 si no hay). (o_-) */
+    public static long haceSegundos() {
+        return fotoMs == 0L ? 0L : Math.max(0L, (System.currentTimeMillis() - fotoMs) / 1000L);
+    }
+
+    private static long fotoMs;
 
     /** Cuantas posiciones se contaron en la ultima foto. (o_-) */
     public static long total() {
@@ -166,6 +185,9 @@ public final class EstadoSeccion {
                 + " sinHornear=" + CUENTA[SIN_HORNEAR]
                 + " sinSlot=" + CUENTA[SIN_SLOT]
                 + " de " + total
+                // [DELTA] LUMINA PERF (2026-12-03): DE CUANDO ES LA FOTO. Se toma al MOVER la caja, no
+                // cada frame; sin la edad, un `listo=0` de hace medio minuto se lee como el presente.
+                + " (foto de hace " + haceSegundos() + "s)"
                 // [DELTA] F0 (2026-11-24): si la foto NO es la caja entera se DICE, en vez de dejar
                 // un porcentaje que se calcula sobre un denominador que nadie comprobo. (o_-)
                 + (fotoCompleta() ? ""

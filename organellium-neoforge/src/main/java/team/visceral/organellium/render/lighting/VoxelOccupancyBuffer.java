@@ -296,7 +296,11 @@ public final class VoxelOccupancyBuffer {
 
     /** [DELTA] LUMINA (2026-12-01): los dos contadores del barrido y del mapa de hashes. (o_-) */
     public static String medidor() {
+        // [DELTA] LUMINA PERF (2026-12-02): el motivo del reintento, desglosado. `reintentosGrilla`
+        // solo cuenta ya las que esperan un CHUNK; las de "fuera de la altura del mundo" se declaran
+        // vacias y su cuenta va aparte (`fueraDelMundo`).
         return "reintentosGrilla=" + reintentosSinDato
+                + " fueraMundo=" + fueraDelMundo
                 + " podaHash=" + podasHash + " podaEntradas=" + podaEntradas;
     }
 
@@ -329,6 +333,13 @@ public final class VoxelOccupancyBuffer {
      * no baja, el mundo no tiene esos chunks (no es un bug del barrido). (x_x)
      */
     private static long reintentosSinDato;
+
+    /**
+     * [DELTA] LUMINA PERF (2026-12-02): secciones declaradas VACIAS por estar fuera de la altura del
+     * mundo (arriba de 320 o abajo de -64). No se reintentan: ahi no hay nada y no va a haberlo.
+     * (o_-)
+     */
+    private static long fueraDelMundo;
 
     /**
      * [DELTA] LUMINA (2026-12-01): veces que el mapa de hashes se lleno y se PODARON las secciones
@@ -867,7 +878,18 @@ public final class VoxelOccupancyBuffer {
             VoxelOccupancy.invalidateSection(wx, wy, wz);
             olvidarHash(wx, wy, wz);       // [DELTA] S5-A3: su hash apuntado ya no vale (o_-)
         }
-        final boolean hayDato = VoxelOccupancy.copySection32(level, wx, wy, wz, SCRATCH);
+        final int estadoRejilla = VoxelOccupancy.copySection32Estado(level, wx, wy, wz, SCRATCH);
+        // [DELTA] LUMINA PERF (2026-12-02) **"FUERA DEL MUNDO" ES UN DATO, NO UNA DUDA.**
+        //
+        // MEDIDO en la entrada al mundo (02-12): `reintentosGrilla=489.557` en 30 s y 4-8 ms por
+        // frame de barrido. La mitad de esas secciones estaban POR ENCIMA (o por debajo) de la altura
+        // del mundo: no hay chunk que esperar, no hay bloque que leer y no hay futuro en el que
+        // contesten. Se declaran VACIAS (rejilla a cero, sello puesto, hash de ceros) y el barrido no
+        // las vuelve a mirar. Solo `SIN_CHUNK` se reintenta. (x_x)
+        final boolean hayDato = estadoRejilla != VoxelOccupancy.REJILLA_SIN_CHUNK;
+        if (estadoRejilla == VoxelOccupancy.REJILLA_FUERA) {
+            fueraDelMundo++;
+        }
         // [DELTA] LUMINA PERF (2026-12-01): una seccion sin chunk entra en ESPERA (2 s) en vez de
         // volver a la cola en el frame siguiente. Sin esto la caja (32x32 columnas) reintenta para
         // siempre las que estan fuera de la vista y el presupuesto de recuperacion se queda en 64
