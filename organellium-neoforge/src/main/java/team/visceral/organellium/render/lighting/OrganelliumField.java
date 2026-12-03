@@ -323,6 +323,13 @@ public final class OrganelliumField {
     /** Frames en que el composito se quedo dormido (telemetria: es el ahorro). */
     private static long splatsSaltados;
 
+    /**
+     * [DELTA] LUMINA PERF (2026-12-03): lo que las sombras de entidad decian en el ultimo frame que
+     * se recompuso. Si cambia (proyectores o cajas), la mascara se llena: el splat lee su atlas. (o_-)
+     */
+    private static int lastSombraCount = -1;
+    private static int lastSombraSlots = -1;
+
 
     /**
      * [DELTA] LUMINA PERF (2026-12-01): frames en que el splat NO se despacho porque la mascara
@@ -395,10 +402,11 @@ public final class OrganelliumField {
      * 8000 porque la llenaba otra). Es el mismo patron que funciono con `EstadoSeccion`: contar
      * antes de tocar. (x_x)</p>
      */
-    private static final long[] MOTIVO_MASCARA = new long[8];
+    private static final long[] MOTIVO_MASCARA = new long[10];
     private static final String[] MOTIVO_NOMBRE = {
             "fuentesDistintas", "cajaMovida", "primerFrame", "mundoCambio",
-            "cacheNuevas", "giVivo", "enCaliente", "reboteSinAsentar"};
+            "cacheNuevas", "giVivo", "enCaliente", "reboteSinAsentar",
+            "fuentesMovidas", "sombrasMovidas"};
 
     private static void mascaraCompleta(int motivo) {
         if (motivo >= 0 && motivo < MOTIVO_MASCARA.length) {
@@ -2472,11 +2480,18 @@ public static final int ATLAS_H_TOTAL = ATLAS_H;
             // [DELTA] P6-quater: un cambio EN CALIENTE despierta el campo (y ademas obliga a recomponer
             // TODOS los tiles: apagar la GI tiene que quitar el valor de los 256).
             boolean enCaliente = despiertoFrames > 0;
+            // [DELTA] LUMINA PERF (2026-12-03): las sombras de entidad tambien cambian el composito
+            // (el splat lee su atlas). Se miran ANTES de decidir el sueño: si se movio un proyector,
+            // el frame no puede dormir. (o_-)
+            int sombraCount = EntityShadowSources.count();
+            int sombraSlots = EntityShadowSources.slotCount();
+            boolean sombrasCambiaron = sombraCount != lastSombraCount || sombraSlots != lastSombraSlots;
             boolean dormir = SLEEP_ENABLED
                     && !giVivo
                     && !enCaliente
                     && !originMoved
                     && !nearChanged
+                    && !sombrasCambiaron
                     && dynSources == lastSplatSources
                     && (dynSources == 0 || DynLightSplatSources.firma() == lastSplatFirma)
                     && OrganelliumFarField.estable();
@@ -2502,8 +2517,26 @@ public static final int ATLAS_H_TOTAL = ATLAS_H;
                 // [DELTA] LUMINA PERF (2026-12-01): CADA PUERTA, CONTADA. La mascara completa es lo
                 // que hace que el splat recorra las 8.000 secciones (el 90 % del coste del campo):
                 // sin saber cual la llena, se arregla la que no es. (x_x)
+                // [DELTA] LUMINA PERF (2026-12-03) **LA LUZ DINAMICA Y LAS SOMBRAS TAMBIEN LLENAN LA
+                // MASCARA.**
+                //
+                // MEDIDO en la partida del General (100 fps, "la luz va a 10"): `splats=582` en ~1700
+                // frames y `splatSecciones=0/8000`, con `dormidos=0`. El campo NO dormia; el SPLAT se
+                // saltaba por `splatBits == 0` (`splatsVacios`). La mascara solo se llenaba si cambiaba
+                // el NUMERO de fuentes (`dynSources != lastSplatSources`), y la antorcha de la mano es
+                // SIEMPRE 1: al moverla, moverse la camara o moverse una entidad, la cuenta no cambia
+                // => el composito se quedaba con la luz del ultimo horneado y la luz dinamica, las
+                // sombras y el difuminado iban a saltos (cada vez que otra puerta llenaba la mascara).
+                // La FIRMA si distingue el movimiento: se compara antes de decidir. (x_x)
+                int firmaActual = (dynSources == 0) ? lastSplatFirma : DynLightSplatSources.firma();
                 if (dynSources != lastSplatSources) {
                     mascaraCompleta(0);
+                } else if (firmaActual != lastSplatFirma) {
+                    // La fuente se MOVIO (o cambio de intensidad/color): su radio entero a recomponer.
+                    mascaraCompleta(8);
+                } else if (sombrasCambiaron) {
+                    // Los proyectores de sombra se movieron: el atlas de sombra cambio y el splat lo lee.
+                    mascaraCompleta(9);
                 } else if (originMoved) {
                     mascaraCompleta(1);
                 } else if (firstTime) {
@@ -2523,7 +2556,9 @@ public static final int ATLAS_H_TOTAL = ATLAS_H;
                     // y el rebote sin asentar es lo mismo: si su peso es 0, no hay nada que esperar.
                     mascaraCompleta(7);
                 }
-                lastSplatFirma = (dynSources == 0) ? lastSplatFirma : DynLightSplatSources.firma();
+                lastSplatFirma = firmaActual;
+                lastSombraCount = sombraCount;
+                lastSombraSlots = sombraSlots;
                 // [DELTA] LUMINA PERF (2026-12-01): la marca que separa el tramite del compute.
                 // [DELTA] LUMINA PERF (2026-12-02): el tramite ya no es un solo tramo: `lejos`,
                 // `subidas` y `sombra` se cierran cada uno en su sitio (ver `FrameTimer.MARCAS`).
