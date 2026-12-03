@@ -21,6 +21,7 @@ package team.visceral.organellium.render.lighting;
 
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -94,21 +95,27 @@ class RejillaEnDiscoTest {
     }
 
     /**
-     * **LA SEMILLA NO SE HACE EN EL `rebuildCompleto`.** Sembrar ahi son 8.000 lecturas en un frame:
-     * medido, 1.250 ms de congelacion. Se enciende en el barrido con presupuesto.
+     * **AL ENTRAR AL MUNDO NO SE BARRE NADA.** MEDIDO tres veces: las 8.000 de golpe eran 32,19 ms;
+     * repartidas en tramos de 1.024 dieron 93-279 ms (las secciones caras son las que YA tienen
+     * chunk). El staging ya lo deja a cero `reiniciarMundo` y la recuperacion (16/frame) lo rellena.
      */
     @Test
-    void noSeSiembraEnElRebuildCompleto() throws Exception {
+    void elArranqueNoBarreElMundo() throws Exception {
         String src = new String(Files.readAllBytes(BUFFER), StandardCharsets.UTF_8).replace("\r", "");
         int rebuild = src.indexOf("if (rebuildCompleto) {");
-        int apaga = src.indexOf("SEMBRAR = false;", rebuild);
-        int enciende = src.indexOf("SEMBRAR = antesSembrar;", apaga);
-        int primerBarrido = src.indexOf("int viejas = sinDatoFresco();");
         assertTrue(rebuild > 0, "no encuentro el bloque del rebuild completo");
-        assertTrue(apaga > rebuild && enciende > apaga,
-                "el rebuild tiene que apagar la semilla y volver a encenderla al salir");
-        assertTrue(primerBarrido > enciende,
-                "el barrido con presupuesto va DESPUES (y es donde la semilla trabaja)");
+        int fin = src.indexOf("\n        }", rebuild);
+        assertTrue(fin > rebuild, "no encuentro el cierre del bloque del rebuild");
+        String bloque = src.substring(rebuild, fin);
+        assertFalse(bloque.contains("writeSlot("),
+                "el rebuild no puede barrer secciones: medido 93-279 ms por frame cuando se reparte y "
+                        + "32 ms de golpe");
+        assertFalse(bloque.contains("GridCache.cargar("),
+                "y no puede sembrar 8.000 ficheros dentro de un frame (1.250 ms medidos)");
+        // Y la recuperacion, acotada: 16 por frame por defecto.
+        assertTrue(src.contains("RECUPERACION_POR_FRAME"), "falta el tope de la recuperacion");
+        assertTrue(src.contains("\"organellium.light.field.recoveryPerFrame\", 16"),
+                "el tope por defecto de la recuperacion son 16 secciones/frame");
     }
 
     /**
