@@ -150,8 +150,20 @@ public final class EmitterColor {
             // `Level` (el del cliente), no un `LevelReader` => si lo que llega no es un `Level`, se usa
             // el del cliente (que es el mismo en el cliente) => el tinte del bioma se resuelve bien.
             net.minecraft.world.level.Level lvl = nivel();
+            // [DELTA] LUMINA PERF (2026-12-03) **SIN TINTE DE MODELO NO SE MIRA EL BIOMA.**
+            //
+            // MEDIDO en la partida del General: `emisores=39-41 ms` en un frame con la rejilla en
+            // 1 ms. La seccion era LAVA: cada bloque es emisor (4.096) y cada uno pagaba
+            // `BlockColors.getColor` + un `new BlockPos`, que consulta el BIOMA... para devolver 0
+            // (la lava no tiene tinte). Si el modelo NO tiene quad tenido (`tintIndexOf < 0`) el
+            // color es el del sprite, que ya esta cacheado por `Block` en `of(state)`. Se ahorra la
+            // consulta entera. (^o^)
+            int idxTinte = tintIndexOf(state);
+            if (idxTinte < 0) {
+                return null;
+            }
             int argb = mc.getBlockColors().getColor(state, lvl, new net.minecraft.core.BlockPos(x, y, z),
-                    tintIndexOf(state));
+                    idxTinte);
             if (argb == 0 || argb == -1) {
                 // Sin BlockColor para ese indice de tinte (p.ej. la lava, que no tiene tinte) =>
                 // se usa el promedio de la textura (naranja para la lava).
