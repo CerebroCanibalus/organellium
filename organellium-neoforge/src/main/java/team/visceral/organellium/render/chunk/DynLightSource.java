@@ -205,9 +205,18 @@ public final class DynLightSource {
                 ItemStack heldStack = bestHandItem(mc.player);
                 int emit = handLevel(heldStack);
                 // [DELTA] L2d: ORIGEN de la fuente de la mano: el pecho del jugador.
+                //
+                // [DELTA] LUMINA PERF (2026-12-03) **LA LUZ SALE DE ARRIBA DEL CUERPO, NO DE LOS PIES.**
+                // Reporte del General: "la luz dinamica sale de abajo de los jugadores y entidades en
+                // vez de arriba, es decir, de sus pies". El ancla estaba a +0,9 (la CADERA): el charco
+                // caia en el suelo a los pies y el cuerpo quedaba por encima de la fuente. Ahora va a
+                // la ALTURA DE LOS OJOS (`getEyeY()`), que es donde va el fuego de la antorcha en la
+                // mano y donde el ojo espera que este la luz. Las entidades usan la MISMA regla con su
+                // caja (ver `ey` mas abajo). Medido en el banco con un zombi con antorcha: el perfil
+                // vertical da el maximo de la fuente en `posVista.y` = eye - camara. (^o^)
                 if (emit > 0) {
                     double hx = mc.player.getX();
-                    double hy = mc.player.getY() + 0.9;
+                    double hy = mc.player.getEyeY();
                     double hz = mc.player.getZ();
                     n = addSourceColored(n, hx, hy, hz, (emit / 15.0f) * GAIN,
                             handColor(heldStack, hx, hy, hz), cam, modelView);
@@ -405,7 +414,9 @@ public final class DynLightSource {
         // USA, coloca lava (que ya ilumina como bloque).
         if (mc.player.getMainHandItem().is(net.minecraft.world.item.Items.LAVA_BUCKET)
                 || mc.player.getOffhandItem().is(net.minecraft.world.item.Items.LAVA_BUCKET)) {
-            DynLightCandidates.offer(mc.player.getX(), mc.player.getY() + 0.9, mc.player.getZ(),
+            // [DELTA] LUMINA PERF (2026-12-03): la MISMA regla que la antorcha en la mano (altura de
+            // los ojos), no la cadera. (^o^)
+            DynLightCandidates.offer(mc.player.getX(), mc.player.getEyeY(), mc.player.getZ(),
                     (15 / 15.0f) * GAIN, LAVA_R, LAVA_G, LAVA_B, radius, cam.x, cam.y, cam.z,
                     (float) look.x, (float) look.y, (float) look.z);
         }
@@ -440,7 +451,12 @@ public final class DynLightSource {
                 if (ent.distanceToSqr(cam.x, cam.y, cam.z) >= r2) {
                     continue;
                 }
-                double ey = ent.getY() + ent.getBbHeight() * 0.6;
+                // [DELTA] LUMINA PERF (2026-12-03) **LA MISMA REGLA QUE LA MANO: LA LUZ SALE DE ARRIBA
+                // DEL CUERPO, NO DE LOS PIES.** `getY() + bbHeight*0.6` era la cadera (y en un mob
+                // bajo, casi el suelo): el charco caia a los pies. Ahora el 85 % de la caja: el pecho
+                // alto / la cabeza (1,66 en un zombi de 1,95; 1,10 en una oveja de 1,30). Un item
+                // tirado cae en su propia caja, que es donde esta. (^o^)
+                double ey = ent.getY() + ent.getBbHeight() * 0.85;
                 // [DELTA] LUMINA (2026-10-21): el ITEM (no solo su BlockState) => la CUBETA DE
                 // LAVA ilumina tambien cuando la TIRAS (el General: "cuando la tiro no ilumina").
                 ItemStack heldStack = null;
