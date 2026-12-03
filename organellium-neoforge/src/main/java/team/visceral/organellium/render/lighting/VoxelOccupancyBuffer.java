@@ -354,6 +354,12 @@ public final class VoxelOccupancyBuffer {
     /** [DELTA] LUMINA PERF (2026-12-03): este slot ya tiene su rejilla escrita en disco en esta sesion. */
     private static final boolean[] ESCRITA = new boolean[SLOTS];
 
+    /**
+     * [DELTA] LUMINA PERF (2026-12-03): este slot YA se leyo en este movimiento de caja (del disco o
+     * del mundo). Sin esto la semilla se repite en cada vuelta y el barrido alterna disco/mundo.
+     */
+    private static final boolean[] SABIDA = new boolean[SLOTS];
+
     /** [DELTA] LUMINA PERF (2026-12-03): semillas servidas del disco (contador de la telemetria). (o_-) */
     private static long sembradas;
 
@@ -367,6 +373,17 @@ public final class VoxelOccupancyBuffer {
     private static final int[] VERIF = new int[SLOTS];
     private static int verifHead;
     private static int verifCount;
+
+    /**
+     * [DELTA] LUMINA PERF (2026-12-03): cuantas semillas se verifican por frame.
+     *
+     * <p>MEDIDO en `fin-hot`: con el presupuesto de recuperacion (64/frame) la verificacion dejaba 13
+     * frames de 30-43 ms, o sea el MISMO tiron solo que aplazado. A 4/frame son ~2 ms por frame y las
+     * 8.000 caen en ~2 s. Flag: `organellium.light.field.verifyPerFrame`.</p>
+     */
+    private static final int VERIF_POR_FRAME =
+            Math.max(1, team.visceral.organellium.glue.config.OrganelliumFlags.getInt(
+                    "organellium.light.field.verifyPerFrame", 4));
 
     /**
      * [DELTA] LUMINA PERF (2026-12-03): si se puede tirar del disco en este momento.
@@ -578,6 +595,11 @@ public final class VoxelOccupancyBuffer {
         // 8.000 comparaciones, UNA vez por movimiento, no por frame. (⌒‿⌒)
         if (ensureAnchor(anchorSx, anchorSy, anchorSz)) {
             ValidezSlots.recalcular(originSx, originSy, originSz);
+            // [DELTA] LUMINA PERF (2026-12-03): caja nueva => cada slot vuelve a ser candidato a UNA
+            // semilla del disco (y a su verificacion). Son 3 memsets de 8 KB, una vez por movimiento.
+            java.util.Arrays.fill(SABIDA, false);
+            java.util.Arrays.fill(SEMBRADO, false);
+            java.util.Arrays.fill(ESCRITA, false);
         }
         // [DELTA] LUMINA PERF (2026-12-01): cronometro del bloque y CUANTAS secciones entraron. El
         // pico de la rejilla (40,32 ms medidos) tiene dos explicaciones y no son la misma: espera al
@@ -650,8 +672,11 @@ public final class VoxelOccupancyBuffer {
             rebuildCursor = (rebuildCursor + 1) % SLOTS;
             done++;
         }
-        // [DELTA] LUMINA PERF (2026-12-03): el disco va por detras, con tope propio (4 ficheros de
-        // 1 KB por frame). Se hace AQUI porque este es el tick que corre una vez por frame.
+        // [DELTA] LUMINA PERF (2026-12-03): LA VERIFICACION DE LAS SEMILLAS, CON SU PROPIO
+        // PRESUPUESTO. 4 por frame (~2 ms) => las 8.000 en ~2 s sin un solo frame caro.
+        verificarSembradas(level, VERIF_POR_FRAME);
+        // [DELTA] LUMINA PERF (2026-12-03): el disco va por detras, con tope propio (2 columnas de
+        // 24 KB por frame). Se hace AQUI porque este es el tick que corre una vez por frame.
         GridCache.flush();
         // [DELTA] LUMINA PERF (2026-12-01): se cierra la ventana del bloque. `done` = secciones
         // escritas en ESTE frame (4 de regimen, hasta 64 de recuperacion, 8.000 el rebuild completo).
@@ -797,34 +822,42 @@ public final class VoxelOccupancyBuffer {
         return n;
     }
 
-    private static int nextStaleSlot() {
-        if (originSx == Integer.MIN_VALUE) {
-            return -1;
-        }
-        // [DELTA] LUMINA PERF (2026-12-03) **PRIMERO LO QUE ESTA SIN VERIFICAR.**
-        //
-        // La semilla del disco NO es la verdad: es lo que habia la sesion anterior. La vuelta del
-        // barrido que la relee es la verificacion, y si esperase al turno del round-robin (4 secciones
-        // por frame en regimen) tardaria ~33 s: medio minuto de "la rejilla puede ser vieja". Aqui se
-        // sirven primero, con el presupuesto de recuperacion (64/frame => la caja entera en ~2 s).
-        // La cola guarda POSICIONES de la caja; el "sembrado" es por slot del anillo, asi que se
-        // traduce aqui (y si la caja se movio, la posicion es de otra seccion: el `SEMBRADO` lo dice
-        // y se salta). (x_x)
-        while (verifCount > 0) {
+    /**
+     * [DELTA] LUMINA PERF (2026-12-03): relee hasta `tope` secciones sembradas del disco y las
+     * compara con el mundo (el camino normal marca sucio si cambiaron). Presupuesto PROPIO: no corre
+     * prisa, porque el dato ya se esta mostrando.
+     */
+    private static void verificarSembradas(LevelReader level, int tope) {
+        int hechas = 0;
+        while (hechas < tope && verifCount > 0) {
             int pos = VERIF[verifHead];
             verifHead = (verifHead + 1) % VERIF.length;
             verifCount--;
             if (pos < 0 || pos >= SLOTS) {
                 continue;
             }
-            int vx = pos % BOX_X;
-            int vrest = pos / BOX_X;
-            int vz = vrest % BOX_Z;
-            int vy = vrest / BOX_Z;
-            if (SEMBRADO[ringSlot(originSx + vx, originSy + vy, originSz + vz)]) {
-                return pos;
+            int x = pos % BOX_X;
+            int rest = pos / BOX_X;
+            int z = rest % BOX_Z;
+            int y = rest / BOX_Z;
+            int rslot = ringSlot(originSx + x, originSy + y, originSz + z);
+            if (!SEMBRADO[rslot]) {
+                continue;                  // la caja se movio o ya se releyo: esta entrada no aplica
             }
+            writeSlot(level, pos);
+            hechas++;
         }
+    }
+
+    private static int nextStaleSlot() {
+        if (originSx == Integer.MIN_VALUE) {
+            return -1;
+        }
+        // [DELTA] LUMINA PERF (2026-12-03) **LA VERIFICACION NO VA POR AQUI: TIENE SU PROPIO
+        // PRESUPUESTO (ver `verificarSembradas`).** MEDIDO en `fin-hot`: servirla con el presupuesto
+        // de recuperacion (64/frame) dejaba 13 frames de 30-43 ms, o sea el MISMO tiron de antes,
+        // solo que con el trabajo aplazado un frame. La verificacion no corre prisa (el dato ya se
+        // esta mostrando, viene del disco): se hace a 4 por frame y no se ve. (x_x)
         for (int i = 0; i < SLOTS; i++) {
             int pos = (staleCursor + i) % SLOTS;
             int x = pos % BOX_X;
@@ -969,7 +1002,15 @@ public final class VoxelOccupancyBuffer {
         final int rslotSiembra = ringSlot(wx, wy, wz);
         final int estadoRejilla;
         final boolean sembrada;
-        if (!invalidateCache && !SEMBRADO[rslotSiembra] && SEMBRAR) {
+        // [DELTA] LUMINA PERF (2026-12-03) **LA SEMILLA ES UNA VEZ POR SECCION Y MOVIMIENTO.**
+        //
+        // MEDIDO (`fin-cold`): con las marcas de antes, una seccion leida del MUNDO volvia a
+        // sembrarse del disco en la vuelta siguiente (la marca solo decia "la ultima vez vino del
+        // disco"), asi que el barrido alternaba disco/mundo PARA SIEMPRE: 17.651 semillas en una
+        // corrida con el cache vacio y lecturas de disco en regimen. Ahora `SABIDA` dice "esta seccion
+        // ya se leyo (del disco o del mundo) en este movimiento de caja": la semilla ocurre UNA vez y
+        // despues manda la cache en RAM. (x_x)
+        if (!invalidateCache && !SABIDA[rslotSiembra] && !SEMBRADO[rslotSiembra] && SEMBRAR) {
             int[] desdeDisco = GridCache.cargar(wx, wy, wz);
             if (desdeDisco != null) {
                 System.arraycopy(desdeDisco, 0, SCRATCH, 0, SCRATCH.length);
@@ -992,6 +1033,7 @@ public final class VoxelOccupancyBuffer {
             sembrada = false;
         }
         SEMBRADO[rslotSiembra] = sembrada;      // la proxima vuelta del barrido sera la verificacion
+        SABIDA[rslotSiembra] = true;            // ya se leyo: no se vuelve a sembrar en este movimiento
         // [DELTA] LUMINA PERF (2026-12-02) **"FUERA DEL MUNDO" ES UN DATO, NO UNA DUDA.**
         //
         // MEDIDO en la entrada al mundo (02-12): `reintentosGrilla=489.557` en 30 s y 4-8 ms por
@@ -1293,6 +1335,7 @@ public final class VoxelOccupancyBuffer {
         // guardaria nada (y la rejilla nueva no llegaria al disco nunca). (o_-)
         java.util.Arrays.fill(SEMBRADO, false);
         java.util.Arrays.fill(ESCRITA, false);
+        java.util.Arrays.fill(SABIDA, false);
         GridCache.reiniciarMundo();
     }
 
