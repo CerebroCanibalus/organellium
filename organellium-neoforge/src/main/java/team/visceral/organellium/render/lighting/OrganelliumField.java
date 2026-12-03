@@ -2870,19 +2870,35 @@ public static final int ATLAS_H_TOTAL = ATLAS_H;
         if (!ENABLED || level == null || pos == null || nuevo == null) {
             return;
         }
-        net.minecraft.world.level.block.state.BlockState viejo = level.getBlockState(pos);
+        noteBlockChangeEstados(level, pos, level.getBlockState(pos), nuevo);
+    }
+
+    /**
+     * [DELTA] LUMINA PERF (2026-12-03) **EL CAMBIO CON SU ESTADO VIEJO DE VERDAD.**
+     *
+     * <p>POR QUE EXISTE: el mixin de {@code ClientLevel.setServerVerifiedBlockState} lee el estado
+     * viejo con {@code getBlockState}, pero el CLIENTE ya aplico el bloque por PREDICCION antes de
+     * que llegue la confirmacion. MEDIDO con el instrumento (sesion 15:29): al poner una linterna
+     * el mixin veia {@code viejo=lantern nuevo=lantern} (mismo=true), lo tomaba por "la luz no
+     * cambia" y lo DESCARTABA. Resultado: la antorcha/linterna nunca disparaba el rehorneado y su
+     * luz solo aparecia cuando el barrido lento volvia a pasar; la lava, el fuego y la amatista
+     * (que crecen en el SERVIDOR, sin prediccion) llegaban como {@code air -> lava} y SI se veian
+     * al instante. Es exactamente el "solo la lava es inmediata" del General.</p>
+     *
+     * <p>Este metodo recibe el par VIEJO->NUEVO real (lo trae el hook de render del cliente,
+     * {@code LevelRenderer.setBlockDirty(pos, oldState, newState)}), asi que la colocacion Y la
+     * rotura de una luz se notan en el mismo frame, vengan de prediccion o del servidor. (x_x)</p>
+     */
+    public static void noteBlockChangeEstados(LevelReader level, net.minecraft.core.BlockPos pos,
+                                              net.minecraft.world.level.block.state.BlockState viejo,
+                                              net.minecraft.world.level.block.state.BlockState nuevo) {
+        if (!ENABLED || level == null || pos == null || viejo == null || nuevo == null) {
+            return;
+        }
         boolean esEmisor = viejo.getLightEmission() > 0 || nuevo.getLightEmission() > 0;
         if (laLuzNoCambia(viejo, nuevo, level, pos)) {
             neutros++;
-            // [DELTA] LUMINA PERF (2026-12-03) **INSTRUMENTO TEMPORAL: POR QUE UN CAMBIO DE LUZ SE FILTRA.**
-            //
-            // El General dice "solo la LAVA es inmediata cuando la pongo; antorchas y linternas
-            // tardan". El latido del campo es 0 frames, asi que o el cambio NO llega a `noteBlockChange`
-            // (probado aqui) o llega con `viejo == nuevo` porque el CLIENTE ya aplico su prediccion
-            // antes de que el servidor confirme. Con este log se distingue de un vistazo: si sale
-            // `[filtro-luz] viejo=torch nuevo=torch`, es la prediccion y hay que enganchar el camino
-            // del cliente; si NO sale nada, el cambio llego como `viejo=air nuevo=torch` y se noto
-            // bien (entonces lo lento es la malla). (x_x)
+            // [DELTA] LUMINA PERF (2026-12-03) INSTRUMENTO TEMPORAL (ver sesion 15:29). (x_x)
             if (esEmisor && diagCambios < 400) {
                 diagCambios++;
                 Initializer.LOGGER.info("[filtro-luz] viejo={} nuevo={} mismo={} neutros={}",
