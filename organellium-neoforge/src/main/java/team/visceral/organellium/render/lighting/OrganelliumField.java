@@ -2745,6 +2745,8 @@ public static final int ATLAS_H_TOTAL = ATLAS_H;
                 // [DELTA] LUMINA PERF (2026-12-03): huerfanas VISIBLES (debe ser 0) y omitidas por
                 // estar fuera de la vista (correctas: entran al girar). Una pasada, dos numeros. (o_-)
                 int[] huerf = diagnosticoHuerfanos();
+                // [DELTA] LUMINA PERF (2026-12-03): de lo que SE VE, cuanto manda LUMINA y cuanto vanilla.
+                int[] vis = estadoVisible();
                 Initializer.LOGGER.info("[OrganelliumField] emisores={} seccionesConEmisores={} "
                                 + "seccionesViejas={} tilesValidos={} hornados={} pendientes={} "
                                 + "apagados={} huerfanos={} fueraVista={} rescatadas={} omitidasVista={} "
@@ -2755,7 +2757,7 @@ public static final int ATLAS_H_TOTAL = ATLAS_H;
                                 + " reboteRestante={} mascaraCompleta[{}] "
                                 + "atlasEntero={} transiciones[hechas={} evitadas={}] sombrasVacias={} albedo={} cache={} bricks={} gi={} "
                                 + "horneadoMax={}@{}ms horneadoVentana={} presupuesto={}ms tarjeta={}ms/s "
-                                + "prioridad={} vista={}% jugadorEnLaCaja=({},{},{}) validez={} diferidas={} "
+                                + "prioridad={} vista={}% visHorneada={} visSinGrilla={} visSinHornear={} visTotal={} vecinosCostura={} jugadorEnLaCaja=({},{},{}) validez={} diferidas={} "
                                 + "sinEmisores={} esperaMax={} dudas={} reparadas={} "
                                 + "sinGrillaHornado={} datosTardios={} "
                                 // [DELTA] LUMINA (2026-12-01): el halo a ciegas y los dos contadores del
@@ -2808,6 +2810,7 @@ public static final int ATLAS_H_TOTAL = ATLAS_H;
                         String.format(java.util.Locale.ROOT, "%.2f", msSeccionGpu),
                         PRIORIDAD_CERCANIA ? "cerca" : "lifo",
                         porcentajeVisible(),
+                        vis[0], vis[1], vis[2], vis[3], vecinosCostura,
                         pxs - VoxelOccupancyBuffer.originSx(),
                         pys - VoxelOccupancyBuffer.originSy(),
                         pzs - VoxelOccupancyBuffer.originSz(),
@@ -4840,6 +4843,9 @@ public static final int ATLAS_H_TOTAL = ATLAS_H;
     /** [DELTA] LUMINA PERF (2026-12-03): secciones que la capa que ENTRA dejo sin hornear por vista. */
     private static long omitidasVista;
 
+    /** [DELTA] LUMINA PERF (2026-12-03): vecinos de CARA encolados para cerrar una costura de seccion. */
+    private static long vecinosCostura;
+
     /**
      * [DELTA] LUMINA PERF (2026-12-03): **PONE POR DELANTE UNA SECCION QUE YA ESTA EN LA COLA.**
      *
@@ -4931,6 +4937,57 @@ public static final int ATLAS_H_TOTAL = ATLAS_H;
             }
         }
         return total == 0 ? -1 : (100 * visibles) / total;
+    }
+
+    /**
+     * [DELTA] LUMINA PERF (2026-12-03): **DE LO QUE EL JUGADOR VE, CUANTO ES LUMINA.**
+     *
+     * <p>Es el numero que explica el "parche": de las secciones dentro del volumen de vision, cuantas
+     * tienen su tile HORNEADO (manda nuestro campo) y cuantas entregan VANILLA (sin grilla o sin
+     * hornear). Si `horneada` no es casi el 100 % de lo visible, el jugador esta viendo una mezcla de
+     * las dos leyes y eso es exactamente el parche rectangular. Muestra de 1/97 de los slots, una vez
+     * por ventana de telemetria. (x_x)</p>
+     *
+     * @return {visibles horneadas, visibles SIN_GRILLA, visibles SIN_HORNEAR, visibles totales}
+     */
+    static int[] estadoVisible() {
+        int ox = VoxelOccupancyBuffer.originSx();
+        if (ox == Integer.MIN_VALUE || !FrustumCampo.activo()) {
+            return new int[]{0, 0, 0, -1};
+        }
+        int oy = VoxelOccupancyBuffer.originSy();
+        int oz = VoxelOccupancyBuffer.originSz();
+        int horneadas = 0;
+        int sinGrilla = 0;
+        int sinHornear = 0;
+        int total = 0;
+        for (int s = 0; s < SLOTS; s += 97) {
+            int bx = s % BOX_X;
+            int rest = s / BOX_X;
+            int bz = rest % BOX_Z;
+            int by = rest / BOX_Z;
+            int wx = ox + bx;
+            int wy = oy + by;
+            int wz = oz + bz;
+            if (!FrustumCampo.visible(wx, wy, wz)) {
+                continue;
+            }
+            total++;
+            switch (EstadoSeccion.estado(VoxelOccupancyBuffer.ringSlot(wx, wy, wz), wx, wy, wz)) {
+                case EstadoSeccion.LISTO:
+                    horneadas++;
+                    break;
+                case EstadoSeccion.SIN_GRILLA:
+                    sinGrilla++;
+                    break;
+                case EstadoSeccion.SIN_HORNEAR:
+                    sinHornear++;
+                    break;
+                default:
+                    break;
+            }
+        }
+        return new int[]{horneadas, sinGrilla, sinHornear, total};
     }
 
     /** [DELTA] S5-D2: la geometria del cono trasero con la camara del frame. (o_-) */
@@ -6360,6 +6417,39 @@ public static final int ATLAS_H_TOTAL = ATLAS_H;
                     // [DELTA] S4-duodecies: y el TILE de ese slot pasa a ser de ESTA seccion (lo
                     // necesita la cancelacion selectiva del cache). (o_-)
                     anotarDuenoDelSlot(wx, wy, wz);
+                    // [DELTA] LUMINA PERF (2026-12-03) **LA COSTURA: EL VECINO DE CARA SE HORNEA.**
+                    //
+                    // MEDIDO (reporte del General): "algunas se bakean a medias" y parches
+                    // RECTANGULARES con borde duro. La causa es la INTERPOLACION del muestreo: un
+                    // vertice del terreno que cae en la CARA de una seccion da `fr = 0.5` y mezcla la
+                    // muestra de ESTA seccion con la de la VECINA. Si la vecina aun NO esta horneada,
+                    // su muestra vale (0,0,0,0), la cobertura interpolada cae a ~0,5 y la composicion
+                    // tira a vanilla o hunde la luz: ese escalon de 16 bloques es la costura.
+                    //
+                    // Horneando las 6 caras en cuanto se hornea el centro, la costura NO EXISTE. Solo
+                    // se encola lo que AUN no esta horneado ni en cola, asi que en regimen esto no
+                    // cuesta nada: los 6 vecinos de una seccion interior ya estan horneados y el bucle
+                    // no hace ni un `encolarDirecto`. Respeta la vista (no hornea lo que no se ve).
+                    // (x_x)
+                    for (int f = 0; f < 6; f++) {
+                        int vx = wx + (f == 0 ? 1 : f == 1 ? -1 : 0);
+                        int vy = wy + (f == 2 ? 1 : f == 3 ? -1 : 0);
+                        int vz = wz + (f == 4 ? 1 : f == 5 ? -1 : 0);
+                        if (vx < orgX || vx >= orgX + BOX_X
+                                || vy < orgY || vy >= orgY + BOX_Y
+                                || vz < orgZ || vz >= orgZ + BOX_Z) {
+                            continue;
+                        }
+                        int vs = VoxelOccupancyBuffer.ringSlot(vx, vy, vz);
+                        boolean falta;
+                        synchronized (DIRTY_LOCK) {
+                            falta = !BAKED[vs] && !DIRTY[vs];
+                        }
+                        if (falta && valeHornearAhora(vx, vy, vz)) {
+                            encolarDirecto(vx, vy, vz);
+                            vecinosCostura++;
+                        }
+                    }
                 }
                 // [DELTA] P4 (2026-10-20): EL HASH DE CONTENIDO de la seccion horneada. Se calcula
                 // AQUI (despues del horneado) => corresponde al contenido que se horneo => el cache
