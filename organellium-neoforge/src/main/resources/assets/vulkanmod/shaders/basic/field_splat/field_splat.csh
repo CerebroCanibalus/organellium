@@ -387,7 +387,9 @@ void main() {
         //
         // NO se pierde cola lejana: fuera del anillo no hay muestras (el splat solo recorre la caja) y
         // dentro, en cuanto la seccion se hornea, `marcarMascara` la vuelve a componer y la cola habla.
-        float farAllowed = (baked.a == 0u && tileConDato) ? 1.0 : 0.0;
+        // [DELTA] LUMINA PERF (2026-12-03): el alfa del atlas es COBERTURA (255 = horneada), asi que
+        // "el near tier calla aqui" ya no se puede leer del alfa: se lee de la LUZ (max(rgb) == 0).
+        float farAllowed = (max(baked.r, max(baked.g, baked.b)) == 0u && tileConDato) ? 1.0 : 0.0;
         // [DELTA] D2 (2026-11-20) **EL FAR TIER SE INTERPOLA: TRILINEAL, NO VECINO MAS PROXIMO.**
         //
         // EL DEFECTO (mismo reporte: "campo de irradiancia cuadrado feo"; el General pide que "debe ser
@@ -636,7 +638,11 @@ void main() {
         // reboteFino;` de la regla PROPORCIONAL anterior, sin un solo consumidor (el alfa ya se decide
         // abajo por `chosen`). Un resto con nombre de ley es lo que hace que una puerta vieja siga
         // pasando: se borra. (o_-)
-        if (baked.a == 0u && dot(chosen, LUMA) > (3.0 / 255.0)) {
+        // [DELTA] LUMINA PERF (2026-12-03): el alfa ya NO distingue "sin luz": es la cobertura
+        // (255 en todo tile horneado). La cola reclama autoridad donde el near tier NO TIENE LUZ,
+        // que se lee del RGB. (o_-)
+        if (max(baked.r, max(baked.g, baked.b)) == 0u
+                && dot(chosen, LUMA) > (3.0 / 255.0)) {
             outv.a = 255u;
         }
 

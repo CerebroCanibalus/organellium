@@ -207,8 +207,9 @@ class GiPresupuestoTest {
         // `totalSinGi`), asi que se mira el CODIGO sin comentarios. Si no, la puerta se dispara con su
         // propia documentacion. (o_-)
         String codigo = splat.replaceAll("(?m)//.*$", "");
-        assertTrue(codigo.contains("if (baked.a == 0u && dot(chosen, LUMA) > (3.0 / 255.0))"),
-                "la autoridad tiene que reclamarse por la luz DIRECTA (`chosen`) con el umbral de 3/255");
+        assertTrue(codigo.contains("if (max(baked.r, max(baked.g, baked.b)) == 0u"),
+                "la autoridad tiene que reclamarse por la luz DIRECTA (`chosen`) con el umbral de 3/255,"
+                        + " y la señal de 'el near tier no tiene luz' es max(rgb) == 0 (el alfa es cobertura)");
         assertTrue(codigo.contains("outv.a = 255u;"),
                 "y valer 255: pasar el brillo por `nivelDeBrillo255` hace que la oclusion mida 1");
         assertFalse(codigo.contains("nivelDeBrillo255(total"),

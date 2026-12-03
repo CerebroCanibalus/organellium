@@ -7184,10 +7184,13 @@ public static final int ATLAS_H_TOTAL = ATLAS_H;
      * (x_x)</p>
      */
     static int empaquetaMuestra(int r, int g, int b, int maxNivel) {
-        // [DELTA] LUMINA 2.0 P1 (2026-11-18): el alfa es EL NIVEL (0..15 escalado a 0..255), no la
-        // cobertura. Espejo exacto de `(maxNivel * 255u) / 15u` del kernel de horneado. (o_-)
-        int n = Math.max(0, Math.min(15, maxNivel));
-        return (r & 0xFF) | ((g & 0xFF) << 8) | ((b & 0xFF) << 16) | (((n * 255) / 15) << 24);
+        // [DELTA] LUMINA PERF (2026-12-03): EL ALFA VUELVE A SER LA COBERTURA (255 si la muestra se
+        // horneo), no el nivel. Espejo de `uvec4(r, g, b, 255u)` del kernel. El nivel ya va en el
+        // RGB y la autoridad del campo depende de "hay dato", no de "cuanta luz hay": con el alfa =
+        // nivel, una muestra horneada a oscuras entregaba el mando a vanilla (la malla, lenta).
+        // Ver `FieldProbeEmpaquetadoTest`. (o_-)
+        int a = maxNivel >= 0 ? 255 : 0;
+        return (r & 0xFF) | ((g & 0xFF) << 8) | ((b & 0xFF) << 16) | (a << 24);
     }
 
     /** Grupos del dispatch de la sonda: un `uint` por cada uno de los 3 valores. */

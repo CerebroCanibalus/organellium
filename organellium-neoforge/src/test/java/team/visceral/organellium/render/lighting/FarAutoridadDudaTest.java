@@ -49,11 +49,14 @@ class FarAutoridadDudaTest {
     @Test
     void laColaExigeQueLaSeccionTengaDato() throws Exception {
         String src = fuente();
-        assertTrue(src.contains("float farAllowed = (baked.a == 0u && tileConDato) ? 1.0 : 0.0;"),
-                "`farAllowed` tiene que exigir las DOS condiciones: cobertura 0 (no hay emisor que "
-                        + "alcance) Y `tileConDato` (la seccion esta horneada, o sea que sabemos que de "
-                        + "verdad no hay emisor). Con solo la primera, una seccion sin hornear da "
-                        + "permiso y el far tier pinta su ley encima (landmine 257)");
+        assertTrue(src.contains("float farAllowed = (max(baked.r, max(baked.g, baked.b)) == 0u && tileConDato) ? 1.0 : 0.0;"),
+                "`farAllowed` tiene que exigir las DOS condiciones: que el near tier NO TENGA LUZ "
+                        + "(max(rgb) == 0; el alfa ya es la COBERTURA desde 2026-12-03) Y `tileConDato` "
+                        + "(la seccion esta horneada, o sea que sabemos que de verdad no hay emisor). Con "
+                        + "solo la primera, una seccion sin hornear da permiso y el far tier pinta su ley "
+                        + "encima (landmine 257)");
+        assertFalse(src.contains("float farAllowed = (baked.a == 0u && tileConDato) ? 1.0 : 0.0;"),
+                "`baked.a` ya no significa 'sin luz': es la cobertura (255 en todo tile horneado)");
         assertFalse(src.contains("float farAllowed = (baked.a == 0u) ? 1.0 : 0.0;"),
                 "esa es la forma que deja pintar a la cola donde el nucleo es una DUDA: no puede "
                         + "volver");
@@ -86,8 +89,9 @@ class FarAutoridadDudaTest {
                         + "sombra del near tier)");
         assertTrue(src.contains("* float(pc.reboteFinoK) / (6.0 * 255.0) * farAllowed;"),
                 "el rebote fino tambien");
-        assertTrue(src.contains("if (baked.a == 0u && dot(chosen, LUMA) > (3.0 / 255.0)) {"),
+        assertTrue(src.contains("if (max(baked.r, max(baked.g, baked.b)) == 0u"),
                 "la autoridad se reclama por la luz DIRECTA y con el umbral de ruido (S4-sexies-quater): "
-                        + "con la cola callada, `chosen` vale 0 y la muestra se queda en vanilla");
+                        + "con la cola callada, `chosen` vale 0 y la muestra se queda en vanilla. La "
+                        + "señal de 'el near tier no tiene luz' es max(rgb) == 0 (el alfa es cobertura)");
     }
 }

@@ -642,10 +642,29 @@ void main() {
         // muestra a muestra; el far tier y el rebote, que son de CELDA de 8 bloques, solo hablan
         // donde el near tier calla). ESPEJO EXACTO: `OrganelliumField.referenceChecksum` (la sonda
         // compara el alfa tambien: `t.a << 24`).
-        // [DELTA] LUMINA 2.0 P1: EL ALFA ES EL NIVEL (0..15 escalado a 0..255), no la cobertura.
-        // `nivel > 0` ES "hay un emisor que alcanza" (== la cobertura de antes), asi que no se pierde
+        //
+        // [DELTA] LUMINA 2.0 P1 (2026-11-18): EL ALFA PASO A SER EL NIVEL (0..15 escalado a 0..255).
+        // `nivel > 0` ES "hay un emisor que alcanza" (== la cobertura de antes), asi que no se perdia
         // nada: el far tier y el rebote siguen callando donde el near tier tiene nivel. (o_-)
-        uvec4 value = uvec4(r, g, b, (maxNivel * 255u) / 15u);
+        //
+        // [DELTA] LUMINA PERF (2026-12-03) **Y ESO ROMPIO LA AUTORIDAD: EL ALFA VUELVE A SER LA
+        // COBERTURA (255).**
+        //
+        // MEDIDO en la partida del General ("las luces estaticas sumamente lentas"): el vertex
+        // calcula `cobertura = suma(w * m.a)` y `orgPesoDueno(cobertura)` decide si manda LUMINA o
+        // la luz de BLOQUE DE VANILLA. Con el alfa = nivel, una muestra horneada SIN luz (nivel 0)
+        // tenia alfa 0 => cobertura 0 => **manda vanilla**, y vanilla vive en el lightmap de la
+        // MALLA, que tarda segundos (`[rebuild] p50=4615 ms`). Al quitar una antorcha el campo
+        // apagaba en 0 frames, pero como el nivel caia a 0 el shader cambiaba de dueno justo
+        // entonces y ensenaba la luz VIEJA de la malla. El circulo vicioso: apagar la luz cedía el
+        // mando a la copia lenta.
+        //
+        // La marca correcta es "esta muestra se horneo" (255), no "cuanta luz tiene". Es ademas la
+        // semantica que YA usaban `field_blur` ("el .a es la COBERTURA"), `field_gi` (`a != 0`) y el
+        // gather del far tier. El nivel se sigue leyendo del RGB (que ya lleva la intensidad).
+        // Donde la seccion NO se horneo el tile queda a 0 y manda vanilla (contrato de R2: sin
+        // agujeros negros). (x_x)
+        uvec4 value = uvec4(r, g, b, 255u);
         imageStore(fieldA, texel, value);
         imageStore(fieldB, texel, value);
     }

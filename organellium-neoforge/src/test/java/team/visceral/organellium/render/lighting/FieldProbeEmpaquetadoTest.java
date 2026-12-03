@@ -4,10 +4,15 @@
 //
 // QUE FIJA:
 //
-//   1. **El alfa del atlas es EL NIVEL** (0..15 escalado a 0..255), no la cobertura binaria. Lo
-//      escribe el horneado como `(maxNivel * 255u) / 15u` y el espejo de CPU tiene que decir lo
-//      mismo o la sonda `[FieldProbe]` compara 255 contra 136 y da DESAJUSTE para siempre. (Ese
-//      desajuste permanente ya costo una noche: no es un gate, es ruido de fondo.)
+//   1. **El alfa del atlas es LA COBERTURA (255 si la muestra se horneo)**, no el nivel. Lo escribe
+//      el horneado como `uvec4(r, g, b, 255u)` y el espejo de CPU tiene que decir lo mismo o la sonda
+//      `[FieldProbe]` da DESAJUSTE para siempre. (Ese desajuste permanente ya costo una noche: no es
+//      un gate, es ruido de fondo.)
+//
+//      HISTORIA: en LUMINA 2.0 P1 el alfa paso a ser el NIVEL (0..15 escalado) para que el far tier
+//      supiera donde callar. Eso rompio la AUTORIDAD: una muestra horneada SIN luz tenia alfa 0 =>
+//      cobertura 0 => mandaba vanilla (el lightmap de la MALLA, que tarda segundos en rehacerse).
+//      El 2026-12-03 volvio a ser cobertura, y el "no hay luz" se lee del RGB.
 //
 //   2. **La ley del horneado y la de la composicion son la MISMA curva.** El kernel escribe
 //      `i255 = w*255/(60-3w)` (o sea `curva(w/15)`) y el vertex lee el nivel y aplica `curva(x)*1,5`.
@@ -49,15 +54,18 @@ class FieldProbeEmpaquetadoTest {
         return new String(Files.readAllBytes(p), StandardCharsets.UTF_8).replace("\r\n", "\n");
     }
 
-    /** **EL ALFA ES EL NIVEL, ESCALADO 255/15.** Nivel 15 -> 255; nivel 8 -> 136; nivel 0 -> 0. */
+    /** **EL ALFA ES LA COBERTURA (255 si la muestra se horneo).** Ver `empaquetaMuestra`. */
     @Test
-    void elAlfaEsElNivelEscaladoYNoLaCobertura() {
+    void elAlfaEsLaCoberturaYNoElNivel() {
         assertEquals(0xFF000000, OrganelliumField.empaquetaMuestra(0, 0, 0, 15),
-                "el nivel 15 tiene que dar 255 en el byte alto (lo que escribe `(maxNivel*255u)/15u`)");
-        assertEquals(136, (OrganelliumField.empaquetaMuestra(0, 0, 0, 8) >> 24) & 0xFF,
-                "el nivel 8 son 136: la escala es 255/15 y no un booleano");
-        assertEquals(0, OrganelliumField.empaquetaMuestra(0, 0, 0, 0),
-                "sin nivel el paquete es cero (la sonda puede decir 'esta muestra no la manda la caja')");
+                "una muestra horneada con nivel 15 da alfa 255");
+        assertEquals(0xFF000000, OrganelliumField.empaquetaMuestra(0, 0, 0, 8),
+                "y con nivel 8 TAMBIEN 255: el alfa es 'hay dato', no 'cuanta luz'");
+        assertEquals(0xFF000000, OrganelliumField.empaquetaMuestra(0, 0, 0, 0),
+                "una muestra horneada SIN luz (nivel 0) tiene que dar 255: si da 0, la composicion"
+                        + " entrega el mando a vanilla y la luz estatica pasa a depender de la MALLA");
+        assertEquals(0, OrganelliumField.empaquetaMuestra(0, 0, 0, -1),
+                "sin hornear (nivel -1) el paquete es cero: ahi SI manda vanilla");
     }
 
     /** El orden de los canales es el del lector (`field_probe.csh`) y no se puede mezclar. */
@@ -71,13 +79,14 @@ class FieldProbeEmpaquetadoTest {
         assertEquals(255, (p >> 24) & 0xFF, "alfa (el nivel 15) en el alto");
     }
 
-    /** El kernel escribe el alfa como nivel, y el lector lo lee del byte alto: el contrato, textual. */
+    /** El kernel escribe el alfa como COBERTURA y el lector lo lee del byte alto: textual. */
     @Test
     void elKernelYElLectorDicenLoMismo() throws IOException {
         String kernel = leer(BAKE);
-        assertTrue(kernel.contains("(maxNivel * 255u) / 15u"),
-                "field_bake.csh tiene que escribir el alfa como el NIVEL escalado: si escribe la"
-                        + " cobertura, la composicion lee un nivel falso y el espejo deja de coincidir");
+        assertTrue(kernel.contains("uvec4 value = uvec4(r, g, b, 255u);"),
+                "field_bake.csh tiene que escribir el alfa como COBERTURA (255): si vuelve a escribir"
+                        + " el NIVEL, una muestra horneada a oscuras entrega el mando a vanilla y la"
+                        + " luz estatica pasa a depender de la malla");
         String lector = leer(PROBE);
         assertTrue(lector.contains("t.r | (t.g << 8) | (t.b << 16) | (t.a << 24)"),
                 "field_probe.csh tiene que empaquetar en el orden r | g<<8 | b<<16 | a<<24");
