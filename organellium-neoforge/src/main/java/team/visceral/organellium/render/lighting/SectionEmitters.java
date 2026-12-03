@@ -262,6 +262,13 @@ public final class SectionEmitters {
     private static int barridos;
 
     /**
+     * [DELTA] LUMINA PERF (2026-12-03): barridos completos en TODA la sesion (no se reinicia al mover
+     * la caja). El presupuesto frio de {@link #BARRIDO_FRIO} solo vale mientras esto sea 0: pasado el
+     * primer barrido, el regimen normal es {@code slotsPerFrame}. (o_-)
+     */
+    private static int barridosTotales;
+
+    /**
      * [DELTA] LUMINA PERF (2026-12-01): TECHO DE TIEMPO DEL BARRIDO DE EMISORES (ms por frame).
      *
      * <p>MEDIDO con el mundo congelado y la grilla completa: `emisores=18,72 ms` en el frame mas
@@ -1060,6 +1067,14 @@ public final class SectionEmitters {
         // esta pagado (es el mismo trabajo, repartido en menos frames). (o_-)
         int n = Math.min(barridos == 0 ? 8 : 2, retryCount);
         for (int i = 0; i < n; i++) {
+            // [DELTA] LUMINA PERF (2026-12-03): el techo tambien se mira ANTES (antes solo se miraba
+            // despues de `writeSlot`, asi que con el limite ya agotado se pagaba UN reintento de mas).
+            // Y la cola de reintentos no puede crecer sin freno: con el mundo generando entran
+            // secciones y cada reintento de una seccion sin chunk cuesta una vuelta completa. (o_-)
+            if (System.nanoTime() >= limiteNs) {
+                cortes++;
+                break;
+            }
             int idx = (retryCursor + i) % retryCount;
             int sx = RETRY[idx * 3];
             int sy = RETRY[idx * 3 + 1];
@@ -1174,7 +1189,19 @@ public final class SectionEmitters {
             staleCursor = 0;
             // [DELTA] (2026-11-17, noche 3) y el barrido vuelve a ir con el presupuesto de arranque: las
             // secciones que ENTRARON son las que rodean al jugador (ver {@link #ORDEN}).
-            barridos = 0;
+            //
+            // [DELTA] LUMINA PERF (2026-12-03) **EL PRESUPUESTO FRIO, UNA VEZ POR SESION.**
+            //
+            // ANTES esto ponia `barridos = 0` en CADA movimiento de caja, o sea que el presupuesto de
+            // 32 secciones por frame se reactivaba cada vez que el jugador cruzaba una seccion. En un
+            // mundo que esta GENERANDO (el playtest del General: 16 ch/s) la caja se mueve, las
+            // secciones entran y el barrido volvia a modo frio: medido `emisores=24-38 ms` en frames
+            // sueltos con la rejilla en 1 ms. El modo frio solo hace falta la PRIMERA vez (que no hay
+            // ningun dato); despues, las secciones que ENTRAN ya se atacan primero por `staleCursor`
+            // y el orden por centro las deja listas en 1-2 frames. (o_-)
+            if (barridosTotales == 0) {
+                barridos = 0;
+            }
             // [DELTA] P7-fix (2026-10-20): LA RAFAJA DE EMISORES (la capa que entra, ENTERA).
             //
             // POR QUE: la seccion que ENTRA en la caja necesita SUS emisores ANTES de que se
@@ -1236,6 +1263,17 @@ public final class SectionEmitters {
         long limiteNs = System.nanoTime() + (long) (EMITTERS_MS * 1.0e6);
         boolean cortado = false;
         while (done < staleBudget) {
+            // [DELTA] LUMINA PERF (2026-12-03): **EL TECHO SE MIRA ANTES DE EMPEZAR UNA SECCION.**
+            //
+            // Antes se miraba DESPUES de `writeSlot`, asi que la seccion ya pagada se terminaba -
+            // correcto - pero si el limite ya habia pasado al entrar al bucle, se pagaba UNA de mas.
+            // Con una seccion cara (chunk recien generado, CPU compartida con el worldgen) esa de mas
+            // es el pico que se ve en `[tiron]`: `emisores=24-38 ms` con el techo en 3. (o_-)
+            if (System.nanoTime() >= limiteNs) {
+                cortado = true;
+                cortes++;
+                break;
+            }
             int pos = nextStaleSlot(originSx, originSy, originSz);
             if (pos < 0) {
                 break;
@@ -1258,11 +1296,17 @@ public final class SectionEmitters {
         // UNA: el techo manda sobre la red de seguridad. (x_x)
         int seguridad = cortado ? 1 : n;
         while (done < seguridad) {
+            // [DELTA] LUMINA PERF (2026-12-03): el mismo techo ANTES de la seccion (ver arriba). (o_-)
+            if (System.nanoTime() >= limiteNs) {
+                cortes++;
+                break;
+            }
             // [DELTA] (2026-11-17, noche 3) POR EL ORDEN DEL CENTRO (ver {@link #ORDEN}).
             int slot = ORDEN[cursor];
             cursor = (cursor + 1) % SECTIONS;
             if (cursor == 0) {
                 barridos++;             // un barrido completo: el presupuesto vuelve al normal
+                barridosTotales++;
             }
             int x = slot % VoxelOccupancyBuffer.BOX_X;
             int rest = slot / VoxelOccupancyBuffer.BOX_X;
