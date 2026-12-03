@@ -32,8 +32,10 @@ import net.neoforged.fml.common.EventBusSubscriber.Bus;
 import net.neoforged.fml.ModContainer;
 import net.neoforged.fml.event.lifecycle.FMLClientSetupEvent;
 import net.neoforged.neoforge.client.event.RegisterClientCommandsEvent;
+import net.neoforged.neoforge.client.event.RegisterClientReloadListenersEvent;
 import net.neoforged.neoforge.client.gui.IConfigScreenFactory;
 import net.neoforged.neoforge.common.NeoForge;
+import net.minecraft.server.packs.resources.ResourceManagerReloadListener;
 
 import java.io.IOException;
 
@@ -64,6 +66,20 @@ public final class OrganelliumCliente {
     private static final Logger LOGGER = LoggerFactory.getLogger(Organellium.MODNAME);
 
     private OrganelliumCliente() {
+    }
+
+    /**
+     * [DELTA] LUMINA PERF (2026-12-03) **EL COLOR DEL GLINT SE RELEE AL RECARGAR RECURSOS.**
+     *
+     * <p>La luz del encantamiento saca su color de la textura {@code enchanted_glint_*.png} del pack
+     * activo (ver {@code GlintLight}). Ese color se cachea porque leer el PNG cada frame seria
+     * absurdo; aqui se tira la cache en CADA recarga de recursos, asi que aplicar otro resourcepack
+     * (o un F3+T) hace que la luz cambie de color sin reiniciar el juego. (^o^)</p>
+     */
+    @SubscribeEvent
+    public static void onRegisterReloadListeners(final RegisterClientReloadListenersEvent event) {
+        event.registerReloadListener((ResourceManagerReloadListener) rm ->
+                team.visceral.organellium.render.lighting.GlintLight.invalidar());
     }
 
     /**

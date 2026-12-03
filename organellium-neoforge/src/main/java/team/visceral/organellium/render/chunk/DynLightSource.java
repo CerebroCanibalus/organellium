@@ -14,6 +14,7 @@ import org.joml.Matrix4fc;
 import org.joml.Vector3f;
 
 import team.visceral.organellium.render.lighting.DynLightCandidates;
+import team.visceral.organellium.render.lighting.GlintLight;
 import team.visceral.organellium.render.lighting.OrganelliumField;
 import team.visceral.organellium.render.lighting.PaseLuz;
 import team.visceral.organellium.render.lighting.TransientLightSources;
@@ -421,6 +422,19 @@ public final class DynLightSource {
                     (float) look.x, (float) look.y, (float) look.z);
         }
 
+        // [DELTA] LUMINA PERF (2026-12-03): **EL JUGADOR CON ARMADURA/ARMA ENCANTADA SUE(L)TA LUZ.**
+        // Va aqui (y no en el bucle de entidades) porque `mc.player` se SALTA alli: su mano ya ocupa
+        // la ranura 0. El punto es la altura de los OJOS, la misma regla que la antorcha en la mano,
+        // para que el charco no salga de los pies. El color lo pone el glint del resourcepack
+        // (`GlintLight.color()`). Se ofrece UN candidato por jugador aunque lleve varias piezas: la
+        // luz es del PORTADOR, no de cada casco. (^o^)
+        if (GlintLight.ACTIVO && GlintLight.tieneBrillo(mc.player)) {
+            float[] gc = GlintLight.color();
+            DynLightCandidates.offer(mc.player.getX(), mc.player.getEyeY(), mc.player.getZ(),
+                    (GlintLight.NIVEL / 15.0f) * GAIN, gc[0], gc[1], gc[2], radius,
+                    cam.x, cam.y, cam.z, (float) look.x, (float) look.y, (float) look.z);
+        }
+
         // [DELTA] LUMINA (2026-10-21): LAS FUENTES TRANSITORIAS (las EXPLOSIONES: el General las
         // pidio por lore). No son ni un bloque ni una entidad => viven en su propia lista, con
         // vida, y se ofrecen al MISMO top-K que las demas => van por el SPLAT (la misma autoridad
@@ -473,6 +487,18 @@ public final class DynLightSource {
                                 c[0], c[1], c[2], radius, cam.x, cam.y, cam.z,
                                 (float) look.x, (float) look.y, (float) look.z);
                     }
+                }
+                // [DELTA] LUMINA PERF (2026-12-03): **LA ENTIDAD CON ARMADURA/ARMA ENCANTADA.**
+                // Mismo criterio que el jugador (manos + las cuatro piezas, color del glint del pack),
+                // en la MISMA altura `ey` del cuerpo. Sirve para mobs, aldeanos y OTROS jugadores del
+                // multijugador (todos son `LivingEntity`). Un item TIRADO no entra: lo que el usuario
+                // pidio es "llevar" armaduras o armas. (^-^)
+                if (GlintLight.ACTIVO && ent instanceof LivingEntity livGlint
+                        && GlintLight.tieneBrillo(livGlint)) {
+                    float[] gc = GlintLight.color();
+                    DynLightCandidates.offer(ent.getX(), ey, ent.getZ(),
+                            (GlintLight.NIVEL / 15.0f) * GAIN, gc[0], gc[1], gc[2], radius,
+                            cam.x, cam.y, cam.z, (float) look.x, (float) look.y, (float) look.z);
                 }
                 // Un mob ARDIENDO emite aunque no lleve nada: sin esto, el fuego no ilumina. (^o^)
                 if (ent.isOnFire()) {
