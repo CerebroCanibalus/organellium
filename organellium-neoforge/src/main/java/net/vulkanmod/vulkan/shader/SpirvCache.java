@@ -43,7 +43,18 @@ final class SpirvCache {
      * Subir esto invalida TODAS las entradas. Obligatorio si cambian las opciones de compilacion
      * de {@link SPIRVUtils} (nivel de optimizacion, target env, auto-map locations). (o_o)
      */
-    private static final int CACHE_VERSION = 1;
+    // [DELTA] LUMINA PERF (2026-12-03) **SUBE A 2: LOS SHADERS EDITADOS NO SE RECOMPILABAN.**
+    //
+    // MEDIDO en la sesion de las 13:46 (`run-client.log`): `[spirv] pedidos=46 aciertos=46
+    // compilados=0` con `field_bake.csh` y `field_splat.csh` editados y presentes en el jar y en
+    // `build/resources/main`. Y el campo se inicializo a las 13:47:47 SIN escribir un solo `.spv`.
+    // O sea que la cache sirvio binarios viejos y los cambios de shader NO se ejecutaron: dos
+    // corridas seguidas del General diciendo "no cambio nada" sobre codigo que nunca corrio.
+    //
+    // La clave YA hashea la fuente + los includes, asi que esto no deberia hacer falta; hasta
+    // encontrar por que no basta, subir la version es la garantia barata: invalida TODO una vez
+    // (~46 shaders, medio segundo de arranque) y deja el A/B sin ambiguedad. (x_x)
+    private static final int CACHE_VERSION = 2;
 
     private static final String DIR_NAME = "organellium-cache";
     private static final String SUB_DIR = "spirv";

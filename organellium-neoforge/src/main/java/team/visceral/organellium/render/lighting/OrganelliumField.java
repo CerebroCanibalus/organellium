@@ -867,6 +867,51 @@ public final class OrganelliumField {
     private static final boolean PRIORIDAD_CERCANIA =
             !"false".equalsIgnoreCase(System.getProperty("organellium.light.field.prioridad", "true"));
 
+    /**
+     * [DELTA] LUMINA PERF (2026-12-03) **QUE SECCION SE HORNEA AHORA.** Funcion PURA (se prueba en
+     * `UrgenciaTest`, sin GPU): devuelve el INDICE de la cola, y el llamante lo intercambia con el
+     * fondo (donde el pop lo saca).
+     *
+     * <p>ORDEN DE MANDO: (1) una seccion URGENTE (un cambio de bloque del jugador) gana SIEMPRE;
+     * (2) si no hay urgentes, la mas cercana al centro de la caja (el jugador), que es lo que mas
+     * area de pantalla ocupa; (3) el fondo de la cola (LIFO) si la cercania esta apagada.</p>
+     *
+     * <p>POR QUE EL URGENTE VA PRIMERO (MEDIDO, sesion de las 13:46): el primer cambio de bloque
+     * tardo **314 frames** porque su seccion ya estaba en la cola del arranque y la cercania no
+     * distingue "esta seccion acaba de cambiar" de "esta seccion esta cerca". (x_x)</p>
+     */
+    static int elegirBake(int[] cola, int count, boolean[] urgente, int urgentes,
+                          int cx, int cy, int cz, boolean cercania) {
+        int elegido = count - 1;
+        if (count <= 0) {
+            return elegido;
+        }
+        if (urgentes > 0) {
+            // Desde el fondo: lo ultimo marcado es lo mas reciente, y ademas asi se reusa el pop.
+            for (int q = count - 1; q >= 0; q--) {
+                if (urgente[VoxelOccupancyBuffer.ringSlot(cola[q * 3], cola[q * 3 + 1],
+                        cola[q * 3 + 2])]) {
+                    return q;
+                }
+            }
+            return elegido;               // el contador iba desfasado: se cae al camino normal
+        }
+        if (cercania && count > 1) {
+            long mejor = Long.MAX_VALUE;
+            for (int q = 0; q < count; q++) {
+                long dx = cola[q * 3] - cx;
+                long dy = cola[q * 3 + 1] - cy;
+                long dz = cola[q * 3 + 2] - cz;
+                long d2 = dx * dx + dy * dy + dz * dz;
+                if (d2 < mejor) {
+                    mejor = d2;
+                    elegido = q;
+                }
+            }
+        }
+        return elegido;
+    }
+
     // ---- el instrumento del presupuesto (lo que G9 necesita medir) ----
     /** El bake mas caro de la ULTIMA ventana de telemetria (frames) y su coste en ms. */
     private static int bakesVentanaMax;
@@ -1529,6 +1574,24 @@ public static final int ATLAS_H_TOTAL = ATLAS_H;
      * encontrar las pocas sucias).
      */
     private static final boolean[] DIRTY = new boolean[SLOTS];
+
+    /**
+     * [DELTA] LUMINA PERF (2026-12-03) **LA SECCION QUE TOCA EL JUGADOR NO ESPERA A LA RAFAGA.**
+     *
+     * <p>MEDIDO en la sesion de las 13:46 (`run-client.log`): `cambio de bloque en (4,-3,-8)
+     * horneado en **314 frame(s)**` y despues cinco cambios a 0 frames. La causa NO era el
+     * horneado: `markDirtyAroundWorld` empuja la seccion cambiada, pero `encolarDirecto` salia por
+     * `if (DIRTY[slot]) return;` porque la rafaga del arranque YA habia encolado las 8.000
+     * secciones. La seccion se quedaba donde estuviera en esa cola y el jugador veia la luz vieja
+     * mientras el campo horneaba dos minutos de mundo.</p>
+     *
+     * <p>ESTA BANDERA ES SOLO UNA VENTAJA: se pone al marcar un cambio de bloque y el bucle de
+     * horneado la prefiere UNA vez (gana a `PRIORIDAD_CERCANIA`). Se apaga al sacarla de la cola.
+     * No cambia QUE se hornea ni con que datos: solo el ORDEN. (o_-)</p>
+     */
+    private static final boolean[] URGENTE = new boolean[SLOTS];
+    /** Cuantas secciones tienen `URGENTE` puesta (evita barrer la cola cuando no hay ninguna). */
+    private static int urgentesPendientes;
 
     /**
      * [DELTA] LUMINA PERF (2026-12-02) <b>EL BORRADOR DEL "ESTA SECCION ENTRA".</b>
@@ -3228,6 +3291,9 @@ public static final int ATLAS_H_TOTAL = ATLAS_H;
         synchronized (DIRTY_LOCK) {
             MedidorCampo.suma(MedidorCampo.SUCIO_ESPERA, tEspera);
             queueCount = 0;
+            // [DELTA] LUMINA PERF (2026-12-03): la ventaja de urgencia es de la cola anterior. (o_-)
+            java.util.Arrays.fill(URGENTE, false);
+            urgentesPendientes = 0;
             for (int i = 0; i < SLOTS; i++) {
                 DIRTY[i] = false;
             }
@@ -3278,6 +3344,9 @@ public static final int ATLAS_H_TOTAL = ATLAS_H;
             java.util.Arrays.fill(DIRTY, false);
             java.util.Arrays.fill(BAKED, false);
             queueCount = 0;
+            // [DELTA] LUMINA PERF (2026-12-03): otro mundo, otra cola: la urgencia no se hereda. (o_-)
+            java.util.Arrays.fill(URGENTE, false);
+            urgentesPendientes = 0;
             pendingBlocks = 0;
             // [DELTA] S5-D2 (2026-11-23): otro mundo, otra vista. Las diferidas no valen y la mirada
             // se olvida (hasta el primer tick del mundo nuevo no se difiere nada). (x_x)
@@ -4764,6 +4833,13 @@ public static final int ATLAS_H_TOTAL = ATLAS_H;
             // = el movimiento de la caja), que es `markDirtyOnBoxMove`. Ahi si: el tile es de otro
             // sitio y hay que apagarlo hasta re-hornearlo.
             if (DIRTY[slot]) {
+                // [DELTA] LUMINA PERF (2026-12-03): YA ESTA EN LA COLA, PERO EL JUGADOR ACABA DE
+                // CAMBIARLA => se adelanta (ver `URGENTE`). MEDIDO: sin esto el primer cambio de la
+                // sesion espero 314 frames detras de la rafaga de arranque. (x_x)
+                if (!URGENTE[slot]) {
+                    URGENTE[slot] = true;
+                    urgentesPendientes++;
+                }
                 return;                       // ya esta en la cola
             }
             // [DELTA] P7-fix (2026-10-20): LA COLA NUNCA PIERDE UNA SECCION.
@@ -5488,6 +5564,11 @@ public static final int ATLAS_H_TOTAL = ATLAS_H;
             bakedMaskBuffer = new StorageBuffer(MASK_INTS * Integer.BYTES,
                     net.vulkanmod.vulkan.memory.MemoryTypes.HOST_MEM);
         }
+        // [DELTA] LUMINA PERF (2026-12-03): los NUEVE computes del campo acaban de pedir su SPIR-V.
+        // Esta linea dice si salieron de la cache o si se compilaron: es la unica forma de saber que
+        // el GLSL que se edito es el que corre (landmine de las 13:46: `compilados=0` con los
+        // shaders editados). (o_-)
+        net.vulkanmod.vulkan.shader.SPIRVUtils.logResumenEspirv();
         return true;
     }
 
@@ -5827,35 +5908,21 @@ public static final int ATLAS_H_TOTAL = ATLAS_H;
                     // (1) CUAL se hornea. Por defecto el MAS CERCANO al jugador (el centro de la caja
                     // es el jugador): mas area de pantalla = mas se nota si su tile esta viejo. Con
                     // `prioridad=false` se queda el LIFO de antes.
-                    int elegido = queueCount - 1;
-                    if (PRIORIDAD_CERCANIA && queueCount > 1) {
-                        // El centro de la caja, en SECCIONES (la caja es 8x4x8 secciones).
-                        int cx = orgX + BOX_X / 2;
-                        int cy = orgY + BOX_Y / 2;
-                        int cz = orgZ + BOX_Z / 2;
-                        long mejor = Long.MAX_VALUE;
-                        for (int q = 0; q < queueCount; q++) {
-                            long dx = QUEUE[q * 3] - cx;
-                            long dy = QUEUE[q * 3 + 1] - cy;
-                            long dz = QUEUE[q * 3 + 2] - cz;
-                            long d2 = dx * dx + dy * dy + dz * dz;
-                            if (d2 < mejor) {
-                                mejor = d2;
-                                elegido = q;
-                            }
-                        }
-                        // Se lleva al FONDO (donde el pop lo saca) para no desplazar la cola entera.
-                        if (elegido != queueCount - 1) {
-                            int tx = QUEUE[elegido * 3];
-                            int ty = QUEUE[elegido * 3 + 1];
-                            int tz = QUEUE[elegido * 3 + 2];
-                            QUEUE[elegido * 3] = QUEUE[(queueCount - 1) * 3];
-                            QUEUE[elegido * 3 + 1] = QUEUE[(queueCount - 1) * 3 + 1];
-                            QUEUE[elegido * 3 + 2] = QUEUE[(queueCount - 1) * 3 + 2];
-                            QUEUE[(queueCount - 1) * 3] = tx;
-                            QUEUE[(queueCount - 1) * 3 + 1] = ty;
-                            QUEUE[(queueCount - 1) * 3 + 2] = tz;
-                        }
+                    int elegido = elegirBake(QUEUE, queueCount, URGENTE, urgentesPendientes,
+                            orgX + BOX_X / 2, orgY + BOX_Y / 2, orgZ + BOX_Z / 2, PRIORIDAD_CERCANIA);
+                    // [DELTA] LUMINA PERF (2026-12-03): el intercambio vale para LAS DOS politicas
+                    // (urgencia y cercania). Antes vivia dentro del `else if` y una seccion urgente
+                    // elegida por el otro camino NO se movia al fondo: el pop sacaba otra. (x_x)
+                    if (elegido != queueCount - 1) {
+                        int tx = QUEUE[elegido * 3];
+                        int ty = QUEUE[elegido * 3 + 1];
+                        int tz = QUEUE[elegido * 3 + 2];
+                        QUEUE[elegido * 3] = QUEUE[(queueCount - 1) * 3];
+                        QUEUE[elegido * 3 + 1] = QUEUE[(queueCount - 1) * 3 + 1];
+                        QUEUE[elegido * 3 + 2] = QUEUE[(queueCount - 1) * 3 + 2];
+                        QUEUE[(queueCount - 1) * 3] = tx;
+                        QUEUE[(queueCount - 1) * 3 + 1] = ty;
+                        QUEUE[(queueCount - 1) * 3 + 2] = tz;
                     }
                     // (2) Se consume del FONDO: si una seccion se vuelve a marcar mientras se
                     // hornea, entra de nuevo y se re-hornea (no se pierde).
@@ -5863,7 +5930,16 @@ public static final int ATLAS_H_TOTAL = ATLAS_H;
                     wx = QUEUE[queueCount * 3];
                     wy = QUEUE[queueCount * 3 + 1];
                     wz = QUEUE[queueCount * 3 + 2];
-                    DIRTY[VoxelOccupancyBuffer.ringSlot(wx, wy, wz)] = false;
+                    int slotPop = VoxelOccupancyBuffer.ringSlot(wx, wy, wz);
+                    DIRTY[slotPop] = false;
+                    // [DELTA] LUMINA PERF (2026-12-03): la ventaja se consume con el pop. Si la
+                    // seccion se vuelve a marcar, `encolarDirecto` la pone otra vez. (o_-)
+                    if (URGENTE[slotPop]) {
+                        URGENTE[slotPop] = false;
+                        if (urgentesPendientes > 0) {
+                            urgentesPendientes--;
+                        }
+                    }
                 }
 
                 // [DELTA] S5-V8 (2026-11-23) **NO SE HORNEA CON EL REGISTRO DE EMISORES EN DUDA**

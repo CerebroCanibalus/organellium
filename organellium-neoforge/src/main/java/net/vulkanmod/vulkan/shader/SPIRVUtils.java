@@ -189,6 +189,19 @@ public class SPIRVUtils {
     }
 
     /**
+     * [DELTA] LUMINA PERF (2026-12-03): PUBLICA EL RESUMEN DE LA CACHE DE SPIR-V.
+     *
+     * <p>POR QUE EXISTE: `PipelineManager.initialize` lo publica UNA vez, al cargar los pipelines
+     * graficos. Los COMPUTES del campo se crean DESPUES (al entrar al mundo), asi que su
+     * acierto/compilado no lo veia nadie: la sesion de las 13:46 dijo `compilados=0` y el campo
+     * se inicializo 70 s despues sin que el log dijera si compilo. Sin este numero, "mi cambio de
+     * shader no corre" y "corre y no cambia nada" se ven IDENTICO. (x_x)</p>
+     */
+    public static void logResumenEspirv() {
+        SpirvCache.logSummary();
+    }
+
+    /**
      * [DELTA] (2026-10-28) Huella de los includes de una fuente, para la clave de la cache de
      * SPIR-V. Recorre {@code #moj_import} y {@code #include} (las dos formas que shaderc resuelve
      * por el callback) y acumula el contenido CRUDO de cada include, recursivamente: un edit en un
