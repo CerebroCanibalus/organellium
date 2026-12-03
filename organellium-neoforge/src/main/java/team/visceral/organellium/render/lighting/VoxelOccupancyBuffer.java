@@ -301,6 +301,7 @@ public final class VoxelOccupancyBuffer {
         // vacias y su cuenta va aparte (`fueraDelMundo`).
         return "reintentosGrilla=" + reintentosSinDato
                 + " fueraMundo=" + fueraDelMundo
+                + " sembradas=" + sembradas
                 + " podaHash=" + podasHash + " podaEntradas=" + podaEntradas;
     }
 
@@ -340,6 +341,41 @@ public final class VoxelOccupancyBuffer {
      * (o_-)
      */
     private static long fueraDelMundo;
+
+    /**
+     * [DELTA] LUMINA PERF (2026-12-03): LA SEMILLA DEL DISCO, POR SLOT.
+     *
+     * <p>{@code true} = la rejilla de este slot vino del disco en esta vuelta, asi que la SIGUIENTE
+     * vuelta del barrido tiene que releer el mundo y comparar (la verificacion). Sin este estado, el
+     * disco se sembraria en cada vuelta y la rejilla de la sesion anterior no se corregiria nunca.</p>
+     */
+    private static final boolean[] SEMBRADO = new boolean[SLOTS];
+
+    /** [DELTA] LUMINA PERF (2026-12-03): este slot ya tiene su rejilla escrita en disco en esta sesion. */
+    private static final boolean[] ESCRITA = new boolean[SLOTS];
+
+    /** [DELTA] LUMINA PERF (2026-12-03): semillas servidas del disco (contador de la telemetria). (o_-) */
+    private static long sembradas;
+
+    /**
+     * [DELTA] LUMINA PERF (2026-12-03): LA COLA DE VERIFICACION.
+     *
+     * <p>Posiciones de la CAJA que se sembraron del disco y a las que hay que releer el mundo para
+     * comprobar que la rejilla sigue siendo la de ahora. Se sirven ANTES del round-robin para que la
+     * duda dure segundos y no medio minuto. (x_x)</p>
+     */
+    private static final int[] VERIF = new int[SLOTS];
+    private static int verifHead;
+    private static int verifCount;
+
+    /**
+     * [DELTA] LUMINA PERF (2026-12-03): si se puede tirar del disco en este momento.
+     *
+     * <p>Apagado durante el `rebuildCompleto` (8.000 secciones en un frame: sembrar ahi son 8.000
+     * lecturas dentro del mismo frame) y encendido en el barrido con presupuesto. (x_x)</p>
+     */
+    private static boolean SEMBRAR = true;
+
 
     /**
      * [DELTA] LUMINA (2026-12-01): veces que el mapa de hashes se lleno y se PODARON las secciones
@@ -553,10 +589,24 @@ public final class VoxelOccupancyBuffer {
             // [DELTA] P10b-2 (2026-11-18): EL MUNDO ES OTRO. Las 256 secciones, de golpe, en este
             // frame. Despues de esto el staging describe el mundo NUEVO y los dos presupuestos
             // incrementales (viejas + barrido) siguen como siempre.
+            //
+            // [DELTA] LUMINA PERF (2026-12-03): **AQUI NO SE SIEMBRA DEL DISCO, Y SE APRENDIO A LA
+            // MALA.** Sembrar aqui es leer 8.000 ficheros dentro de UN frame: medido
+            // `rejilla[secciones=8000 pico=1250.51ms@8000]` (1,25 s de congelacion) en la primera
+            // corrida con el cache. En el rebuild las secciones casi no tienen chunk todavia (por eso
+            // el mundo se lee barato, ~14 ms), asi que el disco no aporta NADA y cuesta mil veces
+            // mas. La semilla se usa en el barrido con presupuesto, que es donde el barrido cuesta
+            // 0,5 ms por seccion. (x_x)
             rebuildCompleto = false;
-            for (int pos = 0; pos < SLOTS; pos++) {
-                writeSlot(level, pos);
-                done++;
+            boolean antesSembrar = SEMBRAR;
+            SEMBRAR = false;
+            try {
+                for (int pos = 0; pos < SLOTS; pos++) {
+                    writeSlot(level, pos);
+                    done++;
+                }
+            } finally {
+                SEMBRAR = antesSembrar;
             }
         }
         // [DELTA] P6 (2026-10-20): LAS SECCIONES VIEJAS PRIMERO (las que ENTRARON en la caja: su slot
@@ -600,6 +650,9 @@ public final class VoxelOccupancyBuffer {
             rebuildCursor = (rebuildCursor + 1) % SLOTS;
             done++;
         }
+        // [DELTA] LUMINA PERF (2026-12-03): el disco va por detras, con tope propio (4 ficheros de
+        // 1 KB por frame). Se hace AQUI porque este es el tick que corre una vez por frame.
+        GridCache.flush();
         // [DELTA] LUMINA PERF (2026-12-01): se cierra la ventana del bloque. `done` = secciones
         // escritas en ESTE frame (4 de regimen, hasta 64 de recuperacion, 8.000 el rebuild completo).
         long dtBloque = System.nanoTime() - tBloque;
@@ -748,6 +801,30 @@ public final class VoxelOccupancyBuffer {
         if (originSx == Integer.MIN_VALUE) {
             return -1;
         }
+        // [DELTA] LUMINA PERF (2026-12-03) **PRIMERO LO QUE ESTA SIN VERIFICAR.**
+        //
+        // La semilla del disco NO es la verdad: es lo que habia la sesion anterior. La vuelta del
+        // barrido que la relee es la verificacion, y si esperase al turno del round-robin (4 secciones
+        // por frame en regimen) tardaria ~33 s: medio minuto de "la rejilla puede ser vieja". Aqui se
+        // sirven primero, con el presupuesto de recuperacion (64/frame => la caja entera en ~2 s).
+        // La cola guarda POSICIONES de la caja; el "sembrado" es por slot del anillo, asi que se
+        // traduce aqui (y si la caja se movio, la posicion es de otra seccion: el `SEMBRADO` lo dice
+        // y se salta). (x_x)
+        while (verifCount > 0) {
+            int pos = VERIF[verifHead];
+            verifHead = (verifHead + 1) % VERIF.length;
+            verifCount--;
+            if (pos < 0 || pos >= SLOTS) {
+                continue;
+            }
+            int vx = pos % BOX_X;
+            int vrest = pos / BOX_X;
+            int vz = vrest % BOX_Z;
+            int vy = vrest / BOX_Z;
+            if (SEMBRADO[ringSlot(originSx + vx, originSy + vy, originSz + vz)]) {
+                return pos;
+            }
+        }
         for (int i = 0; i < SLOTS; i++) {
             int pos = (staleCursor + i) % SLOTS;
             int x = pos % BOX_X;
@@ -878,7 +955,43 @@ public final class VoxelOccupancyBuffer {
             VoxelOccupancy.invalidateSection(wx, wy, wz);
             olvidarHash(wx, wy, wz);       // [DELTA] S5-A3: su hash apuntado ya no vale (o_-)
         }
-        final int estadoRejilla = VoxelOccupancy.copySection32Estado(level, wx, wy, wz, SCRATCH);
+        // [DELTA] LUMINA PERF (2026-12-03) **LA REJILLA SE SIEMBRA DEL DISCO, Y SE VERIFICA DESPUES.**
+        //
+        // MEDIDO: barrer una seccion EN FRIO cuesta ~0,5 ms (4.096 lecturas de paleta + la
+        // clasificacion de opacidad por estado); leer su rejilla del disco cuesta una lectura de 1 KB.
+        // Al entrar al mundo se barren las 8.000 => ~4 s de CPU a empujones. Con la semilla, la
+        // primera vuelta lee el disco y la SIGUIENTE relee el mundo y compara (ver `pedirVerificacion`),
+        // asi que una rejilla vieja de la sesion anterior se corrige sola en una vuelta del barrido.
+        //
+        // OJO: sembrar NO llena la cache en RAM (`VoxelOccupancy.SECTIONS`) a proposito: la proxima
+        // vuelta TIENE que leer el mundo, que es la verificacion. Si se llenara, no se verificaria
+        // nunca. (x_x)
+        final int rslotSiembra = ringSlot(wx, wy, wz);
+        final int estadoRejilla;
+        final boolean sembrada;
+        if (!invalidateCache && !SEMBRADO[rslotSiembra] && SEMBRAR) {
+            int[] desdeDisco = GridCache.cargar(wx, wy, wz);
+            if (desdeDisco != null) {
+                System.arraycopy(desdeDisco, 0, SCRATCH, 0, SCRATCH.length);
+                estadoRejilla = VoxelOccupancy.REJILLA_DATO;
+                sembrada = true;
+                sembradas++;
+                GridCache.pedirVerificacion();
+                // Y a la cola de verificacion, para que la relectura no espere al round-robin.
+                if (verifCount < VERIF.length) {
+                    VERIF[(verifHead + verifCount) % VERIF.length] =
+                            rx + BOX_X * (rz + BOX_Z * ry);
+                    verifCount++;
+                }
+            } else {
+                estadoRejilla = VoxelOccupancy.copySection32Estado(level, wx, wy, wz, SCRATCH);
+                sembrada = false;
+            }
+        } else {
+            estadoRejilla = VoxelOccupancy.copySection32Estado(level, wx, wy, wz, SCRATCH);
+            sembrada = false;
+        }
+        SEMBRADO[rslotSiembra] = sembrada;      // la proxima vuelta del barrido sera la verificacion
         // [DELTA] LUMINA PERF (2026-12-02) **"FUERA DEL MUNDO" ES UN DATO, NO UNA DUDA.**
         //
         // MEDIDO en la entrada al mundo (02-12): `reintentosGrilla=489.557` en 30 s y 4-8 ms por
@@ -915,6 +1028,17 @@ public final class VoxelOccupancyBuffer {
         }
         STAGING.position(base);
         STAGING.put(SCRATCH);
+        // [DELTA] LUMINA PERF (2026-12-03): SI LA REJILLA SE LEYO DEL MUNDO, SE GUARDA.
+        //
+        // Solo cuando NO vino del disco (si vino, ya esta igual o la verificacion lo dira) y solo si
+        // cambio o es la primera vez de la sesion para ese slot: reescribir 8.000 ficheros por vuelta
+        // del barrido seria mover 8 MB cada 2 s para nada. La escritura va encolada y con tope de 4
+        // por frame (`GridCache.flush`). (o_-)
+        if (!sembrada && estadoRejilla == VoxelOccupancy.REJILLA_DATO
+                && (changed || !ESCRITA[rslotSiembra])) {
+            GridCache.guardar(wx, wy, wz, SCRATCH);
+            ESCRITA[rslotSiembra] = true;
+        }
         // [DELTA] P6 (2026-10-20): EL SELLO. Este slot del anillo tiene ahora la grilla de ESTA
         // seccion de mundo => el barrido no la tiene que volver a leer (hasta que la caja se mueva y
         // otra seccion le robe el slot).
@@ -1164,6 +1288,12 @@ public final class VoxelOccupancyBuffer {
         subidaPendiente = true;
         versionGrilla++;                              // [DELTA] LUMINA PERF: otro mundo, otra textura (o_-)
         rebuildCompleto = true;
+        // [DELTA] LUMINA PERF (2026-12-03): otro mundo. La semilla del disco y el "ya escrito" son
+        // estado de ESTE mundo: si se quedan, el primer barrido del mundo nuevo no sembraria ni
+        // guardaria nada (y la rejilla nueva no llegaria al disco nunca). (o_-)
+        java.util.Arrays.fill(SEMBRADO, false);
+        java.util.Arrays.fill(ESCRITA, false);
+        GridCache.reiniciarMundo();
     }
 
     /**
