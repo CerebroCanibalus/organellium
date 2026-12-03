@@ -318,6 +318,25 @@ public final class VoxelOccupancyBuffer {
     /** Cursor de la busqueda de secciones viejas (recorre las 256 posiciones de la caja). */
     private static int staleCursor;
 
+
+
+    /**
+     * [DELTA] LUMINA PERF (2026-12-03, corte 2): el techo de la recuperacion (las secciones que
+     * ACABAN de entrar en la caja).
+     *
+     * <p>Estaba en 64 y cada una cuesta ~0,5 ms en frio (paleta + clasificacion de opacidad) => 32 ms
+     * por frame, medido como `grilla` de 26-45 ms en 14 frames de la entrada. A 16 son ~8 ms. OJO con
+     * la leccion de S5-A2: por debajo de 8/frame el anillo tardaba tanto que el cache de disco se
+     * tiraba (`guardadas=1034, servidas=0`); con la rejilla en disco buena parte de la recuperacion
+     * ya es una semilla de 6 us, pero se deja en 16 para no repetir aquel experimento.
+     * `organellium.light.field.recoveryPerFrame`.</p>
+     */
+    private static final int RECUPERACION_POR_FRAME =
+            Math.max(4, team.visceral.organellium.glue.config.OrganelliumFlags.getInt(
+                    "organellium.light.field.recoveryPerFrame", 16));
+
+
+
     private static long uploads;
     private static long missingSections;
 
@@ -608,28 +627,21 @@ public final class VoxelOccupancyBuffer {
         int n = Math.max(1, Math.min(slotsPerFrame, SLOTS));
         int done = 0;
         if (rebuildCompleto) {
-            // [DELTA] P10b-2 (2026-11-18): EL MUNDO ES OTRO. Las 256 secciones, de golpe, en este
-            // frame. Despues de esto el staging describe el mundo NUEVO y los dos presupuestos
-            // incrementales (viejas + barrido) siguen como siempre.
+            // [DELTA] P10b-2 (2026-11-18): el mundo es otro.
             //
-            // [DELTA] LUMINA PERF (2026-12-03): **AQUI NO SE SIEMBRA DEL DISCO, Y SE APRENDIO A LA
-            // MALA.** Sembrar aqui es leer 8.000 ficheros dentro de UN frame: medido
-            // `rejilla[secciones=8000 pico=1250.51ms@8000]` (1,25 s de congelacion) en la primera
-            // corrida con el cache. En el rebuild las secciones casi no tienen chunk todavia (por eso
-            // el mundo se lee barato, ~14 ms), asi que el disco no aporta NADA y cuesta mil veces
-            // mas. La semilla se usa en el barrido con presupuesto, que es donde el barrido cuesta
-            // 0,5 ms por seccion. (x_x)
+            // [DELTA] LUMINA PERF (2026-12-03, corte 2) **AQUI NO SE BARRE EL MUNDO, Y SE MIDIO TRES
+            // VECES.** La historia: (1) las 8.000 de golpe eran `pico=32.19ms@8000` en UN frame;
+            // (2) sembrar del disco dentro de ese frame eran 1.250 ms; (3) repartirlo en 8 tramos de
+            // 1.024 dio **93-279 ms por frame** (`reparto-cold`), porque las secciones caras son las
+            // que YA tienen chunk: el reparto solo cambia en QUE frame se paga.
+            //
+            // La verdad que deja esto: el barrido NO hace falta al entrar. `reiniciarMundo` ya deja
+            // el staging a CERO, todos los sellos en `SELLO_INVALIDO` y los bits de validez
+            // apagados; la recuperacion (`RECUPERACION_POR_FRAME`) rellena la caja a 16 secciones por
+            // frame (~8 ms) segun van llegando los chunks. Lo unico que se pierde: la caja tarda ~8 s
+            // en estar entera, y hasta entonces el campo se ve como se ve (que es lo mismo que pasaba
+            // antes, solo que sin un frame de 32 ms ni tres de 90-280). (x_x)
             rebuildCompleto = false;
-            boolean antesSembrar = SEMBRAR;
-            SEMBRAR = false;
-            try {
-                for (int pos = 0; pos < SLOTS; pos++) {
-                    writeSlot(level, pos);
-                    done++;
-                }
-            } finally {
-                SEMBRAR = antesSembrar;
-            }
         }
         // [DELTA] P6 (2026-10-20): LAS SECCIONES VIEJAS PRIMERO (las que ENTRARON en la caja: su slot
         // del anillo tiene la grilla de la seccion que salio). Es lo que hace que la grilla (y por
@@ -646,7 +658,7 @@ public final class VoxelOccupancyBuffer {
         // peaje que `SectionEmitters.refreshStaleNow` ya declara y paga UNA vez por movimiento. En
         // regimen (nada viejo) esto sigue siendo n*2, exactamente como antes. (⌒‿⌒)
         int viejas = sinDatoFresco();
-        int presupuestoViejas = Math.max(n * 2, Math.min(viejas, 64));
+        int presupuestoViejas = Math.max(n * 2, Math.min(viejas, RECUPERACION_POR_FRAME));
         // [DELTA] LUMINA PERF (2026-12-01) **AQUI NO VA TECHO DE TIEMPO. MEDIDO Y DESCARTADO.**
         //
         // Se probo (t3-on) el mismo techo de 3 ms que si funciona en `SectionEmitters`, y el
