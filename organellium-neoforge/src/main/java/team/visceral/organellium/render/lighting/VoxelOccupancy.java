@@ -389,6 +389,28 @@ public final class VoxelOccupancy {
         if (sec == null || sec.hasOnlyAir()) {
             return EMPTY;
         }
+        // [DELTA] LUMINA PERF (2026-12-03) **LA SECCION UNIFORME CUESTA O(1), NO 4.096 LECTURAS.**
+        //
+        // MEDIDO en la partida del General (03-12): la rejilla costaba `pico=26-60 ms` con 4-7
+        // secciones (6-15 ms por seccion) y `grillaBuilds=19.504` en 7 min. La mayoria de esas
+        // secciones son UN SOLO ESTADO (piedra/deepslate bajo tierra, o aire): leer 4.096 bloques
+        // para escribir el mismo codigo 4.096 veces es trabajo tirado. Se detecta con la PALETA
+        // (`maybeHas(s != primero)` es O(paleta), 1-3 entradas) y se llena el long[] de golpe.
+        // Si la paleta tiene mas de un estado se cae al camino de siempre (nada se pierde). (^o^)
+        BlockState primero = sec.getBlockState(0, 0, 0);
+        if (!sec.getStates().maybeHas(s -> s != primero)) {
+            int codigo = codigoDe(primero, level, sx << 4, sy << 4, sz << 4);
+            if (codigo == NADA) {
+                return EMPTY;
+            }
+            long packed = 0L;
+            for (int i = 0; i < 32; i++) {
+                packed |= (long) codigo << (i * 2);
+            }
+            long[] uniforme = new long[LONGS_PER_SECTION];
+            java.util.Arrays.fill(uniforme, packed);
+            return uniforme;
+        }
         long[] out = new long[LONGS_PER_SECTION];
         boolean any = false;
         for (int y = 0; y < SIDE; y++) {

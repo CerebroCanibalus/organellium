@@ -335,6 +335,24 @@ public final class VoxelOccupancyBuffer {
             Math.max(4, team.visceral.organellium.glue.config.OrganelliumFlags.getInt(
                     "organellium.light.field.recoveryPerFrame", 16));
 
+    /**
+     * [DELTA] LUMINA PERF (2026-12-03, corte 3) **EL ARRANQUE SE BARRE CON TECHO DE TIEMPO, NO DE
+     * CUENTA, Y DESDE EL CENTRO.**
+     *
+     * <p>La historia de este numero, toda medida: (1) las 8.000 de golpe eran `pico=32,19 ms`; (2)
+     * repartirlas en 8 tramos de 1.024 dio 93-279 ms (las secciones caras son las que YA tienen
+     * chunk); (3) NO barrer y dejarlo a la recuperacion de 16/frame dio la partida del General:
+     * `sinGrillaHornado=13.715` y la luz de una antorcha 5-10 s tarde. El reparto por CUENTA no
+     * reparte el COSTE; el techo de TIEMPO si. Y se empieza por el CENTRO (la seccion del jugador y
+     * su 3x3x3), que es donde el jugador pone la antorcha. `organellium.light.field.rebuildMs`.</p>
+     */
+    private static final float REBUILD_MS =
+            Math.max(0.5f, team.visceral.organellium.glue.config.OrganelliumFlags.getFloat(
+                    "organellium.light.field.rebuildMs", 3.0f));
+
+    /** [DELTA] LUMINA PERF (2026-12-03): por donde va el `rebuildCompleto` (con vuelta desde el centro). */
+    private static int rebuildCursorGran;
+
 
 
     private static long uploads;
@@ -629,19 +647,29 @@ public final class VoxelOccupancyBuffer {
         if (rebuildCompleto) {
             // [DELTA] P10b-2 (2026-11-18): el mundo es otro.
             //
-            // [DELTA] LUMINA PERF (2026-12-03, corte 2) **AQUI NO SE BARRE EL MUNDO, Y SE MIDIO TRES
-            // VECES.** La historia: (1) las 8.000 de golpe eran `pico=32.19ms@8000` en UN frame;
-            // (2) sembrar del disco dentro de ese frame eran 1.250 ms; (3) repartirlo en 8 tramos de
-            // 1.024 dio **93-279 ms por frame** (`reparto-cold`), porque las secciones caras son las
-            // que YA tienen chunk: el reparto solo cambia en QUE frame se paga.
-            //
-            // La verdad que deja esto: el barrido NO hace falta al entrar. `reiniciarMundo` ya deja
-            // el staging a CERO, todos los sellos en `SELLO_INVALIDO` y los bits de validez
-            // apagados; la recuperacion (`RECUPERACION_POR_FRAME`) rellena la caja a 16 secciones por
-            // frame (~8 ms) segun van llegando los chunks. Lo unico que se pierde: la caja tarda ~8 s
-            // en estar entera, y hasta entonces el campo se ve como se ve (que es lo mismo que pasaba
-            // antes, solo que sin un frame de 32 ms ni tres de 90-280). (x_x)
-            rebuildCompleto = false;
+            // [DELTA] LUMINA PERF (2026-12-03, corte 3) **SE BARRE, PERO CON TECHO DE TIEMPO Y
+            // DESDE EL CENTRO.** Los tres intentos anteriores estan en el javadoc de `REBUILD_MS`:
+            // de golpe (32 ms), por cuenta (93-279 ms) y no barrer (la luz 5-10 s tarde). Este
+            // barre `REBUILD_MS` por frame empezando por la seccion del jugador y envolviendo con
+            // modulo, asi que el 3x3x3 de alrededor (donde se pone la antorcha) queda listo en los
+            // primeros frames y el resto de la caja se rellena sin un frame caro. Con el atajo de
+            // las secciones uniformes (O(1)) la mayoria de las 8.000 son casi gratis. (^o^)
+            long tRebuild = System.nanoTime();
+            long presupuestoRebuild = (long) (REBUILD_MS * 1_000_000.0f);
+            int centro = (BOX_X / 2) + BOX_X * ((BOX_Z / 2) + BOX_Z * (BOX_Y / 2));
+            while (rebuildCursorGran < SLOTS) {
+                int pos = (centro + rebuildCursorGran) % SLOTS;
+                rebuildCursorGran++;
+                writeSlot(level, pos);
+                done++;
+                if (System.nanoTime() - tRebuild > presupuestoRebuild) {
+                    break;
+                }
+            }
+            if (rebuildCursorGran >= SLOTS) {
+                rebuildCompleto = false;
+                rebuildCursorGran = 0;
+            }
         }
         // [DELTA] P6 (2026-10-20): LAS SECCIONES VIEJAS PRIMERO (las que ENTRARON en la caja: su slot
         // del anillo tiene la grilla de la seccion que salio). Es lo que hace que la grilla (y por
@@ -1342,6 +1370,7 @@ public final class VoxelOccupancyBuffer {
         subidaPendiente = true;
         versionGrilla++;                              // [DELTA] LUMINA PERF: otro mundo, otra textura (o_-)
         rebuildCompleto = true;
+        rebuildCursorGran = 0;
         // [DELTA] LUMINA PERF (2026-12-03): otro mundo. La semilla del disco y el "ya escrito" son
         // estado de ESTE mundo: si se quedan, el primer barrido del mundo nuevo no sembraria ni
         // guardaria nada (y la rejilla nueva no llegaria al disco nunca). (o_-)

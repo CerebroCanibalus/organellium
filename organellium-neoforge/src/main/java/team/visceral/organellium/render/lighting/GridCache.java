@@ -70,15 +70,19 @@ public final class GridCache {
     private static long verificar;
 
     /**
-     * [DELTA] LUMINA PERF (2026-12-03): EL INTERRUPTOR (`organellium.light.gridcache`, ON por defecto).
+     * [DELTA] LUMINA PERF (2026-12-03): EL INTERRUPTOR (`organellium.light.gridcache`, ahora OFF por
+     * defecto).
      *
-     * <p>Existe porque el cache es la unica pieza del dia que puede meter I/O dentro de un frame. Si
-     * una maquina con disco lento lo pasa mal, se apaga desde el archivo del motor y el barrido vuelve
-     * a leer el mundo (el juego no cambia de comportamiento, solo de tiempo). (o_-)</p>
+     * <p>MEDIDO en la partida del General (03-12): con el cache ON, `sembradas=39.211`,
+     * `guardadas=66.193` y `grillaBuilds=19.504` en 7 min: la semilla y su verificacion duplicaban el
+     * trabajo (sembrar + releer) y las escrituras se repitian cada vez que la caja se movia. Con el
+     * atajo de las secciones uniformes (`VoxelOccupancy.build`) leer el mundo ya es barato, asi que
+     * el cache no compensa. Se deja la pieza para el dia que haya un mundo con el disco caliente y se
+     * pueda medir; hoy el default es OFF y `organellium.light.gridcache=true` lo enciende. (o_-)</p>
      */
     private static final boolean ON =
             team.visceral.organellium.glue.config.OrganelliumFlags.getBoolean(
-                    "organellium.light.gridcache", true);
+                    "organellium.light.gridcache", false);
 
     private GridCache() {
     }

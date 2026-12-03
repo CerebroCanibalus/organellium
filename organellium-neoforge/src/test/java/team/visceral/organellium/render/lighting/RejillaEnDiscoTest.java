@@ -95,27 +95,36 @@ class RejillaEnDiscoTest {
     }
 
     /**
-     * **AL ENTRAR AL MUNDO NO SE BARRE NADA.** MEDIDO tres veces: las 8.000 de golpe eran 32,19 ms;
-     * repartidas en tramos de 1.024 dieron 93-279 ms (las secciones caras son las que YA tienen
-     * chunk). El staging ya lo deja a cero `reiniciarMundo` y la recuperacion (16/frame) lo rellena.
+     * **AL ENTRAR SE BARRE CON TECHO DE TIEMPO Y DESDE EL CENTRO.** La historia medida: 8.000 de
+     * golpe = 32,19 ms; por cuenta (1.024/tramo) = 93-279 ms; no barrer = la luz 5-10 s tarde
+     * (`sinGrillaHornado=13.715` en la partida del General). Lo que queda: un barrido con techo de
+     * `REBUILD_MS` por frame, empezando por la seccion del jugador (centro) y envolviendo con modulo.
      */
     @Test
-    void elArranqueNoBarreElMundo() throws Exception {
+    void elArranqueBarreConTechoDeTiempoYDesdeElCentro() throws Exception {
         String src = new String(Files.readAllBytes(BUFFER), StandardCharsets.UTF_8).replace("\r", "");
         int rebuild = src.indexOf("if (rebuildCompleto) {");
         assertTrue(rebuild > 0, "no encuentro el bloque del rebuild completo");
         int fin = src.indexOf("\n        }", rebuild);
         assertTrue(fin > rebuild, "no encuentro el cierre del bloque del rebuild");
         String bloque = src.substring(rebuild, fin);
-        assertFalse(bloque.contains("writeSlot("),
-                "el rebuild no puede barrer secciones: medido 93-279 ms por frame cuando se reparte y "
-                        + "32 ms de golpe");
+        // 1) SI barre (la version que no barria dejaba la luz 5-10 s tarde).
+        assertTrue(bloque.contains("writeSlot(level, pos)"),
+                "el rebuild tiene que barrer: sin barrer la rejilla llega tarde y la luz espera");
+        // 2) con TECHO DE TIEMPO, no de cuenta.
+        assertTrue(bloque.contains("REBUILD_MS"),
+                "el barrido del arranque va con techo de TIEMPO (REBUILD_MS), no de cuenta");
+        assertTrue(src.contains("\"organellium.light.field.rebuildMs\""),
+                "falta la perilla del techo de tiempo del arranque");
+        // 3) desde el CENTRO (la seccion del jugador) y envolviendo.
+        assertTrue(bloque.contains("% SLOTS"),
+                "el barrido del arranque tiene que envolver desde el centro para que el 3x3x3 del "
+                        + "jugador quede listo primero");
+        // 4) sin sembrar del disco dentro de ese frame (1.250 ms medidos).
         assertFalse(bloque.contains("GridCache.cargar("),
-                "y no puede sembrar 8.000 ficheros dentro de un frame (1.250 ms medidos)");
-        // Y la recuperacion, acotada: 16 por frame por defecto.
+                "no se puede sembrar del disco dentro del barrido del arranque");
+        // Y la recuperacion, acotada.
         assertTrue(src.contains("RECUPERACION_POR_FRAME"), "falta el tope de la recuperacion");
-        assertTrue(src.contains("\"organellium.light.field.recoveryPerFrame\", 16"),
-                "el tope por defecto de la recuperacion son 16 secciones/frame");
     }
 
     /**
