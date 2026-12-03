@@ -1896,14 +1896,16 @@ public static final int ATLAS_H_TOTAL = ATLAS_H;
     private static final boolean DIFERIR_ATRAS =
             !"false".equalsIgnoreCase(System.getProperty("organellium.light.field.diferirAtras", "true"));
     /**
-     * [DELTA] S5-D2b (2026-11-23): EL FRUSTUM EXACTO, OFF HASTA VALIDAR LA CONVENCION.
+     * [DELTA] S5-D2b (2026-11-23): EL FRUSTUM EXACTO.
      *
-     * <p>El cono trasero no cubre "detras de una pared delante". `FrustumCampo` si, con la MVP del
-     * frame. Pero la convencion de la matriz en `AFTER_SKY` hay que MEDIRLA con la corrida de giro
-     * antes de encenderlo: si el orden es otro, culla al reves y aparecen parches. (x_x)</p>
+     * <p>[DELTA] LUMINA PERF (2026-12-03): <b>ENCENDIDO POR DEFECTO.</b> Estaba apagado "hasta
+     * validar la convencion", pero nadie publicaba la matriz: el camino no existia y no habia nada
+     * que validar. Ahora la publica el feed cada frame desde la MISMA proyeccion que usa el terreno
+     * (`VRenderSystem.projectionMatrix` x model-view del evento), y el que decide es
+     * `valeHornearAhora`. Se puede apagar con {@code organellium.light.field.frustum=false}. (o_-)</p>
      */
     private static final boolean FRUSTUM_EXACTO =
-            "true".equalsIgnoreCase(System.getProperty("organellium.light.field.frustum", "false"));
+            !"false".equalsIgnoreCase(System.getProperty("organellium.light.field.frustum", "true"));
     /**
      * [DELTA] S5-B1 (2026-11-23): EL A/B DEL PRE-PASE DE VECINAS, EN CALIENTE.
      *
@@ -2740,16 +2742,20 @@ public static final int ATLAS_H_TOTAL = ATLAS_H;
                 int pzs = (int) Math.floor(camZ / 16.0);
                 // [DELTA] S5-V40: las escrituras sin chunk y sus reparaciones (ver `SectionEmitters`).
                 long[] dudas = SectionEmitters.dudasYReparaciones();
+                // [DELTA] LUMINA PERF (2026-12-03): huerfanas VISIBLES (debe ser 0) y omitidas por
+                // estar fuera de la vista (correctas: entran al girar). Una pasada, dos numeros. (o_-)
+                int[] huerf = diagnosticoHuerfanos();
                 Initializer.LOGGER.info("[OrganelliumField] emisores={} seccionesConEmisores={} "
                                 + "seccionesViejas={} tilesValidos={} hornados={} pendientes={} "
-                                + "apagados={} huerfanos={} rescatadas={} grillaRefrescos={} grillaCambios={} "
+                                + "apagados={} huerfanos={} fueraVista={} rescatadas={} omitidasVista={} "
+                                + "grillaRefrescos={} grillaCambios={} "
                                 + "grillaBuilds={} grillaEvic={} grillaBudget={} sinCertificado={} grillaFaltan={} "
                                 + "coalescidos={} neutros={} vuelcos={} descartados={} "
                                 + "splats={} dormidos={} splatSecciones={}/" + SLOTS + " blurTiles={}"
                                 + " reboteRestante={} mascaraCompleta[{}] "
                                 + "atlasEntero={} transiciones[hechas={} evitadas={}] sombrasVacias={} albedo={} cache={} bricks={} gi={} "
                                 + "horneadoMax={}@{}ms horneadoVentana={} presupuesto={}ms tarjeta={}ms/s "
-                                + "prioridad={} jugadorEnLaCaja=({},{},{}) validez={} diferidas={} "
+                                + "prioridad={} vista={}% jugadorEnLaCaja=({},{},{}) validez={} diferidas={} "
                                 + "sinEmisores={} esperaMax={} dudas={} reparadas={} "
                                 + "sinGrillaHornado={} datosTardios={} "
                                 // [DELTA] LUMINA (2026-12-01): el halo a ciegas y los dos contadores del
@@ -2765,7 +2771,7 @@ public static final int ATLAS_H_TOTAL = ATLAS_H;
                                 + EstadoSeccion.stats(),
                         SectionEmitters.totalInBox(), SectionEmitters.sectionsWithEmittersInBox(),
                         staleSections(), tilesValidos(), bakes, queueCount,
-                        invalidosEnCaja(), huerfanos(), rescatadas,
+                        invalidosEnCaja(), huerf[0], huerf[1], rescatadas, omitidasVista,
                         VoxelOccupancyBuffer.refreshCalls(), VoxelOccupancyBuffer.solidityChanges(),
                         VoxelOccupancy.builds(), VoxelOccupancy.evictions(),
                         VoxelOccupancy.budgetEfectivo(), VoxelOccupancyBuffer.certificadosSinDato(),
@@ -2801,6 +2807,7 @@ public static final int ATLAS_H_TOTAL = ATLAS_H;
                         bakesImp, String.format(java.util.Locale.ROOT, "%.1f", bakeMsActual),
                         String.format(java.util.Locale.ROOT, "%.2f", msSeccionGpu),
                         PRIORIDAD_CERCANIA ? "cerca" : "lifo",
+                        porcentajeVisible(),
                         pxs - VoxelOccupancyBuffer.originSx(),
                         pys - VoxelOccupancyBuffer.originSy(),
                         pzs - VoxelOccupancyBuffer.originSz(),
@@ -3593,6 +3600,17 @@ public static final int ATLAS_H_TOTAL = ATLAS_H;
                 // sonda en el bloque del jugador dio `maxTileLuma 0,51 -> 0,00` y `autoridad 0,8 ->
                 // 0,0` en un segundo. El comentario de `pushDirty` ya decia que esta capa no pasa
                 // por el diferido; el codigo hacia lo contrario. (x_x)
+                //
+                // [DELTA] LUMINA PERF (2026-12-03) **Y AHORA SI SE MIRA LA VISTA, PORQUE YA NO HACE
+                // FALTA HORNEARLA PARA NO VERLA NEGRA.** El "parche negro" de S5-V6 era de cuando el
+                // tile invalido se componia a NEGRO; desde R2 un tile sin dato entrega VANILLA
+                // (alfa 0 = "no lo se" => manda el lightmap de la malla). Asi que omitir una seccion
+                // que no se ve no deja hueco: deja vanilla, que es lo que ya habia. La seccion entra
+                // sola en cuanto la miras (el barrido de rescate la devuelve a la cola). (o_-)
+                if (!valeHornearAhora(wx, wy, wz)) {
+                    omitidasVista++;
+                    continue;
+                }
                 encolarDirecto(wx, wy, wz);
             }        }
         return n;
@@ -4810,6 +4828,78 @@ public static final int ATLAS_H_TOTAL = ATLAS_H;
         encolarDirecto(wx, wy, wz);
     }
 
+    /** [DELTA] LUMINA PERF (2026-12-03): secciones que la capa que ENTRA dejo sin hornear por vista. */
+    private static long omitidasVista;
+
+    /**
+     * [DELTA] LUMINA PERF (2026-12-03) **¿MERECE LA PENA HORNEAR ESTA SECCION AHORA?**
+     *
+     * <p>La pregunta del General, textual: "¿por que carajos bakeamos todas las luces de las cuevas
+     * cuando el jugador todavia ni puede verlas?". Tenia razon: la caja son 8.000 secciones de
+     * 320 bloques de alto y el horneado gastaba el presupuesto en cuevas que estan debajo, fuera del
+     * campo de vision. Medido en la sesion de las 14:28: `horneadoVentana=4111` en ~3 s (1.370
+     * secciones/s) rebajando una y otra vez lo mismo, mientras el jugador seguia viendo vanilla.</p>
+     *
+     * <p>ORDEN DE LA DECISION:</p>
+     * <ol>
+     *   <li><b>Cerca</b> (48 bloques): SIEMPRE. El suelo bajo los pies esta "detras" de la mirada y
+     *       es lo primero que se nota si su tile esta viejo.</li>
+     *   <li><b>Frustum exacto</b> ({@link FrustumCampo}, ya publicado por el feed): manda.</li>
+     *   <li>Sin frustum (arranque/menu), el <b>cono trasero</b> de D2, que es conservador.</li>
+     * </ol>
+     *
+     * <p>OMITIR ES SEGURO PORQUE UN TILE SIN DATO ENTREGA VANILLA (contrato de R2), no negro. Y no
+     * se pierde para siempre: {@link #rescatarHuerfanos()} la devuelve a la cola en cuanto pasa el
+     * test (girar la camara basta). (o_-)</p>
+     */
+    private static boolean valeHornearAhora(int sx, int sy, int sz) {
+        if (lookValida) {
+            double dx = sx * 16.0 + 8.0 - camFieldX;
+            double dy = sy * 16.0 + 8.0 - camFieldY;
+            double dz = sz * 16.0 + 8.0 - camFieldZ;
+            if (dx * dx + dy * dy + dz * dz <= CERCA_VISTA2) {
+                return true;
+            }
+        }
+        if (FrustumCampo.activo()) {
+            return FrustumCampo.visible(sx, sy, sz);
+        }
+        return !(DIFERIR_ATRAS && mirandoAtras(sx, sy, sz));
+    }
+
+    /** Radio (bloques) que se hornea aunque no se vea: el suelo bajo los pies. 3 secciones. */
+    private static final double CERCA_VISTA2 = 48.0 * 48.0;
+
+    /**
+     * [DELTA] LUMINA PERF (2026-12-03): **QUE TANTO DE LA CAJA SE VE, EN %** (muestra de 258 slots).
+     *
+     * <p>Es el numero que valida la CONVENCION de la matriz sin foto: un valor normal es 15-45 %;
+     * 0 % o 100 % significa que el frustum esta invertido o que no hay matriz, y entonces la
+     * omision por vista hay que apagarla (`organellium.light.field.frustum=false`). Coste: 258
+     * pruebas de AABB, una vez por ventana de telemetria (3 s). (x_x)</p>
+     */
+    static int porcentajeVisible() {
+        int ox = VoxelOccupancyBuffer.originSx();
+        if (ox == Integer.MIN_VALUE || !FrustumCampo.activo()) {
+            return -1;                     // sin caja o sin matriz: no hay numero que dar
+        }
+        int oy = VoxelOccupancyBuffer.originSy();
+        int oz = VoxelOccupancyBuffer.originSz();
+        int total = 0;
+        int visibles = 0;
+        for (int s = 0; s < SLOTS; s += 31) {
+            int bx = s % BOX_X;
+            int rest = s / BOX_X;
+            int bz = rest % BOX_Z;
+            int by = rest / BOX_Z;
+            total++;
+            if (FrustumCampo.visible(ox + bx, oy + by, oz + bz)) {
+                visibles++;
+            }
+        }
+        return total == 0 ? -1 : (100 * visibles) / total;
+    }
+
     /** [DELTA] S5-D2: la geometria del cono trasero con la camara del frame. (o_-) */
     private static boolean mirandoAtras(int wx, int wy, int wz) {
         if (!lookValida) {
@@ -5752,16 +5842,33 @@ public static final int ATLAS_H_TOTAL = ATLAS_H;
      * hornear (no estan en la cola y no estan sucias).
      *
      * <p>Este numero DEBE SER 0: si no lo es, hay zonas que quedaron apagadas PARA SIEMPRE (el
-     * "la luz desaparece y no vuelve" del General). Es el instrumento que demuestra el arreglo.
+     * "la luz desaparece y no vuelve" del General). Es el instrumento que demuestra el arreglo.</p>
+     *
+     * <p>[DELTA] LUMINA PERF (2026-12-03): **solo cuenta las que el jugador PUEDE VER.** Desde que
+     * el horneado se omite a proposito por estar fuera del frustum (ver `valeHornearAhora`), hay
+     * secciones "sin hornear y sin cola" que son CORRECTAS: las devuelve el rescate cuando las
+     * miras. Contarlas aqui convertiria el gate en ruido. Las que no se ven se cuentan aparte en
+     * {@link #diagnosticoHuerfanos()}[1] como `fueraVista`. (o_-)</p>
      */
     static int huerfanos() {
+        return diagnosticoHuerfanos()[0];
+    }
+
+    /**
+     * [DELTA] LUMINA PERF (2026-12-03): las dos mitades del contador, en UNA pasada.
+     *
+     * @return {huerfanas VISIBLES (debe ser 0), sin hornear omitidas por estar fuera de la vista
+     *         (correctas: el barrido de rescate las devuelve al girar)} (o_-)
+     */
+    static int[] diagnosticoHuerfanos() {
         int ox = VoxelOccupancyBuffer.originSx();
         int oy = VoxelOccupancyBuffer.originSy();
         int oz = VoxelOccupancyBuffer.originSz();
         if (ox == Integer.MIN_VALUE) {
-            return 0;
+            return new int[]{0, 0};
         }
-        int n = 0;
+        int visibles = 0;
+        int fuera = 0;
         synchronized (DIRTY_LOCK) {
             for (int bx = 0; bx < BOX_X; bx++) {
                 for (int by = 0; by < BOX_Y; by++) {
@@ -5773,12 +5880,16 @@ public static final int ATLAS_H_TOTAL = ATLAS_H;
                         if (BAKED[slot] || DIRTY[slot] || enCola(wx, wy, wz)) {
                             continue;
                         }
-                        n++;
+                        if (valeHornearAhora(wx, wy, wz)) {
+                            visibles++;
+                        } else {
+                            fuera++;
+                        }
                     }
                 }
             }
         }
-        return n;
+        return new int[]{visibles, fuera};
     }
 
     /**
@@ -5833,6 +5944,12 @@ public static final int ATLAS_H_TOTAL = ATLAS_H;
                 }
                 if (DEFERRED_MARCA[s]) {
                     continue;             // detras de la camara: se respeta el diferido
+                }
+                // [DELTA] LUMINA PERF (2026-12-03): y SOLO si el jugador PUEDE verla. Lo que quedo
+                // sin hornear por estar fuera del frustum entra aqui en cuanto giras la camara, que
+                // es exactamente el momento en que hace falta. (o_-)
+                if (!valeHornearAhora(wx, wy, wz)) {
+                    continue;
                 }
                 DIRTY[s] = true;
                 QUEUE[queueCount * 3] = wx;

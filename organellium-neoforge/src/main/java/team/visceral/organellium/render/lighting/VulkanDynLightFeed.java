@@ -84,6 +84,27 @@ public final class VulkanDynLightFeed {
             camZ = cam.z;
         }
 
+        // [DELTA] LUMINA PERF (2026-12-03): **EL VOLUMEN DE VISION DEL FRAME, PUBLICADO AQUI.**
+        //
+        // POR QUE AQUI: `AFTER_SKY` corre UNA vez por frame y trae la model-view del terreno; la
+        // proyeccion se toma del motor (`VRenderSystem.projectionMatrix`), que es la que GENERO el
+        // buffer de profundidad. Con la del evento el FOV sale de 5 grados (medido por el bloom,
+        // landmine 206). Sin esto `FrustumCampo.activo` era false SIEMPRE y la puerta "no hornear
+        // lo que no se ve" no existia. (x_x)
+        try {
+            java.nio.FloatBuffer pf = net.vulkanmod.vulkan.VRenderSystem.projectionMatrix.buffer
+                    .asFloatBuffer();
+            pf.position(0);
+            org.joml.Matrix4f proj = new org.joml.Matrix4f();
+            proj.set(pf);
+            org.joml.Matrix4f mvp = new org.joml.Matrix4f(proj).mul(event.getModelViewMatrix());
+            FrustumCampo.actualizar(mvp, camX, camY, camZ);
+        } catch (Throwable t) {
+            // Una matriz que no se puede leer no puede tumbar el frame: sin frustum se hornea todo,
+            // que es el defecto seguro (parches nunca, trabajo de mas si).
+            FrustumCampo.limpiar();
+        }
+
         // [DELTA] L1 (2026-10-19): la grilla de ocupacion -> GPU (refresco incremental + subida), y
         // con el flag de sonda, el compute que la LEE y compara el checksum. Va en el MISMO hook que
         // el feed de luz dinamica porque ya esta resuelto: una vez por frame, antes del terreno.
