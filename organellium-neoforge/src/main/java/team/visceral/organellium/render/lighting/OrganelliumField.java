@@ -2135,6 +2135,8 @@ public static final int ATLAS_H_TOTAL = ATLAS_H;
      * rehornear algo que ya esta bien. (o_-)</p>
      */
     private static long neutros;
+    /** [DELTA] LUMINA PERF (2026-12-03): instrumento temporal, cambios de luz filtrados/notados. (x_x) */
+    private static long diagCambios;
     // [DELTA] S5-V43 (2026-11-24) **EL CAMBIO ACUMULADO SE VUELCA O SE PIERDE.**
     //
     // MEDIDO en la escena `estres`: la mitad de las secciones quedaba con el tile NEGRO
@@ -2869,9 +2871,29 @@ public static final int ATLAS_H_TOTAL = ATLAS_H;
             return;
         }
         net.minecraft.world.level.block.state.BlockState viejo = level.getBlockState(pos);
+        boolean esEmisor = viejo.getLightEmission() > 0 || nuevo.getLightEmission() > 0;
         if (laLuzNoCambia(viejo, nuevo, level, pos)) {
             neutros++;
+            // [DELTA] LUMINA PERF (2026-12-03) **INSTRUMENTO TEMPORAL: POR QUE UN CAMBIO DE LUZ SE FILTRA.**
+            //
+            // El General dice "solo la LAVA es inmediata cuando la pongo; antorchas y linternas
+            // tardan". El latido del campo es 0 frames, asi que o el cambio NO llega a `noteBlockChange`
+            // (probado aqui) o llega con `viejo == nuevo` porque el CLIENTE ya aplico su prediccion
+            // antes de que el servidor confirme. Con este log se distingue de un vistazo: si sale
+            // `[filtro-luz] viejo=torch nuevo=torch`, es la prediccion y hay que enganchar el camino
+            // del cliente; si NO sale nada, el cambio llego como `viejo=air nuevo=torch` y se noto
+            // bien (entonces lo lento es la malla). (x_x)
+            if (esEmisor && diagCambios < 400) {
+                diagCambios++;
+                Initializer.LOGGER.info("[filtro-luz] viejo={} nuevo={} mismo={} neutros={}",
+                        viejo.getBlock(), nuevo.getBlock(), viejo == nuevo, neutros);
+            }
             return;                       // la luz ya es la que va a quedar: no hay nada que rehornear
+        }
+        if (esEmisor && diagCambios < 400) {
+            diagCambios++;
+            Initializer.LOGGER.info("[nota-luz] viejo={} nuevo={} emision={}->{}",
+                    viejo.getBlock(), nuevo.getBlock(), viejo.getLightEmission(), nuevo.getLightEmission());
         }
         noteBlockChange(pos.getX(), pos.getY(), pos.getZ());
     }
