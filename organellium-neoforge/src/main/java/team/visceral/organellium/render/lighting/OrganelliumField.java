@@ -3122,9 +3122,32 @@ public static final int ATLAS_H_TOTAL = ATLAS_H;
                                 // Por VECINO: fuera de la rejilla `SectionGrid` hace floorMod y
                                 // marcaria otra seccion (rebuild inutil justo cuando la cola esta
                                 // llena). (o_-)
-                                if (cl.getChunkSource().hasChunk(sx + dx, sz + dz)) {
-                                    wr.setSectionDirty(sx + dx, sy + dy, sz + dz, true);
+                                if (!cl.getChunkSource().hasChunk(sx + dx, sz + dz)) {
+                                    continue;
                                 }
+                                // [DELTA] LUMINA PERF (2026-12-03) **SOLO LA SECCION DEL BLOQUE VA
+                                // AL CARRIL DEL JUGADOR; LOS VECINOS, A LA COLA NORMAL.**
+                                //
+                                // MEDIDO (reporte del General: "los bloques que yo pongo tardan
+                                // mucho en bakearse, pero la lava que se mueve naturalmente no").
+                                // El LATIDO del campo es 0 frames (24 de 24 cambios, max 2), asi que
+                                // lo que tarda es el RE-MALLADO: `[rebuild] ... jugador=1
+                                // ms_media=6167` = una seccion espero 6 SEGUNDOS en la cola. Y casi
+                                // todo lo que hay en esa cola era `jugador=` porque CADA cambio de
+                                // bloque marcaba 27 secciones con prioridad de jugador (3x3x3). El
+                                // carril del jugador se llenaba con 26 vecinos por bloque y el
+                                // bloque que el jugador acaba de poner esperaba detras de ellos.
+                                //
+                                // Los vecinos NO necesitan prioridad: para una antorcha su GEOMETRIA
+                                // no cambia (no ocluye caras) y su lightmap de vanilla queda tapado
+                                // por nuestro campo (que cubre el mismo radio). La lava se ve rapida
+                                // justo por esto: sus cambios de nivel salen `neutros` y no marcan
+                                // ninguna seccion. Ahora el carril del jugador lleva UNA seccion por
+                                // bloque puesto, no 27, y la cola normal absorbe el resto. Si un
+                                // bloque SOLIDO tapa caras, la rejilla de vanilla ya ensucia a los
+                                // vecinos por `setBlocksDirty` (LevelRendererMixin:233). (x_x)
+                                boolean centro = dx == 0 && dy == 0 && dz == 0;
+                                wr.setSectionDirty(sx + dx, sy + dy, sz + dz, centro);
                             }
                         }
                     }
