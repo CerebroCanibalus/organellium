@@ -46,12 +46,15 @@ class DepthEdgeAATest {
     }
 
     @Test
-    void backendGateDefaultsToGl() {
-        // Con backend != vulkan la feature degrada a no-op aunque el flag este ON.
+    void backendGateDefaultsToVulkan() {
+        // [DELTA] 2026-12-03: el DEFAULT del backend es VULKAN (decision de producto 2026-11-15).
+        // Antes cada lector escribia su propio default y dos de ellos decian "vulkan" mientras seis
+        // decian "gl": en produccion el cliente corria el camino GL con el feed de luz de Vulkan
+        // encendido y moria con `Renderer.INSTANCE is null`. Ahora todos leen Backend.esVulkan().
         String previous = System.getProperty("organellium.render.backend");
         try {
             System.clearProperty("organellium.render.backend");
-            assertFalse(DepthEdgeAA.backendVulkan(), "default del flag backend = gl");
+            assertTrue(DepthEdgeAA.backendVulkan(), "default del flag backend = vulkan");
 
             System.setProperty("organellium.render.backend", "vulkan");
             assertTrue(DepthEdgeAA.backendVulkan());

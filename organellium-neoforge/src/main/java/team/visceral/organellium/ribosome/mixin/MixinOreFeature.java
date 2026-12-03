@@ -65,7 +65,13 @@ public abstract class MixinOreFeature {
             double d0, double d1, double d2, double d3, double d4, double d5,
             int k, int l, int i1, int j1, int k1,
             CallbackInfoReturnable<Boolean> cir) {
-        if (!RibosomeEngine.oreRustEnabled() || !OreRustBridge.eligible(config)) {
+        // [DELTA] 2026-12-03: OreRustBridge tambien es preview (FFM de Java 21). Se pregunta
+        // primero por la CARGA de la clase, sin definirla, para que un JVM sin --enable-preview
+        // caiga al camino CPU en vez de romper la generacion. (o_-)
+        if (!RibosomeEngine.oreRustEnabled()
+                || !team.visceral.organellium.common.util.PreviewFfm
+                        .disponible("team.visceral.organellium.ribosome.OreRustBridge")
+                || !OreRustBridge.eligible(config)) {
             return;
         }
         if (RibosomeStats.ENABLED) {

@@ -1,6 +1,7 @@
 // [DELTA] Organellium (2026-08-28) - Module: neoforge
 package team.visceral.organellium.mixin;
 
+import team.visceral.organellium.common.util.Backend;
 import net.neoforged.fml.ModLoadingIssue;
 import team.visceral.organellium.OrganelliumPreLaunch;
 import net.neoforged.api.distmarker.Dist;
@@ -98,7 +99,7 @@ public class MixinPlugin implements IMixinConfigPlugin {
         // log: con gl se ve "gl" aqui y en vulkanmod.mixins.json; el flag nunca-llegado y el
         // no-efecto quedan distinguibles (leccion de los 23 flags).
         this.logger.info("[VulkanBackend] organellium.render.backend={} (con vulkan se apagan los mixins del camino GL)",
-                System.getProperty("organellium.render.backend", "gl"));
+                Backend.actual());
 
         this.logger.info("Loaded configuration file for " + MODNAME + ": {} options available, {} override(s) found",
                 this.config.getOptionCount(), this.config.getOptionOverrideCount());
@@ -623,7 +624,7 @@ public class MixinPlugin implements IMixinConfigPlugin {
      * organellium.render.backend, default gl = status quo).
      */
     private static boolean isVulkanBackend() {
-        return "vulkan".equalsIgnoreCase(System.getProperty("organellium.render.backend", "gl"));
+        return "vulkan".equalsIgnoreCase(Backend.actual());
     }
 
     private static boolean isGlPathMixin(Path classPath, Path rootPath) {

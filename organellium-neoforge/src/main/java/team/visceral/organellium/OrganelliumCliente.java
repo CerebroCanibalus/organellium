@@ -24,6 +24,7 @@
 // construir el mod y solo las registra en el cliente). Asi el servidor nunca la carga. (o_O)
 package team.visceral.organellium;
 
+import team.visceral.organellium.common.util.Backend;
 import net.neoforged.api.distmarker.Dist;
 import net.neoforged.bus.api.IEventBus;
 import net.neoforged.bus.api.SubscribeEvent;
@@ -103,7 +104,7 @@ public final class OrganelliumCliente {
         // Su @Mod("vulkanmod") se elimino al vendorizar (net/vulkanmod/Initializer [DELTA]):
         // aca se le pasa NUESTRO bus/container para que registre sus listeners (CIT/fusion
         // model loaders, compat bootstrap, settings screen). Con gl = no se carga ni se toca.
-        if ("vulkan".equalsIgnoreCase(System.getProperty("organellium.render.backend", "gl"))) {
+        if (Backend.esVulkan()) {
             LOGGER.info("[VulkanBackend] backend=vulkan -> bootstrap net.vulkanmod.Initializer");
             // [DELTA] LUMINA PERF (2026-12-02): LA CAJA AL COMPILADOR, ANTES DE QUE NAZCA EL RENDERER.
             // El include GLSL ya no lleva el numero escrito: lo recibe como `#define` (ver

@@ -160,7 +160,7 @@ public final class PlaneEdgeAA {
     }
 
     public static boolean backendVulkan() {
-        return "vulkan".equalsIgnoreCase(System.getProperty("organellium.render.backend", "gl"));
+        return "vulkan".equalsIgnoreCase(System.getProperty("organellium.render.backend", "vulkan"));
     }
 
     /**

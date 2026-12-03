@@ -56,6 +56,16 @@ dependencies {
     implementation("org.lwjgl:lwjgl-vulkan:3.3.3")
     implementation("org.lwjgl:lwjgl-shaderc:3.3.3")
     implementation("org.lwjgl:lwjgl-vma:3.3.3")
+    // [DELTA] 2026-12-03 (CRASH DEL PLAYTEST): ESTOS BINDINGS TIENEN QUE VIAJAR DENTRO DEL JAR.
+    // NeoForge 1.21.1 NO trae lwjgl-vulkan/shaderc/vma en su version json (el `implementation` de
+    // arriba solo los pone en el classpath de DEV). En produccion el cliente moria con
+    // `NoClassDefFoundError: org/lwjgl/vulkan/VkBufferMemoryBarrier` al construir el mod
+    // (AutomaticEventSubscriber escanea las firmas de los @EventBusSubscriber). JarJar los deja
+    // como nested jars: FML los registra como gamelibrary y quedan en el classpath. Las natives
+    // (.dll de shaderc/vma) NO van aqui: se descomprimen dentro del jar mas abajo (ver nota). (o_o)
+    jarJar("org.lwjgl:lwjgl-vulkan:3.3.3")
+    jarJar("org.lwjgl:lwjgl-shaderc:3.3.3")
+    jarJar("org.lwjgl:lwjgl-vma:3.3.3")
     // ModDevGradle: los runs usan legacyClasspath generado de additionalRuntimeClasspath
     // (NO hereda de runtimeClasspath). Sin esta l??????????????????????????????????????????nea, NoClassDefFoundError en runtime.
     // Declarada DESPU??????????????????????????????????????????????????????S del bloque neoForge: la configuraci??????????????????????????????????????????n la crea el plugin lazy.
@@ -2479,6 +2489,46 @@ systemProperty("organellium.vertigo.minQueue", providers.systemProperty("organel
     }
 }
 
+// [DELTA] 2026-12-03 CRASH DEL PLAYTEST: EL JAR NO LLEVABA LAS CLASES DE LOS SUBPROYECTOS.
+// En DEV, `neoForge.mods { sourceSet(...) }` pone cytoplasm/engine/api en el classpath y todo
+// arranca; en PRODUCCION el jar empaquetaba SOLO `organellium-neoforge`, asi que el primer uso
+// de una clase de esos modulos (`OrganelliumWorkarounds.init()` -> `cytoplasm.Workarounds`)
+// moria con NoClassDefFoundError y el cliente salia con codigo 1 SIN crash-report ni stack en
+// el log. Medido en el .minecraft del General (03-12 16:15): ultima linea =
+// "[Organellium-GraphicsAdapterProbe] Found graphics card" y nada mas. Los tres modulos se
+// empaquetan en el MISMO jar (no son mods aparte: no tienen neoforge.mods.toml).
+//
+// OJO AL COMO: se leen los `sourceSets` de los subproyectos, y con `org.gradle.configureondemand=true`
+// un subproyecto solo se evalua cuando se pide: hay que forzarlo ANTES con `evaluationDependsOn`
+// (si no, "Project#afterEvaluate cannot be executed in the current context" al resolver dentro de
+// la tarea, o "languageVersion is final" al tocarlo antes de que su script lo fije). (x_x)
+evaluationDependsOn(":cytoplasm")
+evaluationDependsOn(":organellium-engine")
+evaluationDependsOn(":organellium-api")
+// LAS NATIVES DE LWJGL NO SE ANIDAN COMO JAR: se descomprimen DENTRO del jar.
+// Anidarlas como jarJar con el MISMO group:artifact que su jar de clases hace que FML se quede
+// con una sola de las dos y el modulo de natives no encuentre a su padre:
+// "Module org.lwjgl.vma not found, required by org.lwjgl.vma.natives" (medido 03-12 16:29).
+// LWJGL extrae sus .dll del CLASSPATH en la ruta `windows/x64/org/lwjgl/<mod>/<dll>`, asi que
+// basta con que esos ficheros esten en el jar. (o_o)
+val nativesLWJGL: Configuration by configurations.creating {
+    isCanBeConsumed = false
+    isCanBeResolved = true
+    isTransitive = false
+}
+dependencies {
+    nativesLWJGL("org.lwjgl:lwjgl-shaderc:3.3.3:natives-windows")
+    nativesLWJGL("org.lwjgl:lwjgl-vma:3.3.3:natives-windows")
+}
+tasks.named<org.gradle.jvm.tasks.Jar>("jar") {
+    duplicatesStrategy = DuplicatesStrategy.EXCLUDE
+    from(project(":cytoplasm").sourceSets["main"].output)
+    from(project(":organellium-engine").sourceSets["main"].output)
+    from(project(":organellium-api").sourceSets["main"].output)
+    from(nativesLWJGL.map { zipTree(it) }) {
+        exclude("META-INF/**")
+    }
+}
 tasks.processResources {
     val modVersion: String = project.version.toString()
 

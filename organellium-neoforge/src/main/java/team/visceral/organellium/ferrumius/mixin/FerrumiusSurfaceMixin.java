@@ -20,8 +20,8 @@ import org.spongepowered.asm.mixin.Shadow;
 import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
+import team.visceral.organellium.common.util.PreviewFfm;
 import team.visceral.organellium.ferrumius.FerrumiusConfig;
-import team.visceral.organellium.ferrumius.FerrumiusFFM;
 import team.visceral.organellium.ferrumius.FerrumiusSurfaceEngine;
 
 /**
@@ -83,7 +83,12 @@ public abstract class FerrumiusSurfaceMixin {
         SurfaceRules.RuleSource ruleSource,
         CallbackInfo ci
     ) {
-        if (!FerrumiusConfig.ENABLED || !FerrumiusFFM.isLoaded()) {
+        // [DELTA] 2026-12-03: la sonda NO carga FerrumiusFFM (clase preview). Antes, con
+        // ferrumius.enabled=true y el JVM sin --enable-preview, `FerrumiusFFM.isLoaded()`
+        // lanzaba UnsupportedClassVersionError y se llevaba por delante la generacion del
+        // chunk. Sin preview = vanilla, sin drama. (o_-)
+        if (!FerrumiusConfig.ENABLED
+                || !PreviewFfm.disponible("team.visceral.organellium.ferrumius.FerrumiusFFM")) {
             return; // vanilla
         }
 

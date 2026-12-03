@@ -1,6 +1,7 @@
 // [DELTA] S4-decies-septies (2026-11-22) - Module: neoforge
 package team.visceral.organellium.render.lighting;
 
+import team.visceral.organellium.common.util.Backend;
 import com.mojang.blaze3d.systems.RenderSystem;
 import net.minecraft.client.Minecraft;
 import net.minecraft.world.phys.Vec3;
@@ -98,7 +99,7 @@ public final class OrganelliumBloom {
 
     /** Backend efectivo (mismo lector que el resto de la casa: el `-D` manda, luego el archivo). */
     private static final boolean VULKAN =
-            "vulkan".equalsIgnoreCase(System.getProperty("organellium.render.backend", "vulkan"));
+            Backend.esVulkan();
 
     // LOS VALORES EFECTIVOS, LEIDOS UNA VEZ: EngineAutoConfig lee el fichero ENTERO por llamada y
     // esto se consulta por frame (un readAllLines por frame no se negocia). (o_-)

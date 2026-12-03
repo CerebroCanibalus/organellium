@@ -30,6 +30,7 @@
 // LEEN.
 package team.visceral.organellium.render.fog;
 
+import team.visceral.organellium.common.util.Backend;
 import team.visceral.organellium.Organellium;
 
 /**
@@ -290,8 +291,7 @@ public final class Niebla {
 
     /** El backend efectivo (el mismo patron que `VulkanDynLightFeed`). */
     private static boolean backendVulkan() {
-        return "vulkan".equalsIgnoreCase(
-                System.getProperty("organellium.render.backend", "gl"));
+        return Backend.esVulkan();
     }
 
     /** La sonda esta encendida? (F0) */

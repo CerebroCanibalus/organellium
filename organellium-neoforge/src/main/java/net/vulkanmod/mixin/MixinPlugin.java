@@ -27,7 +27,7 @@ public class MixinPlugin implements IMixinConfigPlugin {
         // nunca llega, se ve "gl" aca Y en el MixinPlugin de organellium.
         org.apache.logging.log4j.LogManager.getLogger("Volcanic").info(
                 "[VulkanBackend] vulkanmod.mixins.json cargado con organellium.render.backend={} (con gl estos mixins NO aplican)",
-                System.getProperty("organellium.render.backend", "gl"));
+                System.getProperty("organellium.render.backend", "vulkan"));
     }
 
     @Override
@@ -40,7 +40,7 @@ public class MixinPlugin implements IMixinConfigPlugin {
         // [DELTA] M2 (2026-10-12): kill-switch de backend. Default "gl" = NINGUN mixin de
         // Volcanic aplica (status quo intacto). Solo con organellium.render.backend=vulkan
         // el renderer reemplazante toma el control de las rutas vanilla de render.
-        if (!"vulkan".equalsIgnoreCase(System.getProperty("organellium.render.backend", "gl"))) {
+        if (!"vulkan".equalsIgnoreCase(System.getProperty("organellium.render.backend", "vulkan"))) {
             return false;
         }
 

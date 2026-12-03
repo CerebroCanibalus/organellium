@@ -1,6 +1,7 @@
 // [DELTA] L2-Vulkan: feed por frame de la luz dinamica al UBO del backend VULKAN.
 package team.visceral.organellium.render.lighting;
 
+import team.visceral.organellium.common.util.Backend;
 import net.minecraft.client.Minecraft;
 import net.neoforged.api.distmarker.Dist;
 import net.neoforged.bus.api.SubscribeEvent;
@@ -43,7 +44,7 @@ public final class VulkanDynLightFeed {
 
     /** Backend efectivo (flag de sesion, ya reenviado en build.gradle.kts). Default vulkan. */
     private static final boolean VULKAN =
-            "vulkan".equalsIgnoreCase(System.getProperty("organellium.render.backend", "vulkan"));
+            Backend.esVulkan();
 
     /** Traza one-shot: sin esto, "llego el uniform" y "nunca llego" se ven igual en el log. */
     private static boolean tracedActive;
