@@ -613,7 +613,13 @@ public class RenderSection {
 
         this.playerChanged = playerChanged || this.dirty && this.playerChanged;
         this.dirty = true;
-        WorldRenderer.getInstance().scheduleGraphUpdate();
+        // [DELTA] LUMINA PERF (2026-12-03): el renderer clasico puede no existir si el camino
+        // activo es Organellium (`OrganelliumWorldRenderer`). Sin la guarda, marcar una seccion
+        // desde el camino nuevo reventaba con NPE. (o_-)
+        WorldRenderer worldRenderer = WorldRenderer.getInstance();
+        if (worldRenderer != null) {
+            worldRenderer.scheduleGraphUpdate();
+        }
     }
 
     /** [DELTA] (2026-10-29) Paso 6: cuando se marco sucia sin haber sido atendida. (μ_μ) */

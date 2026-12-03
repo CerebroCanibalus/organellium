@@ -2991,6 +2991,36 @@ public static final int ATLAS_H_TOTAL = ATLAS_H;
                     // para el shader hasta el siguiente barrido (~1 s).
                     SectionEmitters.writeSlot(level, VoxelOccupancyBuffer.ringSlot(sx, sy, sz), sx, sy, sz);
                 }
+                // [DELTA] LUMINA PERF (2026-12-03) **LA SECCION TOCADA, MARCADA COMO DEL JUGADOR.**
+                //
+                // MEDIDO: el campo apaga la luz en 0 frames, pero el lightmap de la MALLA sigue
+                // pintado hasta que su subida sale de la cola (`[rebuild] p50=6835 ms` con
+                // `pendientes=1211`). `SectionGraph.PLAYER_FIRST` y el carril de `TaskDispatcher`
+                // miran `RenderSection.isDirtyFromPlayer()`, y ese flag solo lo pone
+                // `WorldRenderer.setSectionDirty(..., true)`. Se marca AQUI y no en el mixin porque
+                // este bucle ya deduplica por seccion (`doneSections`): un `fill` de 20.000 bloques
+                // marca 27 secciones una vez, no 540.000. Corre en el tick del campo (hilo de
+                // render). (o_-)
+                // Solo el camino CLASICO: es el que alimenta `TaskDispatcher`, `PLAYER_FIRST` y el
+                // carril de subidas (los logs `[rebuild]`/`[pipe]` son suyos). El camino de
+                // Organellium/Cauce (`[Cauce] n=2..8` por ventana) es otro motor y no pasa por
+                // `RenderSection.isDirtyFromPlayer()`. (o_-)
+                net.vulkanmod.render.chunk.WorldRenderer wr =
+                        net.vulkanmod.render.chunk.WorldRenderer.getInstance();
+                if (wr != null && level instanceof net.minecraft.client.multiplayer.ClientLevel cl) {
+                    for (int dy = -1; dy <= 1; dy++) {
+                        for (int dz = -1; dz <= 1; dz++) {
+                            for (int dx = -1; dx <= 1; dx++) {
+                                // Por VECINO: fuera de la rejilla `SectionGrid` hace floorMod y
+                                // marcaria otra seccion (rebuild inutil justo cuando la cola esta
+                                // llena). (o_-)
+                                if (cl.getChunkSource().hasChunk(sx + dx, sz + dz)) {
+                                    wr.setSectionDirty(sx + dx, sy + dy, sz + dz, true);
+                                }
+                            }
+                        }
+                    }
+                }
                 // (3) EL CAMPO: la seccion cambiada y su halo. `markDirtyAroundWorld` los empuja del
                 // mas lejos al mas cerca => la seccion cambiada se hornea PRIMERO (en este frame).
                 markDirtyAroundWorld(sx, sy, sz);

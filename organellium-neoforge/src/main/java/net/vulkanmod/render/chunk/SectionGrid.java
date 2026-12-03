@@ -263,6 +263,12 @@ public class SectionGrid {
         int j = Math.floorMod(sectionY - this.level.getMinSection(), this.gridHeight);
         int k = Math.floorMod(sectionZ, this.gridWidth);
         RenderSection renderSection = this.sections[this.getChunkIndex(i, j, k)];
+        // [DELTA] LUMINA PERF (2026-12-03): una seccion FUERA de la rejilla hace floorMod y cae en
+        // otro slot; si ese slot esta vacio, `setDirty` reventaba con NPE. La guarda la necesita
+        // cualquier llamador que marque por COORDENADA DE MUNDO (el hook de cambio de bloque). (o_-)
+        if (renderSection == null) {
+            return;
+        }
         renderSection.setDirty(playerChanged);
     }
 
