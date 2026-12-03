@@ -38,11 +38,22 @@ class GlintLightTest {
     @Test
     void elJugadorYLasEntidadesSuelenLaLuz() throws Exception {
         String dyn = leer(buscar("DynLightSource.java"));
-        assertTrue(dyn.contains("GlintLight.tieneBrillo(mc.player)"),
+        assertTrue(dyn.contains("GlintLight.nivel(mc.player)"),
                 "el JUGADOR tiene que emitir: su camino va aparte porque el bucle de entidades lo salta");
         assertTrue(dyn.contains("ent instanceof LivingEntity livGlint")
-                        && dyn.contains("GlintLight.tieneBrillo(livGlint)"),
+                        && dyn.contains("GlintLight.nivel(livGlint)"),
                 "y las ENTIDADES (mobs, aldeanos, otros jugadores) tambien");
+    }
+
+    @Test
+    void laIntensidadEscalaConLasPiezas() throws Exception {
+        String glint = leer(buscar("GlintLight.java"));
+        assertTrue(glint.contains("public static float nivel(int piezas)"),
+                "la intensidad es una funcion del numero de piezas, no un nivel fijo");
+        assertTrue(glint.contains("Math.min(10.0f"),
+                "con tope, para que un set completo no compita con una antorcha");
+        assertTrue(glint.contains("public static int piezasBrillo(LivingEntity liv)"),
+                "se cuenta el numero de piezas con brillo (manos + 4 de armadura)");
     }
 
     @Test

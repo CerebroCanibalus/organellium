@@ -428,11 +428,14 @@ public final class DynLightSource {
         // para que el charco no salga de los pies. El color lo pone el glint del resourcepack
         // (`GlintLight.color()`). Se ofrece UN candidato por jugador aunque lleve varias piezas: la
         // luz es del PORTADOR, no de cada casco. (^o^)
-        if (GlintLight.ACTIVO && GlintLight.tieneBrillo(mc.player)) {
-            float[] gc = GlintLight.color();
-            DynLightCandidates.offer(mc.player.getX(), mc.player.getEyeY(), mc.player.getZ(),
-                    (GlintLight.NIVEL / 15.0f) * GAIN, gc[0], gc[1], gc[2], radius,
-                    cam.x, cam.y, cam.z, (float) look.x, (float) look.y, (float) look.z);
+        if (GlintLight.ACTIVO) {
+            float glintNivel = GlintLight.nivel(mc.player);
+            if (glintNivel > 0.0f) {
+                float[] gc = GlintLight.color();
+                DynLightCandidates.offer(mc.player.getX(), mc.player.getEyeY(), mc.player.getZ(),
+                        (glintNivel / 15.0f) * GAIN, gc[0], gc[1], gc[2], radius,
+                        cam.x, cam.y, cam.z, (float) look.x, (float) look.y, (float) look.z);
+            }
         }
 
         // [DELTA] LUMINA (2026-10-21): LAS FUENTES TRANSITORIAS (las EXPLOSIONES: el General las
@@ -493,12 +496,14 @@ public final class DynLightSource {
                 // en la MISMA altura `ey` del cuerpo. Sirve para mobs, aldeanos y OTROS jugadores del
                 // multijugador (todos son `LivingEntity`). Un item TIRADO no entra: lo que el usuario
                 // pidio es "llevar" armaduras o armas. (^-^)
-                if (GlintLight.ACTIVO && ent instanceof LivingEntity livGlint
-                        && GlintLight.tieneBrillo(livGlint)) {
-                    float[] gc = GlintLight.color();
-                    DynLightCandidates.offer(ent.getX(), ey, ent.getZ(),
-                            (GlintLight.NIVEL / 15.0f) * GAIN, gc[0], gc[1], gc[2], radius,
-                            cam.x, cam.y, cam.z, (float) look.x, (float) look.y, (float) look.z);
+                if (GlintLight.ACTIVO && ent instanceof LivingEntity livGlint) {
+                    float glintNivel = GlintLight.nivel(livGlint);
+                    if (glintNivel > 0.0f) {
+                        float[] gc = GlintLight.color();
+                        DynLightCandidates.offer(ent.getX(), ey, ent.getZ(),
+                                (glintNivel / 15.0f) * GAIN, gc[0], gc[1], gc[2], radius,
+                                cam.x, cam.y, cam.z, (float) look.x, (float) look.y, (float) look.z);
+                    }
                 }
                 // Un mob ARDIENDO emite aunque no lleve nada: sin esto, el fuego no ilumina. (^o^)
                 if (ent.isOnFire()) {

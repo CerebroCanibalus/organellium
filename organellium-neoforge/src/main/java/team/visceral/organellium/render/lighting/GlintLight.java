@@ -46,11 +46,60 @@ public final class GlintLight {
             System.getProperty("organellium.render.dynamicLight.glint", "true"));
 
     /**
-     * Nivel (0..15) de emision de una armadura/arma encantada. NO es una linterna: es un brillo, asi
-     * que va por debajo de una antorcha (15) y a la altura del Warden (6..9). 9 se ve sin comerse el
-     * sitio de una fuente de verdad en el top-K. (o_-)
+     * [DELTA] LUMINA PERF (2026-12-03): **NIVEL (0..15) SEGUN CUANTAS PIEZAS LLEVAN BRILLO.**
+     *
+     * <p>El General: "la luz es demasiado intensa y no escala; deberia empezar muy sutil y con set
+     * completo + un objeto ya ser mas notable". Antes era un NIVEL fijo (9) diera igual una bota o
+     * un set entero. Ahora la intensidad es una rampa por numero de piezas con brillo (manos + las
+     * cuatro de armadura, 0..6): una pieza = 1 (casi nada), set completo + arma (5) = 9 (se nota),
+     * y tope 10 para no competir con una antorcha de verdad. (^o^)</p>
      */
-    public static final float NIVEL = 9.0f;
+    public static float nivel(int piezas) {
+        if (piezas <= 0) {
+            return 0.0f;
+        }
+        return Math.min(10.0f, 1.0f + (piezas - 1) * 2.0f);
+    }
+
+    /** Equivalente a {@code nivel(piezasBrillo(liv))}, para no escribir las dos llamadas. (o_-) */
+    public static float nivel(LivingEntity liv) {
+        return nivel(piezasBrillo(liv));
+    }
+
+    /**
+     * Cuantas piezas con BRILLO lleva puestas/empunadas (manos + las cuatro de armadura). Es lo que
+     * escala la luz. (^-^)
+     */
+    public static int piezasBrillo(LivingEntity liv) {
+        if (liv == null) {
+            return 0;
+        }
+        int n = 0;
+        if (liv.getMainHandItem().hasFoil()) {
+            n++;
+        }
+        if (liv.getOffhandItem().hasFoil()) {
+            n++;
+        }
+        if (liv.getItemBySlot(EquipmentSlot.HEAD).hasFoil()) {
+            n++;
+        }
+        if (liv.getItemBySlot(EquipmentSlot.CHEST).hasFoil()) {
+            n++;
+        }
+        if (liv.getItemBySlot(EquipmentSlot.LEGS).hasFoil()) {
+            n++;
+        }
+        if (liv.getItemBySlot(EquipmentSlot.FEET).hasFoil()) {
+            n++;
+        }
+        return n;
+    }
+
+    /** ¿Lleva puesto o empunado algo con el BRILLO del encantamiento? (equivale a nivel &gt; 0). (o_-) */
+    public static boolean tieneBrillo(LivingEntity liv) {
+        return piezasBrillo(liv) > 0;
+    }
 
     // [DELTA] LUMINA PERF: las TRES texturas del glint de 1.21.1 (item, entidad y armadura). Las que
     // el pack no traiga se saltan; con que exista una ya hay color. (o_-)
@@ -83,24 +132,6 @@ public final class GlintLight {
             color = c;
         }
         return c;
-    }
-
-    /**
-     * ¿Esta entidad lleva puesto o empunado algo con el BRILLO del encantamiento? Se miran las DOS
-     * manos y las CUATRO piezas de armadura: es lo que el General pidio ("armaduras o armas").
-     * (^-^)
-     */
-    public static boolean tieneBrillo(LivingEntity liv) {
-        if (liv == null) {
-            return false;
-        }
-        if (liv.getMainHandItem().hasFoil() || liv.getOffhandItem().hasFoil()) {
-            return true;
-        }
-        return liv.getItemBySlot(EquipmentSlot.HEAD).hasFoil()
-                || liv.getItemBySlot(EquipmentSlot.CHEST).hasFoil()
-                || liv.getItemBySlot(EquipmentSlot.LEGS).hasFoil()
-                || liv.getItemBySlot(EquipmentSlot.FEET).hasFoil();
     }
 
     /**
