@@ -66,7 +66,8 @@ public class BufferUploaderM {
 
             if (isFlatGuiDraw(shaderName, parameters)) {
                 configureFlatGuiDrawState();
-            } else if (isOrthographicProjection() && isFlatGuiFormat(parameters.format())) {
+            } else if (isOrthographicProjection() && isFlatGuiFormat(parameters.format())
+                    && !isGlintShader(shaderName)) {
                 VRenderSystem.disableDepthTest();
                 VRenderSystem.depthMask(false);
                 VRenderSystem.disableCull();
@@ -119,6 +120,21 @@ public class BufferUploaderM {
     private static boolean isFlatGuiFormat(com.mojang.blaze3d.vertex.VertexFormat format) {
         return com.mojang.blaze3d.vertex.DefaultVertexFormat.POSITION_TEX.equals(format)
                 || com.mojang.blaze3d.vertex.DefaultVertexFormat.POSITION_TEX_COLOR.equals(format);
+    }
+
+    /**
+     * [DELTA] LUMINA PERF (2026-12-03) **EL GLINT NO ES UN DIBUJO GUI PLANO: SE ENMASCARA CON DEPTH.**
+     *
+     * <p>El glint del encantamiento usa {@code RenderType.glint()} con formato {@code POSITION_TEX} y
+     * {@code EQUAL_DEPTH_TEST}: el quad entero se dibuja, pero el test de profundidad solo deja pasar
+     * los pixeles donde el ITEM escribio profundidad (su sprite opaco) =&gt; el brillo queda recortado
+     * a la silueta del ítem. La rama de "ortografico + POSITION_TEX" de arriba le APAGABA la
+     * profundidad, y entonces el glint tapaba la celda entera con un cuadrado solido (medido con foto:
+     * la espada encantada salia sobre un bloque morado lleno). Excluyendo los shaders de glint, el
+     * {@code EQUAL} del RenderType manda y el brillo vuelve a ceñirse al sprite. (^_^)</p>
+     */
+    private static boolean isGlintShader(String shaderName) {
+        return shaderName != null && shaderName.contains("glint");
     }
 
     private static boolean isFlatGuiShader(String shaderName) {
