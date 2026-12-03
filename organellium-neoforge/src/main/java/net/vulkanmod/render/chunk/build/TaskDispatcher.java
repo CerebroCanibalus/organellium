@@ -24,6 +24,21 @@ import java.util.concurrent.locks.LockSupport;
 public class TaskDispatcher {
     private static final int MAX_PENDING_COMPILE_RESULTS = 128;
     private final Queue<CompileResult> compileResults = Queues.newLinkedBlockingDeque();
+
+    // [DELTA] LUMINA PERF (2026-12-03) **EL CARRIL DEL JUGADOR.**
+    //
+    // MEDIDO en la partida del General: al quitar una antorcha la luz del campo se apaga en 0
+    // frames (`[OrganelliumField] ... horneado en 0 frame(s)`) pero la malla vieja sigue pintando
+    // su lightmap y tarda en irse. El `[rebuild]` daba `p50=6835 ms` y en los picos la cola de
+    // subidas tenia `pendientes=1211..1634`: el resultado del bloque que toco el jugador entraba
+    // DETRAS de toda la cola de carga del mundo y se drenaba a ~200/s (deadline de 3 ms por
+    // frame) => 6-8 s. El mesher ya prioriza el ENCOLADO (`PLAYER_FIRST`); lo que faltaba era
+    // priorizar la SUBIDA, que es el otro extremo de la tuberia. (o_-)
+    private final Queue<CompileResult> playerResults = Queues.newConcurrentLinkedQueue();
+
+    /** Tope del carril del jugador: un `fill` toca muchas secciones y no puede crecer sin freno. (o_-) */
+    private static final int MAX_PLAYER_RESULTS = 512;
+
     public final ThreadBuilderPack fixedBuffers;
 
     private volatile boolean stopThreads;
@@ -215,7 +230,7 @@ public class TaskDispatcher {
         boolean flag = false;
         int uploadsThisFrame = 0;
         int maxUploadsPerFrame = this.getMaxUploadsPerFrame();
-        int pendingUploads = this.compileResults.size();
+        int pendingUploads = this.compileResults.size() + this.playerResults.size();
         long uploadStartNanos = System.nanoTime();
         long uploadTimeBudgetNanos = Initializer.CONFIG.adaptiveChunkUploads
                 ? AdaptiveChunkUploadBudget.uploadTimeBudgetNanos(pendingUploads)
@@ -226,7 +241,7 @@ public class TaskDispatcher {
         ChunkBuildStats.noteBudgets(maxUploadsPerFrame, pendingUploads,
                 AdaptiveChunkUploadBudget.lastRebuildBudget(), AdaptiveChunkUploadBudget.lastFrameMs());
 
-        while(uploadsThisFrame < maxUploadsPerFrame && (result = this.compileResults.poll()) != null) {
+        while(uploadsThisFrame < maxUploadsPerFrame && (result = this.pollResult()) != null) {
             flag = true;
             doSectionUpdate(result);
             uploadsThisFrame++;
@@ -242,8 +257,19 @@ public class TaskDispatcher {
     private int getMaxUploadsPerFrame() {
         int configuredUploads = Initializer.CONFIG.chunkUploadsPerFrame;
         return Initializer.CONFIG.adaptiveChunkUploads
-                ? AdaptiveChunkUploadBudget.chooseBudget(configuredUploads, this.compileResults.size())
+                ? AdaptiveChunkUploadBudget.chooseBudget(configuredUploads,
+                        this.compileResults.size() + this.playerResults.size())
                 : clampMaxUploadsPerFrame(configuredUploads);
+    }
+
+    /**
+     * [DELTA] LUMINA PERF (2026-12-03): el carril del jugador se vacia ANTES que la cola normal.
+     * Con la cola de carga del mundo llena (1.200+ subidas) el cambio del jugador entraba detras
+     * y tardaba 6-8 s en verse. (o_-)
+     */
+    private CompileResult pollResult() {
+        CompileResult result = this.playerResults.poll();
+        return result != null ? result : this.compileResults.poll();
     }
 
     public static int clampMaxUploadsPerFrame(int uploadsPerFrame) {
@@ -251,6 +277,13 @@ public class TaskDispatcher {
     }
 
     public void scheduleSectionUpdate(CompileResult compileResult) {
+        // [DELTA] LUMINA PERF (2026-12-03): el resultado de una seccion que toco el jugador va al
+        // carril prioritario y NO espera a que baje la cola normal (ver `playerResults`). (o_-)
+        if (compileResult.fromPlayer && this.playerResults.size() < MAX_PLAYER_RESULTS) {
+            this.playerResults.add(compileResult);
+            return;
+        }
+
         while (!this.stopThreads && this.compileResults.size() >= MAX_PENDING_COMPILE_RESULTS) {
             LockSupport.parkNanos(1_000_000L);
         }
@@ -334,12 +367,13 @@ public class TaskDispatcher {
 
     public boolean isIdle() {
         VkBuildLanes lanes = this.lanes;
+        boolean colasVacias = this.compileResults.isEmpty() && this.playerResults.isEmpty();
 
         if (lanes != null) {
-            return lanes.isIdle() && this.compileResults.isEmpty();
+            return lanes.isIdle() && colasVacias;
         }
 
-        return this.threads != null && this.idleThreads == this.threads.length && this.compileResults.isEmpty();
+        return this.threads != null && this.idleThreads == this.threads.length && colasVacias;
     }
 
     public void clearBatchQueue() {
@@ -361,17 +395,22 @@ public class TaskDispatcher {
         while ((compileResult = this.compileResults.poll()) != null) {
             compileResult.releaseBuffers();
         }
+
+        while ((compileResult = this.playerResults.poll()) != null) {
+            compileResult.releaseBuffers();
+        }
     }
 
     public String getStats() {
         VkBuildLanes lanes = this.lanes;
+        int subidas = this.compileResults.size() + this.playerResults.size();
 
         if (lanes != null) {
-            return String.format("iT: %d Ts: %d uQ: %d (lanes)", lanes.workers(), lanes.inFlight(), this.compileResults.size());
+            return String.format("iT: %d Ts: %d uQ: %d (lanes)", lanes.workers(), lanes.inFlight(), subidas);
         }
 
         int taskCount = highPriorityTasks.size() + lowPriorityTasks.size();
-        return String.format("iT: %d Ts: %d uQ: %d", this.idleThreads, taskCount, this.compileResults.size());
+        return String.format("iT: %d Ts: %d uQ: %d", this.idleThreads, taskCount, subidas);
     }
 
     public BuilderResources[] getResourcesArray() {
