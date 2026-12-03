@@ -132,8 +132,15 @@ public final class OrganelliumFieldCache {
      * las sirve tal cual, asi que sin subir la version un mundo ya visitado sigue viendo tiles
      * VIEJOS aunque el codigo este arreglado: es la landmine 169 con otro traje, y explica el
      * "al reabrir el mundo las luces siguen mal". (x_x)</p>
+     *
+     * <p>[DELTA] LUMINA PERF (2026-12-03) <b>LA VERSION SUBE A 9: EL ALFA DEL ATLAS CAMBIO DE
+     * SIGNIFICADO.</b> En la 8 el alfa era el NIVEL (0..255 escalado); desde el fix de la luz
+     * estatica es la COBERTURA (255 = la muestra se horneo). Un tile de la version 8 tiene alfa 0
+     * en toda muestra sin luz, o sea que la composicion le daria cobertura 0 y volveria a mandar
+     * vanilla (la MALLA, lenta). Sin subir la version, un mundo ya visitado sigue exactamente
+     * igual aunque el codigo este bien: es el mismo defecto que la 8. (x_x)</p>
      */
-    private static final int VERSION = 8;
+    private static final int VERSION = 9;
     private static final int HEADER_BYTES = 20;
     private static final int ENTRY_BYTES = 20;        // secY(4) + hash(8) + offset(4) + len(4)
 
