@@ -301,6 +301,18 @@ public final class VoxelOccupancyProbe {
         if (!VoxelOccupancy.ENABLED || cb == null) {
             return;
         }
+        // [DELTA] LUMINA PERF (2026-12-02) **EL INTERRUPTOR DEL CAMPO TAMBIEN APAGA ESTO.**
+        //
+        // MEDIDO al medir el tiron de entrar al mundo: con `organellium.light.field=false` (y con el
+        // motor apagado por archivo) el log seguia publicando `grilla=2.9 emisores=1.9` — 4-5 ms por
+        // frame en el arranque y ~1-2 ms en regimen — porque estos dos barridos viven aqui y solo
+        // miraban `VoxelOccupancy.ENABLED`, que es OTRO interruptor. O sea que el kill-switch del
+        // campo no apagaba la mitad de su coste, y el brazo "OFF" de cualquier A/B seguia pagando
+        // LUMINA (landmine 264: un interruptor que no apaga no es un interruptor). Con el campo
+        // apagado nadie consume ni la rejilla ni los emisores (el horneado y el splat no corren). (x_x)
+        if (!OrganelliumField.ENABLED) {
+            return;
+        }
         Minecraft mc = Minecraft.getInstance();
         if (mc.level == null || mc.player == null) {
             return;

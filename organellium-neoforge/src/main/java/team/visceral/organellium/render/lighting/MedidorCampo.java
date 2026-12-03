@@ -112,6 +112,28 @@ public final class MedidorCampo {
     private static final float[] MEDIA = new float[N];
     private static final java.lang.StringBuilder SB = new java.lang.StringBuilder(320);
 
+    /**
+     * [DELTA] LUMINA PERF (2026-12-02) <b>EL TIRON, FRAME A FRAME (`organellium.sonda.tirones`).</b>
+     *
+     * <p><b>POR QUE HACE FALTA OTRO INSTRUMENTO</b>: la linea `[campo]` es una ventana de 3 s, y
+     * ademas DESCARTA el primer frame cuando entre frames pasa mas de un segundo ("una pausa no es un
+     * frame de juego"). El tiron de ENTRAR AL MUNDO es exactamente eso: un frame larguisimo detras de
+     * una pausa larga, asi que el `max` de `[campo]` no lo ve nunca (y por eso el 119 ms del 24-11 se
+     * midio con otra cosa).</p>
+     *
+     * <p>Aqui se publica CADA frame que pase del umbral, con las piezas de ese frame y la parte que no
+     * es nuestra (`resto = dt - LUMINA`), que es lo que dice si el tiron es de LUMINA o del mesher, de
+     * los chunks o del propio arranque. Es un flag porque en un arranque normal salen decenas:
+     * {@code organellium.sonda.tirones=25} (ms; 0 = apagado, el default). (x_x)</p>
+     */
+    private static final float TIRON_MS =
+            team.visceral.organellium.glue.config.OrganelliumFlags.getFloat(
+                    "organellium.sonda.tirones", 0.0f);
+    /** Tope de lineas por sesion: un arranque con el umbral bajo puede tirar cientos. (o_-) */
+    private static final int TIRON_LINEAS = 200;
+    private static long tirones;
+    private static long tironesCallados;
+
     private MedidorCampo() {
     }
 
@@ -147,9 +169,24 @@ public final class MedidorCampo {
      */
     public static void frame() {
         long ahora = System.nanoTime();
+        if (ventana == 0L) {
+            // [DELTA] LUMINA PERF (2026-12-02): la PRIMERA ventana nacia en 0 (el origen de los
+            // tiempos) y su linea publicaba "46505.5s": un instrumento que miente en la primera linea
+            // ensena a no creerse las demas. (x_x)
+            ventana = ahora;
+        }
         long total = 0L;
         for (int i = 0; i < N; i++) {
             total += ACUM[i];
+        }
+        // [DELTA] LUMINA PERF (2026-12-02): EL TIRON SE MIDE ANTES DEL DESCARTE POR PAUSA.
+        // El frame de "entrar al mundo" llega justo despues de un hueco de segundos: si se midiera
+        // despues del `if` de abajo, seria justo el que se tira a la basura. (x_x)
+        if (TIRON_MS > 0f && inicioAnterior != 0L) {
+            long dtNs = ahora - inicioAnterior;
+            if (dtNs >= (long) (TIRON_MS * 1_000_000f)) {
+                logTiron(dtNs, total);
+            }
         }
         if (inicioAnterior != 0L && (ahora - inicioAnterior) > 1_000_000_000L) {
             // Una pausa (menu, sin foco, carga) no es un frame de juego: la ventana se reinicia.
@@ -186,8 +223,7 @@ public final class MedidorCampo {
     }
 
     /** Una ventana nueva (arranque, pausa o `reiniciar`). (o_-) */
-    private static void reiniciarVentana(long ahora) {
-        ventana = ahora;
+    private static void reiniciarVentana(long ahora) {        ventana = ahora;
         frames = 0;
         rebasados = 0;
         peorMs = 0f;
@@ -207,6 +243,59 @@ public final class MedidorCampo {
         reiniciarVentana(ahora);
         java.util.Arrays.fill(ACUM, 0L);
         java.util.Arrays.fill(PEOR, 0L);
+    }
+
+    /**
+     * [DELTA] LUMINA PERF (2026-12-02): una linea por frame lento, con el reparto de ESE frame.
+     *
+     * <p>`dt` es el periodo entre este frame y el anterior (lo que siente el jugador), `LUMINA` la
+     * suma de nuestras piezas y `resto` la diferencia: si `resto` se lleva casi todo, el tiron NO es
+     * del campo y perseguirlo aqui seria tiempo perdido (landmine 80 y la leccion del 24-11).</p>
+     */
+    private static void logTiron(long dtNs, long totalNs) {
+        tirones++;
+        if (tirones > TIRON_LINEAS) {
+            tironesCallados++;
+            if (tironesCallados == 1L) {
+                net.vulkanmod.Initializer.LOGGER.info("[tiron] tope de {} lineas alcanzado; "
+                        + "el resto se cuenta en silencio", TIRON_LINEAS);
+            }
+            return;
+        }
+        net.vulkanmod.Initializer.LOGGER.info(formatearTiron(tirones, dtNs, ACUM, OrganelliumField.pending(),
+                dtNs > 1_000_000_000L));
+    }
+
+    /**
+     * [DELTA] LUMINA PERF (2026-12-02): la linea del tiron, como funcion PURA (para el gate).
+     *
+     * <p>El contrato que fija: `LUMINA` es la suma de las piezas del frame, `resto` es `dt - LUMINA`
+     * (lo que NO es nuestro) y una pieza por debajo de 0,05 ms no se nombra. Si algun dia alguien
+     * cambia `resto` por otra cosa, el numero que dice "no es del campo" deja de valer y la puerta lo
+     * ve. (o_-)</p>
+     */
+    static String formatearTiron(long n, long dtNs, long[] piezas, int pendientes, boolean pausa) {
+        long total = 0L;
+        for (int i = 0; i < N; i++) {
+            total += piezas[i];
+        }
+        StringBuilder sb = new StringBuilder(200);
+        sb.append(String.format(java.util.Locale.ROOT, "[tiron] #%d dt=%.1f ms | LUMINA=%.1f ms",
+                n, dtNs / 1_000_000.0, total / 1_000_000.0));
+        for (int i = 0; i < N; i++) {
+            float v = piezas[i] / 1_000_000.0f;
+            if (v >= 0.05f) {
+                sb.append(String.format(java.util.Locale.ROOT, " %s=%.1f", NOMBRE[i], v));
+            }
+        }
+        sb.append(String.format(java.util.Locale.ROOT, " | resto=%.1f | pendientes=%d | pausa=%s",
+                (dtNs - total) / 1_000_000.0, pendientes, pausa ? "si" : "no"));
+        return sb.toString();
+    }
+
+    /** Cuantos tirones se han publicado (telemetria de las corridas). (o_-) */
+    public static long tirones() {
+        return tirones;
     }
 
     private static void publicar(long ahora) {
