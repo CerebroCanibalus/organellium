@@ -1,4 +1,4 @@
-<img src="src/main/resources/icon.png" width="128">
+<img src="src/main/assets/logo_detail-export.png" width="128">
 
 # Organellium
 
