@@ -8,6 +8,8 @@ The goal of Organellium is to push the rendering pipeline further: cool visuals,
 
 As well as serving as a performance suite for your modpacks, to say, a modernized OptiFine. 
 
+Join the Discord for feedback and community playtests! https://discord.gg/24qqsYCJXj
+
 ## UNFINISHED REPOSITORY BECAUSE REDDITORS WANTED THIS SHIT OPEN ALREADY OKAY OKAY
 
 ⠀⣏⡱ ⣏⡉ ⣏⡱ ⡇ ⣎⣱   ⡷⢾ ⢇⡸
