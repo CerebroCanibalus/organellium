@@ -79,6 +79,17 @@ public final class ScreenshotCapture {
             LOGGER.warn("[Shot] no se pudo crear {}: la captura va a fallar", shots.getAbsolutePath());
         }
 
+        // [DELTA] (2026-11-01) LA NIEBLA: la foto se difiere al pase (landmine 74: la captura de
+        // aqui sale ANTES del clear pre-mano => su PNG NO tiene la niebla; ni la del modo de
+        // depuracion). Con el pase activo se difiere y la tira el pase, justo despues de escribir
+        // => el PNG es "lo que la niebla pinto". Sin niebla (o sin nivel) el camino de siempre.
+        if (mc.level != null && team.visceral.organellium.render.fog.Niebla.pasActivo()
+                && CapturaFase.pedir(safe)) {
+            LOGGER.info("[Shot] {} => capture DESPUES de la niebla ({}), la tira el pase",
+                    safe, resolve(safe).getAbsolutePath());
+            return;
+        }
+
         Screenshot.grab(dir, safe + ".png", mc.getMainRenderTarget(),
                 msg -> LOGGER.info("[Shot] callback: {}", msg.getString()));
         LOGGER.info("[Shot] {} => {}", safe, resolve(safe).getAbsolutePath());

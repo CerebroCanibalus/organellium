@@ -31,7 +31,17 @@ public abstract class Options {
     public static String shaderNav = null;
     public static String shaderCat = null;
     public static Runnable shaderNavRebuild = null;
-    public static Runnable otherPageRebuild = null;
+
+    /**
+     * [DELTA] (2026-11-15) EL NOMBRE DE LA PAGINA DE LOS SHADERS, DE UN SOLO SITIO.
+     *
+     * <p>La pantalla localiza esa pagina POR NOMBRE ({@code pageIndexByName}) para repintarla
+     * cuando el jugador entra o sale del submenu de un pack. El nombre lo pone
+     * {@code OrganelliumVendorMenu}, y antes la pantalla buscaba el del VENDOR por su cuenta: en
+     * ingles coincidian ("Shaders" == "Shaders") y funcionaba POR CASUALIDAD; en cuanto la pagina
+     * se llama distinto (otro idioma), el clic en el pack no hacia NADA y no avisaba. (x_x)</p>
+     */
+    public static String shaderPageName = "vulkanmod.options.pages.shaders";
 
     private static boolean otherOptsBuilt = false;
     private static Option<VsrPreset> vsrPresetOpt;
@@ -516,14 +526,21 @@ public abstract class Options {
                                             }
                                         },
                                         () -> net.vulkanmod.render.aa.AaOptions.normalize(config.aaLevel))
-                                        .setTranslator(value -> Component.literal(net.vulkanmod.render.aa.AaOptions.label(value)))
+                                        // [DELTA] (2026-11-15) LOS TEXTOS SALEN DEL IDIOMA, NO DEL
+                                        // CODIGO: `AaOptions.label()`/`description()` devolvian
+                                        // literales en castellano, asi que un jugador en ingles (o
+                                        // en cualquier otro idioma) leia castellano. Ahora son
+                                        // claves: `vulkanmod.options.aa.label.N` y
+                                        // `vulkanmod.options.aa.description.N`. (^o^)
+                                        .setTranslator(value -> Component.translatable(
+                                                net.vulkanmod.render.aa.AaOptions.labelKey(value)))
                                         // [DELTA 2026-10-14] Tooltip POR VALOR: cada nivel explica
                                         // su tecnica, como funciona y su costo. El menu ya lo
                                         // soporta (Option.setTooltip(Function) + getTooltip()
                                         // aplicado al valor ACTUAL), antes se compartia un texto
                                         // generico para los 4 niveles.
-                                        .setTooltip(value -> Component.literal(
-                                                net.vulkanmod.render.aa.AaOptions.description(value)))
+                                        .setTooltip(value -> Component.translatable(
+                                                net.vulkanmod.render.aa.AaOptions.descriptionKey(value)))
                         })
         };
     }
@@ -616,10 +633,7 @@ public abstract class Options {
                 () -> VsrPreset.current(config))
                 .setTranslator(value -> Component.translatable(value.translationKey))
                 .setTooltip(Component.translatable("vulkanmod.options.vsrPreset.tooltip"))
-                .setImpact(PerformanceImpact.HIGH)
-                .setOnChange(() -> {
-                    if (otherPageRebuild != null) otherPageRebuild.run();
-                });
+                .setImpact(PerformanceImpact.HIGH);
 
         vsrScaleOpt = new RangeOption(Component.translatable("vulkanmod.options.renderScale"),
                 RenderScale.MIN, RenderScale.MAX, RenderScale.STEP,
@@ -647,6 +661,18 @@ public abstract class Options {
                 value -> config.vsrSharpness = value / 100.0f,
                 () -> Math.round(config.vsrSharpness * 100.0f));
         vsrSharpnessOpt.setTooltip(Component.translatable("vulkanmod.options.vsrSharpness.tooltip"));
+
+        // [DELTA] (2026-11-15) LA RESOLUCION Y EL ENFOQUE SE VEN SIEMPRE, EN GRIS SALVO
+        // "Personalizado". Antes la LISTA se rehacia al ciclar el preset (las dos filas aparecian y
+        // desaparecian), y eso obligaba a reconstruir la PAGINA entera: en cuanto el reescalado
+        // comparte hoja con las opciones de ventana, reconstruirla tiraba los cambios pendientes de
+        // las demas. Un bloque FIJO con dos filas en gris dice lo mismo y no pierde nada. (o_-)
+        vsrScaleOpt.setActivationFn(() -> activeVsrPreset().isCustom());
+        vsrSharpnessOpt.setActivationFn(() -> activeVsrPreset().isCustom());
+        vsrPresetOpt.setOnChange(() -> {
+            vsrScaleOpt.updateActiveState();
+            vsrSharpnessOpt.updateActiveState();
+        });
 
         frameQueueOpt = new RangeOption(Component.translatable("vulkanmod.options.frameQueue"),
                 2, 5, 1,
@@ -678,19 +704,22 @@ public abstract class Options {
     public static OptionBlock[] getOtherOpts() {
         buildOtherOptionsIfNeeded();
 
-        List<Option<?>> vsrOptions = new ArrayList<>();
-        vsrOptions.add(vsrPresetOpt);
-        vsrOptions.add(vsrBackendOpt);
-
-        if (activeVsrPreset().isCustom()) {
-            vsrOptions.add(vsrScaleOpt);
-            vsrOptions.add(vsrSharpnessOpt);
-        }
-
+        // [DELTA] (2026-11-15) CUATRO BLOQUES CON NOMBRE PROPIO, NO DOS CAJONES.
+        //
+        // Antes el segundo bloque era un cajon sin titulo ("") con la cola de frames, las
+        // animaciones de textura y el selector de dispositivo dentro, y quien lo consumia tenia que
+        // SACAR cada opcion por INDICE (`other[1].options()[2]`). Mover una fila rompia
+        // silenciosamente la pagina de otro. Ahora cada tema es su bloque y se cita por lo que es.
+        // (o_O)
         return new OptionBlock[]{
                 new OptionBlock(Component.translatable("vulkanmod.options.category.vsr").getString(),
-                        vsrOptions.toArray(new Option<?>[0])),
-                new OptionBlock("", new Option[]{ frameQueueOpt, textureAnimationsOpt, deviceOpt })
+                        new Option<?>[]{ vsrPresetOpt, vsrBackendOpt, vsrScaleOpt, vsrSharpnessOpt }),
+                new OptionBlock(Component.translatable("vulkanmod.options.category.frames").getString(),
+                        new Option<?>[]{ frameQueueOpt }),
+                new OptionBlock(Component.translatable("vulkanmod.options.category.textures").getString(),
+                        new Option<?>[]{ textureAnimationsOpt }),
+                new OptionBlock(Component.translatable("vulkanmod.options.category.device").getString(),
+                        new Option<?>[]{ deviceOpt })
         };
     }
 }

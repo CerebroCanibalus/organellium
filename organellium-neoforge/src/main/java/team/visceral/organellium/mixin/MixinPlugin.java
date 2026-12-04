@@ -621,7 +621,7 @@ public class MixinPlugin implements IMixinConfigPlugin {
 
     /**
      * [DELTA] M2 (2026-10-12): true si el backend efectivo es vulkan (flag de sesion
-     * organellium.render.backend, default gl = status quo).
+     * organellium.render.backend, default vulkan desde 2026-11-15; `=gl` = camino legacy).
      */
     private static boolean isVulkanBackend() {
         return "vulkan".equalsIgnoreCase(Backend.actual());

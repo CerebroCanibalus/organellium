@@ -1,3 +1,17 @@
+// [DELTA] (2026-10-30) - Module: neoforge
+//
+// EL RECURSO PRESTADO Y ESCRIBIBLE (`bindExternal`): el motor le presta al grafo su framebuffer
+// (la imagen para leerla, el framebuffer donde se dibuja, su render pass y el ajuste del viewport)
+// y el grafo dibuja AHI, en sitio, sin crear ni destruir nada.
+//
+// POR QUE: la niebla se aplica sobre el framebuffer del mundo y la mano se dibuja DESPUES ahi =>
+// si la niebla escribiera en un target del grafo, la mano se quedaria fuera de la cadena => al
+// presentar, el mundo vendria sin niebla (docs/plans/frame-graph.md, B.0).
+//
+// LO QUE AUN NO HACE (el escalon 3 de docs/plans/multipass.md): el grafo sigue sin saber ABRIR NI
+// CERRAR render passes. `execute` abre el del recurso prestado SIN cerrar el que hubiera abierto
+// el motor => un render pass anidado (VUID-vkCmdBeginRenderPass-01161 con las capas de validacion
+// encendidas). INFERIDO del codigo, sin medir.
 package net.vulkanmod.render.framegraph;
 
 import net.vulkanmod.Initializer;
@@ -46,16 +60,40 @@ public final class FrameGraph {
         final Framebuffer[] framebuffers = new Framebuffer[2];
         final RenderPass[] renderPasses = new RenderPass[2];
 
+        /**
+         * [DELTA] (2026-10-30) EL RECURSO PRESTADO (el "externo"): el motor lo presta con
+         * {@link #bindExternal} y el grafo NO lo crea (ni lo destruye). Se puede LEER (su imagen) y,
+         * si trae framebuffer, se puede ESCRIBIR en el.
+         *
+         * <p>POR QUE LO HACE FALTA: el grafo es una CADENA de targets (pase -> target -> pase). La
+         * niebla se aplica EN SITIO (sobre el framebuffer del mundo, antes de la mano): si
+         * escribiera en un target del grafo, la mano (que se dibuja despues, en el framebuffer del
+         * mundo) se quedaria FUERA de la cadena => al presentar, el mundo vendria sin niebla.</p>
+         */
+        final boolean external;
+        VulkanImage externalImage;
+        Framebuffer externalFramebuffer;
+        RenderPass externalRenderPass;
+        /**
+         * [DELTA] (2026-10-30) El AJUSTE DEL VIEWPORT del recurso prestado (null = el del grafo).
+         *
+         * <p>El framebuffer escalado del motor (el "render scale") necesita su escala en el
+         * viewport: el grafo hace `clearViewportScale()` (que es lo que quieren sus pases), asi que
+         * el motor tiene que poder poner la suya.</p>
+         */
+        Runnable externalViewport;
+
         int index;
         int w = -1, h = -1;
         int firstWrite = -1, lastRead = -1;
 
-        Resource(String name, int vkFormat, float scale, float clear, boolean pingpong) {
+        Resource(String name, int vkFormat, float scale, float clear, boolean pingpong, boolean external) {
             this.name = name;
             this.vkFormat = vkFormat;
             this.scale = scale;
             this.clear = clear;
             this.pingpong = pingpong;
+            this.external = external;
         }
 
         int buffers() {
@@ -69,15 +107,18 @@ public final class FrameGraph {
         public final Class<? extends PassExecutor> executor;
         public final Map<Integer, String> inputs;
         public final String output;
+        /** [DELTA] (2026-10-31) El pase DIBUJA MEZCLANDO (el blend es parte del estado del pipeline). */
+        public final boolean blend;
         PassExecutor executorInstance;
 
         Node(Class<? extends PipelineDefinition> pipeline, Phase phase, Class<? extends PassExecutor> executor,
-             Map<Integer, String> inputs, String output) {
+             Map<Integer, String> inputs, String output, boolean blend) {
             this.pipeline = pipeline;
             this.phase = phase;
             this.executor = executor;
             this.inputs = inputs;
             this.output = output;
+            this.blend = blend;
         }
 
         public boolean isExecutor() {
@@ -134,6 +175,11 @@ public final class FrameGraph {
             return;
         }
         for (Resource target : this.targets.values()) {
+            // [DELTA] (2026-10-30) Un recurso PRESTADO no lo crea el grafo (es del motor): no se
+            // dimensiona ni se inicializa aqui.
+            if (target.external) {
+                continue;
+            }
             int w = Math.max(1, (int) (mainWidth * target.scale));
             int h = Math.max(1, (int) (mainHeight * target.scale));
 
@@ -183,10 +229,46 @@ public final class FrameGraph {
 
     public boolean targetsReady() {
         for (Resource target : this.targets.values()) {
+            // [DELTA] (2026-10-30) Un recurso prestado esta listo si el motor lo presto (con su
+            // framebuffer, si se escribe en el).
+            if (target.external) {
+                continue;
+            }
             if (target.framebuffers[0] == null) {
                 return false;
             }
         }
+        return true;
+    }
+
+    /**
+     * [DELTA] (2026-10-30) PRESTA un recurso al grafo: uno del motor (el framebuffer del mundo, la
+     * copia de la profundidad...). El grafo no lo crea ni lo destruye; solo lo usa (y, si trae
+     * framebuffer, escribe en el).
+     *
+     * <p>Se llama ANTES de {@link #resize}: el grafo no crea los recursos prestados.</p>
+     *
+     * @param name       el nombre del recurso (el del {@code @Output} del pase)
+     * @param image      la imagen (para LEERla)
+     * @param writable   el framebuffer donde se escribe (null = solo lectura)
+     * @param renderPass el render pass de ese framebuffer (el que usa el motor)
+     * @return true si el grafo conoce ese recurso
+     */
+    public boolean bindExternal(String name, VulkanImage image, Framebuffer writable, RenderPass renderPass) {
+        return bindExternal(name, image, writable, renderPass, null);
+    }
+
+    /** [DELTA] (2026-10-30) Como {@link #bindExternal}, pero con el ajuste del viewport del motor. */
+    public boolean bindExternal(String name, VulkanImage image, Framebuffer writable, RenderPass renderPass,
+                                Runnable viewport) {
+        Resource target = this.targets.get(name);
+        if (target == null || !target.external || image == null) {
+            return false;
+        }
+        target.externalImage = image;
+        target.externalFramebuffer = writable;
+        target.externalRenderPass = renderPass;
+        target.externalViewport = viewport;
         return true;
     }
 
@@ -213,23 +295,50 @@ public final class FrameGraph {
             if (SWAPCHAIN.equals(pass.output)) {
                 presentBegin.run();
                 bindInputs(pass, resolver);
-                DrawUtil.blit(pipeline);
+                blit(pass, pipeline);
                 presented = true;
                 continue;
             }
 
             Resource out = this.targets.get(pass.output);
-            if (out == null || out.framebuffers[0] == null) {
+            if (out == null) {
                 return false;
             }
-            Framebuffer fb = out.framebuffers[out.index];
-            fb.getColorAttachment().transitionImageLayout(stack, commandBuffer, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL);
+            // [DELTA] (2026-10-30) EL RECURSO PRESTADO: el motor presto su framebuffer y su render
+            // pass => el pase dibuja AHI (en sitio). El motor es el dueno del layout de su imagen, asi
+            // que el grafo NO lo transiciona (lo transiciona quien lo dibuja).
+            boolean externo = out.external && out.externalFramebuffer != null && out.externalRenderPass != null;
+            Framebuffer fb;
+            RenderPass rp;
+            if (externo) {
+                fb = out.externalFramebuffer;
+                rp = out.externalRenderPass;
+            } else {
+                if (out.framebuffers[0] == null) {
+                    return false;
+                }
+                fb = out.framebuffers[out.index];
+                rp = out.renderPasses[out.index];
+                fb.getColorAttachment().transitionImageLayout(stack, commandBuffer, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL);
+            }
             Renderer.clearViewportScale();
-            fb.beginRenderPass(commandBuffer, out.renderPasses[out.index], stack);
+            fb.beginRenderPass(commandBuffer, rp, stack);
+            // [DELTA] (2026-10-30) EL VIEWPORT DEL RECURSO PRESTADO, y en su ORDEN: DESPUES de abrir
+            // el render pass (que lo pone a su tamano). El camino imperativo del motor hace lo mismo
+            // (`beginRenderPass` y luego `setViewportScale`): si la escala se pone antes, el render
+            // pass la pisa y el framebuffer ESCALADO sale con el viewport equivocado (los bordes de
+            // la imagen cambiaban: MEDIDO 30-10, 869 pixeles con delta hasta 101 entre el camino por
+            // el grafo y el imperativo). Los recursos DEL GRAFO no se tocan (su orden es el del
+            // vendor).
+            if (externo && out.externalViewport != null) {
+                out.externalViewport.run();
+            }
             bindInputs(pass, resolver);
-            DrawUtil.blit(pipeline);
+            blit(pass, pipeline);
             Renderer.getInstance().endRenderPass(commandBuffer);
-            fb.getColorAttachment().transitionImageLayout(stack, commandBuffer, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+            if (!externo) {
+                fb.getColorAttachment().transitionImageLayout(stack, commandBuffer, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+            }
 
             if (out.pingpong)
                 swapped.add(out);
@@ -238,6 +347,21 @@ public final class FrameGraph {
         for (Resource r : swapped)
             r.index ^= 1;
         return presented;
+    }
+
+    /**
+     * [DELTA] (2026-10-31) EL BLIT DEL PASE (con o sin blend).
+     *
+     * <p>El blend NO es dynamic state en Vulkan core: es parte del pipeline. Por eso el pase lo
+     * DECLARA ({@code @Pass(blend = true)}) y el grafo lo aplica alrededor del draw (igual que
+     * hace con el viewport). Ver docs/plans/multipass.md, Ruta B.</p>
+     */
+    private static void blit(Node pass, GraphicsPipeline pipeline) {
+        if (pass.blend) {
+            DrawUtil.blitConBlend(pipeline);
+        } else {
+            DrawUtil.blit(pipeline);
+        }
     }
 
     private void runExecutor(Node pass, VkCommandBuffer commandBuffer, MemoryStack stack) {
@@ -265,6 +389,11 @@ public final class FrameGraph {
 
         String base = history ? name.substring(0, name.length() - "_history".length()) : name;
         Resource target = this.targets.get(base);
+
+        // [DELTA] (2026-10-30) Un recurso PRESTADO se resuelve a su imagen (la del motor).
+        if (target != null && target.external && target.externalImage != null) {
+            return target.externalImage;
+        }
 
         if (target != null && target.framebuffers[0] != null) {
             int idx = history && target.pingpong ? target.index ^ 1 : target.index;
@@ -346,7 +475,12 @@ public final class FrameGraph {
             for (Field field : passClass.getDeclaredFields()) {
                 Input in = field.getAnnotation(Input.class);
                 if (in != null) {
-                    inputs.put(slot++, in.value());
+                    // [DELTA] (2026-10-30) El slot puede ser EXPLICITO (`@Input(slot = 6)`): el slot
+                    // de una textura es del PIPELINE (el nombre del sampler), no del orden de los
+                    // campos del pase. Sin el, el grafo no puede expresar un pase que use el slot 6.
+                    int s = in.slot() >= 0 ? in.slot() : slot;
+                    inputs.put(s, in.value());
+                    slot = Math.max(slot, s + 1);
                     continue;
                 }
 
@@ -354,15 +488,18 @@ public final class FrameGraph {
 
                 if (out != null) {
                     outputs.add(out.value());
+                    // [DELTA] (2026-10-30) `external`: el recurso es del motor (el grafo no lo crea).
                     if (!SWAPCHAIN.equals(out.value()) && !executorPass)
-                        builder.target(out.value(), out.format().vk, out.scale(), out.clear(), out.pingpong());
+                        builder.target(out.value(), out.format().vk, out.scale(), out.clear(), out.pingpong(),
+                                out.external());
                 }
             }
 
             if (outputs.isEmpty())
                 throw new IllegalStateException(passClass.getName() + " has no @Output field");
 
-            specs.add(new PassSpec(pass.pipeline(), pass.phase(), pass.executor(), inputs, outputs));
+            specs.add(new PassSpec(pass.pipeline(), pass.phase(), pass.executor(), inputs, outputs,
+                    blendDe(passClass, pass.blend())));
         }
 
         for (PassSpec spec : topoSort(id, specs)) {
@@ -371,6 +508,7 @@ public final class FrameGraph {
             for (Map.Entry<Integer, String> input : spec.inputs().entrySet())
                 passBuilder.in(input.getKey(), input.getValue());
 
+            passBuilder.blend(spec.blend());
             passBuilder.out(spec.outputs().getFirst());
         }
 
@@ -382,7 +520,36 @@ public final class FrameGraph {
             Phase phase,
             Class<? extends PassExecutor> executor,
             Map<Integer, String> inputs,
-            List<String> outputs) {}
+            List<String> outputs,
+            /** [DELTA] (2026-10-31) El pase dibuja MEZCLANDO (ver {@link Node#blend}). */
+            boolean blend) {}
+
+    /**
+     * [DELTA] (2026-10-31) ¿MEZCLA este pase? (la convencion del `blendActivo()` estatico)
+     *
+     * <p>El blend es ESTADO DEL PIPELINE (no hay dynamic state para el en Vulkan core), asi que el
+     * grafo tiene que aplicarlo en el draw. Pero la DECISION puede depender de un flag de
+     * arranque (la niebla: `organellium.fog.blend`), asi que no puede ser un valor constante de la
+     * anotacion.</p>
+     *
+     * <p>LA CONVENCION: si la clase del pase declara un metodo estatico publico
+     * {@code boolean blendActivo()}, ESE manda (se pregunta al construir el grafo, que se
+     * construye una vez). Si no, manda la anotacion ({@code @Pass(blend = ...)}).</p>
+     */
+    private static boolean blendDe(Class<?> passClass, boolean porAnotacion) {
+        try {
+            java.lang.reflect.Method m = passClass.getMethod("blendActivo");
+            if (java.lang.reflect.Modifier.isStatic(m.getModifiers())
+                    && m.getReturnType() == boolean.class) {
+                return (Boolean) m.invoke(null);
+            }
+        } catch (NoSuchMethodException ignored) {
+            // el pase no tiene la convencion: manda la anotacion.
+        } catch (ReflectiveOperationException e) {
+            throw new IllegalStateException("Cannot ask blendActivo() of " + passClass.getName(), e);
+        }
+        return porAnotacion;
+    }
 
     private record GeometryPassSpec(
             Phase phase,
@@ -458,7 +625,13 @@ public final class FrameGraph {
         }
 
         public Builder target(String name, int vkFormat, float scale, float clear, boolean pingpong) {
-            this.targets.put(name, new Resource(name, vkFormat, scale, clear, pingpong));
+            return target(name, vkFormat, scale, clear, pingpong, false);
+        }
+
+        /** [DELTA] (2026-10-30) Un target PRESTADO por el motor (el grafo no lo crea). */
+        public Builder target(String name, int vkFormat, float scale, float clear, boolean pingpong,
+                              boolean external) {
+            this.targets.put(name, new Resource(name, vkFormat, scale, clear, pingpong, external));
             return this;
         }
 
@@ -479,6 +652,8 @@ public final class FrameGraph {
         private Phase phase = Phase.POST_PROCESS;
         private Class<? extends PassExecutor> executor = PassExecutor.class;
         private final Map<Integer, String> inputs = new LinkedHashMap<>();
+        /** [DELTA] (2026-10-31) El pase dibuja MEZCLANDO. */
+        private boolean blend;
 
         private PassBuilder(Builder parent, Class<? extends PipelineDefinition> pipeline) {
             this.parent = parent;
@@ -495,13 +670,19 @@ public final class FrameGraph {
             return this;
         }
 
+        /** [DELTA] (2026-10-31) El pase dibuja MEZCLANDO (el blend es estado del pipeline). */
+        public PassBuilder blend(boolean blend) {
+            this.blend = blend;
+            return this;
+        }
+
         public PassBuilder in(int binding, String resource) {
             this.inputs.put(binding, resource);
             return this;
         }
 
         public Builder out(String output) {
-            this.parent.passes.add(new Node(this.pipeline, this.phase, this.executor, this.inputs, output));
+            this.parent.passes.add(new Node(this.pipeline, this.phase, this.executor, this.inputs, output, this.blend));
             return this.parent;
         }
     }

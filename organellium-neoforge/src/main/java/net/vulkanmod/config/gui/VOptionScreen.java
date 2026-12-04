@@ -71,7 +71,6 @@ public class VOptionScreen extends Screen {
         Options.resetShaderNav();
         Options.invalidateOtherOptsCache();
         Options.shaderNavRebuild = this::refreshShaderPage;
-        Options.otherPageRebuild = this::refreshOtherPage;
 
         this.initOptionsPages();
 
@@ -528,27 +527,17 @@ public class VOptionScreen extends Screen {
 
     // in-place swap of the Shaders page blocks to match nav state, keeps pending edits
     private void refreshShaderPage() {
-        int idx = pageIndexByName(Component.translatable("vulkanmod.options.pages.shaders").getString());
+        // [DELTA] (2026-11-15) EL NOMBRE LO PONE QUIEN CONSTRUYE LAS PAGINAS
+        // (`Options.shaderPageName`), no el vendor: comparar con la clave del vendor funcionaba
+        // por casualidad en ingles y fallaba en cualquier otro idioma (el clic en el pack no
+        // hacia nada, sin aviso). (x_x)
+        int idx = pageIndexByName(Options.shaderPageName);
         if (idx < 0) {
             return;
         }
 
         OptionPage page = this.optionPages.get(idx);
         page.setOptionBlocks(Options.getShaderOpts());
-        page.updateOptionStates();
-
-        this.setOptionList(idx);
-        this.updateState();
-    }
-
-    private void refreshOtherPage() {
-        int idx = pageIndexByName(Component.translatable("vulkanmod.options.pages.other").getString());
-        if (idx < 0) {
-            return;
-        }
-
-        OptionPage page = this.optionPages.get(idx);
-        page.setOptionBlocks(Options.getOtherOpts());
         page.updateOptionStates();
 
         this.setOptionList(idx);

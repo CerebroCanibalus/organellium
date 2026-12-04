@@ -656,6 +656,12 @@ public class RenderPass {
      * (ShadowMap): con el kill-switch OFF es exactamente el endRenderPass clasico.
      */
     public void endRendering(VkCommandBuffer commandBuffer) {
+        // [DELTA] (2026-10-31) LA SONDA DEL FRAME (docs/plans/multipass.md, escalon 0): un pass
+        // cerrado. Con el flag apagado el JIT pliega la rama (SondaFrame.ON es static final).
+        if (team.visceral.organellium.render.sonda.SondaFrame.ON) {
+            team.visceral.organellium.render.sonda.SondaFrame.cierre();
+        }
+
         if (Vulkan.DYNAMIC_RENDERING)
             endDynamicRendering(commandBuffer);
         else
@@ -757,6 +763,29 @@ public class RenderPass {
                 colorAttachmentInfo2 = new AttachmentInfo(AttachmentInfo.Type.COLOR, framebuffer.format2).setOps(VK_ATTACHMENT_LOAD_OP_CLEAR, VK_ATTACHMENT_STORE_OP_STORE);
             if (framebuffer.hasDepthAttachment)
                 depthAttachmentInfo = new AttachmentInfo(AttachmentInfo.Type.DEPTH, framebuffer.depthFormat).setOps(VK_ATTACHMENT_LOAD_OP_CLEAR, VK_ATTACHMENT_STORE_OP_DONT_CARE);
+        }
+
+        /**
+         * [DELTA] (2026-10-31) UN PASS **SIN** EL ATTACHMENT DE PROFUNDIDAD.
+         *
+         * <p><b>POR QUE</b> (docs/plans/multipass.md, escalon 1b): en Vulkan no se puede samplear
+         * una imagen que sea attachment del render pass abierto. La profundidad del mundo lo es =>
+         * el pase que la necesita solo podia leer una COPIA de pantalla completa (8,3 MB/frame a
+         * 1080p). Si el pass que la dibuja NO lleva el attachment de profundidad, la imagen se
+         * puede samplear EN SITIO (con el pass principal cerrado y la imagen en
+         * {@code SHADER_READ_ONLY_OPTIMAL}) => 0 copias.</p>
+         *
+         * <p><b>SOLO CON DYNAMIC RENDERING</b>: en la via clasica (VkRenderPass + VkFramebuffer) el
+         * VkFramebuffer tiene que declarar los MISMOS attachments que el pass, y el del framebuffer
+         * incluye la profundidad => haria falta otro VkFramebuffer. Con dynamic rendering (que es el
+         * defecto) los attachments se deciden al abrir el pass => no hace falta nada mas.</p>
+         *
+         * <p>El pipeline de este pass tiene que ser COMPATIBLE: sin estado de depth (o con el test
+         * de depth desactivado), porque no hay attachment contra el que testear.</p>
+         */
+        public Builder sinDepth() {
+            this.depthAttachmentInfo = null;
+            return this;
         }
 
         public RenderPass build() {

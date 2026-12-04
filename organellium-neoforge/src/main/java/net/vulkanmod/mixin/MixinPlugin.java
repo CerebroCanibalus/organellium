@@ -24,7 +24,13 @@ public class MixinPlugin implements IMixinConfigPlugin {
     @Override
     public void onLoad(String mixinPackage) {
         // [DELTA] M2 (2026-10-12): trazabilidad one-shot del backend efectivo. Si el flag
-        // nunca llega, se ve "gl" aca Y en el MixinPlugin de organellium.
+        // nunca llega, se ve "vulkan" aca Y en el MixinPlugin de organellium.
+        //
+        // [DELTA] (2026-11-15) EL DEFAULT ES VULKAN. Lo era ya en el `.kts` (`runClient` y los
+        // gametests pasan `-D...=vulkan`), pero el codigo decia "gl": el jar lanzado a mano media
+        // el camino LEGACY y ademas abria otro menu. Ahora codigo y build dicen lo mismo. El
+        // camino GL sigue disponible con `-Dorganellium.render.backend=gl` (legacy, sin menu
+        // propio: ver docs/plans/menu-auditoria-playtest.md). (o_O)
         org.apache.logging.log4j.LogManager.getLogger("Volcanic").info(
                 "[VulkanBackend] vulkanmod.mixins.json cargado con organellium.render.backend={} (con gl estos mixins NO aplican)",
                 System.getProperty("organellium.render.backend", "vulkan"));
@@ -37,9 +43,9 @@ public class MixinPlugin implements IMixinConfigPlugin {
 
     @Override
     public boolean shouldApplyMixin(String targetClassName, String mixinClassName) {
-        // [DELTA] M2 (2026-10-12): kill-switch de backend. Default "gl" = NINGUN mixin de
-        // Volcanic aplica (status quo intacto). Solo con organellium.render.backend=vulkan
-        // el renderer reemplazante toma el control de las rutas vanilla de render.
+        // [DELTA] M2 (2026-10-12): kill-switch de backend. Default "vulkan" (2026-11-15): el
+        // renderer reemplazante es el camino canonico y toma el control de las rutas vanilla de
+        // render. Con `-Dorganellium.render.backend=gl` NINGUN mixin de Volcanic aplica (legacy).
         if (!"vulkan".equalsIgnoreCase(System.getProperty("organellium.render.backend", "vulkan"))) {
             return false;
         }

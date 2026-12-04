@@ -30,8 +30,6 @@ class LodSwitchTest {
                 LodSwitch.FLAG_ALMACEN, LodSwitch.FLAG_CARGA, LodSwitch.FLAG_CHUNKS}) {
             System.clearProperty(f);
         }
-
-        LodSwitch.olvidarMenu();
     }
 
     /** [DELTA] (2026-10-31) Sin property, manda el menu. (o_-) */

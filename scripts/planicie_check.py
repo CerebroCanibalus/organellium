@@ -51,12 +51,33 @@ def main():
     img = np.asarray(Image.open(sys.argv[1]).convert("RGB"), dtype=np.float64)
     h, w = img.shape[:2]
 
-    # La escala: la foto es 16:9 y el FOV de Minecraft es VERTICAL.
-    px_bloque = h / (2.0 * (ALTURA_CAM - SUELO) * np.tan(np.radians(FOV_Y / 2.0)))
-    cx0, cy0 = w / 2.0, h / 2.0
+    # [DELTA] S5-V7b (2026-11-23) **LA ESCALA SE MIDE EN LA FOTO, NO SE CREE EL FOV.**
+    #
+    # MEDIDO: `-Fov 0.5` escribe `fov:0.5` en `options.txt` (un campo en GRADOS) y el juego no lo
+    # lee como 70 => con la formula del FOV la plataforma salia a 4,59 px/bloque y no a 7,71: los
+    # puntos de muestreo caian 150 px fuera y el veredicto era ruido. La plataforma mide 129 bloques
+    # (-64..64) y es lo unico con brillo propio del fondo: su caja en la foto da la escala Y el
+    # centro, sin depender de la camara, del FOV ni del `tp`. (x_x)
+    L0 = luma(img)
+    claro = L0 > 20.0                      # la plataforma; el cielo de medianoche es ~12
+    por_col = claro.sum(axis=0)
+    por_fila = claro.sum(axis=1)
+    umbral_col = 0.25 * por_col.max()
+    umbral_fila = 0.25 * por_fila.max()
+    cols = np.where(por_col > umbral_col)[0]
+    filas = np.where(por_fila > umbral_fila)[0]
+    if len(cols) < 10 or len(filas) < 10:
+        print("VEREDICTO PLANICIE: FALLA")
+        print("  [FALLA] no encuentro la plataforma en la foto (la escena no se construyo?)")
+        return 1
+    x0, x1 = int(cols[0]), int(cols[-1])
+    y0, y1 = int(filas[0]), int(filas[-1])
+    LADOS = 129                            # -64..64 inclusive
+    px_bloque = ((x1 - x0 + 1) + (y1 - y0 + 1)) / (2.0 * LADOS)
+    cx0, cy0 = (x0 + x1) / 2.0, (y0 + y1) / 2.0
 
     def pixel(wx, wz):
-        return cx0 + (wx - 0.5) * px_bloque, cy0 - (wz - 0.5) * px_bloque
+        return cx0 + wx * px_bloque, cy0 - wz * px_bloque
 
     # (1) LAS 16 ANTORCHAS: su pozo tiene que estar encendido y CALIDO.
     antorchas = []

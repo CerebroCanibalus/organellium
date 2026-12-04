@@ -4,24 +4,36 @@
 //
 // POR QUE EXISTE: el LOD estaba repartido en CINCO `static final boolean` leidos de system
 // properties en cinco ficheros distintos (`lod.enabled`, `lod.draw`, `lod.almacen`, `lod.carga`,
-// `lod.chunks`). Sin un dueno, "encender el LOD" eran cinco `-D` y no habia forma de ponerlo en el
-// menu: el jugador no tiene una consola. Ahora el MAESTRO es una opcion de la pagina Worldgen
-// (`EngineSettings.KEY_LOD`, default APAGADO) y las properties siguen mandando para el A/B y los
-// gametests.
+// `lod.chunks`). Sin un dueno, "encender el LOD" eran cinco `-D` y no habia forma de gobernarlo
+// desde un solo sitio.
 //
-// LA PRECEDENCIA (la regla, y la trampa): PROPERTY > MENU. Si la property esta puesta, manda ella,
-// aunque diga lo contrario que el menu: es la via de desarrollo y de los A/B, y un A/B que no puede
-// contradecir al archivo del jugador no es un A/B. Si NO esta puesta, manda el menu.
+// [DELTA] (2026-11-15) EL LOD YA NO ES UNA OPCION DE JUGADOR. Quedo descartado para el primer
+// playtest publico: se saco del menu y su clave desaparecio de `organellium-engine.properties`.
+// Hoy la UNICA via es la property de desarrollo (`-Dorganellium.lod.*`), que es lo que usan el
+// banco y los gametests. El subsistema sigue en el codigo, apagado y sin interruptor.
+//
+// LA PRECEDENCIA: PROPERTY > (menu, que ya no existe). Si la property esta puesta manda ella; si no,
+// esto devuelve APAGADO. (o_-)
 //
 // Y EL MAESTRO NO ENCIENDE EL CAMINO VIEJO: `lod.enabled` (el productor de ALTURAS) y `lod.carga`
 // (el cargador de chunks, que es el que producia los tirones medidos) siguen siendo de DESARROLLO y
 // apagados por defecto. Encender el LOD en el menu enciende lo que dibuja (el anillo desde el
 // almacen de voxels), no lo que se midio como malo. (x_x)
 //
+// [DELTA] (2026-11-01) EL LOD SIGUE **APAGADO POR DEFECTO** (el General lo aclaro: lo que se
+// enciende por defecto es `organellium.fog.depthDirect`, NO el LOD). El default vive en
+// `EngineSettings`; aqui solo el guard de MULTIJUGADOR (landmine 57: el almacen de voxels NO tiene
+// sync de red verificado => el LOD del cliente no coincide con los chunks del servidor => en
+// multijugador el LOD se apaga, salvo que se fuerce por property, que es la via de DESARROLLO y de
+// los A/B).
+//
 // OJO CON EL PATRON DE LECTURA: `Boolean.getBoolean("x")` SOLO acepta `"true"` (landmine 72), asi
 // que un `-Dx=1` apagaria la bandera EN SILENCIO. Aqui se usa el patron del repo
 // (`!"false".equalsIgnoreCase(...)`), que ademas deja `=1`/`=on` encendidos. (o_-)
 package team.visceral.organellium.render.lod;
+
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
 import team.visceral.organellium.glue.config.EngineSettings;
 
@@ -30,7 +42,13 @@ import team.visceral.organellium.glue.config.EngineSettings;
  */
 public final class LodSwitch {
 
-    /** [DELTA] (2026-10-31) EL MAESTRO: la opcion del menu (Worldgen -&gt; LOD experimental). (o_-) */
+    /** [DELTA] (2026-11-01) El log del guard de multijugador (una vez). */
+    private static final Logger LOGGER = LoggerFactory.getLogger("Organellium/LOD");
+
+    /** [DELTA] (2026-11-01) Ya se aviso del apagado por multijugador (una vez). */
+    private static volatile boolean avisoMultijugador;
+
+    /** [DELTA] (2026-10-31) EL MAESTRO: el interruptor global del LOD (hoy solo por property). (o_-) */
     public static final String FLAG_MAESTRO = "organellium.lod.enabled";
 
     /** [DELTA] (2026-10-31) Dibujar el anillo (por defecto: lo que diga el maestro). (o_-) */
@@ -45,19 +63,60 @@ public final class LodSwitch {
     /** [DELTA] (2026-10-31) El camino de ALTURAS: DESARROLLO, apagado. (o_-) */
     public static final String FLAG_CHUNKS = "organellium.lod.chunks";
 
-    /**
-     * [DELTA] (2026-10-31) La eleccion del MENU, cacheada: las banderas que la leen son
-     * {@code static final} (se aplican al reiniciar, como el resto de la pagina), asi que leerla una
-     * vez es lo correcto y evita un acceso al archivo por clase cargada. (o_-)
-     */
-    private static volatile Boolean menu;
-
     private LodSwitch() {
     }
 
-    /** [DELTA] (2026-10-31) EL MAESTRO: hay LOD? (property &gt; menu, default APAGADO). (o_-) */
+    /** [DELTA] (2026-10-31) EL MAESTRO: hay LOD? (property &gt; apagado; ya no hay menu). (o_-) */
     public static boolean activo() {
-        return efectivo(System.getProperty(FLAG_MAESTRO), menu());
+        return efectivo(System.getProperty(FLAG_MAESTRO), menuSeguro());
+    }
+
+    /**
+     * [DELTA] (2026-11-01) EL GUARD DE MULTIJUGADOR (landmine 57).
+     *
+     * <p>El almacen de voxels **no tiene sync de red** =&gt; el LOD del cliente no coincide con los
+     * chunks del servidor =&gt; en multijugador el LOD del menu se APAGA (y avisa una vez, para que
+     * el "no se ve" no se confunda con "no funciona"). La property sigue mandando: el que fuerza
+     * el LOD en multijugador sabe lo que hace (es la via de DESARROLLO y de los A/B).</p>
+     */
+    private static boolean menuSeguro() {
+        boolean m = menu();
+        if (!m) {
+            return false;
+        }
+        if (enMultijugador()) {
+            if (!avisoMultijugador) {
+                avisoMultijugador = true;
+                LOGGER.warn("[lod] APAGADO en multijugador: el almacen de voxels no tiene sync de red "
+                        + "(landmine 57) => el LOD del cliente no coincidiria con los chunks del "
+                        + "servidor. Para forzarlo: -D{}=true", FLAG_MAESTRO);
+            }
+            return false;
+        }
+        return true;
+    }
+
+    /**
+     * [DELTA] (2026-11-01) ¿ESTAMOS CONECTADOS A UN SERVIDOR **REMOTO**? (el cliente vivo no lo
+     * esta nunca).
+     *
+     * <p><b>LA TRAMPA (MEDIDA 01-11):</b> `Minecraft.getConnection()` NO es null en single-player
+     * (es el `LocalClientPacketListener` del servidor integrado) =&gt; mirar solo eso apagaba el
+     * LOD en TODOS los clientes, tambien en single-player (lo cazó el banco: el WARN salia con el
+     * mundo local). Lo que dice "multijugador" es que **no** haya servidor integrado: en ese caso
+     * el `connection` es el de un servidor remoto.</p>
+     */
+    private static boolean enMultijugador() {
+        try {
+            var mc = net.minecraft.client.Minecraft.getInstance();
+            if (mc == null || mc.getConnection() == null) {
+                return false;
+            }
+            // [DELTA] (2026-11-01) Sin servidor integrado => servidor remoto => multijugador.
+            return mc.getSingleplayerServer() == null;
+        } catch (Throwable t) {
+            return false;
+        }
     }
 
     /** [DELTA] (2026-10-31) Se dibuja el anillo? (property &gt; maestro). (o_-) */
@@ -111,29 +170,14 @@ public final class LodSwitch {
     }
 
     /**
-     * [DELTA] (2026-10-31) LA ELECCION DEL MENU ({@code organellium-engine.properties}).
+     * [DELTA] (2026-10-31) LA ELECCION DEL MENU: YA NO EXISTE (2026-11-15).
      *
-     * <p>Un fallo al leer el archivo NO puede apagar ni encender nada por su cuenta: se cae al
-     * default (APAGADO), que es el estado seguro. (o_-)</p>
+     * <p>El LOD salio del menu y de {@code organellium-engine.properties} en la auditoria del primer
+     * playtest. Se conserva el punto de lectura para dejar la regla en un solo sitio y para que el
+     * dia que vuelva (si vuelve) el cambio sea de una linea: hoy devuelve APAGADO, que es el estado
+     * seguro. (o_-)</p>
      */
     private static boolean menu() {
-        Boolean m = menu;
-
-        if (m == null) {
-            try {
-                m = EngineSettings.load().lod;
-            } catch (Throwable t) {
-                m = Boolean.FALSE;
-            }
-
-            menu = m;
-        }
-
-        return m;
-    }
-
-    /** [DELTA] (2026-10-31) Olvida la eleccion leida (solo tests: el menu pide reinicio). (o_-) */
-    static void olvidarMenu() {
-        menu = null;
+        return false;
     }
 }

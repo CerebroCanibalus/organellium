@@ -53,7 +53,7 @@ import team.visceral.organellium.glue.OrganelliumClientCommands;
 import team.visceral.organellium.render.bridge.cauce.CauceConfig;
 import team.visceral.organellium.render.bridge.cauce.CauceOrchestrator;
 import team.visceral.organellium.render.gui.OrganelliumOptions;
-import team.visceral.organellium.render.gui.OrganelliumVideoOptionsScreen;
+import team.visceral.organellium.render.gui.OrganelliumVendorMenu;
 import team.visceral.organellium.render.indirect.IndirectDrawConfig;
 import team.visceral.organellium.render.profiling.LightDebugOverlay;
 import team.visceral.organellium.render.profiling.RenderProfileClientCommands;
@@ -98,7 +98,7 @@ public final class OrganelliumCliente {
         ModContainer modContainer = OrganelliumContexto.contenedor();
 
         modContainer.registerExtensionPoint(IConfigScreenFactory.class,
-                (mc, screen) -> new OrganelliumVideoOptionsScreen(screen, OrganelliumVideoOptionsScreen.makePages()));
+                (mc, screen) -> OrganelliumVendorMenu.configScreen(screen));
 
         // FASE 1 M2 (2026-10-12): con backend=vulkan, bootstrap manual del renderer Volcanic.
         // Su @Mod("vulkanmod") se elimino al vendorizar (net/vulkanmod/Initializer [DELTA]):

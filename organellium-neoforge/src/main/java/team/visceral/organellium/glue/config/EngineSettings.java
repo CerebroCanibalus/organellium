@@ -109,29 +109,14 @@ public final class EngineSettings {
     public static final String KEY_ARBOLES_LOCA = "organellium.arboles.forma.loca";
 
     /**
-     * [DELTA] (2026-10-31) EL LOD EXPERIMENTAL: el interruptor del terreno lejano por voxels.
+     * [DELTA] (2026-11-15) EL LOD YA NO TIENE CLAVE EN ESTE ARCHIVO.
      *
-     * <p><b>DEFAULT APAGADO</b> (01-11: el General lo aclaro => lo que se enciende por defecto es
-     * `organellium.fog.depthDirect`, NO el LOD). Encendido dibuja el anillo lejano desde el
-     * almacen; el subsistema entero depende de este numero ({@code LodSwitch}). Para encenderlo:
-     * la clave a `true` en el archivo del jugador, o el interruptor del menu (Worldgen -&gt; LOD
-     * experimental).</p>
-     *
-     * <p><b>EN MULTIJUGADOR NO SE PUEDE</b> (landmine 57): el almacen de voxels no tiene sync de
-     * red verificado =&gt; el LOD del cliente no coincide con los chunks del servidor. El guard
-     * esta en {@code LodSwitch} (no aqui: aqui solo vive el default).</p>
-     *
-     * <p><b>SE LEE SOLO DEL ARCHIVO, NO DE LA SYSTEM PROPERTY.</b> Es el unico de la pagina que lo
-     * hace, y a proposito: el `-Dorganellium.lod.*` es la via de DESARROLLO y de los A/B (tiene que
-     * poder encender el LOD sin tocar el archivo), pero si el menu leyera la property, un arranque
-     * con `-D` mostraria el interruptor encendido y el siguiente Apply ESCRIBIRIA esa eleccion en el
-     * archivo del jugador. La precedencia (property &gt; menu) vive en `LodSwitch`, que es el que la
-     * aplica de verdad. (x_x)</p>
+     * <p>El subsistema del terreno lejano quedo DESCARTADO para el primer playtest publico: se saco
+     * del menu y con el la clave {@code organellium.lod.experimental} que lo encendia. El
+     * subsistema sigue en el codigo, apagado, y solo se puede encender por la via de desarrollo
+     * ({@code -Dorganellium.lod.*}, ver {@code LodSwitch}); el jugador ya no tiene interruptor, asi
+     * que no se escribe nada por el. (o_-)</p>
      */
-    public static final String KEY_LOD = "organellium.lod.experimental";
-
-    /** El LOD experimental (ver {@link #KEY_LOD}). Default APAGADO. */
-    public boolean lod;
 
     /** Fuente de lectura del archivo (para tests: inyectar Path). */
     @FunctionalInterface
@@ -180,15 +165,8 @@ public final class EngineSettings {
         // [DELTA] (2026-11-07) Los arboles graciosos (solo LENIN). APAGADO por defecto: es un
         // defecto cosmetico que se conserva porque lo pidieron, no la forma buena. (mu_mu)
         s.arbolesLocos = resolve(fileSource, KEY_ARBOLES_LOCA);
-        // [DELTA] (2026-11-01) EL LOD: SOLO del archivo (ver `KEY_LOD`). `resolve` miraria la
-        // system property y el menu mostraria (y luego persistiria) una eleccion de DESARROLLO. (x_x)
-        //
-        // [DELTA] (2026-11-01) EL LOD SIGUE **APAGADO POR DEFECTO** (el General lo aclaro: lo
-        // que se enciende por defecto es `organellium.fog.depthDirect`, no el LOD). El archivo
-        // manda SI TIENE la clave; si no la tiene (o esta vacia) => APAGADO. Para encenderlo: la
-        // clave a "true" en `organellium-engine.properties`, o el interruptor del menu.
-        String lod = fileSource.read(KEY_LOD);
-        s.lod = lod != null && !"false".equalsIgnoreCase(lod.trim()) && !lod.isBlank();
+        // [DELTA] (2026-11-15) El LOD ya NO se lee de aqui: se retiro del menu y con el su clave
+        // (ver el comentario de la clase). `LodSwitch` sigue aceptando `-Dorganellium.lod.*`.
         return s;
     }
 
@@ -232,7 +210,6 @@ public final class EngineSettings {
             EngineAutoConfig.writeUserValue(KEY_HILOS_MARX, Integer.toString(hilosMarx));
             EngineAutoConfig.writeUserValue(KEY_HILOS_LENIN, Integer.toString(hilosLenin));
             EngineAutoConfig.writeUserValue(KEY_ARBOLES_LOCA, Boolean.toString(arbolesLocos));
-            EngineAutoConfig.writeUserValue(KEY_LOD, Boolean.toString(lod));
         } catch (IOException e) {
             throw new RuntimeException("No pude escribir organellium-engine.properties", e);
         }

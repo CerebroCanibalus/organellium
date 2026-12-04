@@ -1,5 +1,5 @@
 // [DELTA] Organellium (2026-10-22) - Module: neoforge
-// EL MENU DE OPCIONES ES NUESTRO (rebranding + rediseno, 2026-10-22).
+// EL MENU DE OPCIONES ES NUESTRO (rebranding + rediseno, 2026-10-22; auditoria 2026-11-15).
 //
 // EL PROBLEMA (reportado por el General): en Opciones -> Video el vendor dibujaba DOS entradas, la
 // suya ("Volcanic", con Video/Shaders/Graphics/Optimizations/Other) y la nuestra ("Organellium", solo
@@ -16,23 +16,47 @@
 //
 // LA REGLA DEL REDISENO (del General): "de la forma que seria OBVIO para el jugador que debe estar
 // ahi, no importa si tenemos menus grandes". Por eso:
-//   - Graficos = TODO lo que cambia como se ve (incluida la iluminacion LUMINA).
+//   - Graficos = TODO lo que cambia como se ve (incluida la iluminacion LUMINA y la niebla).
 //   - Rendimiento = TODO lo que cambia como corre pero no se ve (culling, subida de chunks, colas).
 //   - Pantalla = ventana, monitor, escala de la interfaz y el reescalado (VSR) / antialiasing.
 //   - Interfaz = los elementos que se pintan encima del mundo.
 //   - Shaders y Avanzado (dispositivo Vulkan) al final.
 //
+// [DELTA] (2026-11-15) AUDITORIA PARA EL PRIMER PLAYTEST PUBLICO. Lo que cambio y POR QUE:
+//   1. Este es el UNICO menu del mod. Con `render.backend` por defecto `vulkan` (ya lo era en el
+//      `.kts`; ahora tambien en el codigo) la pantalla estilo Sodium
+//      (`OrganelliumVideoOptionsScreen`/`OrganelliumGameOptionPages`) se BORRO: mantener dos menus
+//      con perillas distintas era garantizar que el jugador viera uno u otro segun el flag.
+//   2. "Otro" desaparece como cajon. La cola de frames, las animaciones de textura y el selector de
+//      dispositivo tienen su propio bloque con titulo (y su pagina): antes habia que sacarlos por
+//      INDICE de un array sin nombre.
+//   3. La resolucion interna y el enfoque del VSR ya no aparecen/desaparecen al ciclar el preset:
+//      son filas FIJAS en gris salvo "Personalizado" (ver `Options.getOtherOpts`). Asi el
+//      reescalado puede vivir en Pantalla sin que reconstruir la pagina tire los cambios pendientes.
+//   4. `disableHiDPI` SOLO se dibuja en macOS: su unica lectura en todo el arbol esta detras de
+//      `Platform.isMacOS()` (`VkSurfaceUtil`, `WindowMixin`), asi que en Windows/Linux era un
+//      interruptor que no hacia NADA. Un toggle que miente es peor que uno que no esta.
+//   5. El LOD sale del menu (y de la clave del archivo): subsistema descartado para el playtest. El
+//      subsistema sigue en el codigo, apagado y sin interruptor de jugador.
+//   6. Worldgen deja de ser una lista de 13 filas sin estructura: Motor / Hilos / Biomas (LENIN) /
+//      Oceanos (LENIN) / Experimental, cada uno con su cabecera.
+//   7. Lo experimental se MARCA en el texto ("(experimental)"), no se esconde: el jugador que lo
+//      enciende sabe que lo esta encendiendo.
+//
 // ATRIBUCION (LGPL-3.0, no negociable): el motor de Vulkan es un fork de Volcanic/VulkanMod. La
-// atribucion visible vive en el tooltip de la pagina "Other" y en el README; la MARCA de la UI es
+// atribucion visible vive en el tooltip de la pagina "Avanzado" y en el README; la MARCA de la UI es
 // Organellium.
 package team.visceral.organellium.render.gui;
 
+import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.network.chat.Component;
 import net.minecraft.resources.ResourceLocation;
 import net.vulkanmod.Initializer;
+import net.vulkanmod.config.Platform;
 import net.vulkanmod.config.gui.ModSettingsEntry;
 import net.vulkanmod.config.gui.ModSettingsRegistry;
 import net.vulkanmod.config.gui.OptionBlock;
+import net.vulkanmod.config.gui.VOptionScreen;
 import net.vulkanmod.config.option.Option;
 import net.vulkanmod.config.option.OptionPage;
 import net.vulkanmod.config.option.Options;
@@ -45,7 +69,7 @@ import java.util.List;
 
 public final class OrganelliumVendorMenu {
 
-    /** El icono del mod (el logo detallado, el mismo que usa la pantalla de opciones propia). (^-^) */
+    /** El icono del mod (el logo detallado, el mismo que usa la pantalla de carga). (^-^) */
     private static final ResourceLocation ICON = ResourceLocation.fromNamespaceAndPath(
             Organellium.MODID, "textures/organellium/gui/logo.png");
 
@@ -82,7 +106,7 @@ public final class OrganelliumVendorMenu {
         // escribimos la suya Y las nuestras en el mismo Apply. (^-^)
         registry.getModEntries().removeIf(entry -> VENDOR_ENTRY_NAME.equals(entry.modName.getString()));
 
-        // 2) UNA entrada: sus paginas (motor Vulkan) + las nuestras (LUMINA, Rendimiento), ya
+        // 2) UNA entrada: sus paginas (motor Vulkan) + las nuestras (LUMINA, Niebla, Worldgen), ya
         // reorganizadas por tema.
         registry.addModEntry(new ModSettingsEntry(
                 Component.literal(Organellium.MODNAME),
@@ -91,6 +115,27 @@ public final class OrganelliumVendorMenu {
                 OrganelliumVendorMenu::apply));
 
         Organellium.logger().info("[Menu] opciones unificadas bajo '" + Organellium.MODNAME + "'");
+    }
+
+    /**
+     * [DELTA] (2026-11-15) LA PANTALLA DE OPCIONES DE LA ENTRADA DEL MOD (Mods -&gt; Config).
+     *
+     * <p>Es la MISMA del boton de Video: una sola pantalla para todo el mod (el jugador no tiene que
+     * aprender dos). Sin backend Vulkan no hay {@code Initializer.CONFIG} (el motor no arranco), y
+     * construir la pantalla del vendor sin el reventaria al pintar la primera perilla: en ese caso se
+     * devuelve un aviso que dice como arreglarlo, en vez de un crash o una pantalla vacia. (o_O)</p>
+     */
+    public static Screen configScreen(Screen parent) {
+        // OJO: NO se puede preguntar por `Initializer.CONFIG == null`. Leer ese campo CARGA la clase
+        // `Initializer`, y su bloque estatico llama a `Platform.init()` (GLFW) y escribe el config del
+        // motor: en el camino legacy eso seria inicializar GLFW a mitad de partida. La pregunta
+        // correcta es la MISMA que usa el arranque para decidir si el motor existe:
+        // `organellium.render.backend` (default vulkan). (o_O)
+        if (!"vulkan".equalsIgnoreCase(System.getProperty("organellium.render.backend", "vulkan"))) {
+            return new PantallaSinBackend(parent);
+        }
+
+        return new VOptionScreen(Component.translatable("organellium.options.screen.title"), parent);
     }
 
     /**
@@ -103,29 +148,33 @@ public final class OrganelliumVendorMenu {
         try {
             return themedPages();
         } catch (Throwable t) {
-            // Si el vendor cambia el orden de sus bloques, esto cae AQUI en vez de dejar al jugador
+            // Si el vendor cambia la forma de sus bloques, esto cae AQUI en vez de dejar al jugador
             // sin menu: se devuelven sus paginas tal cual y las nuestras detras. (o_O)
             Organellium.logger().warn("[Menu] no pude organizar las paginas por tema (uso las del motor): " + t);
+            // En este camino la pagina de shaders es la del VENDOR, con su nombre.
+            Options.shaderPageName = tr("vulkanmod.options.pages.shaders");
+
             final List<OptionPage> fallback = new ArrayList<>(Options.getOptionPages());
-            fallback.add(page("organellium.options.pages.lumina", LuminaVendorOptions.luminaBlocks()));
-            fallback.add(page("organellium.options.pages.performance", LuminaVendorOptions.performanceBlocks()));
-            // [DELTA] (2026-10-29) y WORLDGEN tambien en el camino de emergencia: si el vendor cambia
-            // la forma de sus bloques, el jugador no se queda sin las perillas del motor. (o_o)
             fallback.add(page("organellium.options.pages.worldgen", WorldgenVendorOptions.engineBlocks()));
+            // LUMINA y la niebla juntas (las dos son "como se ve el mundo"), y el rendimiento aparte:
+            // es el mismo reparto que el camino normal, solo que sin poder fundirlo con sus bloques.
+            fallback.add(page("organellium.options.pages.lumina", concat(
+                    LuminaVendorOptions.luminaBlocks(), LuminaVendorOptions.nieblaBlocks())));
+            fallback.add(page("organellium.options.pages.performance", LuminaVendorOptions.performanceBlocks()));
             return fallback;
         }
     }
 
     private static List<OptionPage> themedPages() {
         // Los bloques del vendor, tal como los construye (el orden de dentro es su contrato).
+        // OJO: cada `get...Opts()` construye objetos NUEVOS (el de shaders y el de "otros" son los
+        // unicos con cache) => se llama UNA vez por familia y se reparte por referencia.
         final OptionBlock[] video = Options.getVideoOpts();
         final OptionBlock[] graphics = Options.getGraphicsOpts();
         final OptionBlock[] performance = Options.getOptimizationOpts();
         final OptionBlock[] other = Options.getOtherOpts();
         final OptionBlock[] shaders = Options.getShaderOpts();
 
-        // Las opciones, por nombre y no por posicion a ciegas: si el indice no cuadra, `slice` revienta
-        // y el catch de `pages()` devuelve el menu del motor. (o_O)
         final Option<?>[] window = video[0].options();   // modo de ventana, resolucion, refresco, limite FPS, vsync, HiDPI
         final Option<?>[] hud = video[1].options();      // escala de la interfaz, brillo
         final Option<?>[] overlay = video[2].options();  // view bobbing, indicador de ataque, indicador de autoguardado
@@ -133,14 +182,19 @@ public final class OrganelliumVendorMenu {
         final Option<?>[] look = graphics[1].options();  // modo grafico, particulas, nubes, oclusion ambiental, mezcla de biomas
         final Option<?>[] detail = graphics[2].options();// sombras de entidades, distancia de entidades, mipmaps
         final Option<?>[] preset = performance[0].options();
-        final Option<?>[] engine = performance[1].options(); // culling, capa opaca unica, indirect draw, subida adaptativa, fade in, culling de particulas
+        final Option<?>[] engine = performance[1].options(); // oclusion, capa opaca unica, indirect draw, subida adaptativa, fade in, culling de particulas
 
         // --- PANTALLA (el monitor y la ventana) ------------------------------------------------
+        // [DELTA] (2026-11-15) `disableHiDPI` solo en macOS: es donde su lectura existe de verdad
+        // (`VkSurfaceUtil` y `WindowMixin` la miran detras de `Platform.isMacOS()`). En el resto de
+        // sistemas era un interruptor que no cambiaba NADA. (x_x)
+        final Option<?>[] ventana = Platform.isMacOS() ? window : slice(window, 0, 5);
+
         final OptionPage display = new OptionPage(tr("organellium.options.pages.display"), new OptionBlock[] {
-                block("organellium.options.blocks.window", window),
+                block("organellium.options.blocks.window", ventana),
                 block("organellium.options.blocks.interface", slice(hud, 0, 1)),
-                new OptionBlock(other[0].title(), other[0].options()),   // VSR (titulo del vendor)
-                new OptionBlock(graphics[3].title(), graphics[3].options()) // Antialiasing (titulo del vendor)
+                new OptionBlock(graphics[3].title(), graphics[3].options()), // Antialiasing (titulo del vendor)
+                new OptionBlock(other[0].title(), other[0].options())        // Escalado de resolucion (VSR)
         });
 
         // --- GRAFICOS (como se ve el mundo) ----------------------------------------------------
@@ -151,8 +205,8 @@ public final class OrganelliumVendorMenu {
                         new OptionBlock[] {
                                 block("organellium.options.blocks.distance", slice(world, 0, 2)),
                                 block("organellium.options.blocks.quality", look),
-                                block("organellium.options.blocks.brightness", slice(hud, 1, 1)),
-                                block("organellium.options.blocks.detail", detail)
+                                block("organellium.options.blocks.detail", detail),
+                                block("organellium.options.blocks.brightness", slice(hud, 1, 1))
                         },
                         // LUMINA vive AQUI: la iluminacion es como se ve el mundo. (^-^)
                         LuminaVendorOptions.luminaBlocks()),
@@ -166,9 +220,9 @@ public final class OrganelliumVendorMenu {
                         block("organellium.options.blocks.chunks",
                                 new Option<?>[] { engine[3], engine[4], world[2] }),
                         block("organellium.options.blocks.effects",
-                                new Option<?>[] { engine[5], other[1].options()[1] }),
-                        block("organellium.options.blocks.frames",
-                                new Option<?>[] { other[1].options()[0] })
+                                new Option<?>[] { engine[5] }),
+                        new OptionBlock(other[1].title(), other[1].options()),  // cola de frames
+                        new OptionBlock(other[2].title(), other[2].options())   // animaciones de textura
                 },
                 LuminaVendorOptions.performanceBlocks()));
 
@@ -179,15 +233,16 @@ public final class OrganelliumVendorMenu {
 
         // --- SHADERS (su navegacion propia: un solo bloque) ------------------------------------
         final OptionPage shaderPage = page("organellium.options.pages.shaders", shaders);
+        // El refresco de la navegacion busca la pagina POR NOMBRE: le damos el que acabamos de usar.
+        Options.shaderPageName = shaderPage.name;
 
-        // [DELTA] (2026-10-29) WORLDGEN vuelve al menu: se perdio en la unificacion de U1 porque
-        // vivia en el modelo de opciones del CEREBRO. Ver WorldgenVendorOptions. (^-^)
+        // --- GENERACION DEL MUNDO (motor MARX/LENIN y sus perillas) ----------------------------
         final OptionPage worldgenPage = page("organellium.options.pages.worldgen",
                 WorldgenVendorOptions.engineBlocks());
 
         // --- AVANZADO (el dispositivo Vulkan: quien dibuja) ------------------------------------
         final OptionPage advanced = page("organellium.options.pages.advanced", new OptionBlock[] {
-                block("organellium.options.blocks.device", slice(other[1].options(), 2, 1))
+                new OptionBlock(other[3].title(), other[3].options())
         });
 
         return List.of(display, graphs, perf, worldgenPage, ui, shaderPage, advanced);
@@ -207,12 +262,13 @@ public final class OrganelliumVendorMenu {
         // 2) Las perillas nuestras de LUMINA (organellium-light.properties).
         LuminaVendorOptions.persistSettings();
 
-        // [DELTA] (2026-10-29) Las del MOTOR de generacion (organellium-engine.properties). Se
-        // escriben SIEMPRE, aunque el jugador no las haya tocado: persist() vuelca el POJO completo y
-        // es lo que el motor lee al arrancar. (o_o)
+        // 3) Las del MOTOR de generacion (organellium-engine.properties). Se escriben SIEMPRE,
+        // aunque el jugador no las haya tocado: persist() vuelca el POJO completo y es lo que el
+        // motor lee al arrancar. (o_o)
         WorldgenVendorOptions.persistSettings();
 
-        // 3) Las perillas nuestras del resto (organellium-options.json: analizador de translucidos...).
+        // 4) Las perillas nuestras del resto (organellium-options.json: analizador de translucidos,
+        // culling de hojas, niebla...).
         try {
             OrganelliumOptions.writeToDisk(Organellium.options());
         } catch (IOException e) {

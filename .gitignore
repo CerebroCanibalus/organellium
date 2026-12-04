@@ -252,3 +252,7 @@ test-vanilla/
 # [DELTA] 2026-12-04: artefactos de distribucion y logs de cliente sueltos (no se publican).
 /dist/
 run-client*.log
+
+# [DELTA] 2026-12-04: run de medicion y artefactos de herramientas (no se publican).
+/organellium-neoforge/light-ladder/
+/.open-suite/

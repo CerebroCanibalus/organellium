@@ -65,10 +65,8 @@ public class Organellium {
         OrganelliumContexto.set(modEventBus, modContainer);
         MOD_VERSION = modContainer.getModInfo().getVersion().toString();
 
-        // [DELTA] (2026-10-31) LOS PAYLOADS DEL LOD (el puente con el servidor dedicado). Se
-        // declaran en el bus de MODS, que es el unico sitio donde NeoForge 21.1 los registra. El
-        // `playToClient` se registra SOLO en el cliente (ver `SincronizadorLod.registrar`). (o_-)
-        modEventBus.addListener(team.visceral.organellium.worldgen.sync.SincronizadorLod::registrar);
+        // [DELTA] (2026-11-23) LOD BORRADO: se quita el registro de payloads de red del LOD
+        // (cierra la landmine 57: almacen sin sync => WARN en multi). (o_o)
 
         // Server harness (F7): TPS/mSPT + per-phase worldgen telemetry.
         // Registered on the GAME bus so ServerTickEvent.Pre/Post fire on the integrated server.
@@ -79,8 +77,7 @@ public class Organellium {
         // vanilla de 32 (hasta 128) via FORCED tickets. Es el benchmark de THROUGHPUT
         // que reemplaza los modos flight/teleport del autopilot.
         NeoForge.EVENT_BUS.register(team.visceral.organellium.worldgen.OrganelliumPregenDriver.getInstance());
-        // [DELTA] (2026-10-29) MOTOR DE LOD (L1.5): anillos de celdas desde el campo. Apagado por
-        // defecto (`organellium.lod.enabled`): sin dibujo (L2) producir seria trabajo tirado. (o_-)
+        // [DELTA] (2026-11-23) LOD BORRADO: se quita el motor de anillos. (o_o)
 
         // W4.1 (2026-10-08): loop sintetico de ediciones de luz (medicion de gameplay).
         // Solo lee dos volatiles por tick hasta que el modo=lightstress lo arma.

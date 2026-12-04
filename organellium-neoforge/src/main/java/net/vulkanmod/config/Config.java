@@ -79,7 +79,19 @@ public class Config {
     // Los ids viejos (SSAA 1..5, MSAA 6..7) se migran con AaOptions.normalize().
     // Leido por frame via AaOptions.mode(); orden del menu en Options.java;
     // diseno + diagnostico en docs/architecture/aa-gaussian.md.
-    public int aaLevel = 0;
+    // [DELTA] Organellium (2026-11-01) EL DEFAULT DEL AA: **2 = Medio (MorphAA: SMAA+FXAA)**.
+    // Ni 0 (Off) ni 3 (Alto = MSAA 8x).
+    //
+    // POR QUE (el General, 01-11): "quítame esa mamada [del MSAA]; nada más usamos el FXAA para
+    // los tests (AA medio) porque es el aceptado como mejor".
+    //
+    // Y hay una razon TECNICA de peso: con MSAA, el resolve del depth lo hace Vulkan con el
+    // PROMEDIO de las muestras => la niebla leia una profundidad promediada => en el borde de un
+    // bloque la niebla creia que el pixel estaba en la lejania => "el fog no se aplica igual a los
+    // bloques que al resto del rendering". Sin MSAA la profundidad es EXACTA (una muestra por
+    // pixel) y la niebla cae igual en todo (el sistema de profundidad dice la regla:
+    // net/vulkanmod/vulkan/depth/SistemaProfundidad.java).
+    public int aaLevel = 2;
 
     public boolean glassReflections = true;
     public boolean pbrDebugNormals = false;

@@ -59,10 +59,8 @@ public class SwapChain extends Framebuffer {
     public void recreate() {
         net.vulkanmod.vulkan.VkSurfaceUtil.syncMetalDrawableScale(window);
 
-        if (this.depthAttachment != null) {
-            this.depthAttachment.free();
-            this.depthAttachment = null;
-        }
+        // [DELTA] Organellium (2026-11-01) la profundidad la libera el SISTEMA (su dueno).
+        this.sistemaProfundidad.liberarPublicada();
 
         // [DELTA] U1 R4: las imagenes MSAA se liberan y recrean con el swapchain.
         freeMsaaImages();
@@ -110,9 +108,9 @@ public class SwapChain extends Framebuffer {
                 .setUsage(VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT)
                 .setSamples(this.samples)
                 .createVulkanImage();
-        this.msaaDepth = VulkanImage.createDepthImage(this.depthFormat, this.width, this.height,
-                VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT,
-                this.samples, false, false);
+        // [DELTA] Organellium (2026-11-01) la profundidad multi-sampled la crea el SISTEMA.
+        this.sistemaProfundidad.crearMultisample(this.depthFormat, this.width, this.height,
+                this.samples, VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT, false, false);
     }
 
     private void freeMsaaImages() {
@@ -120,10 +118,8 @@ public class SwapChain extends Framebuffer {
             this.msaaColor.free();
             this.msaaColor = null;
         }
-        if (this.msaaDepth != null) {
-            this.msaaDepth.free();
-            this.msaaDepth = null;
-        }
+        // [DELTA] Organellium (2026-11-01) la profundidad multi-sampled la libera el SISTEMA.
+        this.sistemaProfundidad.liberarMultisample();
     }
 
     private void createSwapChain() {
@@ -245,9 +241,9 @@ public class SwapChain extends Framebuffer {
                 // [DELTA] U1 R4: en MSAA el orden es [msaaColor, msaaDepth?, imagen
                 // swapchain (resolve), depth (resolve?)] identico a RenderPass.
                 LongBuffer attachments = this.samples > 1
-                        ? stack.longs(this.msaaColor.getAttachmentView(), this.msaaDepth.getAttachmentView(),
-                        this.swapChainImages.get(i).getImageView(), this.depthAttachment.getImageView())
-                        : stack.longs(this.swapChainImages.get(i).getImageView(), this.depthAttachment.getImageView());
+? stack.longs(this.msaaColor.getAttachmentView(), getMsaaDepth().getAttachmentView(),
+                        this.swapChainImages.get(i).getImageView(), getDepthAttachment().getImageView())
+: stack.longs(this.swapChainImages.get(i).getImageView(), getDepthAttachment().getImageView());
 
                 LongBuffer pFramebuffer = stack.mallocLong(1);
 
@@ -271,14 +267,13 @@ public class SwapChain extends Framebuffer {
     }
 
     private void createDepthResources() {
-        this.depthAttachment = VulkanImage.createDepthImage(depthFormat, this.width, this.height,
-                VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT,
-                false, false);
+        // [DELTA] Organellium (2026-11-01) la profundidad la crea el SISTEMA (su dueno).
+        this.sistemaProfundidad.crearPublicada(depthFormat, this.width, this.height, false);
 
         if (this.depthAttachmentGlId == -1) {
             this.depthAttachmentGlId = GlTexture.genTextureId();
         }
-        GlTexture.bindIdToImage(this.depthAttachmentGlId, this.depthAttachment);
+        GlTexture.bindIdToImage(this.depthAttachmentGlId, getDepthAttachment());
     }
 
     public int getDepthAttachmentGlId() {
@@ -313,7 +308,8 @@ public class SwapChain extends Framebuffer {
             this.depthAttachmentGlId = -1;
         }
 
-        this.depthAttachment.free();
+        // [DELTA] Organellium (2026-11-01) la profundidad la libera el SISTEMA (su dueno).
+        this.sistemaProfundidad.liberarPublicada();
 
         // [DELTA] U1 R4: disposal de las imagenes MSAA del swapchain.
         freeMsaaImages();

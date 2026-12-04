@@ -63,7 +63,7 @@ class DepthEdgeAATest {
             assertTrue(DepthEdgeAA.backendVulkan(), "case-insensitive");
 
             System.setProperty("organellium.render.backend", "gl");
-            assertFalse(DepthEdgeAA.backendVulkan());
+            assertFalse(DepthEdgeAA.backendVulkan(), "el camino legacy se apaga con =gl");
         } finally {
             if (previous == null) {
                 System.clearProperty("organellium.render.backend");

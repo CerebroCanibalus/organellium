@@ -127,42 +127,21 @@ public final class AaOptions {
 
     /**
      * Explicacion del modo para el TOOLTIP del menu: que tecnica es, COMO funciona y que
-     * RECURSOS consume. El menu ya soporta tooltip por VALOR (Option.setTooltip(Function<T,
-     * Component>) + getTooltip() aplicado al valor actual), asi que cada nivel explica lo suyo
-     * en vez de compartir un texto generico.
-     * ASCII puro (cp1252) y sin acentos, como el resto del archivo.
+     * RECURSOS consume.
+     *
+     * <p>[DELTA] (2026-11-15) LA CLAVE, NO EL TEXTO. El texto estaba escrito aqui en castellano y el
+     * menu lo pintaba con {@code Component.literal}: un jugador en ingles leia castellano y no habia
+     * forma de traducirlo. El texto vive ahora en {@code assets/vulkanmod/lang/*.json} (en_us + es_es)
+     * bajo {@code vulkanmod.options.aa.description.<nivel>}, que es donde el resto del menu tiene el
+     * suyo. (^o^)
      */
-    public static String description(int mode) {
-        return switch (normalize(mode)) {
-            case BAJO -> """
-                    TAA (antialiasing temporal).
-                    Reutiliza los fotogramas anteriores, reajustados al movimiento de la camara,
-                    para suavizar la imagen. Reduce los bordes dentados y tambien el parpadeo
-                    del detalle fino de las texturas.
-                    Es el modo mas liviano.
-                    Contra: al moverse rapido puede quedar una leve estela en los objetos, y un
-                    pequeno temblor en los bordes. Es propio de la tecnica, pero en Minecraft se
-                    nota mas que en otros juegos.""";
-            case MEDIA -> """
-                    MorphAA (SMAA + FXAA).
-                    Trabaja sobre la imagen ya dibujada: detecta los bordes y los suaviza,
-                    mezclando solo donde hace falta. No deja estelas.
-                    Suaviza los bordes de la geometria y tambien las hojas y el pasto, que el
-                    MSAA por su cuenta no toca.
-                    Mas pesado que Bajo, pero liviano al lado de Alto.""";
-            case ALTO -> """
-                    MSAA 8x + MorphAA.
-                    Toma 8 muestras dentro de cada pixel y las promedia, lo que deja los bordes
-                    de la geometria limpios y precisos; encima se aplica el suavizado de Medio,
-                    que cubre las texturas y las hojas.
-                    Es el modo de mayor calidad y el que mas memoria de video usa: en equipos con
-                    poca VRAM puede convenir bajar a Medio.""";
-            default -> """
-                    Sin suavizado de bordes.
-                    Los bordes de la geometria y el detalle fino de las texturas se ven
-                    escalonados y parpadean al moverse.
-                    No consume recursos extra.""";
-        };
+    public static String descriptionKey(int mode) {
+        return "vulkanmod.options.aa.description." + normalize(mode);
+    }
+
+    /** La clave de la ETIQUETA del nivel (el texto del boton ciclado). (o_-) */
+    public static String labelKey(int mode) {
+        return "vulkanmod.options.aa.label." + normalize(mode);
     }
 
     /** Costo de FILL del modo = multiplicador de pixeles del render del mundo (SxS). */

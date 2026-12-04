@@ -10,6 +10,7 @@ import org.junit.jupiter.api.io.TempDir;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
@@ -193,39 +194,30 @@ public class EngineAutoConfigTest {
     }
 
     /**
-     * [DELTA] (2026-10-31) EL LOD EXPERIMENTAL: default APAGADO (01-11: el General lo aclaro => lo
-     * que se enciende por defecto es `organellium.fog.depthDirect`, NO el LOD), se persiste y se lee
-     * SOLO del archivo.
+     * [DELTA] (2026-11-15) EL LOD YA NO ES UNA OPCION DE JUGADOR.
      *
-     * <p>Las tres cosas importan. (a) Default apagado: el subsistema esta en rewrite y no puede
-     * encenderse sin que el jugador lo pida. (b) Se persiste: el interruptor del menu tiene que
-     * sobrevivir al reinicio (que es cuando se aplica). (c) <b>Solo del archivo</b>: es el unico de
-     * la pagina que NO cae a la system property, porque un `-D` de desarrollo haria que el menu
-     * mostrara (y luego persistiera) una eleccion que no es del jugador. La property manda en el
-     * MOTOR (`LodSwitch`), no en lo que el menu ensena. (x_x)</p>
+     * <p>La puerta que habia aqui medía que el interruptor del LOD se persistiera en
+     * {@code organellium-engine.properties} y que no leyera el {@code -D}. Ese interruptor ya no
+     * existe: el LOD salio del menu para el primer playtest publico (auditoria 2026-11-15), asi que
+     * la clave desaparecio. Lo que se fija ahora es lo contrario, y es lo que importa: <b>el archivo
+     * del jugador ya no puede encender el LOD</b> ni por la clave vieja (que se ignora) ni por un
+     * {@code -D} suelto que nadie escriba. La unica puerta es {@code -Dorganellium.lod.enabled}, que
+     * es la via de desarrollo y vive en {@code LodSwitch} (ver {@code LodSwitchTest}). (o_-)</p>
      */
     @Test
-    void elLodEsApagadoPorDefectoYSeLeeSoloDelArchivo() throws Exception {
-        // (a) Sin archivo: APAGADO, aunque haya un -D de desarrollo.
-        System.setProperty(EngineSettings.KEY_LOD, "true");
-        EngineSettings sinArchivo = EngineSettings.loadFrom(tmp.resolve("no-existe.properties"));
-        assertFalse(sinArchivo.lod, "el menu NO puede leer el -D (esa eleccion no es del jugador)");
-
-        // (b) El perfil de la primera vez lo deja apagado.
+    void elLodYaNoSeEnciendeDesdeElArchivoDelJugador() throws Exception {
         Path file = tmp.resolve(EngineAutoConfig.FILE_NAME);
+
+        // Un archivo viejo (de antes de la auditoria) con la clave puesta NO enciende nada: la clave
+        // ya no se lee. Si alguien la volviera a leer sin querer, esto lo cazaria.
         EngineAutoConfig.writeFirstRun(file);
-        EngineSettings porDefecto = EngineSettings.loadFrom(file);
-        assertFalse(porDefecto.lod, "el perfil de la primera vez lo deja apagado");
+        EngineAutoConfig.writeUserValue(file, "organellium.lod.experimental", "true");
 
-        // (c) El interruptor del menu se persiste (y el -D de desarrollo NO lo puede encender:
-        // el menu solo lee el archivo).
-        EngineAutoConfig.writeUserValue(file, EngineSettings.KEY_LOD, "true");
-        assertTrue(EngineSettings.loadFrom(file).lod, "el interruptor del menu se persiste");
+        EngineSettings cargado = EngineSettings.loadFrom(file);
+        assertNotNull(cargado, "el archivo tiene que cargarse igual");
 
-        // Y se puede apagar.
-        EngineAutoConfig.writeUserValue(file, EngineSettings.KEY_LOD, "false");
-        assertFalse(EngineSettings.loadFrom(file).lod);
-
-        System.clearProperty(EngineSettings.KEY_LOD);
+        // Y el motor no lo enciende por su cuenta: sin la property de desarrollo, esta apagado.
+        assertFalse(team.visceral.organellium.render.lod.LodSwitch.activo(),
+                "sin -Dorganellium.lod.enabled el LOD tiene que estar APAGADO");
     }
 }

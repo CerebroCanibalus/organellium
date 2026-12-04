@@ -117,24 +117,36 @@ public final class WorldgenVendorOptions {
         Option<?> fastNoise = fastNoiseOption();
         Option<?> smooth = smoothSendingOption();
 
+        // [DELTA] (2026-11-15) CUATRO BLOQUES CON CABECERA, NO UNA LISTA DE 13 FILAS.
+        //
+        // Antes todo esto era UN bloque con el titulo de la pagina: trece filas seguidas donde el
+        // motor, sus hilos, las perillas de bioma (que SOLO existen en LENIN) y las optimizaciones
+        // de CPU estaban mezcladas. El jugador no podia saber que iba con que. Ahora cada tema tiene
+        // su cabecera, y lo que solo aplica con un motor esta en su propio bloque.
+        //
+        // EL ORDEN IMPORTA: el bloque del motor va PRIMERO y `motor` es la primera fila del bloque
+        // (los dependientes leen `getNewValue()`).
         return new OptionBlock[] {
                 new OptionBlock(
-                        Component.translatable("organellium.options.pages.worldgen").getString(),
+                        Component.translatable("organellium.options.blocks.worldgen_motor").getString(),
                         new Option<?>[] {
                                 motor,
+                                paralelo,
                                 hilosMarx,
                                 hilosLenin,
-                                franja,
-                                dither,
-                                corona,
-                                prof,
-                                trans,
-                                locos,
-                                paralelo,
                                 rust,
                                 fastNoise,
                                 smooth
-                        })
+                        }),
+                new OptionBlock(
+                        Component.translatable("organellium.options.blocks.worldgen_biomes").getString(),
+                        new Option<?>[] { franja, dither, corona }),
+                new OptionBlock(
+                        Component.translatable("organellium.options.blocks.worldgen_oceans").getString(),
+                        new Option<?>[] { prof, trans }),
+                new OptionBlock(
+                        Component.translatable("organellium.options.blocks.worldgen_exp").getString(),
+                        new Option<?>[] { locos })
         };
     }
 
@@ -156,9 +168,13 @@ public final class WorldgenVendorOptions {
                 v -> settings.engine = v,
                 () -> settings.engine);
 
-        // Sin translator el boton revienta con NPE al pintar; y los nombres son MARCA, no i18n. (o_o)
-        option.setTranslator(v -> Component.literal(
-                v == EngineSettings.Motor.LENIN ? "LENIN (GPU, experimental)" : "MARX (CPU)"));
+        // Sin translator el boton revienta con NPE al pintar. [DELTA] (2026-11-15) Y LOS NOMBRES VAN AL
+        // IDIOMA: eran literales ("LENIN (GPU, experimental)"), asi que el boton no se traducia. La
+        // MARCA (MARX/LENIN) no se traduce; lo que se traduce es lo que hay detras. (o_o)
+        option.setTranslator(v -> Component.translatable(
+                v == EngineSettings.Motor.LENIN
+                        ? "organellium.options.worldgen.engine.lenin"
+                        : "organellium.options.worldgen.engine.marx"));
         // [DELTA] (2026-11-07) TOOLTIP DINAMICO por motor (el de antes era una clave que no existia
         // en ningun idioma, `organellium.options.worldgen.engine.tooltip` => se veia el nombre
         // crudo). La funcion recibe el valor PENDIENTE, asi que cambia al ciclar, no al aplicar.

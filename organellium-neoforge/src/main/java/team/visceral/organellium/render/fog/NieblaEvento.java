@@ -36,7 +36,6 @@ import net.neoforged.neoforge.client.event.ViewportEvent;
 import net.vulkanmod.vulkan.VRenderSystem;
 
 import team.visceral.organellium.Organellium;
-import team.visceral.organellium.render.lod.LodRenderer;
 
 /**
  * [DELTA] (2026-10-30) Los eventos de la niebla: el dueno se actualiza y el pase se enciende.
@@ -69,20 +68,31 @@ public final class NieblaEvento {
         // descuenta el limite del servidor (GameRenderer hace lo mismo: `* 16`).
         float vista = (float) (mc.options.getEffectiveRenderDistance() * 16);
 
-        // Donde acaba el mundo visible: la extension REAL del LOD, la que resuelve
-        // `LodRenderer` para LOS DOS CAMINOS (almacen y motor viejo).
-        //
-        // [DELTA] (2026-10-31, F1) ANTES SE LE PREGUNTABA A `LodMotor`, el camino VIEJO
-        // (`organellium.lod.enabled`). Con el camino del ALMACEN encendido ese motor esta apagado,
-        // asi que aqui llegaba `borde=0, fin=0` => el dueno cerraba el muro en la VISTA DE CHUNKS
-        // (192) mientras el LOD llegaba a 512 => el LOD entero dentro de la niebla. No era la
-        // curva: era el numero. La extension la sabe `LodRenderer`. (x_x)
-        float borde = LodRenderer.bordeReal();
-        float fin = LodRenderer.finReal();
+        // [DELTA] (2026-11-23) LOD BORRADO: sin extension lejana, el mundo acaba en la vista de
+        // chunks. borde=0, fin=0 => la niebla cierra el muro en la vista (landmine 69-70 cerrada). (o_o)
+        float borde = 0.0f;
+        float fin = 0.0f;
 
         // El color del aire: el de niebla de vanilla de ESTE frame (ya calculado antes del cielo).
         var color = VRenderSystem.getShaderFogColor();
-        Niebla.actualizar(cam.y, vista, borde, fin,
+
+        // [DELTA] (2026-10-30) EL SUELO BAJO LA CAMARA: la altitud de la CAPA de niebla. Es lo que
+        // convierte la "caida por altura" en una capa de verdad (densa en el valle, limpia en las
+        // cimas) en vez de un artefacto de la altura de la camara (MEDIDO 30-10: con la referencia
+        // en el ojo, a 20 blocks del suelo el terreno salia 3,5x mas denso y el paisaje era un muro
+        // blanco a 100 blocks). Si no hay nivel (menu, carga) el ojo hace de capa.
+        double suelo = cam.y;
+        try {
+            int h = mc.level.getHeight(net.minecraft.world.level.levelgen.Heightmap.Types.WORLD_SURFACE,
+                    (int) Math.floor(cam.x), (int) Math.floor(cam.z));
+            if (h > mc.level.getMinBuildHeight()) {
+                suelo = h;
+            }
+        } catch (Throwable ignored) {
+            // sin heightmap => el ojo hace de capa (el comportamiento de antes).
+        }
+
+        Niebla.actualizar(cam.y, vista, borde, fin, suelo,
                 color.getFloat(0), color.getFloat(4), color.getFloat(8));
 
         // OJO: aqui NO se calcula la matriz de la niebla. El `MVP` de VRenderSystem en este punto
@@ -113,17 +123,7 @@ public final class NieblaEvento {
             return;
         }
 
-        // El camino sin motor: la banda del LOD (la de antes, la que hace que el circulo de
-        // chunks se disuelva en vez de recortarse). Sin LOD, no se toca nada: la niebla es la de
-        // vanilla, exacta.
-        if (!LodRenderer.ON || !LodRenderer.nieblaActiva()) {
-            return;
-        }
-        // Dentro del agua o la lava la niebla es la del fluido y no es nuestra: ahi manda vanilla.
-        if (event.getType() != FogType.NONE) {
-            return;
-        }
-        event.setNearPlaneDistance(LodRenderer.nieblaDesde());
-        event.setFarPlaneDistance(LodRenderer.nieblaHasta());
+        // [DELTA] (2026-11-23) LOD BORRADO: la banda del LOD desaparece. Sin LOD la niebla es la de
+        // vanilla, exacta; no se toca nada aqui. (o_o)
     }
 }

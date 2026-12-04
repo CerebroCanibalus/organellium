@@ -469,6 +469,71 @@ neoForge {
         providers.systemProperty("organellium.fog.ominoso").orNull?.let {
             systemProperty("organellium.fog.ominoso", it)
         }
+        // [DELTA] (2026-10-30) LA REFERENCIA DE LA CAIDA POR ALTURA (0 = el ojo, 1 = la capa) y el
+        // MODO DE DEPURACION. MEDIDO 30-10: sin estos dos aqui, el -D moria en el daemon (L9) y los
+        // DOS brazos del A/B corrieron el mismo look (las capturas salian identicas y el volcado
+        // decia `debug=0.0`): el banco comparaba dos veces el MISMO camino.
+        providers.systemProperty("organellium.fog.capa").orNull?.let {
+            systemProperty("organellium.fog.capa", it)
+        }
+        providers.systemProperty("organellium.fog.debug").orNull?.let {
+            systemProperty("organellium.fog.debug", it)
+        }
+        // [DELTA] (2026-10-30) N3-SIMPLE: LA LUZ QUE IRRADIA LA NIEBLA (la fuerza y su alcance).
+        // Sin este reenvio el -D muere en el daemon (L9) => el A/B compara la niebla CON luz contra
+        // la niebla CON luz y no dice nada. (o_o)
+        providers.systemProperty("organellium.fog.luz").orNull?.let {
+            systemProperty("organellium.fog.luz", it)
+        }
+        providers.systemProperty("organellium.fog.luz.alcance").orNull?.let {
+            systemProperty("organellium.fog.luz.alcance", it)
+        }
+        // [DELTA] (2026-10-30) EL CAMINO POR EL GRAFO (la Fase B de docs/plans/frame-graph.md). Sin
+        // este reenvio el -D muere en el daemon (L9) y los dos brazos del banco corren el MISMO
+        // camino (el grafo nunca se mide). (o_o)
+        providers.systemProperty("organellium.render.grafo").orNull?.let {
+            systemProperty("organellium.render.grafo", it)
+        }
+        // [DELTA] (2026-10-31) LA SONDA DEL FRAME (docs/plans/multipass.md, escalon 0): publica
+        // `[render] passes= anidados= cierres= copias= bytes=`. Sin este reenvio el -D muere en el
+        // daemon (L9) y la medicion del frame no se puede hacer (la cuenta de copias y de passes
+        // es el numero que decide si la Ruta B vale la pena). (o_o)
+        providers.systemProperty("organellium.sonda.frame").orNull?.let {
+            systemProperty("organellium.sonda.frame", it)
+        }
+        // [DELTA] (2026-10-31) LA NIEBLA CON MEZCLA (docs/plans/multipass.md, Ruta B): el pase no
+        // lee el color del mundo y el hardware mezcla sobre el attachment => sin la COPIA de
+        // pantalla completa del color. OFF por defecto (el camino viejo sigue siendo el defecto).
+        // Sin este reenvio el -D muere en el daemon (L9) y el A/B compara dos veces el MISMO camino.
+        providers.systemProperty("organellium.fog.blend").orNull?.let {
+            systemProperty("organellium.fog.blend", it)
+        }
+        // [DELTA] (2026-11-01) EL PERFIL DEL CIELO (docs/plans/niebla-gpu.md 5b): el seno de la
+        // elevacion al que el cielo queda limpio (0 = siempre niebla; 0,5 = limpio a ~30 grados).
+        // Sin este reenvio el -D muere en el daemon (L9) y el A/B mide dos veces lo mismo.
+        providers.systemProperty("organellium.fog.cielo").orNull?.let {
+            systemProperty("organellium.fog.cielo", it)
+        }
+        // [DELTA] (2026-11-01) LAS DENSIDADES DE LAS CAPAS DE NIEBLA (docs/plans/niebla-gpu.md 5c,
+        // fase 2): el modelo de Community Shaders (dos capas exponenciales con la integral
+        // cerrada). 0 = el perfil viejo (el dial del A/B).
+        providers.systemProperty("organellium.fog.densidad").orNull?.let {
+            systemProperty("organellium.fog.densidad", it)
+        }
+        providers.systemProperty("organellium.fog.densidad2").orNull?.let {
+            systemProperty("organellium.fog.densidad2", it)
+        }
+        // [DELTA] (2026-11-01) FASE 3: LA DISPERSION SOLAR (Henyey-Greenstein). 0 = apagada.
+        providers.systemProperty("organellium.fog.sol").orNull?.let {
+            systemProperty("organellium.fog.sol", it)
+        }
+        // [DELTA] (2026-10-31) LA PROFUNDIDAD EN SITIO (docs/plans/multipass.md, escalon 1b): el pase
+        // de la niebla se dibuja en un render pass SIN el attachment de profundidad => samplea la
+        // profundidad del mundo DIRECTAMENTE (sin la copia de pantalla completa). OFF por defecto.
+        // Sin este reenvio el -D muere en el daemon (L9) y el A/B compara dos veces el MISMO camino.
+        providers.systemProperty("organellium.fog.depthDirect").orNull?.let {
+            systemProperty("organellium.fog.depthDirect", it)
+        }
         // [DELTA] (2026-10-30, GOSPLAN A2) EL ENGANCHE DEL ALMACEN. ON por defecto: es la fase que
         // da datos al almacen, y el volcado va en su propio hilo (al worldgen solo le cuesta un
         // `offer`). Apagado, el mod se comporta como antes de A2. Sin este reenvio el -D muere en
@@ -507,6 +572,48 @@ neoForge {
         providers.systemProperty("organellium.lod.almacen.nivel").orNull?.let {
             systemProperty("organellium.lod.almacen.nivel", it)
         }
+        // [DELTA] (2026-11-14) EL ALCANCE DEL LOD EN BLOQUES (0 = lo deriva el presupuesto). Es la
+        // perilla del "degradado por profundidad": con ella el alcance no lo decide la arena. (o_-)
+        providers.systemProperty("organellium.light.ladder").orNull?.let {
+            systemProperty("organellium.light.ladder", it)
+        }
+        // [DELTA] (2026-11-14) EL DIFUMINADO DEL COMPOSITO (la sombra suave): sin el reenvio el -D
+        // muere en el daemon (L9) y el brazo OFF del A/B correria con el default. (o_-)
+        providers.systemProperty("organellium.light.field.blur").orNull?.let {
+            systemProperty("organellium.light.field.blur", it)
+        }
+        providers.systemProperty("organellium.light.field.sleep").orNull?.let {
+            systemProperty("organellium.light.field.sleep", it)
+        }
+        providers.systemProperty("organellium.light.far.bounceSettle").orNull?.let {
+            systemProperty("organellium.light.far.bounceSettle", it)
+        }
+        // [DELTA] (2026-11-15) EL MODELO DE VOLUMEN (cuantos bloques emisores hacen DENSA una seccion).
+        // FALTABA: se leia con `Integer.getInteger` y sin este reenvio el -D moria en el daemon (L9),
+        // asi que el A/B del modelo de volumen habria corrido DOS VECES con el default (96). (o_-)
+        providers.systemProperty("organellium.light.field.densos").orNull?.let {
+            systemProperty("organellium.light.field.densos", it)
+        }
+        // [DELTA] (2026-11-15) LA TABLA DE PAGINAS DE LOS BRICKS (LUMINA DISPERSA, paso C1-b). OFF.
+        // Es el interruptor del camino nuevo: encendido crea la textura del slot 11 y sube la tabla.
+        // Sin este reenvio el brazo ON del A/B de `terreno` correria con el default (apagado) y los
+        // dos brazos medirian lo mismo. (o_-)
+        providers.systemProperty("organellium.light.brick.enabled").orNull?.let {
+            systemProperty("organellium.light.brick.enabled", it)
+        }
+        providers.systemProperty("organellium.perfil").orNull?.let {
+            systemProperty("organellium.perfil", it)
+        }
+        providers.systemProperty("organellium.perfil.tironMs").orNull?.let {
+            systemProperty("organellium.perfil.tironMs", it)
+        }
+        providers.systemProperty("organellium.perfil.cadaMs").orNull?.let {
+            systemProperty("organellium.perfil.cadaMs", it)
+        }
+
+        providers.systemProperty("organellium.lod.alcance").orNull?.let {
+            systemProperty("organellium.lod.alcance", it)
+        }
         providers.systemProperty("organellium.lod.almacen.cada").orNull?.let {
             systemProperty("organellium.lod.almacen.cada", it)
         }
@@ -533,8 +640,8 @@ neoForge {
         }
         // [DELTA] (2026-10-31) LA COBERTURA MEDIDA Y LOS ARBOLES DEL ALMACEN. Van como reenvio
         // EXPLICITO (no en la lista de la 901) porque son los que usa el cliente de las capturas, y
-        // unClient NO lee la lista del servidor: MEDIDO 31-10, el primer intento los puso en las
-        // listas del server y de los gametests, y el cliente arranco con rbolesAlmacen=off y
+        // runClient NO lee la lista del servidor: MEDIDO 31-10, el primer intento los puso en las
+        // listas del server y de los gametests, y el cliente arranco con arbolesAlmacen=off y
         // cob=0 sin decir nada (landmine 45, otra vez, y ya van tres sitios distintos). (x_x)
         providers.systemProperty("organellium.lod.cull").orNull?.let {
             systemProperty("organellium.lod.cull", it)
@@ -691,7 +798,6 @@ neoForge {
             providers.systemProperty("organellium.menas.plan.sonda").orNull?.let {
                 systemProperty("organellium.menas.plan.sonda", it)
             }
-
             // [DELTA] (2026-11-13) EL DESPACHADOR UNICO de las menas: un hilo posee la cola y
             // fusiona los encargos de todos los workers en UNA sumision al driver. Sin esto, 8
             // hilos pagando el cerrojo de proceso del ICD se serializan (medido: 3,2x). (o_-)
@@ -906,7 +1012,7 @@ neoForge {
         // [DELTA] (2026-11-03) El campo compartido de superficies (zona RUNS). (x_x)
         "organellium.coral.tablero.campo",
         "organellium.coral.tablero.campo.tope",
-        // [DELTA] (2026-11-03) El campo de las 5 hojas y las escrituras sin bloqueo.
+        // [DELTA] (2026-11-03) El campo de las 5 hojas del acuifero y las escrituras sin bloqueo.
         // Sin estas lineas el -D muere en el daemon y el A/B compara el default dos veces (L9).
         "organellium.coral.hojas.campo",
         "organellium.coral.hojas.campo.tope",
@@ -915,13 +1021,6 @@ neoForge {
         "organellium.coral.sumision.unica",
         // [DELTA] (2026-11-03) El tablero en la misma sumision que las hojas.
         "organellium.coral.sumision.tablero",
-        // [DELTA] (2026-11-03) `restrict` en los punteros __global del kernel emitido.
-        "organellium.gpu.restrict",
-        // [DELTA] (2026-11-03) El layout de la memo y el aligerado del arbol (A/B del kernel).
-        "organellium.gpu.memo.layout",
-        "organellium.gpu.aligerar",
-        // [DELTA] (2026-11-03) La especializacion de la hoja del DFCL. (o_-)
-        "organellium.gpu.leaf.bake",
         "organellium.gpu.compat.force",
         "organellium.coral.celda.ms",
         "organellium.coral.sync",
@@ -1990,6 +2089,13 @@ systemProperty("organellium.vertigo.minQueue", providers.systemProperty("organel
                 "organellium.gpu.splines",
                 // [DELTA] (2026-10-22) MEMOIZACION POR PUNTO (default true en el CODIGO).
                 "organellium.gpu.memo",
+        // [DELTA] (2026-11-03) `restrict` en los punteros __global del kernel emitido.
+        "organellium.gpu.restrict",
+        // [DELTA] (2026-11-03) El layout de la memo y el aligerado del arbol (A/B del kernel).
+        "organellium.gpu.memo.layout",
+        "organellium.gpu.aligerar",
+        // [DELTA] (2026-11-03) La especializacion de la hoja del DFCL. (o_-)
+        "organellium.gpu.leaf.bake",
                 // [DELTA] (2026-10-22) EL CORAZON cableado al enganche (default false; ver
                 // docs/plans/pipeline-atascos-2026-10-22.md).
                 "organellium.corazon.latido",
@@ -2066,6 +2172,14 @@ systemProperty("organellium.vertigo.minQueue", providers.systemProperty("organel
                 "organellium.lod.almacen",
                 "organellium.lod.almacen.radio",
                 "organellium.lod.almacen.nivel",
+                "organellium.light.ladder",
+                "organellium.light.field.blur",
+        "organellium.light.field.sleep",
+        "organellium.light.far.bounceSettle",
+        "organellium.perfil",
+        "organellium.perfil.tironMs",
+        "organellium.perfil.cadaMs",
+                "organellium.lod.alcance",
                 "organellium.lod.almacen.cada",
                 "organellium.lod.almacen.max",
     "organellium.lod.arena.mb",
@@ -2159,11 +2273,45 @@ systemProperty("organellium.vertigo.minQueue", providers.systemProperty("organel
                 "organellium.fog.inicio",
                 "organellium.fog.altura",
                 "organellium.fog.ominoso",
+                // [DELTA] (2026-10-30) LA REFERENCIA DE LA CAIDA POR ALTURA (0 = el ojo, 1 = la
+                // capa). Sin esto en la lista blanca el -D muere en el daemon (L9) y los dos brazos
+                // del A/B correrian el mismo look creyendo que comparan dos. (o_o)
+                "organellium.fog.capa",
                 // [DELTA] (2026-10-30) EL MODO DE DEPURACION de la niebla. Sin esto en la lista
                 // blanca el -D muere en el daemon (L9) y el shader NUNCA ve el flag => el modo de
                 // depuracion no corre y la captura no dice nada (MEDIDO 30-10: dos horas de
                 // capturas a ciegas por un -D que no llego). (o_o)
                 "organellium.fog.debug",
+                // [DELTA] (2026-10-30) N3-SIMPLE: la fuerza y el alcance de la LUZ que irradia la
+                // niebla. Las dos zonas de gametest (esta y la de `gameTestCiClient`) tienen su
+                // PROPIA lista blanca: sin esto aqui, el -D muere en el daemon (L9) y el gametest
+                // corre la niebla sin luz creyendo que la prueba. (o_o)
+                "organellium.fog.luz",
+                "organellium.fog.luz.alcance",
+                // [DELTA] (2026-10-30) EL CAMINO POR EL GRAFO (las dos zonas de gametest tienen su
+                // PROPIA lista blanca: sin esto aqui, el -D muere en el daemon (L9)).
+                "organellium.render.grafo",
+                // [DELTA] (2026-10-31) LA SONDA DEL FRAME (las dos zonas de gametest tienen su
+                // PROPIA lista blanca: sin esto aqui, el -D muere en el daemon (L9)). (o_o)
+                "organellium.sonda.frame",
+                // [DELTA] (2026-10-31) LA NIEBLA CON MEZCLA (las dos zonas de gametest tienen su
+                // PROPIA lista blanca: sin esto aqui, el -D muere en el daemon (L9)). (o_o)
+                "organellium.fog.blend",
+                // [DELTA] (2026-11-01) EL PERFIL DEL CIELO: tambien en las dos zonas de
+                // gametest (cada zona tiene su PROPIA lista blanca: sin esto aqui, el -D muere
+                // en el daemon, L9). (o_o)
+                "organellium.fog.cielo",
+                // [DELTA] (2026-11-01) LAS DENSIDADES DE LAS CAPAS: tambien en las dos zonas de
+                // gametest (cada zona tiene su PROPIA lista blanca, L9). (o_o)
+                "organellium.fog.densidad",
+                "organellium.fog.densidad2",
+                // [DELTA] (2026-11-01) FASE 3: LA DISPERSION SOLAR (tambien en las dos zonas de
+                // gametest: cada zona tiene su PROPIA lista blanca, L9). (o_o)
+                "organellium.fog.sol",
+                // [DELTA] (2026-10-31) LA PROFUNDIDAD EN SITIO (escalon 1b): las dos zonas de
+                // gametest tienen su PROPIA lista blanca: sin esto aqui, el -D muere en el daemon
+                // (L9). (o_o)
+                "organellium.fog.depthDirect",
                 // [DELTA] (2026-10-30, GOSPLAN A2) EL ENGANCHE DEL ALMACEN, tambien aqui: la suite
                 // tiene que poder correrlo APAGADO (A/B de su coste) sin tocar codigo. Las tres
                 // zonas son independientes (N22): un flag en la de `runClient` no llega a la de los
@@ -2181,6 +2329,14 @@ systemProperty("organellium.vertigo.minQueue", providers.systemProperty("organel
                 "organellium.lod.almacen",
                 "organellium.lod.almacen.radio",
                 "organellium.lod.almacen.nivel",
+                "organellium.light.ladder",
+                "organellium.light.field.blur",
+        "organellium.light.field.sleep",
+        "organellium.light.far.bounceSettle",
+        "organellium.perfil",
+        "organellium.perfil.tironMs",
+        "organellium.perfil.cadaMs",
+                "organellium.lod.alcance",
                 "organellium.lod.almacen.cada",
                 "organellium.lod.almacen.max",
     "organellium.lod.arena.mb",
@@ -2332,6 +2488,45 @@ systemProperty("organellium.vertigo.minQueue", providers.systemProperty("organel
                 "organellium.fog.inicio",
                 "organellium.fog.altura",
                 "organellium.fog.ominoso",
+                // [DELTA] (2026-10-30) LA REFERENCIA DE LA CAIDA POR ALTURA (0 = el ojo, 1 = la
+                // capa). Sin esto en la lista blanca el -D muere en el daemon (L9) y los dos brazos
+                // del A/B correrian el mismo look creyendo que comparan dos. (o_o)
+                "organellium.fog.capa",
+                // [DELTA] (2026-10-30) EL MODO DE DEPURACION de la niebla, tambien en la zona RUNS.
+                // MEDIDO 30-10: el volcado del UBO salia con `debug=0.0` en el brazo de depuracion
+                // => el -D no llego al cliente => el shader NUNCA vio el flag. Sin este flag aqui, la
+                // sonda del UBO es ciega (L9). (o_o)
+                "organellium.fog.debug",
+                // [DELTA] (2026-10-30) N3-SIMPLE: la fuerza y el alcance de la LUZ que irradia la
+                // niebla. Las dos zonas de gametest (esta y la de `gameTestCiClient`) tienen su
+                // PROPIA lista blanca: sin esto aqui, el -D muere en el daemon (L9) y el gametest
+                // corre la niebla sin luz creyendo que la prueba. (o_o)
+                "organellium.fog.luz",
+                "organellium.fog.luz.alcance",
+                // [DELTA] (2026-10-30) EL CAMINO POR EL GRAFO (las dos zonas de gametest tienen su
+                // PROPIA lista blanca: sin esto aqui, el -D muere en el daemon (L9)).
+                "organellium.render.grafo",
+                // [DELTA] (2026-10-31) LA SONDA DEL FRAME (las dos zonas de gametest tienen su
+                // PROPIA lista blanca: sin esto aqui, el -D muere en el daemon (L9)). (o_o)
+                "organellium.sonda.frame",
+                // [DELTA] (2026-10-31) LA NIEBLA CON MEZCLA (las dos zonas de gametest tienen su
+                // PROPIA lista blanca: sin esto aqui, el -D muere en el daemon (L9)). (o_o)
+                "organellium.fog.blend",
+                // [DELTA] (2026-11-01) EL PERFIL DEL CIELO: tambien en las dos zonas de
+                // gametest (cada zona tiene su PROPIA lista blanca: sin esto aqui, el -D muere
+                // en el daemon, L9). (o_o)
+                "organellium.fog.cielo",
+                // [DELTA] (2026-11-01) LAS DENSIDADES DE LAS CAPAS: tambien en las dos zonas de
+                // gametest (cada zona tiene su PROPIA lista blanca, L9). (o_o)
+                "organellium.fog.densidad",
+                "organellium.fog.densidad2",
+                // [DELTA] (2026-11-01) FASE 3: LA DISPERSION SOLAR (tambien en las dos zonas de
+                // gametest: cada zona tiene su PROPIA lista blanca, L9). (o_o)
+                "organellium.fog.sol",
+                // [DELTA] (2026-10-31) LA PROFUNDIDAD EN SITIO (escalon 1b): las dos zonas de
+                // gametest tienen su PROPIA lista blanca: sin esto aqui, el -D muere en el daemon
+                // (L9). (o_o)
+                "organellium.fog.depthDirect",
                 // [DELTA] (2026-10-30, GOSPLAN A2) EL ENGANCHE DEL ALMACEN, tambien aqui: la suite
                 // tiene que poder correrlo APAGADO (A/B de su coste) sin tocar codigo. Las tres
                 // zonas son independientes (N22): un flag en la de `runClient` no llega a la de los
@@ -2349,6 +2544,14 @@ systemProperty("organellium.vertigo.minQueue", providers.systemProperty("organel
                 "organellium.lod.almacen",
                 "organellium.lod.almacen.radio",
                 "organellium.lod.almacen.nivel",
+                "organellium.light.ladder",
+                "organellium.light.field.blur",
+        "organellium.light.field.sleep",
+        "organellium.light.far.bounceSettle",
+        "organellium.perfil",
+        "organellium.perfil.tironMs",
+        "organellium.perfil.cadaMs",
+                "organellium.lod.alcance",
                 "organellium.lod.almacen.cada",
                 "organellium.lod.almacen.max",
     "organellium.lod.arena.mb",

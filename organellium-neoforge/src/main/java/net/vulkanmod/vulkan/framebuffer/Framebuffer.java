@@ -6,6 +6,7 @@ import it.unimi.dsi.fastutil.objects.ObjectArrayList;
 import it.unimi.dsi.fastutil.objects.Reference2LongArrayMap;
 import net.vulkanmod.vulkan.Renderer;
 import net.vulkanmod.vulkan.Vulkan;
+import net.vulkanmod.vulkan.depth.SistemaProfundidad;
 import net.vulkanmod.vulkan.memory.MemoryManager;
 import net.vulkanmod.vulkan.texture.VulkanImage;
 import org.apache.commons.lang3.Validate;
@@ -36,22 +37,30 @@ public class Framebuffer {
 
     private VulkanImage colorAttachment;
     private VulkanImage colorAttachment2;
-    protected VulkanImage depthAttachment;
 
-    // [DELTA] U1 R4: muestras MSAA (Gaussian AA). msaaColor/msaaColor2/msaaDepth son
-    // las imagenes multi-sampled; colorAttachment/depthAttachment quedan como
-    // target de RESOLVE (1x, sampleables) en el camino MSAA.
+    // [DELTA] Organellium (2026-11-01) LA PROFUNDIDAD ES UN SISTEMA, no un campo del framebuffer.
+    // El framebuffer PIDE la profundidad al sistema (que la crea, la publica y sabe con que regla
+    // se publico: exacta sin MSAA, el PROMEDIO de Vulkan con MSAA). Ver
+    // net/vulkanmod/vulkan/depth/SistemaProfundidad.java.
+    protected final SistemaProfundidad sistemaProfundidad;
+
+    // [DELTA] U1 R4: muestras MSAA (Gaussian AA). msaaColor/msaaColor2 son las imagenes
+    // multi-sampled del COLOR; colorAttachment queda como target de RESOLVE (1x, sampleable) en el
+    // camino MSAA. La profundidad multi-sampled vive en el sistema (sistemaProfundidad).
     protected int samples = 1;
     protected VulkanImage msaaColor;
     protected VulkanImage msaaColor2;
-    protected VulkanImage msaaDepth;
 
     private final ObjectArrayList<RenderPass> renderPasses = new ObjectArrayList<>();
 
     private final Reference2LongArrayMap<RenderPass> framebufferIds = new Reference2LongArrayMap<>();
 
     //SwapChain
-    protected Framebuffer() {}
+    // [DELTA] Organellium (2026-11-01) EL DUENO DE LA PROFUNDIDAD (tambien el swapchain lo tiene:
+    // su profundidad 1x es el target de resolve del MSAA y la que se samplea).
+    protected Framebuffer() {
+        this.sistemaProfundidad = new SistemaProfundidad(this);
+    }
 
     public Framebuffer(Builder builder) {
         this.format = builder.format;
@@ -64,12 +73,16 @@ public class Framebuffer {
         this.hasColorAttachment = builder.hasColorAttachment;
         this.hasDepthAttachment = builder.hasDepthAttachment;
         this.samples = builder.samples;
+        // [DELTA] Organellium (2026-11-01) EL DUENO DE LA PROFUNDIDAD (nace con el framebuffer).
+        this.sistemaProfundidad = new SistemaProfundidad(this);
 
         if (builder.createImages)
             this.createImages();
         else {
             this.colorAttachment = builder.colorAttachment;
-            this.depthAttachment = builder.depthAttachment;
+            // [DELTA] Organellium (2026-11-01) la profundidad ya viene hecha: el sistema la
+            // ADOPTA (no la crea) y sigue siendo el dueno.
+            this.sistemaProfundidad.adoptarPublicada(builder.depthAttachment);
         }
     }
 
@@ -97,9 +110,9 @@ public class Framebuffer {
         }
 
         if (this.hasDepthAttachment) {
-            this.depthAttachment = VulkanImage.createDepthImage(depthFormat, this.width, this.height,
-                    VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT,
-                    depthLinearFiltering, true);
+            // [DELTA] Organellium (2026-11-01) LA PROFUNDIDAD LA CREA EL SISTEMA (el dueno), no el
+            // framebuffer: asi hay UN solo sitio que decide como se publica y con que regla.
+            this.sistemaProfundidad.crearPublicada(depthFormat, this.width, this.height, depthLinearFiltering);
 
             this.attachmentCount++;
         }
@@ -138,10 +151,13 @@ public class Framebuffer {
                 // de profundidad (sampler2DMS) para distinguir costura coplanar (misma depth)
                 // de borde real (depth distinta). Requiere storeOp STORE (ya lo fija
                 // buildRenderPasses) y TRANSICION a DEPTH_STENCIL_READ_ONLY al samplearla.
-                this.msaaDepth = VulkanImage.createDepthImage(depthFormat, this.width, this.height,
+                // [DELTA] Organellium (2026-11-01) la profundidad multi-sampled la crea el
+                // SISTEMA (es la entrada del resolve; la que publica es la 1x).
+                this.sistemaProfundidad.crearMultisample(depthFormat, this.width, this.height,
+                        this.samples,
                         VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT
                                 | org.lwjgl.vulkan.VK10.VK_IMAGE_USAGE_SAMPLED_BIT,
-                        this.samples, false, true);
+                        true, false);
             }
         }
     }
@@ -166,7 +182,13 @@ public class Framebuffer {
             // [DELTA] U1 R4: en MSAA el orden DEBE ser identico al de
             // RenderPass.createRenderPass: primero los multi-sampled, despues los
             // de resolve (1x). Con samples=1 el orden clasico NO cambia.
-            else if (this.samples > 1 && colorAttachment2 != null && msaaDepth != null && depthAttachment != null) {
+            // [DELTA] Organellium (2026-11-01) LA PROFUNDIDAD SALE DEL SISTEMA (el framebuffer ya
+            // no tiene campos de profundidad). El ORDEN de los attachments NO cambia (es el que
+            // espera RenderPass.createRenderPassMsaa): [msaaColor, msaaColor2?, msaaDepth?,
+            // color, color2?, depth?].
+            VulkanImage msaaDepth = this.sistemaProfundidad.multisample();
+            VulkanImage depthAttachment = this.sistemaProfundidad.publicada();
+            if (this.samples > 1 && colorAttachment2 != null && msaaDepth != null && depthAttachment != null) {
                 attachments = stack.longs(msaaColor.getAttachmentView(), msaaColor2.getAttachmentView(), msaaDepth.getAttachmentView(),
                         colorAttachment.getAttachmentView(), colorAttachment2.getAttachmentView(), depthAttachment.getAttachmentView());
             } else if (this.samples > 1 && colorAttachment2 != null && depthAttachment != null) {
@@ -209,6 +231,17 @@ public class Framebuffer {
     }
 
     public void beginRenderPass(VkCommandBuffer commandBuffer, RenderPass renderPass, MemoryStack stack) {
+        // [DELTA] (2026-10-31) LA SONDA DEL FRAME (docs/plans/multipass.md, escalon 0): un pass
+        // abierto CUANDO YA HABIA UNO ABIERTO = el pass ANIDADO (el bug abierto de ese plan).
+        // Con el flag apagado, `SondaFrame.ON` es `static final` => el JIT pliega la rama y no
+        // queda contador en el codigo compilado.
+        if (team.visceral.organellium.render.sonda.SondaFrame.ON) {
+            team.visceral.organellium.render.sonda.SondaFrame.paso();
+            if (Renderer.getInstance().getBoundRenderPass() != null) {
+                team.visceral.organellium.render.sonda.SondaFrame.anidado();
+            }
+        }
+
         if (!DYNAMIC_RENDERING) {
             long framebufferId = this.getFramebufferId(renderPass);
             renderPass.beginRenderPass(commandBuffer, framebufferId, stack);
@@ -259,8 +292,9 @@ public class Framebuffer {
             if (this.colorAttachment2 != null)
                 this.colorAttachment2.free();
 
-            if (this.depthAttachment != null)
-                this.depthAttachment.free();
+            // [DELTA] Organellium (2026-11-01) LA PROFUNDIDAD LA LIBERA EL SISTEMA (su dueno).
+            this.sistemaProfundidad.liberarPublicada();
+            this.sistemaProfundidad.liberarMultisample();
 
             // [DELTA] U1 R4: liberation de las imagenes MSAA (resize/disposal siguen
             // el mismo patron que los attachments logicos).
@@ -272,10 +306,7 @@ public class Framebuffer {
                 this.msaaColor2.free();
                 this.msaaColor2 = null;
             }
-            if (this.msaaDepth != null) {
-                this.msaaDepth.free();
-                this.msaaDepth = null;
-            }
+            // (la profundidad multi-sampled la libera el sistema, arriba)
         }
 
         final VkDevice device = Vulkan.getVkDevice();
@@ -291,11 +322,24 @@ public class Framebuffer {
     }
 
     public long getDepthImageView() {
-        return depthAttachment.getImageView();
+        // [DELTA] Organellium (2026-11-01) la profundidad la publica el SISTEMA.
+        return getDepthAttachment().getImageView();
     }
 
+    /** [DELTA] Organellium (2026-11-01) La profundidad PUBLICA (la del sistema). */
     public VulkanImage getDepthAttachment() {
-        return depthAttachment;
+        return this.sistemaProfundidad.publicada();
+    }
+
+    /**
+     * [DELTA] Organellium (2026-11-01) EL SISTEMA DE PROFUNDIDAD de este framebuffer.
+     *
+     * <p>Los consumidores (la niebla, el AA) le PIDEN la profundidad aqui en vez de sacarla del
+     * framebuffer: asi todos leen la MISMA y el sistema puede publicar la regla (exacta o
+     * promediada).</p>
+     */
+    public SistemaProfundidad sistemaProfundidad() {
+        return this.sistemaProfundidad;
     }
 
     public VulkanImage getColorAttachment() {
@@ -323,8 +367,9 @@ public class Framebuffer {
         return this.msaaColor2;
     }
 
+    /** [DELTA] Organellium (2026-11-01) La profundidad MULTISAMPLE (la del sistema). */
     public VulkanImage getMsaaDepth() {
-        return this.msaaDepth;
+        return this.sistemaProfundidad.multisample();
     }
 
     public int getColorAttachmentCount() {
