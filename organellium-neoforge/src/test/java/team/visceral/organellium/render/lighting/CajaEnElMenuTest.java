@@ -23,8 +23,10 @@ import team.visceral.organellium.glue.config.CajaCalidad;
 
 class CajaEnElMenuTest {
 
+    // [DELTA] 2026-12-04: el menu unico es `LuminaVendorOptions` (la auditoria del playtest retiro
+    // `OrganelliumGameOptionPages`). La caja tiene que vivir donde el jugador la ve.
     private static final Path PAGINA = Path.of(
-            "src/main/java/team/visceral/organellium/render/gui/OrganelliumGameOptionPages.java");
+            "src/main/java/team/visceral/organellium/render/gui/LuminaVendorOptions.java");
     private static final Path LANG = Path.of("src/main/resources/assets/organellium/lang");
 
     /**
@@ -36,17 +38,25 @@ class CajaEnElMenuTest {
     @Test
     void laPaginaOfreceLaCajaConAvisoDeReinicio() throws Exception {
         String src = leer(PAGINA);
-        int ini = src.indexOf("StandardOptions.Option.LUMINA_BOX");
-        assertTrue(ini > 0, "la pagina de opciones no tiene la entrada de la caja (LUMINA_BOX)");
+        int ini = src.indexOf("Option<CajaCalidad> boxOption");
+        assertTrue(ini > 0, "el menu unico no tiene la entrada de la caja (boxOption)");
         String bloque = src.substring(ini, Math.min(src.length(), ini + 3000));
-        assertTrue(bloque.contains("OptionFlag.REQUIRES_GAME_RESTART"),
-                "la caja tiene que pedir reinicio: se compila en los shaders y el atlas se dimensiona con ella");
+        assertTrue(bloque.contains("CajaCalidad.values()"),
+                "el control cicla los tres pasos del motor (Corta/Normal/Larga)");
         assertTrue(bloque.contains("EngineAutoConfig.writeUserValue"),
                 "el binding tiene que escribir el valor en el archivo del MOTOR");
         assertTrue(bloque.contains("VoxelOccupancyBuffer.CLAVE_CAJA"),
                 "y en la MISMA clave que lee el motor (`VoxelOccupancyBuffer.CLAVE_CAJA`), no en otra");
         assertTrue(bloque.contains("CajaCalidad.de("),
                 "el valor que muestra sale del archivo, normalizado con la misma regla que el motor");
+        // El vendor no tiene `OptionFlag`: el aviso de reinicio vive en el tooltip. Si el texto deja
+        // de decirlo, el jugador cambiaria la caja y no veria nada hasta relanzar. (o_-)
+        String en = leer(LANG.resolve("en_us.json")).toLowerCase();
+        int t = en.indexOf("organellium.options.lumina.box.tooltip");
+        assertTrue(t > 0, "falta el tooltip de la caja en en_us.json");
+        String linea = en.substring(t, Math.min(en.length(), t + 400));
+        assertTrue(linea.contains("restart") || linea.contains("restarting"),
+                "el tooltip tiene que avisar de que se aplica al reiniciar");
     }
 
     /** **LOS TRES PASOS DEL MENU SON LOS TRES TAMANOS DEL MOTOR.** */

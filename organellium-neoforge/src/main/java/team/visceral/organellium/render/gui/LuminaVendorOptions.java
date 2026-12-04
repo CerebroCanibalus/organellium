@@ -7,9 +7,13 @@ import net.vulkanmod.config.gui.OptionBlock;
 import net.vulkanmod.config.option.CyclingOption;
 import net.vulkanmod.config.option.SwitchOption;
 import team.visceral.organellium.Organellium;
+import team.visceral.organellium.glue.config.CajaCalidad;
+import team.visceral.organellium.glue.config.EngineAutoConfig;
 import team.visceral.organellium.glue.config.LuminaConfig;
 import team.visceral.organellium.glue.config.LuminaQuality;
 import team.visceral.organellium.glue.config.LuminaSettings;
+import team.visceral.organellium.glue.config.OrganelliumFlags;
+import team.visceral.organellium.render.lighting.VoxelOccupancyBuffer;
 
 /**
  * [DELTA] LUMINA (2026-10-21): LAS PERILLAS DE LUMINA EN LA PANTALLA QUE SE ABRE DE VERDAD.
@@ -72,7 +76,8 @@ public final class LuminaVendorOptions {
                                 resolutionOption(),
                                 entityShadowsOption(),
                                 blockShadowsOption(),
-                                bloom3dOption()
+                                bloom3dOption(),
+                                boxOption()
                         }),
                 new OptionBlock(
                         Component.translatable("organellium.options.blocks.light_world").getString(),
@@ -132,6 +137,34 @@ public final class LuminaVendorOptions {
      */
     public static OptionBlock[] nieblaBlocks() {
         return team.visceral.organellium.render.fog.NieblaOpciones.bloques();
+    }
+
+    /**
+     * [DELTA] 2026-12-04 EL ALCANCE DE LA LUZ, DE VUELTA EN EL MENU UNICO.
+     *
+     * <p>Vivia en {@code OrganelliumGameOptionPages}, que la auditoria del playtest retiro: el menu
+     * que se abre de verdad es este. El valor NO se guarda en {@code organellium-light.properties}
+     * sino en el archivo del MOTOR ({@code organellium-engine.properties}), que es de donde lo lee
+     * {@link VoxelOccupancyBuffer} al arrancar; si escribiera en el otro, el menu ensenaria un valor
+     * y el motor usaria otro. Se aplica al REINICIAR (los shaders se compilan con el numero y el
+     * atlas se dimensiona con el), y el tooltip lo dice. (o_-)</p>
+     */
+    private static net.vulkanmod.config.option.Option<CajaCalidad> boxOption() {
+        CyclingOption<CajaCalidad> option = new CyclingOption<>(
+                Component.translatable("organellium.options.lumina.box.name"),
+                CajaCalidad.values(),
+                v -> {
+                    try {
+                        EngineAutoConfig.writeUserValue(
+                                VoxelOccupancyBuffer.CLAVE_CAJA, Integer.toString(v.secciones));
+                    } catch (java.io.IOException e) {
+                        Organellium.logger().error("[caja] no se pudo guardar el alcance de la luz", e);
+                    }
+                },
+                () -> CajaCalidad.de(OrganelliumFlags.getInt(VoxelOccupancyBuffer.CLAVE_CAJA, 20)));
+        option.setTranslator(CajaCalidad::getLocalizedName);
+        option.setTooltip(Component.translatable("organellium.options.lumina.box.tooltip"));
+        return option;
     }
 
     private static net.vulkanmod.config.option.Option<Boolean> engineOption() {
