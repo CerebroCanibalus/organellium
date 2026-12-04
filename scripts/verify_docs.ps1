@@ -12,13 +12,16 @@
 $ErrorActionPreference = "Stop"
 $repoRoot = Split-Path -Parent $PSScriptRoot
 $agentsMd = Join-Path $repoRoot "AGENTS.md"
-$modulesMd = Join-Path $repoRoot "MODULES.md"
+# [DELTA] 2026-12-04 (REGLA: SOLO DOCS PUBLICAS): MODULES.md es documentacion INTERNA y vive en
+# _privado/. Un clon publico no trae ni AGENTS.md ni MODULES.md, y eso NO es un error del gate.
+$modulesMd = Join-Path $repoRoot "_privado\MODULES.md"
+if (-not (Test-Path $modulesMd)) { $modulesMd = Join-Path $repoRoot "MODULES.md" }
 
 $docs = @()
 foreach ($doc in @($agentsMd, $modulesMd)) {
     if (-not (Test-Path $doc)) {
-        Write-Error "Doc not found at $doc"
-        exit 2
+        Write-Host "Aviso: no existe $doc (se omite)"
+        continue
     }
     $docs += Get-Content $doc -Raw
 }

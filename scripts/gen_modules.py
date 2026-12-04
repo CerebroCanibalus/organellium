@@ -403,8 +403,11 @@ def main() -> int:
             print("[gen_modules] OK: sin banderas")
         return 0
 
-    (PROJECT_ROOT / "MODULES.md").write_text(build_modules_md(all_files, embeddium, volcanic),
-                                             encoding="utf-8")
+    # [DELTA] 2026-12-04 (REGLA: SOLO DOCS PUBLICAS): MODULES.md es interno -> _privado/ (ignorado).
+    privado = PROJECT_ROOT / "_privado"
+    privado.mkdir(exist_ok=True)
+    (privado / "MODULES.md").write_text(build_modules_md(all_files, embeddium, volcanic),
+                                        encoding="utf-8")
     report_dir = PROJECT_ROOT / "build"
     report_dir.mkdir(exist_ok=True)
     (report_dir / "modules_report.txt").write_text(report, encoding="utf-8")

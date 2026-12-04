@@ -28,7 +28,7 @@ organellium-neoforge/logs/*.log.lck
 organellium-neoforge/logs/debug*.log
 organellium-neoforge/logs/latest.log
 
-# Benchmark logs (harness A/B — temporales, no se commitean)
+# Benchmark logs (harness A/B ÔÇö temporales, no se commitean)
 build-bench-*.log
 benchmark-request.txt
 
@@ -242,3 +242,13 @@ hs_err_pid*.log
 master-test/reports/
 # Servidor vanilla de la medicion (jar de Mojang + mundo): NO se commitea.
 test-vanilla/
+
+# [DELTA] 2026-12-04 REGLA CRITICA: LA DOCUMENTACION INTERNA NO SE PUBLICA.
+# El usuario del mod solo ve documentacion publica: README, CONTRIBUTING, NOTICE/COPYING y
+# docs/licenses. Planes, landmines, ADRs, auditorias, memoria de agentes, skills, changelog
+# interno y logs viven en _privado/ y NUNCA se trackean. Gate: scripts/verificar_docs_publicas.ps1
+/_privado/
+
+# [DELTA] 2026-12-04: artefactos de distribucion y logs de cliente sueltos (no se publican).
+/dist/
+run-client*.log
