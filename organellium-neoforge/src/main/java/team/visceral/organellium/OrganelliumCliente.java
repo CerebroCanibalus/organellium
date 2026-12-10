@@ -124,6 +124,10 @@ public final class OrganelliumCliente {
                     team.visceral.organellium.render.lighting.VoxelOccupancyBuffer.CLAVE_CAJA);
             new net.vulkanmod.Initializer(modEventBus, modContainer);
 
+            // [DELTA] MEMORIA (2026-12-10): el medidor de RAM engancha la VRAM del vendor y los
+            // sumideros de LUMINA. Va DESPUES del Initializer porque antes no hay device que leer. (o_-)
+            team.visceral.organellium.render.MemoriaGpu.registrar();
+
             // [DELTA] LUMINA (2026-10-21) + MENU UNIFICADO (2026-10-22): con Vulkan, Opciones -> Video
             // abre la pantalla del VENDOR (net.vulkanmod.config.gui.VOptionScreen), no la nuestra (el
             // mixin nuestro esta bajo el prefijo "gui/", que el MixinPlugin descarta con el backend

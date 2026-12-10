@@ -143,6 +143,14 @@ public final class VulkanDynLightFeed {
         // `nanoTime` mas un punado de sumas (ver `MedidorCampo`). (o_-)
         MedidorCampo.frame();
 
+        // [DELTA] MEMORIA (2026-12-10): el medidor de RAM, con la misma cadencia por frame que el
+        // del campo. Devuelve null casi siempre (solo publica cada ventana) y su coste es leer unos
+        // MXBeans una vez cada 10 s. La linea sale por el mismo log que [campo]. (o_-)
+        String ram = team.visceral.organellium.memoria.MedidorMemoria.tick();
+        if (ram != null) {
+            LOGGER.info(ram);
+        }
+
         // [DELTA] F-SUN (2026-10-19): las 3 CASCADAS del CSM del sol/luna -> slots 7/8/9. Va ACÁ
         // (una vez por frame, antes de dibujar el terreno) y NO en el pase de sombras: el pase corre
         // en FRAME_START (antes del render pass principal) y anidar render passes es ilegal en Vulkan.

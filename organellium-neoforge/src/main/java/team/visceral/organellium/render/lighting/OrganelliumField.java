@@ -5410,9 +5410,9 @@ public static final int ATLAS_H_TOTAL = ATLAS_H;
      * funciones que estan APAGADAS por defecto: la GI y el rebote fino. (x_x)</p>
      */
     private static void logMemoria() {
-        long gpuCampo = mb(image) + mb(composite) + mb(blurImage) + mb(albedoImage) + mb(giImage);
-        long gpuSombra = mb(shadowAtlas);
-        long heap = SectionAlbedo.BYTES + VoxelOccupancyBuffer.BYTES + SectionEmitters.BYTES;
+        long gpuCampo = bytesGpuCampo();
+        long gpuSombra = bytesGpuSombra();
+        long heap = bytesHeap();
         Initializer.LOGGER.info("[memoria] LUMINA caja={} ({} secciones): campo={} MB "
                         + "compuesto={} MB temporal={} MB albedo={} MB gi={} MB "
                         + "(gi y rebote apagados por defecto: su atlas es de 1x1) "
@@ -5423,6 +5423,27 @@ public static final int ATLAS_H_TOTAL = ATLAS_H;
                 MBf(SectionAlbedo.BYTES),
                 SectionAlbedo.conColor() ? "4 B/muestra: la GI/rebote esta encendido" : "1 B/muestra: sin GI ni rebote",
                 MBf(VoxelOccupancyBuffer.BYTES), MBf(SectionEmitters.BYTES), MBf(heap));
+    }
+
+    /**
+     * [DELTA] MEMORIA (2026-12-10) <b>LA VRAM DEL CAMPO, CONTADA UNA VEZ.</b>
+     *
+     * <p>Antes esta cuenta vivia dentro de {@code logMemoria} y nadie mas podia leerla; ahora el
+     * medidor de RAM la registra como sumidero y la linea {@code [memoria]} la reusa: UNA verdad y
+     * dos lectores (landmine de los espejos del mismo numero). (o_-)</p>
+     */
+    public static long bytesGpuCampo() {
+        return mb(image) + mb(composite) + mb(blurImage) + mb(albedoImage) + mb(giImage);
+    }
+
+    /** [DELTA] MEMORIA (2026-12-10) VRAM del atlas de sombra. (o_-) */
+    public static long bytesGpuSombra() {
+        return mb(shadowAtlas);
+    }
+
+    /** [DELTA] MEMORIA (2026-12-10) Heap propio del campo: albedo + grilla + emisores. (o_-) */
+    public static long bytesHeap() {
+        return SectionAlbedo.BYTES + VoxelOccupancyBuffer.BYTES + SectionEmitters.BYTES;
     }
 
     /** Bytes reales de una imagen del campo (0 si no existe todavia). (o_-) */

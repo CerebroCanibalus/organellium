@@ -367,6 +367,62 @@ public class MemoryManager {
         return bytesInMb(deviceMemory);
     }
 
+    // [DELTA] MEMORIA (2026-12-10): los de arriba devuelven MB enteros y TRUNCAN; el medidor de RAM
+    // necesita bytes exactos para no perder las asignaciones pequenas (arenas de 4 MB). (o_-)
+
+    /** Bytes exactos asignados en memoria de device. (o_-) */
+    public static long getAllocatedDeviceMemoryBytes() {
+        return deviceMemory;
+    }
+
+    /** Bytes exactos asignados en memoria de host (visible al CPU). (o_-) */
+    public static long getAllocatedNativeMemoryBytes() {
+        return nativeMemory;
+    }
+
+    /**
+     * [DELTA] MEMORIA (2026-12-10) VRAM de las IMAGENES vivas.
+     *
+     * <p>POR QUE: `deviceMemory` solo lo mueve {@code createBuffer}; las imagenes pasan por VMA pero
+     * NO por ese contador. MEDIDO en la primera corrida del medidor: con cuatro atlas de LUMINA de
+     * 125 MB cada uno, `gpu=` decia 12,7 MB. Un medidor que omite el 97 % de la VRAM ensena a no
+     * creerle. Se suman las imagenes del registro (w*h*bytes/texel: los mipmaps no se cuentan, y se
+     * declara). (x_x)</p>
+     */
+    public static long getAllocatedImageMemoryBytes() {
+        long s = 0L;
+        for (VulkanImage img : images.values()) {
+            s += (long) img.width * img.height * img.formatSize;
+        }
+        return s;
+    }
+
+    /** Uso real de VMA sumado en todos los heaps, o -1 si aun no hay device. (o_-) */
+    public static long vmaUsoBytes() {
+        return vmaSuma(true);
+    }
+
+    /** Presupuesto de VMA sumado en todos los heaps, o -1 si aun no hay device. (o_-) */
+    public static long vmaPresupuestoBytes() {
+        return vmaSuma(false);
+    }
+
+    private static long vmaSuma(boolean uso) {
+        try (MemoryStack stack = MemoryStack.stackPush()) {
+            VmaBudget.Buffer b = VmaBudget.calloc(
+                    DeviceManager.memoryProperties.memoryHeapCount(), stack);
+            vmaGetHeapBudgets(ALLOCATOR, b);
+            long s = 0L;
+            for (int i = 0; i < b.capacity(); i++) {
+                VmaBudget x = b.get(i);
+                s += uso ? x.usage() : x.budget();
+            }
+            return s;
+        } catch (Throwable t) {
+            return -1L;   // sin device no hay presupuesto que leer (x_x)
+        }
+    }
+
     public int getDeviceMemoryMB() {
         return bytesInMb(MemoryTypes.GPU_MEM.vkMemoryHeap.size());
     }

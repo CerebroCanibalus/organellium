@@ -10,6 +10,12 @@
       "timeoutSec": 300,
       "gate": "allTestsPass"
     },
+    "memoria-unit": {
+      "description": "MEMORIA: tests JUnit del medidor de RAM (tipos, registro, formato, RSS, muestra en vivo) - sin GPU ni juego",
+      "command": "gradlew.bat --offline --no-daemon :organellium-neoforge:test --tests \"team.visceral.organellium.memoria.*\"",
+      "timeoutSec": 300,
+      "gate": "allTestsPass"
+    },
     "gametest": {
       "description": "GameTests en cliente (NeoForge gametest)",
       "command": "gradlew.bat --offline -Dorganellium.enableGameTest=true :organellium-neoforge:runGameTestClient",

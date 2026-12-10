@@ -48,7 +48,18 @@ public final class ServerChunkWaitState {
 
     private volatile int waitX;
     private volatile int waitZ;
-    private volatile String waitStatus = "-";
+    /**
+     * [DELTA] MEMORIA (2026-12-10): se guarda el ChunkStatus, NO su nombre.
+     *
+     * <p>POR QUE: {@code ChunkStatus.getName()} es
+     * {@code BuiltInRegistries.CHUNK_STATUS.getKey(this).toString()} - aloca una cadena en CADA
+     * llamada - y aqui se llamaba en cada {@code getChunk}. Medido con JFR: 2,54 GB en 60 s,
+     * el primer frame no-JDK era {@code ResourceLocation.toString()}. Ahora el nombre se forma
+     * solo cuando el watchdog lo LEE (raro), no cuando el server espera (siempre). (x_x)</p>
+     */
+    private volatile ChunkStatus waitStatus;
+    /** Si alguna vez se entro (distingue "nunca" de "status nulo"). (o_-) */
+    private volatile boolean statusVisto;
     private volatile long waitSinceNanos;
     private volatile boolean waiting;
 
@@ -82,7 +93,8 @@ public final class ServerChunkWaitState {
         // el watchdog no puede reportar un atasco con datos viejos.
         waitX = x;
         waitZ = z;
-        waitStatus = status == null ? "?" : status.getName();
+        waitStatus = status;
+        statusVisto = true;
         waitSinceNanos = System.nanoTime();
         waiting = true;
         depth.get()[0]++;
@@ -150,7 +162,11 @@ public final class ServerChunkWaitState {
     }
 
     public String waitStatus() {
-        return waitStatus;
+        if (!statusVisto) {
+            return "-";
+        }
+        ChunkStatus s = waitStatus;
+        return s == null ? "?" : s.getName();
     }
 
     /** Nanoseconds desde que el server thread entro al getChunk actual. */

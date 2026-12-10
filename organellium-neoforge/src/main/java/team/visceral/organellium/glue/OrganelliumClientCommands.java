@@ -15,6 +15,7 @@ import team.visceral.organellium.render.bridge.cauce.metrics.VertigoMetrics;
 import team.visceral.organellium.render.bridge.cauce.scheduler.VertigoConfig;
 import team.visceral.organellium.render.indirect.IndirectDrawConfig;
 import team.visceral.organellium.render.lighting.OrganelliumField;
+import team.visceral.organellium.memoria.MedidorMemoria;
 import team.visceral.organellium.render.profiling.RenderPipelineProfiler;
 import team.visceral.organellium.render.texture.TexturePipelineConfig;
 import team.visceral.cytoplasm.scheduler.concurrent.CheckedThreadLocalRandom;
@@ -64,6 +65,17 @@ public final class OrganelliumClientCommands {
                                     "[Shot] " + ScreenshotCapture.resolve(name).getAbsolutePath()), false);
                             return 1;
                         })));
+
+        // [DELTA] MEMORIA (2026-12-10): EL INFORME DE RAM AHORA, por tipos y por dueno. Es el mismo
+        // medidor que publica la linea periodica `[ram]`, pero completo: cada pool del JVM, cada
+        // buffer, la VRAM, la RSS, cada sumidero y la tasa de cada hilo. (o_-)
+        root.then(Commands.literal("memoria")
+                .executes(ctx -> {
+                    for (String l : MedidorMemoria.informe()) {
+                        ctx.getSource().sendSuccess(() -> Component.literal(l), false);
+                    }
+                    return 1;
+                }));
 
         // [DELTA] LUMINA 2.0 P6-quater (2026-11-18): **EL INTERRUPTOR EN CALIENTE DE LA GI.**
         //
