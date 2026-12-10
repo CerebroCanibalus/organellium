@@ -74,6 +74,29 @@ public final class BenchmarkAutoPilot {
 
     private final AtomicInteger worldLoadGate = new AtomicInteger(0);
 
+    /** [DELTA] MEMORIA (2026-12-10) Las opciones de banco ya aplicadas (una vez por sesion). (o_-) */
+    private boolean opcionesDeBanco;
+
+    /**
+     * [DELTA] MEMORIA (2026-12-10) <b>NINGUN TEST SE BLOQUEA AL MINIMIZAR NI SUENA.</b>
+     *
+     * <p><b>POR QUE</b>: una corrida lanzada a mano (sin `opciones_juego.ps1`) hereda el
+     * `options.txt` del jugador: `pauseOnLostFocus=true` (minimizar PAUSA y el test deja de medir)
+     * y el volumen a 1.0 (musica). Pedido del General: si es un test, no se pausa y no suena, lo
+     * lance quien lo lance. Se cambia SOLO en memoria: el archivo del jugador no se toca. (o_-)</p>
+     *
+     * <p>Cubre TODOS los modos del arnés porque se aplica UNA vez al armar el harness. (x_x)</p>
+     */
+    private static void forzarOpcionesDeBanco(Minecraft mc) {
+        mc.options.pauseOnLostFocus = false;
+        for (net.minecraft.sounds.SoundSource fuente : net.minecraft.sounds.SoundSource.values()) {
+            mc.options.getSoundSourceOptionInstance(fuente).set(0.0);
+        }
+        mc.getSoundManager().stop();
+        LOGGER.info("[banco] opciones forzadas: pauseOnLostFocus=false y volumen de todas las "
+                + "fuentes=0 (en memoria; no se guarda en options.txt)");
+    }
+
     // ---- request state ----
     private volatile String pendingMode;      // "pregen" | "lightstress" (2026-10-08)
     private volatile Integer pendingRadius;
@@ -1251,6 +1274,12 @@ public final class BenchmarkAutoPilot {
         // probado en VanillaBaselineBenchmark (CHANGELOG 2026-08-12):
         // releaseMouse() durante corridas -> el jugador conserva su cursor.
         mc.mouseHandler.releaseMouse();
+
+        // [DELTA] MEMORIA (2026-12-10): SI ES UN TEST, NO SE PAUSA NI SUENA, lo lance quien lo lance. (o_-)
+        if (!opcionesDeBanco) {
+            opcionesDeBanco = true;
+            forzarOpcionesDeBanco(mc);
+        }
 
         if (!started) {
             if (mc.player != null && mc.level != null) {
