@@ -168,6 +168,16 @@ public class MixinPlugin implements IMixinConfigPlugin {
             // la cara visual de MC => opt-in + preset, nunca default silencioso).
             Map.entry("team.visceral.organellium.render.mixin.lighting.EntityShadingMixin",
             "organellium.render.entityShading"),
+            // MEMORIA (2026-12-10): el indice de capas de luz pasa a un mapa concurrente de escritor
+            // unico y `copy()` deja de clonarlo. Prefijo `?` = KILL-SWITCH (default ON): con
+            // `-Dorganellium.light.mapaConcurrente=false` los mixins NI SE APLICAN (vanilla exacto)
+            // y eso es el lado A del A/B. (o_-)
+            Map.entry("team.visceral.organellium.worldgen.mixin.light.MapaDeLuzMixin",
+            "?organellium.light.mapaConcurrente"),
+            Map.entry("team.visceral.organellium.worldgen.mixin.light.MapaDeLuzCieloMixin",
+            "?organellium.light.mapaConcurrente"),
+            Map.entry("team.visceral.organellium.worldgen.mixin.light.MapaDeLuzBloqueMixin",
+            "?organellium.light.mapaConcurrente"),
             // LUX-1.G0 (ADR 0013, 2026-10-08): procedencia de enqueues (2 mixins:
             // contexto en SkyLightEngine + counters en LightEngine base).
             Map.entry("team.visceral.organellium.worldgen.mixin.light.LightProvenanceContextMixin",
