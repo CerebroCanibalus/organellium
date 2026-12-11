@@ -67,27 +67,32 @@ class BlurPorListaTest {
         String shader = leer(SHADER);
         assertTrue(shader.contains("binding = 2) readonly buffer TilesSucios"),
                 "el binding 2 del blur tiene que ser la LISTA (`TilesSucios`)");
-        assertTrue(shader.contains("tiles[gl_WorkGroupID.y]"),
-                "el tile sale de la lista, indexado por `gl_WorkGroupID.y`");
+        assertTrue(shader.contains("tiles[pc.base + gl_WorkGroupID.y]"),
+                "el tile sale de la lista, indexado por `gl_WorkGroupID.y` mas la base de la ola");
         // Sin comentarios: el arreglo se EXPlICA citando la mascara vieja (landmine 239).
         assertFalse(sinComentarios(shader).contains("sucios["),
                 "el shader volvio a leer la mascara de bits: el despacho por lista no la llena");
     }
 
     /**
-     * **EL DESPACHO ES (TROZOS DE UN TILE, TILES SUCIOS) EN LAS DOS PASADAS.**
+     * **EL DESPACHO ES (TROZOS DE UN TILE, TILES DE LA OLA) EN LAS DOS PASADAS, Y LA OLA CABE EN EL
+     * TEMPORAL.**
      *
      * <p>Y el blur coge la LISTA, no la mascara: si bindeara `dirtyMaskBuffer` (que sigue existiendo
      * para el splat), el shader leeria la mascara como si fuera una lista de tiles y difuminaria
      * tiles al azar. Las dos pasadas llevan el mismo despacho: si una se quedara con el viejo, la
-     * mitad del atlas se difuminaria dos veces y la otra ninguna. (x_x)</p>
+     * mitad del atlas se difuminaria dos veces y la otra ninguna.</p>
+     *
+     * <p>[DELTA] MEMORIA (2026-12-10): el temporal es una ola, no el atlas. Si `BLUR_FRANJA_TILES`
+     * y el alto del temporal se separan, el shader escribe FUERA de la imagen (o el temporal vuelve
+     * a crecer sin que nadie lo vea). Las tres cosas se atan aqui. (x_x)</p>
      */
     @Test
     void elDespachoEsPorListaEnLasDosPasadas() throws Exception {
         String java = leer(CAMPO);
         String blur = entre(java, "private static void blur(", "P1 LUMINA-P (2026-11-17, noche 12)");
 
-        assertEquals(2, contar(blur, "dispatch(cb, BLUR_TROZOS_POR_TILE, listaSuciosCount, 1)"),
+        assertEquals(2, contar(blur, "dispatch(cb, BLUR_TROZOS_POR_TILE, n, 1)"),
                 "las DOS pasadas (horizontal y vertical) despachan por lista");
         assertEquals(2, contar(blur, "dirtyListBuffer.getId()"),
                 "las dos pasadas bindean la LISTA");
@@ -95,6 +100,13 @@ class BlurPorListaTest {
                 "el blur no puede bindear la mascara del splat: la leeria como lista de tiles");
         assertTrue(java.contains("BLUR_TROZOS_POR_TILE = (TILE_W / BLUR_GRUPO) * TILE_H"),
                 "los grupos de un tile son (TILE_W / grupo) * TILE_H");
+        // La ola: el bucle, el tamano del temporal y lo que se empuja al shader.
+        assertTrue(blur.contains("base += BLUR_FRANJA_TILES"),
+                "el blur tiene que ir POR OLAS de BLUR_FRANJA_TILES tiles");
+        assertEquals(2, contar(blur, "BLUR_PUSH.putInt(base)"),
+                "las dos pasadas tienen que empujar la base de la ola");
+        assertTrue(java.contains("VulkanImage.builder(TILE_W, BLUR_FRANJA_TILES * TILE_H)"),
+                "el temporal es una ola (BLUR_FRANJA_TILES tiles de TILE_H filas)");
     }
 
     /** El codigo sin comentarios de linea (para no confundir una cita con codigo). (o_-) */

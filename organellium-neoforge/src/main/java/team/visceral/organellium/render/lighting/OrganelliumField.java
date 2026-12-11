@@ -1273,6 +1273,17 @@ public static final int ATLAS_H_TOTAL = ATLAS_H;
     private static final int BLUR_FILAS = ATLAS_H;
 
     /**
+     * [DELTA] MEMORIA (2026-12-10) <b>CUANTOS TILES CABEN EN EL TEMPORAL DEL BLUR.</b>
+     *
+     * <p>El temporal ya NO es el atlas entero (125 MiB): el kernel del blur se recorta DENTRO de cada
+     * tile (no cruza tiles), asi que cada tile se procesa aislado y el temporal solo necesita los
+     * tiles de la OLA que se este difuminando, indexados por su posicion EN LA LISTA y no por su slot
+     * del atlas. 256 tiles = 256 x 256 x 16 x 4 B = <b>4 MiB</b>. En regimen la lista trae ~8 tiles:
+     * una sola ola. (o_-)</p>
+     */
+    private static final int BLUR_FRANJA_TILES = 256;
+
+    /**
      * [DELTA] LUMINA PERF (2026-12-02) <b>CUANTOS GRUPOS DE TRABAJO TIENE UN TILE.</b>
      *
      * <p>El shader declara {@code local_size_x = 64} y cada grupo cubre 64 texeles de una FILA: un
@@ -1293,7 +1304,7 @@ public static final int ATLAS_H_TOTAL = ATLAS_H;
     // [DELTA] LUMINA PERF (2026-12-02): LOS DOS PARAMETROS, NADA MAS. La mascara (250 uints = 1.000 B)
     // viajaba aqui y el push llegaba a 1.008 B: por encima del minimo garantizado (128 B) y de lo que
     // dan casi todas las de escritorio (256), y sin una sola comprobacion. Ahora es un SSBO.
-    private static final int BLUR_PUSH_SIZE = 2 * Integer.BYTES;
+    private static final int BLUR_PUSH_SIZE = 3 * Integer.BYTES;
     private static final ByteBuffer BLUR_PUSH =
             ByteBuffer.allocateDirect(BLUR_PUSH_SIZE).order(ByteOrder.nativeOrder());
     private static ComputePipeline bakePipeline;
@@ -5280,7 +5291,7 @@ public static final int ATLAS_H_TOTAL = ATLAS_H;
                 .createVulkanImage();
         // [DELTA] (2026-11-14) EL TEMPORAL DEL DIFUMINADO: mismo formato y tamano que B (la pasada
         // horizontal escribe aqui; la vertical vuelve a B). No se bindea a ningun sampler.
-        blurImage = VulkanImage.builder(ATLAS_W, ATLAS_H_TOTAL)
+        blurImage = VulkanImage.builder(TILE_W, BLUR_FRANJA_TILES * TILE_H)
                 .setFormat(VK_FORMAT_R8G8B8A8_UINT)
                 .setUsage(VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_STORAGE_BIT)
                 .setLinearFiltering(false)
@@ -7217,41 +7228,61 @@ public static final int ATLAS_H_TOTAL = ATLAS_H;
 
             blurPipeline.bind(cb);
 
-            // ---- pasada 1: B -> T (horizontal, dentro de cada fila de 16)
-            // [DELTA] LUMINA PERF (2026-12-02): el push son los DOS parametros (axis, filas); la LISTA
-            // de tiles sucios va en el buffer (binding 2) y el DESPACHO solo cubre esos tiles.
-            BLUR_PUSH.clear();
-            BLUR_PUSH.putInt(0);
-            BLUR_PUSH.putInt(BLUR_FILAS);
-            BLUR_PUSH.flip();
-            blurPipeline.pushConstants(cb, BLUR_PUSH);
-            blurPipeline.bindResources(cb,
-                    new ComputePipeline.StorageImageResource(composite.getImageView()),
-                    new ComputePipeline.StorageImageResource(blurImage.getImageView()),
-                    new ComputePipeline.BufferResource(dirtyListBuffer.getId(), 0, VK_WHOLE_SIZE));
-            blurPipeline.dispatch(cb, BLUR_TROZOS_POR_TILE, listaSuciosCount, 1);
+            // [DELTA] MEMORIA (2026-12-10): POR OLAS de BLUR_FRANJA_TILES tiles. El temporal indexa
+            // por posicion EN LA LISTA (no por slot del atlas), asi que solo tiene que caber una
+            // ola (4 MiB). El kernel y el trabajo por tile son LOS DE SIEMPRE: el resultado es
+            // bit-exacto al de difuminar el atlas entero. En regimen hay una sola ola. (o_-)
+            for (int base = 0; base < listaSuciosCount; base += BLUR_FRANJA_TILES) {
+                int n = Math.min(BLUR_FRANJA_TILES, listaSuciosCount - base);
 
-            // ---- barrera entre las dos pasadas: T escrita -> T leida, y B leida -> B escrita
-            VulkanImage.transitionLayout(stack, cb, blurImage, 0,
-                    VK_IMAGE_LAYOUT_GENERAL, VK_IMAGE_LAYOUT_GENERAL,
-                    VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_ACCESS_SHADER_WRITE_BIT,
-                    VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_ACCESS_SHADER_READ_BIT);
-            VulkanImage.transitionLayout(stack, cb, composite, 0,
-                    VK_IMAGE_LAYOUT_GENERAL, VK_IMAGE_LAYOUT_GENERAL,
-                    VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_ACCESS_SHADER_READ_BIT,
-                    VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_ACCESS_SHADER_WRITE_BIT);
+                // ---- pasada 1: B -> T (horizontal, dentro de cada fila de 16)
+                // El push son TRES parametros (axis, filas, base de la ola); la LISTA de tiles
+                // sucios va en el buffer (binding 2) y el DESPACHO solo cubre esos tiles. (o_-)
+                BLUR_PUSH.clear();
+                BLUR_PUSH.putInt(0);
+                BLUR_PUSH.putInt(BLUR_FILAS);
+                BLUR_PUSH.putInt(base);
+                BLUR_PUSH.flip();
+                blurPipeline.pushConstants(cb, BLUR_PUSH);
+                blurPipeline.bindResources(cb,
+                        new ComputePipeline.StorageImageResource(composite.getImageView()),
+                        new ComputePipeline.StorageImageResource(blurImage.getImageView()),
+                        new ComputePipeline.BufferResource(dirtyListBuffer.getId(), 0, VK_WHOLE_SIZE));
+                blurPipeline.dispatch(cb, BLUR_TROZOS_POR_TILE, n, 1);
 
-            // ---- pasada 2: T -> B (vertical, dentro de cada tile)
-            BLUR_PUSH.clear();
-            BLUR_PUSH.putInt(1);
-            BLUR_PUSH.putInt(BLUR_FILAS);
-            BLUR_PUSH.flip();
-            blurPipeline.pushConstants(cb, BLUR_PUSH);
-            blurPipeline.bindResources(cb,
-                    new ComputePipeline.StorageImageResource(blurImage.getImageView()),
-                    new ComputePipeline.StorageImageResource(composite.getImageView()),
-                    new ComputePipeline.BufferResource(dirtyListBuffer.getId(), 0, VK_WHOLE_SIZE));
-            blurPipeline.dispatch(cb, BLUR_TROZOS_POR_TILE, listaSuciosCount, 1);
+                // ---- barrera entre las dos pasadas: T escrita -> T leida, y B leida -> B escrita
+                VulkanImage.transitionLayout(stack, cb, blurImage, 0,
+                        VK_IMAGE_LAYOUT_GENERAL, VK_IMAGE_LAYOUT_GENERAL,
+                        VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_ACCESS_SHADER_WRITE_BIT,
+                        VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_ACCESS_SHADER_READ_BIT);
+                VulkanImage.transitionLayout(stack, cb, composite, 0,
+                        VK_IMAGE_LAYOUT_GENERAL, VK_IMAGE_LAYOUT_GENERAL,
+                        VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_ACCESS_SHADER_READ_BIT,
+                        VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_ACCESS_SHADER_WRITE_BIT);
+
+                // ---- pasada 2: T -> B (vertical, dentro de cada tile)
+                BLUR_PUSH.clear();
+                BLUR_PUSH.putInt(1);
+                BLUR_PUSH.putInt(BLUR_FILAS);
+                BLUR_PUSH.putInt(base);
+                BLUR_PUSH.flip();
+                blurPipeline.pushConstants(cb, BLUR_PUSH);
+                blurPipeline.bindResources(cb,
+                        new ComputePipeline.StorageImageResource(blurImage.getImageView()),
+                        new ComputePipeline.StorageImageResource(composite.getImageView()),
+                        new ComputePipeline.BufferResource(dirtyListBuffer.getId(), 0, VK_WHOLE_SIZE));
+                blurPipeline.dispatch(cb, BLUR_TROZOS_POR_TILE, n, 1);
+
+                // ---- barrera para la ola siguiente: B escrita -> B leida, T leida -> T escrita
+                VulkanImage.transitionLayout(stack, cb, composite, 0,
+                        VK_IMAGE_LAYOUT_GENERAL, VK_IMAGE_LAYOUT_GENERAL,
+                        VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_ACCESS_SHADER_WRITE_BIT,
+                        VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_ACCESS_SHADER_READ_BIT);
+                VulkanImage.transitionLayout(stack, cb, blurImage, 0,
+                        VK_IMAGE_LAYOUT_GENERAL, VK_IMAGE_LAYOUT_GENERAL,
+                        VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_ACCESS_SHADER_READ_BIT,
+                        VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_ACCESS_SHADER_WRITE_BIT);
+            }
 
             // [DELTA] P1 LUMINA-P (2026-11-17, noche 12): LA PIRAMIDE, DESPUES DEL BLUR.
             //

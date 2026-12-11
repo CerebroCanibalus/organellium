@@ -40,6 +40,7 @@ layout (binding = 1, rgba8ui) uniform writeonly uimage2D dstField;
 layout (push_constant) uniform BlurPush {
     uint axis;            // 0 = horizontal (lx dentro de la fila), 1 = vertical (lz dentro del tile)
     uint primerasFilas;   // cuantas filas del atlas son CAMPO (las de abajo son la ESCALERA: no se tocan)
+    uint base;            // [DELTA] MEMORIA (2026-12-10): primer tile de esta OLA en la lista (o_-)
 } pc;
 
 // [DELTA] LUMINA PERF (2026-12-02): **LA MASCARA SALE DEL PUSH CONSTANT Y VIVE EN UN BUFFER.**
@@ -78,7 +79,7 @@ void main() {
     // que cambia es como se llega a el. `gl_WorkGroupID.y` es el indice en la lista y
     // `gl_WorkGroupID.x` es el trozo de 64 pixeles dentro del tile (TILE_W / ancho de grupo trozos
     // por fila, TILE_H filas).
-    uint slot = tiles[gl_WorkGroupID.y];
+    uint slot = tiles[pc.base + gl_WorkGroupID.y];
     int tileX = int(slot) % TILES_PER_ROW;
     int tileY = int(slot) / TILES_PER_ROW;
     int porFila = TILE_W / int(gl_WorkGroupSize.x);
@@ -90,24 +91,33 @@ void main() {
         return;                       // la escalera por profundidad no se difumina (es otra rejilla)
     }
 
-    uvec4 centro = imageLoad(srcField, p);
-
     // El tile y la muestra dentro de el (el decode espejo del horneado).
     int remX = p.x - tileX * TILE_W;
     int remY = p.y - tileY * TILE_H;
     int lx = remX % LATTICE;
     int ly = remX / LATTICE;
 
+    // [DELTA] MEMORIA (2026-12-10): LA COORDENADA EN EL TEMPORAL.
+    //
+    // El temporal ya no es el atlas (125 MiB): es una franja de BLUR_FRANJA_TILES tiles, uno detras
+    // de otro EN EL ORDEN DE LA LISTA. La columna es la misma que en el tile (0..TILE_W) y la fila es
+    // (indice en la ola) * TILE_H + fila dentro del tile. El kernel no cambia: se recorta dentro del
+    // tile igual que antes; solo cambia DONDE se guarda. (o_-)
+    ivec2 tp = ivec2(remX, int(gl_WorkGroupID.y) * TILE_H + remY);
+
+    uvec4 centro = imageLoad(srcField, pc.axis == 0u ? p : tp);
+
     // [DELTA] (2026-11-15) EL BLUR ES B -> T -> B Y SOLO TOCA LO QUE RECOMPUSO EL SPLAT.
     // Si tocara un tile que no se recompuso, lo difuminaria SOBRE SU PROPIO resultado y el suavizado
     // se acumularia frame a frame (la luz se desparrama sola). Eso ahora lo garantiza la LISTA: el
     // despacho no llega a ningun tile que no este en ella. (o_-)
 
-    ivec2 a = p;
-    ivec2 b = p;
+    ivec2 origen = pc.axis == 0u ? p : tp;
+    ivec2 a = origen;
+    ivec2 b = origen;
     // [DELTA] LUMINA (2026-11-30): el SEGUNDO anillo del kernel (+-2). Ver el comentario de `radio2`.
-    ivec2 a2 = p;
-    ivec2 b2 = p;
+    ivec2 a2 = origen;
+    ivec2 b2 = origen;
     // [DELTA] (2026-11-15) CONTACT HARDENING POR ENERGIA: EL RADIO DEPENDE DE LO QUE HAY AQUI.
     //
     // QUE HACE: con radio fijo (1 muestra = 1 bloque) la sombra se ablandaba IGUAL al lado de la
@@ -164,13 +174,14 @@ void main() {
         a2.x = tileX * TILE_W + ly * LATTICE + max(lx - radio2, 0);
         b2.x = tileX * TILE_W + ly * LATTICE + min(lx + radio2, LATTICE - 1);
     } else {
-        // VERTICAL: los vecinos son lz +- radio DENTRO DEL MISMO TILE.
+        // VERTICAL: los vecinos son lz +- radio DENTRO DEL MISMO TILE (en el TEMPORAL: (o_-)
+        // fila = indice de la ola * TILE_H + lz).
         int l0 = max(remY - radio, 0);
         int l1 = min(remY + radio, TILE_H - 1);
-        a.y = tileY * TILE_H + l0;
-        b.y = tileY * TILE_H + l1;
-        a2.y = tileY * TILE_H + max(remY - radio2, 0);
-        b2.y = tileY * TILE_H + min(remY + radio2, TILE_H - 1);
+        a.y = int(gl_WorkGroupID.y) * TILE_H + l0;
+        b.y = int(gl_WorkGroupID.y) * TILE_H + l1;
+        a2.y = int(gl_WorkGroupID.y) * TILE_H + max(remY - radio2, 0);
+        b2.y = int(gl_WorkGroupID.y) * TILE_H + min(remY + radio2, TILE_H - 1);
     }
 
     uvec4 va = imageLoad(srcField, a);
@@ -203,5 +214,5 @@ void main() {
     uint g = max(centro.g, (va2.g + 4u * va.g + 6u * centro.g + 4u * vb.g + vb2.g + 8u) / 16u);
     uint bch = max(centro.b, (va2.b + 4u * va.b + 6u * centro.b + 4u * vb.b + vb2.b + 8u) / 16u);
     // El ALFA (la cobertura) NO se filtra: se copia el del centro.
-    imageStore(dstField, p, uvec4(r, g, bch, centro.a));
+    imageStore(dstField, pc.axis == 0u ? tp : p, uvec4(r, g, bch, centro.a));
 }
