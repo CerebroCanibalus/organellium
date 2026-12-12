@@ -68,6 +68,9 @@ public class MixinConfig {
             "client",
             "gui",
             "gui.hooks",
+            // [DELTA] MEMORIA (2026-12-12): dedup de heap del cliente (predicados multipart, caches
+            // intermedios del horneado de modelos). No es camino GL: aplica con cualquier backend. (o_-)
+            "memoria",
             // [DELTA] 2026-10-19: FALTABA. Las reglas son PREFIJOS DE PAQUETE y sin esta entrada
             // cualquier mixin en `render.mixin.lighting` (L1, sombreado de modelo) cae fuera de toda
             // regla => `getEffectiveOptionForMixin` devuelve null => `isMixinEnabled` lo DESCARTA con
