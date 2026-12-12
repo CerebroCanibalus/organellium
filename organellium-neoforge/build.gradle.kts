@@ -534,16 +534,6 @@ neoForge {
         providers.systemProperty("organellium.fog.depthDirect").orNull?.let {
             systemProperty("organellium.fog.depthDirect", it)
         }
-        // [DELTA] (2026-10-30, GOSPLAN A2) EL ENGANCHE DEL ALMACEN. ON por defecto: es la fase que
-        // da datos al almacen, y el volcado va en su propio hilo (al worldgen solo le cuesta un
-        // `offer`). Apagado, el mod se comporta como antes de A2. Sin este reenvio el -D muere en
-        // el daemon (L9) y el A/B de su coste compararia dos veces el MISMO camino. (o_o)
-        providers.systemProperty("organellium.almacen").orNull?.let {
-            systemProperty("organellium.almacen", it)
-        }
-        providers.systemProperty("organellium.almacen.bytes").orNull?.let {
-            systemProperty("organellium.almacen.bytes", it)
-        }
         // [DELTA] (2026-10-30, GOSPLAN A3) EL PASEADOR DE CELDAS: el que llena el almacen POR
         // DELANTE del jugador sin crear chunks (el reemplazo real de LodChunkLoader, que pedia
         // chunks a SURFACE y era el lag). APAGADO por defecto: mientras el LOD no lea el almacen,
@@ -559,18 +549,6 @@ neoForge {
         }
         providers.systemProperty("organellium.paseador.cada").orNull?.let {
             systemProperty("organellium.paseador.cada", it)
-        }
-        // [DELTA] (2026-10-30, GOSPLAN A3) EL LOD QUE LEE EL ALMACEN: la fuente nueva de geometria
-        // (voxels) en vez de mapas de altura. APAGADO por defecto hasta que se vea bien; el camino
-        // de siempre sigue siendo el respaldo. (o_O)
-        providers.systemProperty("organellium.lod.almacen").orNull?.let {
-            systemProperty("organellium.lod.almacen", it)
-        }
-        providers.systemProperty("organellium.lod.almacen.radio").orNull?.let {
-            systemProperty("organellium.lod.almacen.radio", it)
-        }
-        providers.systemProperty("organellium.lod.almacen.nivel").orNull?.let {
-            systemProperty("organellium.lod.almacen.nivel", it)
         }
         // [DELTA] (2026-11-14) EL ALCANCE DEL LOD EN BLOQUES (0 = lo deriva el presupuesto). Es la
         // perilla del "degradado por profundidad": con ella el alcance no lo decide la arena. (o_-)
@@ -611,32 +589,11 @@ neoForge {
             systemProperty("organellium.perfil.cadaMs", it)
         }
 
-        providers.systemProperty("organellium.lod.alcance").orNull?.let {
-            systemProperty("organellium.lod.alcance", it)
-        }
-        providers.systemProperty("organellium.lod.almacen.cada").orNull?.let {
-            systemProperty("organellium.lod.almacen.cada", it)
-        }
-        providers.systemProperty("organellium.lod.almacen.max").orNull?.let {
-            systemProperty("organellium.lod.almacen.max", it)
-        }
         // [DELTA] (2026-10-31) EL TAMANO DE LA ARENA DEL LOD, en MB. MEDIDO 31-10: con 16 MB el
         // anillo entero costaba el 172 % de la arena y el 75 % del LOD se quedaba SIN DIBUJAR (los
         // agujeros de la captura). Con 64 MB la arena paga el anillo y ademas el detalle fino. (o_O)
         providers.systemProperty("organellium.lod.arena.mb").orNull?.let {
             systemProperty("organellium.lod.arena.mb", it)
-        }
-        // [DELTA] (2026-10-31, D1) LAS BANDAS. Se anaden a LAS TRES zonas (landmine 45: un `-D` fuera
-        // de la lista blanca muere en el daemon y el brazo del banco corre el default, asi que un A/B
-        // de bandas compararia dos veces el mismo camino y diria "neutro"). (x_x)
-        providers.systemProperty("organellium.lod.almacen.banda0").orNull?.let {
-            systemProperty("organellium.lod.almacen.banda0", it)
-        }
-        providers.systemProperty("organellium.lod.almacen.banda1").orNull?.let {
-            systemProperty("organellium.lod.almacen.banda1", it)
-        }
-        providers.systemProperty("organellium.lod.almacen.pedidas").orNull?.let {
-            systemProperty("organellium.lod.almacen.pedidas", it)
         }
         // [DELTA] (2026-10-31) LA COBERTURA MEDIDA Y LOS ARBOLES DEL ALMACEN. Van como reenvio
         // EXPLICITO (no en la lista de la 901) porque son los que usa el cliente de las capturas, y
@@ -648,9 +605,6 @@ neoForge {
         }
         providers.systemProperty("organellium.lod.cobertura.max").orNull?.let {
             systemProperty("organellium.lod.cobertura.max", it)
-        }
-        providers.systemProperty("organellium.arboles.almacen").orNull?.let {
-            systemProperty("organellium.arboles.almacen", it)
         }
         // [DELTA] (2026-10-31, D1) LA CAMARA DE LAS CAPTURAS, tambien aqui. `shot.altura` y
         // `shot.pitch` viven en la lista de "huerfanos", que NO es la de `runClient`: MEDIDO 31-10,
@@ -684,19 +638,6 @@ neoForge {
         // (L9) y el brazo vanilla mide el mundo del coral: el banco "pasa" sin medir. (o_o)
         providers.systemProperty("organellium.benchmark.regen").orNull?.let {
             systemProperty("organellium.benchmark.regen", it)
-        }
-        // [DELTA] (2026-10-30) EL MESHER GREEDY (`true` por defecto). Solo en la zona de `runClient`:
-        // el mesher del LOD no corre en los gametests, asi que las dos listas de alla no lo
-        // necesitan. Si algun dia un gametest mesea, hay que anadirlo en LAS TRES (landmine 45: un
-        // `-D` fuera de la lista muere en el daemon y el brazo del banco corre el default). (o_-)
-        providers.systemProperty("organellium.lod.greedy").orNull?.let {
-            systemProperty("organellium.lod.greedy", it)
-        }
-        // [DELTA] (2026-10-30) La sonda de bounds de la malla del almacen. Solo en la zona de
-        // `runClient` a proposito: es un diagnostico del CLIENTE y ningun A/B la usa, asi que las
-        // dos listas de gametest no la necesitan (a diferencia de un flag que se mide). (o_-)
-        providers.systemProperty("organellium.lod.almacen.sonda").orNull?.let {
-            systemProperty("organellium.lod.almacen.sonda", it)
         }
         // [DELTA] (2026-10-30) Nubes fuera en las capturas (`-Dorganellium.shot.sinNubes=true`).
         // Son losas blancas a y=192 que se confunden con geometria del LOD. (o_-)
@@ -1122,35 +1063,6 @@ neoForge {
         "organellium.light.cache",
         "organellium.light.emitterColorLog",
         "organellium.lod.desde",
-        // [DELTA] (2026-10-29) L2: la bandera del DIBUJO, separada de la del productor. Sin este
-        // reenvio el brazo que la enciende corre el default apagado y las dos capturas salen
-        // iguales: "identicas" por construccion, que es el modo de fallo mas caro de un A/B (L9).
-        "organellium.lod.draw",
-        "organellium.lod.enabled",
-        "organellium.lod.hasta",
-        "organellium.lod.muestras",
-        // [DELTA] (2026-10-29) L1.1: cuantos bloques cubre una repeticion de la textura del LOD.
-        // Sin este reenvio, tocar el knob no cambia nada y la captura "de prueba" mide el default
-        // (L9: el `-D` fuera de la lista blanca muere en el daemon sin avisar).
-        "organellium.lod.tex.bloques",
-        "organellium.lod.textura",
-        // [DELTA] (2026-10-30) EL MODO SUAVE: cuestas curvadas (default) contra el modo bloque de
-        // vanilla. Es el "look" del LOD y se A/B con una bandera, no recompilando.
-        "organellium.lod.suave",
-        // [DELTA] (2026-10-30) LA SEGUNDA PASADA (chunks reales -> LOD). Sin ella el LOD es solo la
-        // pasada rugosa del campo, que es donde nace el escalon de la frontera.
-        "organellium.lod.chunks",
-        "organellium.lod.chunks.max",
-        // [DELTA] (2026-10-30) El cargador suave del LOD cercano (estilo DH) y donde empieza el campo.
-        "organellium.lod.carga",
-        "organellium.lod.carga.radio",
-        "organellium.lod.carga.porTick",
-        "organellium.lod.carga.vuelo",
-        "organellium.lod.carga.paso",
-        "organellium.lod.campo.desde",
-        // [DELTA] (2026-10-29) L1.2-a: la niebla del LOD, para poder separar "no hay geometria" de
-        // "la niebla se la comio" en un A/B de una sola captura.
-        "organellium.lod.fog",
         "organellium.biomas.corona",
         "organellium.biomas.dither",
         "organellium.biomas.franja",
@@ -1158,8 +1070,6 @@ neoForge {
         // cuantas tienen MASCARA distinta. Sin ella, "el dither funciona" seria una opinion.
         // (mu_mu)
         "organellium.biomas.sonda",
-        "organellium.lod.sonda",
-        "organellium.lod.sonda.offset",
         "organellium.oceanos.profundidad",
         "organellium.oceanos.transicion",
         "organellium.shot.altura",
@@ -2169,9 +2079,6 @@ systemProperty("organellium.vertigo.minQueue", providers.systemProperty("organel
             // Es la TERCERA lista blanca (la del `runClient` y las dos de los gametests): cada
             // zona tiene la suya y un flag que no esta en la zona que corre no llega. (x_x)
             listOf(
-                "organellium.lod.almacen",
-                "organellium.lod.almacen.radio",
-                "organellium.lod.almacen.nivel",
                 "organellium.light.ladder",
                 "organellium.light.field.blur",
         "organellium.light.field.sleep",
@@ -2179,29 +2086,17 @@ systemProperty("organellium.vertigo.minQueue", providers.systemProperty("organel
         "organellium.perfil",
         "organellium.perfil.tironMs",
         "organellium.perfil.cadaMs",
-                "organellium.lod.alcance",
-                "organellium.lod.almacen.cada",
-                "organellium.lod.almacen.max",
     "organellium.lod.arena.mb",
-                "organellium.lod.almacen.banda0",
-                "organellium.lod.almacen.banda1",
-                "organellium.lod.almacen.pedidas",
                 // [DELTA] (2026-10-31) La cobertura MEDIDA (el cull) y los arboles del almacen, en las tres zonas. (o_-)
                 "organellium.lod.cull",
                 "organellium.lod.cobertura.max",
-                "organellium.arboles.almacen",
                 // [DELTA] (2026-11-07) La forma graciosa de los arboles, en las TRES zonas. (o_-)
                 "organellium.arboles.forma.loca",
                 "organellium.paseador",
                 "organellium.paseador.radio",
                 "organellium.paseador.lote",
                 "organellium.paseador.cada",
-                "organellium.lod.sync.producir",
-                "organellium.lod.sync.producir.lote",
                 "organellium.coral.enabled",
-                "organellium.almacen",
-                "organellium.almacen.bytes",
-                "organellium.almacen.mip",
             ).forEach { clave ->
                 providers.systemProperty(clave).orNull?.let { value -> systemProperty(clave, value) }
             }
@@ -2312,12 +2207,6 @@ systemProperty("organellium.vertigo.minQueue", providers.systemProperty("organel
                 // gametest tienen su PROPIA lista blanca: sin esto aqui, el -D muere en el daemon
                 // (L9). (o_o)
                 "organellium.fog.depthDirect",
-                // [DELTA] (2026-10-30, GOSPLAN A2) EL ENGANCHE DEL ALMACEN, tambien aqui: la suite
-                // tiene que poder correrlo APAGADO (A/B de su coste) sin tocar codigo. Las tres
-                // zonas son independientes (N22): un flag en la de `runClient` no llega a la de los
-                // gametests. (o_o)
-                "organellium.almacen",
-                "organellium.almacen.bytes",
                 // [DELTA] (2026-10-30, GOSPLAN A3) EL PASEADOR, tambien en las listas de gametest:
                 // las tres zonas son independientes (N22) y un flag puesto solo en la de `runClient`
                 // no llega aqui. (o_o)
@@ -2325,10 +2214,6 @@ systemProperty("organellium.vertigo.minQueue", providers.systemProperty("organel
                 "organellium.paseador.radio",
                 "organellium.paseador.lote",
                 "organellium.paseador.cada",
-                // [DELTA] (2026-10-30, GOSPLAN A3) El LOD que lee el almacen, en las tres zonas (N22).
-                "organellium.lod.almacen",
-                "organellium.lod.almacen.radio",
-                "organellium.lod.almacen.nivel",
                 "organellium.light.ladder",
                 "organellium.light.field.blur",
         "organellium.light.field.sleep",
@@ -2336,18 +2221,10 @@ systemProperty("organellium.vertigo.minQueue", providers.systemProperty("organel
         "organellium.perfil",
         "organellium.perfil.tironMs",
         "organellium.perfil.cadaMs",
-                "organellium.lod.alcance",
-                "organellium.lod.almacen.cada",
-                "organellium.lod.almacen.max",
     "organellium.lod.arena.mb",
-                // [DELTA] (2026-10-31, D1) Las bandas por nivel, en las tres zonas. (o_-)
-                "organellium.lod.almacen.banda0",
-                "organellium.lod.almacen.banda1",
-                "organellium.lod.almacen.pedidas",
                 // [DELTA] (2026-10-31) La cobertura MEDIDA (el cull) y los arboles del almacen, en las tres zonas. (o_-)
                 "organellium.lod.cull",
                 "organellium.lod.cobertura.max",
-                "organellium.arboles.almacen",
                 // [DELTA] (2026-11-07) La forma graciosa de los arboles, en las TRES zonas. (o_-)
                 "organellium.arboles.forma.loca",
                 // [DELTA] (2026-10-31) El banco de dano del mundo, en las tres zonas. (o_-)
@@ -2527,12 +2404,6 @@ systemProperty("organellium.vertigo.minQueue", providers.systemProperty("organel
                 // gametest tienen su PROPIA lista blanca: sin esto aqui, el -D muere en el daemon
                 // (L9). (o_o)
                 "organellium.fog.depthDirect",
-                // [DELTA] (2026-10-30, GOSPLAN A2) EL ENGANCHE DEL ALMACEN, tambien aqui: la suite
-                // tiene que poder correrlo APAGADO (A/B de su coste) sin tocar codigo. Las tres
-                // zonas son independientes (N22): un flag en la de `runClient` no llega a la de los
-                // gametests. (o_o)
-                "organellium.almacen",
-                "organellium.almacen.bytes",
                 // [DELTA] (2026-10-30, GOSPLAN A3) EL PASEADOR, tambien en las listas de gametest:
                 // las tres zonas son independientes (N22) y un flag puesto solo en la de `runClient`
                 // no llega aqui. (o_o)
@@ -2540,10 +2411,6 @@ systemProperty("organellium.vertigo.minQueue", providers.systemProperty("organel
                 "organellium.paseador.radio",
                 "organellium.paseador.lote",
                 "organellium.paseador.cada",
-                // [DELTA] (2026-10-30, GOSPLAN A3) El LOD que lee el almacen, en las tres zonas (N22).
-                "organellium.lod.almacen",
-                "organellium.lod.almacen.radio",
-                "organellium.lod.almacen.nivel",
                 "organellium.light.ladder",
                 "organellium.light.field.blur",
         "organellium.light.field.sleep",
@@ -2551,18 +2418,10 @@ systemProperty("organellium.vertigo.minQueue", providers.systemProperty("organel
         "organellium.perfil",
         "organellium.perfil.tironMs",
         "organellium.perfil.cadaMs",
-                "organellium.lod.alcance",
-                "organellium.lod.almacen.cada",
-                "organellium.lod.almacen.max",
     "organellium.lod.arena.mb",
-                // [DELTA] (2026-10-31, D1) Las bandas por nivel, en las tres zonas. (o_-)
-                "organellium.lod.almacen.banda0",
-                "organellium.lod.almacen.banda1",
-                "organellium.lod.almacen.pedidas",
                 // [DELTA] (2026-10-31) La cobertura MEDIDA (el cull) y los arboles del almacen, en las tres zonas. (o_-)
                 "organellium.lod.cull",
                 "organellium.lod.cobertura.max",
-                "organellium.arboles.almacen",
                 // [DELTA] (2026-11-07) La forma graciosa de los arboles, en las TRES zonas. (o_-)
                 "organellium.arboles.forma.loca",
                 // [DELTA] (2026-10-31) El banco de dano del mundo, en las tres zonas. (o_-)

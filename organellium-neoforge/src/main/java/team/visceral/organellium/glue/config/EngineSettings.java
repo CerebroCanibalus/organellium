@@ -112,10 +112,9 @@ public final class EngineSettings {
      * [DELTA] (2026-11-15) EL LOD YA NO TIENE CLAVE EN ESTE ARCHIVO.
      *
      * <p>El subsistema del terreno lejano quedo DESCARTADO para el primer playtest publico: se saco
-     * del menu y con el la clave {@code organellium.lod.experimental} que lo encendia. El
-     * subsistema sigue en el codigo, apagado, y solo se puede encender por la via de desarrollo
-     * ({@code -Dorganellium.lod.*}, ver {@code LodSwitch}); el jugador ya no tiene interruptor, asi
-     * que no se escribe nada por el. (o_-)</p>
+     * del menu y con el la clave {@code organellium.lod.experimental} que lo encendia. [DELTA]
+     * (2026-12-12) El subsistema se BORRO por completo, asi que ya no hay ninguna via que lo
+     * encienda, ni de jugador ni de desarrollo. (o_-)</p>
      */
 
     /** Fuente de lectura del archivo (para tests: inyectar Path). */
@@ -165,8 +164,8 @@ public final class EngineSettings {
         // [DELTA] (2026-11-07) Los arboles graciosos (solo LENIN). APAGADO por defecto: es un
         // defecto cosmetico que se conserva porque lo pidieron, no la forma buena. (mu_mu)
         s.arbolesLocos = resolve(fileSource, KEY_ARBOLES_LOCA);
-        // [DELTA] (2026-11-15) El LOD ya NO se lee de aqui: se retiro del menu y con el su clave
-        // (ver el comentario de la clase). `LodSwitch` sigue aceptando `-Dorganellium.lod.*`.
+        // [DELTA] (2026-11-15) El LOD ya NO se lee de aqui: se retiro del menu y con el su clave.
+        // [DELTA] (2026-12-12) El subsistema se borro: no queda ninguna clave del LOD. (o_-)
         return s;
     }
 

@@ -432,12 +432,7 @@ public final class OrganelliumCoralEnganche {
             return;
         }
         est.cuadros.put(celda.clave(), cuadro);
-        // [DELTA] (2026-10-30, GOSPLAN A2) EL ENGANCHE: EL CUADRO VA TAMBIEN AL ALMACEN.
-        // Es un destino ADICIONAL: el chunk se sirve igual, y si el almacen falla o se llena, el
-        // mundo no se entera (ver `Deposito`). Aqui solo se ENCOLA (O(1)); el volcado de los 1,57 M
-        // de bloques lo hace su hilo, porque hacerlo en este seria pagar ~20 ms de hilo de chunk
-        // por celda justo en el camino que Gosplan viene a descargar. (o_-)
-        team.visceral.organellium.worldgen.almacen.Deposito.publicar(cuadro);
+        // [DELTA] (2026-12-12) EL LOD SE BORRO: ya no hay almacen al que publicar el cuadro.
         est.producidas++;
         // [DELTA] (2026-10-27) ADR-0019 W2-fix (cicatrices w2ab fl=2): CON PRODUCTO EN LA MANO
         // LA CELDA YA NO PUEDE SER CONDENADA. El camino de espera-con-plazo hacia
@@ -1051,8 +1046,6 @@ public final class OrganelliumCoralEnganche {
                         // sembrada: publicada en esta entrega (pipeline); si salio nula fue esqueleto
                     } else if (c != null) {
                         nuevo.cuadros.put(celda.clave(), c);
-                        // [DELTA] (2026-10-30, A2) segundo punto de publicacion: mismo enganche. (o_-)
-                        team.visceral.organellium.worldgen.almacen.Deposito.publicar(c);
                         nuevo.producidas++;
                         // [DELTA] W2-fix: mismo candado TRUE que `Estado.publicar` (vease alla).
                         nuevo.decididas.putIfAbsent(celda.clave(), Boolean.TRUE);
@@ -1266,8 +1259,6 @@ public final class OrganelliumCoralEnganche {
                 OrganelliumCoralEscritura.Cuadro directo = dueno.cuadro(celda, sm, est.ajustes);
                 if (directo != null) {
                     est.cuadros.put(clave, directo);
-                    // [DELTA] (2026-10-30, A2) mismo enganche, camino directo de la demanda. (o_-)
-                    team.visceral.organellium.worldgen.almacen.Deposito.publicar(directo);
                 }
                 if (est.trazaDemanda.incrementAndGet() <= 6) {
                     org.slf4j.LoggerFactory.getLogger("Organellium-Coral").warn(
@@ -1283,8 +1274,6 @@ public final class OrganelliumCoralEnganche {
             }
             if (nuevo != null) {
                 est.cuadros.put(clave, nuevo);
-                // [DELTA] (2026-10-30, A2) mismo enganche, cosecha de la demanda. (o_-)
-                team.visceral.organellium.worldgen.almacen.Deposito.publicar(nuevo);
             }
             return nuevo;
         }
@@ -1670,12 +1659,7 @@ public final class OrganelliumCoralEnganche {
                         + " | ms/celda=%.1f T=%.1f ticks/celda => MSPT~+%.2f ms | cola=%d",
                 seg, celdasPorSeg, chunksPorSeg, pedidas, prod, hitCeldas, nulos,
                 est.chunksServidos, intentos, hit, msCelda, t, mspt,
-                est.listos == null ? 0 : est.listos.tamano())
-                // [DELTA] (2026-10-30, A2) LA SONDA DEL ALMACEN va PEGADA a la del coral: el
-                // almacen es su unico consumidor y su coste sale del mismo hilo. Sin esto no se
-                // distingue "el enganche no escribe" de "escribe y no llega": el sintoma de los dos
-                // es el mismo `secciones=0`. (o_O)
-                + " | " + team.visceral.organellium.worldgen.almacen.Deposito.resumen();
+                est.listos == null ? 0 : est.listos.tamano());
     }
 
     public static String resumen(ServerLevel level) {
@@ -1774,9 +1758,6 @@ public final class OrganelliumCoralEnganche {
                 // lector lo leyo mal". Sin esto, `tablero=on` con `-D=false` no dice cual de las
                 // dos cosas paso y se busca en el sitio equivocado. (o_O)
                 + " crudo=" + System.getProperty("organellium.coral.sumision.tablero") + "]"
-                // [DELTA] (2026-10-30, A3) El paseador se publica aqui: es el unico consumidor de
-                // `pedirCeldaParaLod` y sin su linea "no hay [pas]" se confunde con "no corrio". (o_-)
-                + " | " + team.visceral.organellium.worldgen.lod.Paseador.resumen()
                 // [DELTA] (2026-10-30, G0) LA ATRIBUCION POR METODO, pegada a la sonda del coral:
                 // con la bandera apagada solo anade `g0=off` (una palabra) y con ella encendida
                 // dice que metodo se lleva el tiempo, sin depender de `gpu.profiling`. (o_-)

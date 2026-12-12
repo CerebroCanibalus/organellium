@@ -193,31 +193,7 @@ public class EngineAutoConfigTest {
         assertFalse(fromSysprop.smoothSending);
     }
 
-    /**
-     * [DELTA] (2026-11-15) EL LOD YA NO ES UNA OPCION DE JUGADOR.
-     *
-     * <p>La puerta que habia aqui medía que el interruptor del LOD se persistiera en
-     * {@code organellium-engine.properties} y que no leyera el {@code -D}. Ese interruptor ya no
-     * existe: el LOD salio del menu para el primer playtest publico (auditoria 2026-11-15), asi que
-     * la clave desaparecio. Lo que se fija ahora es lo contrario, y es lo que importa: <b>el archivo
-     * del jugador ya no puede encender el LOD</b> ni por la clave vieja (que se ignora) ni por un
-     * {@code -D} suelto que nadie escriba. La unica puerta es {@code -Dorganellium.lod.enabled}, que
-     * es la via de desarrollo y vive en {@code LodSwitch} (ver {@code LodSwitchTest}). (o_-)</p>
-     */
-    @Test
-    void elLodYaNoSeEnciendeDesdeElArchivoDelJugador() throws Exception {
-        Path file = tmp.resolve(EngineAutoConfig.FILE_NAME);
-
-        // Un archivo viejo (de antes de la auditoria) con la clave puesta NO enciende nada: la clave
-        // ya no se lee. Si alguien la volviera a leer sin querer, esto lo cazaria.
-        EngineAutoConfig.writeFirstRun(file);
-        EngineAutoConfig.writeUserValue(file, "organellium.lod.experimental", "true");
-
-        EngineSettings cargado = EngineSettings.loadFrom(file);
-        assertNotNull(cargado, "el archivo tiene que cargarse igual");
-
-        // Y el motor no lo enciende por su cuenta: sin la property de desarrollo, esta apagado.
-        assertFalse(team.visceral.organellium.render.lod.LodSwitch.activo(),
-                "sin -Dorganellium.lod.enabled el LOD tiene que estar APAGADO");
-    }
+    // [DELTA] (2026-12-12) La puerta del LOD se borro con el subsistema: el test que fijaba
+    // "el archivo del jugador no enciende el LOD" ya no tiene sujeto (LodSwitch no existe).
 }
+
