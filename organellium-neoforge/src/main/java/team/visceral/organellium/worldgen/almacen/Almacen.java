@@ -24,12 +24,11 @@
 // retener. Por eso `seccion()` NO retiene sola: si lo hiciera, cada consulta seria una fuga. (⌒‿⌒)
 package team.visceral.organellium.worldgen.almacen;
 
-import java.util.ArrayList;
-import java.util.Deque;
-import java.util.LinkedList;
-import java.util.List;
-import java.util.concurrent.ConcurrentHashMap;
-
+import it.unimi.dsi.fastutil.longs.Long2LongOpenHashMap;
+import it.unimi.dsi.fastutil.longs.Long2ObjectOpenHashMap;
+import it.unimi.dsi.fastutil.longs.LongArrayList;
+import it.unimi.dsi.fastutil.longs.LongIterator;
+import it.unimi.dsi.fastutil.longs.LongLinkedOpenHashSet;
 import team.visceral.organellium.worldgen.lod.LodSeccion;
 
 /**
@@ -37,10 +36,19 @@ import team.visceral.organellium.worldgen.lod.LodSeccion;
  */
 public final class Almacen {
 
-    private final ConcurrentHashMap<Long, LodSeccion> mapa = new ConcurrentHashMap<>();
+    // [DELTA] MEMORIA (2026-12-11): fastutil, NO `ConcurrentHashMap<Long, ...>`.
+    //
+    // MEDIDO con JFR: `Almacen.siExiste` alocaba 0,19 GB en 75 s solo por el autoboxing de la clave
+    // (`mapa.get(long)` boxea a `Long` en cada consulta), y `seccion()` pagaba tres o cuatro cajas
+    // por llamada (mapa, grupoDe y los dos `LinkedList.remove/addLast` del LRU). La clase entera
+    // trabaja bajo `synchronized` (su candado de instancia), asi que la concurrencia de
+    // `ConcurrentHashMap` no se usaba: un mapa de primitivas bajo el MISMO candado da la misma
+    // semantica sin una sola caja. (x_x)
+    private final Long2ObjectOpenHashMap<LodSeccion> mapa = new Long2ObjectOpenHashMap<>();
     /** [DELTA] (A3) clave de seccion -> clave de grupo. Sin grupo, la seccion es su propio grupo. (o_-) */
-    private final ConcurrentHashMap<Long, Long> grupoDe = new ConcurrentHashMap<>();
-    private final Deque<Long> orden = new LinkedList<>();
+    private final Long2LongOpenHashMap grupoDe = new Long2LongOpenHashMap();
+    /** LRU por orden de insercion (fastutil: sin cajas; `remove` + `add` = mover al final). (o_-) */
+    private final LongLinkedOpenHashSet orden = new LongLinkedOpenHashSet();
 
     private long presupuesto;
     private int desalojos;
@@ -247,12 +255,12 @@ public final class Almacen {
             throw new IllegalArgumentException("presupuesto no positivo: " + presupuestoBytes);
         }
         this.presupuesto = presupuestoBytes;
-        desalojar(null);
+        desalojar();
     }
 
     private void tocar(long key) {
         this.orden.remove(key);
-        this.orden.addLast(key);
+        this.orden.add(key);          // al final = el mas reciente del LRU (sin cajas) (o_-)
     }
 
     /**
@@ -263,7 +271,16 @@ public final class Almacen {
      * defecto): no hace falta nada mas fino, y una estructura por grupo costaria mas de lo que
      * ahorra. (o_-)</p>
      */
-    private void desalojar(Long excluir) {
+    private void desalojar() {
+        desalojar(0L, false);
+    }
+
+    /** Desaloja sin tocar la seccion {@code excluir} (la que se acaba de crear). (o_-) */
+    private void desalojar(long excluir) {
+        desalojar(excluir, true);
+    }
+
+    private void desalojar(long excluir, boolean hayExcluir) {
         // [DELTA] (2026-10-31, M1) EL PRESUPUESTO SE MIDE CON LOS BYTES REALES, no con
         // `size * 256 KB`. Con la seccion paletizada cada una ocupa ~66 KB, asi que contar 256 KB
         // por seccion DESPERDICIABA el 75 % del presupuesto: el almacen desalojaba creyendo que
@@ -280,33 +297,40 @@ public final class Almacen {
         }
 
         while (usado > this.presupuesto) {
-            Long candidato = null;
-            for (Long k : this.orden) {
-                if (excluir != null && excluir.equals(k)) {
+            long candidato = 0L;
+            boolean hayCandidato = false;
+            LongIterator it = this.orden.iterator();
+            while (it.hasNext()) {
+                long k = it.nextLong();
+                if (hayExcluir && k == excluir) {
                     continue;
                 }
                 LodSeccion sec = this.mapa.get(k);
                 if (sec == null || sec.refs() != 0) {
                     continue;
                 }
-                Long grupo = this.grupoDe.getOrDefault(k, k);
+                long grupo = grupoDe(k);
                 if (grupoEnteroDesalojable(grupo)) {
                     candidato = grupo;
+                    hayCandidato = true;
                     break;
                 }
             }
-            if (candidato == null) {
+            if (!hayCandidato) {
                 break;   // todo lo que queda esta vivo: mejor pasarse de memoria que tirar algo vivo (o_O)
             }
 
             // Recoger primero y borrar despues: no se toca el mapa mientras se recorre. (x_x)
-            List<Long> aBorrar = new ArrayList<>();
-            for (Long k : this.mapa.keySet()) {
-                if (candidato.equals(this.grupoDe.getOrDefault(k, k))) {
+            LongArrayList aBorrar = new LongArrayList();
+            LongIterator kit = this.mapa.keySet().iterator();
+            while (kit.hasNext()) {
+                long k = kit.nextLong();
+                if (grupoDe(k) == candidato) {
                     aBorrar.add(k);
                 }
             }
-            for (Long k : aBorrar) {
+            for (int i = 0; i < aBorrar.size(); i++) {
+                long k = aBorrar.getLong(i);
                 LodSeccion fuera = this.mapa.remove(k);
 
                 if (fuera != null) {
@@ -322,10 +346,17 @@ public final class Almacen {
         }
     }
 
+    /** El grupo de una seccion: ella misma si no tiene (sin cajas). (o_-) */
+    private long grupoDe(long k) {
+        return this.grupoDe.containsKey(k) ? this.grupoDe.get(k) : k;
+    }
+
     /** Todas las secciones del grupo tienen {@code refs == 0}. (o_-) */
-    private boolean grupoEnteroDesalojable(Long grupo) {
-        for (Long k : this.mapa.keySet()) {
-            if (!grupo.equals(this.grupoDe.getOrDefault(k, k))) {
+    private boolean grupoEnteroDesalojable(long grupo) {
+        LongIterator kit = this.mapa.keySet().iterator();
+        while (kit.hasNext()) {
+            long k = kit.nextLong();
+            if (grupoDe(k) != grupo) {
                 continue;
             }
             LodSeccion s = this.mapa.get(k);
