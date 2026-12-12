@@ -64,6 +64,15 @@ function Set-OpcionesPrueba {
         'enableVsync'          = 'false'
         'maxFps'               = '30'
         'soundCategory_master' = '0.0'
+        # [DELTA] MEMORIA (2026-12-12, pedido del General): el banco tiene que ser MUDO y no
+        # interrumpir. La musica se apaga por su categoria (el master solo no la silenciaba en las
+        # corridas), el onboarding de accesibilidad (la pantalla del narrador) se SALTA con
+        # `onboardAccessibility:false`, el narrador queda apagado y la ventana no se pone a
+        # pantalla completa (es lo que se lleva por delante otras ventanas). (x_x)
+        'soundCategory_music'  = '0.0'
+        'onboardAccessibility' = 'false'
+        'narrator'             = '0'
+        'fullscreen'           = 'false'
         'chatOpacity'          = '0.0'
         # [DELTA] S5-V41 (2026-11-24, reportado por el General): `chatOpacity` apaga el TEXTO pero la
         # CAJA del chat se sigue pintando (`textBackgroundOpacity`, 0,5 por defecto) y es un
