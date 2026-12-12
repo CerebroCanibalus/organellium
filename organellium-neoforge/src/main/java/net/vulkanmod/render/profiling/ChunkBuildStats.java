@@ -4,6 +4,7 @@ package net.vulkanmod.render.profiling;
 import net.vulkanmod.Initializer;
 import net.vulkanmod.render.chunk.buffer.AreaBuffer;
 import net.vulkanmod.render.optimization.AdaptiveChunkUploadBudget;
+import team.visceral.organellium.render.chunk.compile.executor.PresupuestoMallas;
 
 import java.util.concurrent.atomic.AtomicIntegerArray;
 import java.util.concurrent.atomic.LongAdder;
@@ -351,13 +352,16 @@ public final class ChunkBuildStats {
         if (pipes > 0) {
             Initializer.LOGGER.info(String.format(
                     "[pipe] n=%d ms_media=%.1f p50=%.1f p99=%.1f max=%.1f "
-                            + "| deadline_ms=%.1f uploads=%d pendientes=%d rebuild=%d frame_ms=%.1f",
+                            + "| deadline_ms=%.1f uploads=%d pendientes=%d mallas=%d rebuild=%d frame_ms=%.1f",
                     pipes, (pipeTotal / (double) pipes) / 1_000_000.0d,
                     percentile(pipeHistogram, pipes, 0.50d, LATENCY_BUCKET_NANOS) / 1_000_000.0d,
                     percentile(pipeHistogram, pipes, 0.99d, LATENCY_BUCKET_NANOS) / 1_000_000.0d,
                     lastNonEmpty(pipeHistogram, LATENCY_BUCKET_NANOS) / 1_000_000.0d,
                     lastUploadDeadlineNanos / 1_000_000.0d,
-                    lastUploadBudget, lastPending, lastRebuildBudget, lastFrameMs));
+                    lastUploadBudget, lastPending,
+                    // [DELTA] MEMORIA (2026-12-12): el techo adaptativo vigente (chunks), para que
+                    // su decision se pueda auditar en cada corrida. (o_-)
+                    PresupuestoMallas.limiteChunks(), lastRebuildBudget, lastFrameMs));
         }
 
         // [DELTA] (2026-10-29) Sonda de C: si el asignador realloca en regimen, cada reallocacion

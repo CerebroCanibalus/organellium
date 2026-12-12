@@ -4,6 +4,7 @@ package team.visceral.organellium.worldgen.gpu;
 import org.lwjgl.BufferUtils;
 import org.lwjgl.PointerBuffer;
 import org.lwjgl.opencl.CL10;
+import org.lwjgl.system.MemoryStack;
 import org.lwjgl.system.MemoryUtil;
 
 import java.nio.ByteBuffer;
@@ -981,13 +982,14 @@ public final class OrganelliumCoralGpu {
             Construccion cons, ByteBuffer staging, long evento, IntBuffer[] cuentas) {
         int secTotal = cons.secX * cons.secY * cons.secZ;
         long t = System.nanoTime();
-        PointerBuffer ev = MemoryUtil.memAllocPointer(1);
-        try {
+        // [DELTA] MEMORIA (2026-12-12): el evento va en el STACK, no en un malloc nativo por celda
+        // (`memAllocPointer` + `memFree`). Un puntero de 8 B por celda es ruido en bytes, pero es
+        // malloc/free en el hilo caliente del worldgen sin ninguna razon. (o_-)
+        try (MemoryStack stack = MemoryStack.stackPush()) {
+            PointerBuffer ev = stack.mallocPointer(1);
             ev.put(0, evento);
             CL10.clWaitForEvents(ev);
             GpuPeajes.espera(t);   // [DELTA] 28/10 peaje: la espera del empaquetado (x_x)
-        } finally {
-            MemoryUtil.memFree(ev);
         }
         // [DELTA] (2026-10-23) LOS ARRAYS QUE SE DEVUELVEN SON NUEVOS, POR CELDA.
         // POR QUE: el `Empaquetado` se guarda en la cache de cuadros mientras sus chunks se

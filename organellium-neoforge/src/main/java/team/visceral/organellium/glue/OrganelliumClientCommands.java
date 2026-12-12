@@ -13,6 +13,7 @@ import team.visceral.organellium.render.bridge.cauce.CauceGameTestSession;
 import team.visceral.organellium.render.bridge.cauce.metrics.ChunkLifecycleMetrics;
 import team.visceral.organellium.render.bridge.cauce.metrics.VertigoMetrics;
 import team.visceral.organellium.render.bridge.cauce.scheduler.VertigoConfig;
+import team.visceral.organellium.render.chunk.compile.executor.PresupuestoMallas;
 import team.visceral.organellium.render.indirect.IndirectDrawConfig;
 import team.visceral.organellium.render.lighting.OrganelliumField;
 import team.visceral.organellium.memoria.MedidorMemoria;
@@ -76,6 +77,31 @@ public final class OrganelliumClientCommands {
                     }
                     return 1;
                 }));
+
+        // [DELTA] MEMORIA (2026-12-12): EL TECHO DE MALLAS EN COLA, MALEABLE EN RUNTIME.
+        // Sin argumento lo dice; `auto` vuelve al controlador adaptativo; `N` lo clava en N MB.
+        root.then(Commands.literal("chunks")
+                .executes(ctx -> {
+                    ctx.getSource().sendSuccess(
+                            () -> Component.literal("[chunks] " + PresupuestoMallas.resumen()), false);
+                    return 1;
+                })
+                .then(Commands.literal("auto")
+                        .executes(ctx -> {
+                            PresupuestoMallas.auto();
+                            ctx.getSource().sendSuccess(() -> Component.literal(
+                                    "[chunks] automatico: " + PresupuestoMallas.resumen()), false);
+                            return 1;
+                        }))
+                .then(Commands.argument("mb", IntegerArgumentType.integer(16, 128))
+                        .executes(ctx -> {
+                            int mb = IntegerArgumentType.getInteger(ctx, "mb");
+                            // 1 MB = 8 chunks con la estimacion de 128 KB (la verdad es una sola).
+                            PresupuestoMallas.fijar(mb * 8);
+                            ctx.getSource().sendSuccess(() -> Component.literal(
+                                    "[chunks] clavado: " + PresupuestoMallas.resumen()), false);
+                            return 1;
+                        })));
 
         // [DELTA] LUMINA 2.0 P6-quater (2026-11-18): **EL INTERRUPTOR EN CALIENTE DE LA GI.**
         //

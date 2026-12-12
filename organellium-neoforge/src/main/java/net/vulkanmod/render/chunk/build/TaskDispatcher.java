@@ -15,6 +15,7 @@ import net.vulkanmod.render.profiling.ChunkBuildStats;
 import net.vulkanmod.render.vertex.TerrainRenderType;
 import team.visceral.organellium.render.bridge.cauce.vk.CauceVkConfig;
 import team.visceral.organellium.render.bridge.cauce.vk.VkBuildLanes;
+import team.visceral.organellium.render.chunk.compile.executor.PresupuestoMallas;
 
 import org.jetbrains.annotations.Nullable;
 
@@ -231,6 +232,9 @@ public class TaskDispatcher {
         int uploadsThisFrame = 0;
         int maxUploadsPerFrame = this.getMaxUploadsPerFrame();
         int pendingUploads = this.compileResults.size() + this.playerResults.size();
+        // [DELTA] MEMORIA (2026-12-12): UNA muestra por frame para el techo adaptativo de mallas
+        // (pico reciente con decaimiento, ver `PresupuestoMallas`). (o_-)
+        PresupuestoMallas.muestra(pendingUploads, maxUploadsPerFrame);
         long uploadStartNanos = System.nanoTime();
         long uploadTimeBudgetNanos = Initializer.CONFIG.adaptiveChunkUploads
                 ? AdaptiveChunkUploadBudget.uploadTimeBudgetNanos(pendingUploads)
