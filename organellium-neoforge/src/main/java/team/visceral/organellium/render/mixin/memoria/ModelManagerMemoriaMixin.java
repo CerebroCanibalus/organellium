@@ -18,6 +18,7 @@ import org.spongepowered.asm.mixin.Shadow;
 import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
+import team.visceral.organellium.render.model.InternerFormas;
 import team.visceral.organellium.render.model.InternerQuads;
 import team.visceral.organellium.render.model.ModelBakeryLimpieza;
 
@@ -34,5 +35,6 @@ public abstract class ModelManagerMemoriaMixin {
             limpieza.organellium$limpiarCaches();
         }
         Initializer.LOGGER.info("[memoria] {}", InternerQuads.resumen());
+        Initializer.LOGGER.info("[memoria] {}", InternerFormas.resumen());
     }
 }
