@@ -7,15 +7,21 @@
 # (ver scripts/lib/opciones_juego.ps1).
 #
 # Uso:  powershell -NoProfile -ExecutionPolicy Bypass -File scripts\cliente_banco.ps1
-#       (los argumentos extra se pasan a gradle ANTES de la tarea: p. ej. -Dorganellium.memoria...=false)
+#       -ExtraGradle "-Dorganellium.jvm.extra=-XX:StartFlightRecording=..."
+#       (se inyecta ANTES de la tarea, que es donde Gradle lee las propiedades)
 #
 # ASCII puro. (o_-)
-param([Parameter(ValueFromRemainingArguments = $true)][string[]]$Gradle)
+param([string]$ExtraGradle = '')
 
 $root = Split-Path $PSScriptRoot -Parent
 . (Join-Path $PSScriptRoot 'lib\opciones_juego.ps1')
 Set-OpcionesPrueba -RunDir (Join-Path $root 'organellium-neoforge\run')
 
 Set-Location $root
-$extra = if ($Gradle) { ($Gradle -join ' ') } else { '' }
-cmd /c ".\gradlew.bat --offline --no-daemon $extra :organellium-neoforge:runClient"
+# [DELTA] (2026-12-12): ventana PEQUENA por defecto (854x480). A 1920x1080 el cliente tapa la
+# pantalla entera y da la impresion de llevarse por delante lo demas; con esto corre discreto.
+# Se puede pisar: -Dorganellium.window.width=... en $ExtraGradle.
+if ($ExtraGradle -notmatch 'organellium\.window\.width') {
+    $ExtraGradle = "$ExtraGradle -Dorganellium.window.width=854 -Dorganellium.window.height=480".Trim()
+}
+cmd /c ".\gradlew.bat --offline --no-daemon $ExtraGradle :organellium-neoforge:runClient"
