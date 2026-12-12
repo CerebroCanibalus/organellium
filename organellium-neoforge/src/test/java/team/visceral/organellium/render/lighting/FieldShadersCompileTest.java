@@ -188,6 +188,19 @@ class FieldShadersCompileTest {
                 SPIRVUtils.ShaderKind.FRAGMENT_SHADER);
     }
 
+    /**
+     * **[DELTA] MEMORIA (2026-12-10): LA SIEMBRA DEL ALBEDO COMPILA.**
+     *
+     * <p>Solo corre al encender la GI/rebote en caliente, asi que un error de GLSL aqui no se veria
+     * hasta ese momento (y dejaria el tinte sin marca). Se compila como el resto.</p>
+     */
+    @Test
+    void expandAlbedoComputesToSpirv() {
+        assumeWindows();
+        compile("/assets/vulkanmod/shaders/basic/field_expand_albedo/field_expand_albedo.csh",
+                SPIRVUtils.ShaderKind.COMPUTE_SHADER);
+    }
+
     private static void compile(String path, SPIRVUtils.ShaderKind kind) {
         SPIRVUtils.SPIRV spirv = SPIRVUtils.compileShaderAbsoluteFile(path, kind);
         assertNotNull(spirv, "sin SPIR-V: " + path);

@@ -234,15 +234,26 @@ public final class SectionAlbedo {
     }
 
     /**
-     * Una muestra, para el staging de la subida.
+     * Una muestra, para el staging de la subida de COLOR (la imagen RGBA8, que solo existe cuando la
+     * GI/rebote esta encendido).
      *
      * <p>[DELTA] LUMINA PERF (2026-12-02): en el modo barato (GI y rebote apagados) el rgb que se
-     * entrega es el {@link #NEUTRO}, que es el mismo que el productor habria escrito: la imagen de la
-     * GPU sale BYTE A BYTE igual que antes y el ahorro es solo de RAM. (o_-)</p>
+     * entrega es el {@link #NEUTRO}, que es el mismo que el productor habria escrito. (o_-)</p>
      */
     public static int muestra(int rslot, int s) {
         int idx = rslot * SAMPLES + s;
         return DATA != null ? DATA[idx] : (NEUTRO | ((ALFA[idx] & 0xFF) << 24));
+    }
+
+    /**
+     * La MARCA de una muestra, para el staging de la imagen R8 (la que existe SIEMPRE).
+     *
+     * <p>[DELTA] MEMORIA (2026-12-10): en el byte BAJO, porque el shader de subida escribe los cuatro
+     * componentes de un entero empaquetado y en R8 solo se conserva el primero. 0 = sin subir,
+     * 224..239 = tinte, 255 = subido y neutro. (o_-)</p>
+     */
+    public static int muestraMarca(int rslot, int s) {
+        return alfaDe(rslot * SAMPLES + s);
     }
 
     /**

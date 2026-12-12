@@ -626,6 +626,10 @@ public class VulkanImage {
                 // ajena corrompida. Un formato nuevo en este `switch` es obligatorio, no opcional.
                 case VK_FORMAT_R32_UINT -> 4;
                 case VK_FORMAT_R8_UNORM -> 1;
+                // [DELTA] MEMORIA (2026-12-10): R8_UINT es el albedo de LUMINA en su modo barato
+                // (la MARCA del tinte, 1 B por muestra en vez de 4). Sin esta linea el builder
+                // calcula 0 bytes y la imagen sale invalida (la misma landmine que R32_UINT).
+                case VK_FORMAT_R8_UINT -> 1;
 
                 default -> 0;
             };

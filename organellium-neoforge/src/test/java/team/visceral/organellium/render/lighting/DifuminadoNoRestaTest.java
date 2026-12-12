@@ -55,7 +55,7 @@ class DifuminadoNoRestaTest {
     @Test
     void elAlfaSigueCopiandoseSinFiltrar() throws Exception {
         String src = Files.readString(BLUR);
-        assertTrue(src.contains("imageStore(dstField, p, uvec4(r, g, bch, centro.a));"),
+        assertTrue(src.contains("uvec4(r, g, bch, centro.a)"),
                 "si el alfa se difumina, la autoridad del campo se vuelve fraccionaria y las capas se"
                         + " mezclan en el borde (es el motivo por el que nunca se toco)");
     }

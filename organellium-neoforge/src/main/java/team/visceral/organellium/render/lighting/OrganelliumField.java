@@ -53,6 +53,7 @@ import static org.lwjgl.vulkan.VK10.VK_ACCESS_TRANSFER_WRITE_BIT;
 import static org.lwjgl.vulkan.VK10.VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
 import static org.lwjgl.vulkan.VK10.VK_DESCRIPTOR_TYPE_STORAGE_IMAGE;
 import static org.lwjgl.vulkan.VK10.VK_FORMAT_R8G8B8A8_UINT;
+import static org.lwjgl.vulkan.VK10.VK_FORMAT_R8_UINT;
 import static org.lwjgl.vulkan.VK10.VK_FORMAT_R8_UNORM;
 import static org.lwjgl.vulkan.VK10.VK_IMAGE_ASPECT_COLOR_BIT;
 import static org.lwjgl.vulkan.VK10.VK_IMAGE_LAYOUT_GENERAL;
@@ -1222,6 +1223,34 @@ public static final int ATLAS_H_TOTAL = ATLAS_H;
      * para el rebote fino. 4 MB.</p>
      */
     private static VulkanImage albedoImage;
+
+    /**
+     * [DELTA] MEMORIA (2026-12-10) <b>EL COLOR DEL ALBEDO, EN SU PROPIA IMAGEN Y A DEMANDA.</b>
+     *
+     * <p>El tinte solo necesita la MARCA (1 B por muestra, {@link #albedoImage} en R8, 31 MB). El
+     * COLOR de superficie lo gastan la GI y el rebote fino, que estan apagados por defecto: esta
+     * imagen es de 1x1 hasta que se encienden (125 MB solo entonces), el mismo patron que
+     * {@code giImage}. Al encenderla en caliente se crea al tamano del atlas y se SIEMBRA desde la
+     * R8 con {@link #expandPipeline}. (o_-)</p>
+     */
+    private static VulkanImage albedoColorImage;
+
+    /**
+     * [DELTA] MEMORIA (2026-12-10): EL PASE QUE SIEMBRA LA RGBA8 DESDE LA R8 al encender el color.
+     *
+     * <p>La imagen de color nueva nace vacia; sin sembrarla, el tinte y la GI leerian "sin subir"
+     * hasta que cada seccion se rebarrera (miles de frames). El compute copia la marca a r y pone el
+     * NEUTRO en gba -EXACTAMENTE lo que {@code SectionAlbedo.activarColor} siembra en la CPU-, y deja
+     * a cero lo que no es una marca valida. Se despacha UNA vez, en el frame siguiente al encendido.
+     * (^_^)</p>
+     */
+    private static ComputePipeline expandPipeline;
+    private static final ByteBuffer EXPAND_PUSH =
+            ByteBuffer.allocateDirect(2 * Integer.BYTES).order(ByteOrder.nativeOrder());
+    private static volatile boolean expandirAlbedoPendiente;
+
+    /** El readback de la MARCA (R8): el gemelo de {@link #readbackPipeline} (RGBA8) para la sonda. */
+    private static ComputePipeline readbackMarcaPipeline;
 
     /**
      * [DELTA] P2 (2026-10-20): EL COMPOSITO (B) = el campo horneado (A) + la luz DINAMICA.
@@ -3992,9 +4021,44 @@ public static final int ATLAS_H_TOTAL = ATLAS_H;
                     VK_PIPELINE_STAGE_ALL_COMMANDS_BIT,
                     VK_ACCESS_MEMORY_READ_BIT | VK_ACCESS_MEMORY_WRITE_BIT,
                     VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_ACCESS_SHADER_WRITE_BIT);
+            // [DELTA] MEMORIA (2026-12-10): LA SIEMBRA de la imagen de COLOR recien creada, desde la
+            // marca R8. Va ANTES de cualquier subida y este frame NO sube nada: si escribiera
+            // antes, la siembra la pisaria con el NEUTRO. El siguiente frame ya escribe color real.
+            if (expandirAlbedoPendiente && albedoColorImage != null && expandPipeline != null) {
+                expandirAlbedoPendiente = false;
+                VulkanImage.transitionLayout(stack, cb, albedoColorImage, 0,
+                        albedoColorImage.getCurrentLayout(), VK_IMAGE_LAYOUT_GENERAL,
+                        VK_PIPELINE_STAGE_ALL_COMMANDS_BIT,
+                        VK_ACCESS_MEMORY_READ_BIT | VK_ACCESS_MEMORY_WRITE_BIT,
+                        VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_ACCESS_SHADER_WRITE_BIT);
+                EXPAND_PUSH.clear();
+                EXPAND_PUSH.putInt(ATLAS_W);
+                EXPAND_PUSH.putInt(ATLAS_H_TOTAL);
+                EXPAND_PUSH.flip();
+                expandPipeline.bind(cb);
+                expandPipeline.pushConstants(cb, EXPAND_PUSH);
+                expandPipeline.bindResources(cb,
+                        new ComputePipeline.StorageImageResource(albedoImage.getImageView()),
+                        new ComputePipeline.StorageImageResource(albedoColorImage.getImageView()));
+                expandPipeline.dispatch(cb, (ATLAS_W * ATLAS_H_TOTAL + 63) / 64, 1, 1);
+                VulkanImage.transitionLayout(stack, cb, albedoColorImage, 0,
+                        VK_IMAGE_LAYOUT_GENERAL, VK_IMAGE_LAYOUT_GENERAL,
+                        VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_ACCESS_SHADER_WRITE_BIT,
+                        VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_ACCESS_SHADER_READ_BIT);
+                return;
+            }
+            if (albedoColorImage != null && albedoColorImage.width == ATLAS_W) {
+                VulkanImage.transitionLayout(stack, cb, albedoColorImage, 0,
+                        albedoColorImage.getCurrentLayout(), VK_IMAGE_LAYOUT_GENERAL,
+                        VK_PIPELINE_STAGE_ALL_COMMANDS_BIT,
+                        VK_ACCESS_MEMORY_READ_BIT | VK_ACCESS_MEMORY_WRITE_BIT,
+                        VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_ACCESS_SHADER_WRITE_BIT);
+            }
             if (uploadBufferAlbedo == null) {
+                // DOS copias por seccion cuando el color esta encendido (marca -> R8, ARGB -> RGBA8):
+                // el buffer se dimensiona para las dos (128 KB por debajo del ruido).
                 uploadBufferAlbedo = new StorageBuffer(SectionAlbedo.SAMPLES * Integer.BYTES
-                        * ALBEDO_UPLOADS_PER_FRAME,
+                        * ALBEDO_UPLOADS_PER_FRAME * 2,
                         net.vulkanmod.vulkan.memory.MemoryTypes.HOST_MEM);
             }
             uploadBufferAlbedo.reset();    // un solo reset por FRAME: cada subida va a su trozo (T3-v)
@@ -4058,7 +4122,9 @@ public static final int ATLAS_H_TOTAL = ATLAS_H;
                 }
                 UPLOAD_STAGING.clear();
                 for (int s = 0; s < SectionAlbedo.SAMPLES; s++) {
-                    UPLOAD_STAGING.putInt(SectionAlbedo.muestra(slot, s));
+                    // [DELTA] MEMORIA (2026-12-10): la imagen R8 solo guarda el PRIMER componente
+                    // => se sube la MARCA en el byte bajo (el color tiene su propia imagen).
+                    UPLOAD_STAGING.putInt(SectionAlbedo.muestraMarca(slot, s));
                 }
                 UPLOAD_STAGING.flip();
                 // [DELTA] (2026-11-19, T3-v) **CADA SUBIDA EN SU TROZO DEL BUFFER.**
@@ -4101,6 +4167,28 @@ public static final int ATLAS_H_TOTAL = ATLAS_H;
                         new ComputePipeline.BufferResource(uploadBufferAlbedo.getId(), offsetCopia,
                                 SectionAlbedo.SAMPLES * Integer.BYTES));
                 uploadPipeline.dispatch(cb, SectionAlbedo.SAMPLES / 64, 1, 1);
+                // [DELTA] MEMORIA (2026-12-10): EL COLOR, si su imagen esta llena (GI/rebote). Misma
+                // seccion, mismo push: solo cambia el destino y el dato (ARGB en vez de la marca).
+                if (albedoColorImage != null && albedoColorImage.width == ATLAS_W) {
+                    UPLOAD_STAGING.clear();
+                    for (int s = 0; s < SectionAlbedo.SAMPLES; s++) {
+                        UPLOAD_STAGING.putInt(SectionAlbedo.muestra(slot, s));
+                    }
+                    UPLOAD_STAGING.flip();
+                    long offsetColor = uploadBufferAlbedo.getUsedBytes();
+                    uploadBufferAlbedo.recordCopyCmd(UPLOAD_STAGING);
+                    VkBufferMemoryBarrier.Buffer inBarrierColor = VkBufferMemoryBarrier.calloc(1, stack);
+                    fillBarrier(inBarrierColor.get(0), uploadBufferAlbedo.getId(), 0L, VK_WHOLE_SIZE,
+                            VK_ACCESS_TRANSFER_WRITE_BIT, VK_ACCESS_SHADER_READ_BIT);
+                    vkCmdPipelineBarrier(cb, VK_PIPELINE_STAGE_TRANSFER_BIT,
+                            VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, 0, null, inBarrierColor, null);
+                    uploadPipeline.bindResources(cb,
+                            new ComputePipeline.StorageImageResource(
+                                    albedoColorImage.getImageView()),
+                            new ComputePipeline.BufferResource(uploadBufferAlbedo.getId(),
+                                    offsetColor, SectionAlbedo.SAMPLES * Integer.BYTES));
+                    uploadPipeline.dispatch(cb, SectionAlbedo.SAMPLES / 64, 1, 1);
+                }
                 subidas++;
             }
             // [DELTA] T3-j: y al terminar, lo escrito queda visible a los que LEEN el albedo en el
@@ -4112,6 +4200,12 @@ public static final int ATLAS_H_TOTAL = ATLAS_H;
                             VK_IMAGE_LAYOUT_GENERAL, VK_IMAGE_LAYOUT_GENERAL,
                             VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_ACCESS_SHADER_WRITE_BIT,
                             VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_ACCESS_SHADER_READ_BIT);
+                    if (albedoColorImage != null && albedoColorImage.width == ATLAS_W) {
+                        VulkanImage.transitionLayout(stack2, cb, albedoColorImage, 0,
+                                VK_IMAGE_LAYOUT_GENERAL, VK_IMAGE_LAYOUT_GENERAL,
+                                VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_ACCESS_SHADER_WRITE_BIT,
+                                VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_ACCESS_SHADER_READ_BIT);
+                    }
                 }
             }
         } catch (Throwable t) {
@@ -4260,6 +4354,10 @@ public static final int ATLAS_H_TOTAL = ATLAS_H;
                         .order(java.nio.ByteOrder.LITTLE_ENDIAN);
             }
             // La imagen tiene que estar en GENERAL: es la misma leccion de `uploadAlbedo` (landmine 133).
+            ComputePipeline sonda = albedoProbeCampo ? readbackPipeline : readbackMarcaPipeline;
+            if (sonda == null) {
+                return;
+            }
             VulkanImage imgSonda = albedoProbeCampo ? image : albedoImage;
             VulkanImage.transitionLayout(stack, cb, imgSonda, 0,
                     imgSonda.getCurrentLayout(), VK_IMAGE_LAYOUT_GENERAL,
@@ -4276,13 +4374,13 @@ public static final int ATLAS_H_TOTAL = ATLAS_H;
             READBACK_PUSH.putInt(0);
             READBACK_PUSH.putInt(0);
             READBACK_PUSH.flip();
-            readbackPipeline.bind(cb);
-            readbackPipeline.pushConstants(cb, READBACK_PUSH);
-            readbackPipeline.bindResources(cb,
+            sonda.bind(cb);
+            sonda.pushConstants(cb, READBACK_PUSH);
+            sonda.bindResources(cb,
                     new ComputePipeline.StorageImageResource(
                             albedoProbeCampo ? image.getImageView() : albedoImage.getImageView()),
                     new ComputePipeline.BufferResource(albedoProbeBuffer.getId(), 0, VK_WHOLE_SIZE));
-            readbackPipeline.dispatch(cb, TEXELS / 64, 1, 1);
+            sonda.dispatch(cb, TEXELS / 64, 1, 1);
             VkBufferMemoryBarrier.Buffer outBarrier = VkBufferMemoryBarrier.calloc(1, stack);
             fillBarrier(outBarrier.get(0), albedoProbeBuffer.getId(), 0L, VK_WHOLE_SIZE,
                     VK_ACCESS_SHADER_WRITE_BIT, VK_ACCESS_HOST_READ_BIT);
@@ -4441,11 +4539,14 @@ public static final int ATLAS_H_TOTAL = ATLAS_H;
             int texel = lz * ATLAS_W + (ly * 16 + lx);
             int host = SectionAlbedo.muestra(0, s);
             int gpu = ints.get(texel);
-            if (host == gpu) {
+            // [DELTA] MEMORIA (2026-12-10): en R8, el readback devuelve (marca,0,0,1) y el host
+            // (marca,NEUTRO): solo el byte de la marca es comparable. Con color, el entero entero.
+            boolean igual = SectionAlbedo.conColor() ? host == gpu : (host & 0xFF) == (gpu & 0xFF);
+            if (igual) {
                 iguales++;
             } else {
                 distintos++;
-                if (primeroS < 0 && (host & 0x00FFFFFF) != 0) {
+                if (primeroS < 0 && (host & 0xFF) != 0) {
                     primeroS = s;
                 }
             }
@@ -4469,12 +4570,29 @@ public static final int ATLAS_H_TOTAL = ATLAS_H;
             int primeroTinte = -1;
             for (int i = 0; i < TEXELS; i++) {
                 int v = ints.get(i);
-                int a = (v >>> 24) & 0xFF;
-                int r = v & 0xFF;
-                int g = (v >>> 8) & 0xFF;
-                int bl = (v >>> 16) & 0xFF;
-                if (a == 0 && r == 0 && g == 0 && bl == 0) {
-                    vacios++;
+                // [DELTA] MEMORIA (2026-12-10): el ALBEDO lleva la MARCA en el byte BAJO y el color en
+                // gba (antes: ARGB). El CAMPO no cambio (rgb luz, alfa nivel): cada sonda decodifica
+                // SU layout. (x_x)
+                int a;
+                int r;
+                int g;
+                int bl;
+                if (albedoProbeCampo) {
+                    a = (v >>> 24) & 0xFF;
+                    r = v & 0xFF;
+                    g = (v >>> 8) & 0xFF;
+                    bl = (v >>> 16) & 0xFF;
+                    if (a == 0 && r == 0 && g == 0 && bl == 0) {
+                        vacios++;
+                    }
+                } else {
+                    a = v & 0xFF;
+                    r = (v >>> 8) & 0xFF;
+                    g = (v >>> 16) & 0xFF;
+                    bl = (v >>> 24) & 0xFF;
+                    if (a == 0) {
+                        vacios++;        // en R8 "sin subir" es marca 0 (el readback devuelve a=1)
+                    }
                 }
                 int maxc = Math.max(r, Math.max(g, bl));
                 int minc = Math.min(r, Math.min(g, bl));
@@ -4504,8 +4622,10 @@ public static final int ATLAS_H_TOTAL = ATLAS_H;
             for (int yy = 0; yy < 16; yy++) {
                 for (int xx = 0; xx < 256; xx++) {
                     int v = ints.get(yy * ATLAS_W + xx);
-                    int al = (v >>> 24) & 0xFF;
-                    if (al != 0 || (v & 0x00FFFFFF) != 0) {
+                    // [DELTA] MEMORIA (2026-12-10): la marca del albedo va en el byte bajo.
+                    int al = albedoProbeCampo ? ((v >>> 24) & 0xFF) : (v & 0xFF);
+                    boolean noVacio = albedoProbeCampo ? (v != 0) : (al != 0);
+                    if (noVacio) {
                         tileNoVacio++;
                     }
                     if (al >= SectionAlbedo.ALFA_TINTE_BASE && al <= SectionAlbedo.ALFA_TINTE_TOPE) {
@@ -4522,7 +4642,7 @@ public static final int ATLAS_H_TOTAL = ATLAS_H;
             for (int yy = 0; yy < 16 && pinta < 6; yy++) {
                 for (int xx = 0; xx < 256 && pinta < 6; xx++) {
                     int v = ints.get(yy * ATLAS_W + xx);
-                    int al = (v >>> 24) & 0xFF;
+                    int al = albedoProbeCampo ? ((v >>> 24) & 0xFF) : (v & 0xFF);
                     if (al >= SectionAlbedo.ALFA_TINTE_BASE && al <= SectionAlbedo.ALFA_TINTE_TOPE) {
                         int ly = xx / 16;
                         int lx = xx % 16;
@@ -5325,11 +5445,18 @@ public static final int ATLAS_H_TOTAL = ATLAS_H;
         // => el splat solo cuenta un albedo con su ALFA a 255 (la marca de "subido", ver
         // SectionAlbedo.pon). 4 MB.
         albedoImage = VulkanImage.builder(ATLAS_W, ATLAS_H_TOTAL)
-                .setFormat(VK_FORMAT_R8G8B8A8_UINT)
+                // [DELTA] MEMORIA (2026-12-10): R8 (solo la MARCA: 31 MB en vez de 125). El COLOR
+                // tiene su propia imagen y solo se paga cuando la GI/rebote esta encendido.
+                .setFormat(VK_FORMAT_R8_UINT)
                 .setUsage(VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_STORAGE_BIT)
                 .setLinearFiltering(false)
                 .setClamp(false)
                 .createVulkanImage();
+        // [DELTA] MEMORIA (2026-12-10): EL COLOR DEL ALBEDO, A DEMANDA (el patron de la GI): 1x1 si
+        // la GI/rebote viene apagado, el atlas si viene encendido. En caliente lo crece
+        // `asegurarAlbedoColorCompleta`.
+        crearAlbedoColorImage((GI_ENABLED || BOUNCE_FINE_ENABLED) ? ATLAS_W : 1,
+                (GI_ENABLED || BOUNCE_FINE_ENABLED) ? ATLAS_H_TOTAL : 1);
         // [DELTA] LUMINA 2.0 P6-bis (2026-11-18): LA GI (el frame anterior y el actual son la misma
         // imagen: el kernel la lee como compuesto y la escribe como giOut en OTRA imagen... ojo, en
         // `giOut` escribe ESTA, y lee `composite`. Por eso el ping-pong no necesita dos buffers: el
@@ -5425,11 +5552,12 @@ public static final int ATLAS_H_TOTAL = ATLAS_H;
         long gpuSombra = bytesGpuSombra();
         long heap = bytesHeap();
         Initializer.LOGGER.info("[memoria] LUMINA caja={} ({} secciones): campo={} MB "
-                        + "compuesto={} MB temporal={} MB albedo={} MB gi={} MB "
+                        + "compuesto={} MB temporal={} MB albedo={} MB color={} MB gi={} MB "
                         + "(gi y rebote apagados por defecto: su atlas es de 1x1) "
                         + "sombra={} MB | GPU total={} MB | heap: albedoCP={} MB ({}) grilla={} MB "
                         + "emisores={} MB = {} MB",
-                BOX_X, SLOTS, MB(image), MB(composite), MB(blurImage), MB(albedoImage), MB(giImage),
+                BOX_X, SLOTS, MB(image), MB(composite), MB(blurImage), MB(albedoImage),
+                MB(albedoColorImage), MB(giImage),
                 MB(shadowAtlas), MBf(gpuCampo + gpuSombra),
                 MBf(SectionAlbedo.BYTES),
                 SectionAlbedo.conColor() ? "4 B/muestra: la GI/rebote esta encendido" : "1 B/muestra: sin GI ni rebote",
@@ -5444,7 +5572,8 @@ public static final int ATLAS_H_TOTAL = ATLAS_H;
      * dos lectores (landmine de los espejos del mismo numero). (o_-)</p>
      */
     public static long bytesGpuCampo() {
-        return mb(image) + mb(composite) + mb(blurImage) + mb(albedoImage) + mb(giImage);
+        return mb(image) + mb(composite) + mb(blurImage) + mb(albedoImage) + mb(albedoColorImage)
+                + mb(giImage);
     }
 
     /** [DELTA] MEMORIA (2026-12-10) VRAM del atlas de sombra. (o_-) */
@@ -5489,6 +5618,21 @@ public static final int ATLAS_H_TOTAL = ATLAS_H;
     }
 
     /**
+     * [DELTA] MEMORIA (2026-12-10): EL COLOR DEL ALBEDO (RGBA8: color en rgb, marca en alfa).
+     *
+     * @param w el ancho (1 cuando la GI y el rebote estan apagados: nadie la escribe ni la lee)
+     * @param h el alto
+     */
+    private static void crearAlbedoColorImage(int w, int h) {
+        albedoColorImage = VulkanImage.builder(w, h)
+                .setFormat(VK_FORMAT_R8G8B8A8_UINT)
+                .setUsage(VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_STORAGE_BIT)
+                .setLinearFiltering(false)
+                .setClamp(false)
+                .createVulkanImage();
+    }
+
+    /**
      * [DELTA] LUMINA PERF (2026-12-02): <b>SI ALGUIEN ENCIENDE LA GI EN CALIENTE, LA IMAGEN DE VERDAD
      * SE CREA AQUI.</b>
      *
@@ -5507,6 +5651,31 @@ public static final int ATLAS_H_TOTAL = ATLAS_H;
         Initializer.LOGGER.info("[OrganelliumField] GI: imagen de {}x{} creada en caliente "
                 + "({} MB)", ATLAS_W, ATLAS_H_TOTAL, MB(giImage));
         return true;
+    }
+
+    /**
+     * [DELTA] MEMORIA (2026-12-10): <b>SI ALGUIEN ENCIENDE LA GI/REBOTE EN CALIENTE, LA IMAGEN DE
+     * COLOR DEL ALBEDO SE CREA AQUI.</b>
+     *
+     * <p>La marca (R8) es siempre la misma y no se toca: el tinte sigue leyendo la suya. Lo que se
+     * crea es la RGBA8 que leen la GI y el rebote fino, y se SIEMBRA desde la R8 en el frame
+     * siguiente ({@code expandPipeline}): sin sembrarla, hasta que cada seccion se rebarrería
+     * leerian "sin subir" (miles de frames). (x_x)</p>
+     */
+    private static void asegurarAlbedoColorCompleta() {
+        if (albedoColorImage != null && albedoColorImage.width == ATLAS_W) {
+            return;                     // ya esta llena
+        }
+        if (expandPipeline == null) {
+            expandPipeline = new ComputePipeline("basic/field_expand_albedo/field_expand_albedo",
+                    new int[]{VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE},
+                    2 * Integer.BYTES);
+        }
+        crearAlbedoColorImage(ATLAS_W, ATLAS_H_TOTAL);
+        expandirAlbedoPendiente = true;
+        Initializer.LOGGER.info("[OrganelliumField] albedo: imagen de COLOR de {}x{} creada en "
+                + "caliente ({} MB). Se siembra desde la R8 en el frame siguiente.",
+                ATLAS_W, ATLAS_H_TOTAL, MB(albedoColorImage));
     }
 
     /**
@@ -5765,9 +5934,10 @@ public static final int ATLAS_H_TOTAL = ATLAS_H;
                         // [DELTA] S5-V (2026-11-23): la validez (binding 9 del shader). (o_-)
                         VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,
                         // [DELTA] LUMINA PERF (2026-12-02): LA MASCARA DE TILES SUCIOS (binding 10).
-                        // Salió del push constant: 250 uints (1.000 B) no caben en el minimo del push
-                        // (128 B) y crecen con la caja. En un buffer no hay techo. (^_^)
-                        VK_DESCRIPTOR_TYPE_STORAGE_BUFFER},
+                        VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,
+                        // [DELTA] MEMORIA (2026-12-10): EL ALBEDO DE COLOR (binding 11), el que lee
+                        // el rebote fino. La marca (binding 7) es R8 y la lee el tinte.
+                        VK_DESCRIPTOR_TYPE_STORAGE_IMAGE},
                 SPLAT_PUSH_SIZE);
         // [DELTA] LUMINA 2.0 P6-bis (2026-11-18): EL KERNEL DE LA GI. 4 imagenes (compuesto, horneado,
         // albedo, gi) + la mascara de tiles validos.
@@ -5801,6 +5971,12 @@ public static final int ATLAS_H_TOTAL = ATLAS_H;
                 new int[]{VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER},
                 UPLOAD_PUSH_SIZE);
         readbackPipeline = new ComputePipeline("basic/field_readback/field_readback",
+                new int[]{VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER},
+                8 * Integer.BYTES);
+        // [DELTA] MEMORIA (2026-12-10): el gemelo para la MARCA (R8). Una storage image `readonly`
+        // EXIGE calificador de formato fijo, y el campo (RGBA8) y la marca (R8) no lo comparten.
+        readbackMarcaPipeline = new ComputePipeline(
+                "basic/field_readback_marca/field_readback_marca",
                 new int[]{VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER},
                 8 * Integer.BYTES);
         // [DELTA] S5-L128: el readback POR SECCION (cache): imagen + buffer de salida + lista de slots.
@@ -6894,6 +7070,7 @@ public static final int ATLAS_H_TOTAL = ATLAS_H;
         if (on) {
             SectionAlbedo.activarColor();
             asegurarGiCompleta();
+            asegurarAlbedoColorCompleta();
         }
         BOUNCE_FINE_ENABLED = on;
         GI_ENABLED = on;
@@ -7014,7 +7191,8 @@ public static final int ATLAS_H_TOTAL = ATLAS_H;
             giPipeline.bindResources(cb,
                     new ComputePipeline.StorageImageResource(composite.getImageView()),
                     new ComputePipeline.StorageImageResource(image.getImageView()),
-                    new ComputePipeline.StorageImageResource(albedoImage.getImageView()),
+                    // [DELTA] MEMORIA (2026-12-10): el COLOR del albedo (RGBA8), no la marca.
+                    new ComputePipeline.StorageImageResource(albedoColorImage.getImageView()),
                     new ComputePipeline.StorageImageResource(giImage.getImageView()),
                     new ComputePipeline.BufferResource(bakedMaskBuffer.getId(), 0, VK_WHOLE_SIZE));
             giPipeline.dispatch(cb, BOX_X, BOX_Y, BOX_Z);
@@ -7180,7 +7358,10 @@ public static final int ATLAS_H_TOTAL = ATLAS_H;
                     new ComputePipeline.BufferResource(ValidezSlots.buffer().getId(), 0, VK_WHOLE_SIZE),
                     // [DELTA] LUMINA PERF (2026-12-02): LA MASCARA DE TILES SUCIOS (binding 10), la
                     // que antes viajaba en el push constant. (^_^)
-                    new ComputePipeline.BufferResource(dirtyMaskBuffer.getId(), 0, VK_WHOLE_SIZE));
+                    new ComputePipeline.BufferResource(dirtyMaskBuffer.getId(), 0, VK_WHOLE_SIZE),
+                    // [DELTA] MEMORIA (2026-12-10): EL ALBEDO DE COLOR (binding 11) para el rebote
+                    // fino. De 1x1 si la GI/rebote esta apagado: el rebote ni se ejecuta.
+                    new ComputePipeline.StorageImageResource(albedoColorImage.getImageView()));
             // [DELTA] P8-bis (2026-10-21): el atlas de sombra (binding 7) YA NO se bindea aqui: la
             // sombra la aplica el VERTEX del terreno (a resolucion de bloque), no el splat.
             // Un workgroup por seccion de la caja: el compute deduce la seccion de MUNDO del

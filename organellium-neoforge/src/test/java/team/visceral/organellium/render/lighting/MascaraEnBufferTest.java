@@ -118,7 +118,8 @@ class MascaraEnBufferTest {
         String splat = linea(java, "SPLAT_PUSH_SIZE =");
         assertFalse(blur.contains("MASK_INTS"), "BLUR_PUSH_SIZE vuelve a llevar la mascara: " + blur);
         assertFalse(splat.contains("MASK_INTS"), "SPLAT_PUSH_SIZE vuelve a llevar la mascara: " + splat);
-        assertTrue(blur.contains("2 * Integer.BYTES"), "el push del blur son los dos parametros: " + blur);
+        assertTrue(blur.contains("3 * Integer.BYTES"), "el push del blur son los tres parametros"
+                + " (axis, filas y la base de la ola: el temporal es de una ola, no del atlas): " + blur);
         assertTrue(splat.contains("9 * Integer.BYTES"), "el push del splat son los nueve parametros"
                 + " (`giOn` entro el 02-12: con la GI apagada el shader no puede leer su imagen de 1x1): "
                 + splat);

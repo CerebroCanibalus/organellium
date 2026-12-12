@@ -25,6 +25,7 @@
 package team.visceral.organellium.render.lighting;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.nio.charset.StandardCharsets;
@@ -105,7 +106,7 @@ class MemoriaDelCampoTest {
         assertEquals(esperado, SectionAlbedo.BYTES,
                 "BYTES y lo que se aloca tienen que decir lo mismo");
 
-        // Y el dato: en el modo barato, el rgb que sale es el NEUTRO y el alfa es el del tinte.
+        // Y el dato: en el modo barato, el color que sale es el NEUTRO y la marca es la del tinte.
         int slot = 3;
         int s = 17;
         int indice = net.minecraft.world.item.DyeColor.RED.ordinal();
@@ -115,6 +116,9 @@ class MemoriaDelCampoTest {
                 "el alfa lleva el indice del tinte");
         assertEquals(SectionAlbedo.conColor() ? 0x123456 : SectionAlbedo.NEUTRO, v & 0xFFFFFF,
                 "sin color el rgb es el neutro (lo que el productor escribe con el color apagado)");
+        // [DELTA] MEMORIA (2026-12-10): la MARCA que sube la imagen R8 va en el byte BAJO.
+        assertEquals(SectionAlbedo.ALFA_TINTE_BASE + indice, SectionAlbedo.muestraMarca(slot, s),
+                "la marca del staging R8 es el alfa, en el byte bajo");
         SectionAlbedo.limpiar(slot);
         assertEquals(0, (SectionAlbedo.muestra(slot, 0) >>> 24) & 0xFF,
                 "limpiar deja el alfa a 0: la marca de 'sin subir'");
@@ -125,6 +129,39 @@ class MemoriaDelCampoTest {
                 "activarColor tiene que quedarse con el array de color y soltar el de 1 byte");
         assertTrue(activar.contains("NEUTRO | ((ALFA[i] & 0xFF) << 24)"),
                 "y sembrarlo con el MISMO valor que el modo barato ya entrega");
+    }
+
+    /**
+     * **SIN COLOR EL ATLAS DEL ALBEDO ES R8 (31 MB, NO 125), Y EN CALIENTE SE CRECE A RGBA8
+     * SEMBRANDO ANTES DE SUBIR.**
+     *
+     * <p>Tres cosas que se rompen en silencio: un formato sin tamano en el builder (imagen invalida),
+     * una RGBA8 vacia que deja al tinte sin marca hasta re-barrer miles de secciones, y una subida
+     * que corre ANTES de la siembra y la pisa. Las tres se atan aqui. (x_x)</p>
+     */
+    @Test
+    void elAlbedoDeGpuEsR8SinColor() throws Exception {
+        String src = leer(CAMPO);
+        // [DELTA] MEMORIA (2026-12-10): la MARCA es R8 (31 MB, no 125) y el COLOR es OTRA imagen que
+        // solo se llena cuando la GI/rebote esta encendido.
+        String albedo = entre(src, "albedoImage = VulkanImage.builder(ATLAS_W, ATLAS_H_TOTAL)",
+                ".createVulkanImage();");
+        assertTrue(albedo.contains("VK_FORMAT_R8_UINT"), "la marca del albedo es R8");
+        assertFalse(albedo.contains("VK_FORMAT_R8G8B8A8_UINT"), "no puede volver a ser RGBA8");
+        assertTrue(src.contains("crearAlbedoColorImage((GI_ENABLED || BOUNCE_FINE_ENABLED) ? ATLAS_W : 1"),
+                "el COLOR es otra imagen, a demanda (1x1 si la GI/rebote esta apagado)");
+        String asegurar = entre(src, "private static void asegurarAlbedoColorCompleta()", "\n    }");
+        assertTrue(asegurar.contains("crearAlbedoColorImage(ATLAS_W, ATLAS_H_TOTAL)"),
+                "en caliente se crea el color al tamano del atlas");
+        assertTrue(asegurar.contains("expandirAlbedoPendiente = true"),
+                "la imagen nueva se siembra desde la R8 antes de que la subida la lea");
+        String subida = entre(src, "private static void uploadAlbedo(VkCommandBuffer cb)", "long t0Albedo");
+        assertTrue(subida.contains("expandPipeline.dispatch(") && subida.contains("return;"),
+                "la siembra corre en la subida y ese frame no sube nada");
+        // El formato R8 tiene que tener TAMANO en el builder o la imagen sale de 0 bytes.
+        String img = leer(Path.of("src/main/java/net/vulkanmod/vulkan/texture/VulkanImage.java"));
+        assertTrue(img.contains("case VK_FORMAT_R8_UINT -> 1;"),
+                "formatSize tiene que conocer R8_UINT (default -> 0 = imagen invalida)");
     }
 
     private static String entre(String src, String desde, String hasta) {

@@ -16,7 +16,11 @@
 layout (local_size_x = 64) in;
 
 // El atlas del campo (se ESCRIBE aqui).
-layout (binding = 0, rgba8ui) uniform writeonly uimage2D fieldA;
+// [DELTA] MEMORIA (2026-12-10): SIN calificador de formato: este compute escribe tanto el campo
+// (RGBA8) como el albedo (R8_UINT por defecto). El shader solo hace imageStore de los 4 bytes del
+// entero empaquetado y el formato de la vista decide cuantos guarda: un calificador fijo seria un
+// error de validacion con la otra imagen. (o_-)
+layout (binding = 0) uniform writeonly uimage2D fieldA;
 
 // Los 512 valores de la seccion, en el orden (lx, ly, lz) (los empaqueta el CPU).
 layout (std430, binding = 1) readonly buffer UploadData {

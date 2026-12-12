@@ -129,6 +129,13 @@ layout(binding = 6, rgba8) readonly uniform image2D farBounce;
 // [DELTA] LUMINA 2.0 P10b-1 (2026-11-18): el albedo pasa a declararlo el include del tinte (mismo
 // binding 7, mismo uso: el rebote fino lo lee como reflectancia y el cristal como color de filtro).
 
+// [DELTA] MEMORIA (2026-12-10): EL ALBEDO DE COLOR (RGBA8: color en rgb, marca en alfa), el que lee
+// el REBOTE FINO. El binding 7 es ahora la MARCA en R8 (la lee el tinte, que corre SIEMPRE); esta
+// solo tiene datos cuando la GI/rebote esta encendido (si no, es de 1x1 y el rebote ni se ejecuta:
+// `reboteFinoK` = 0). Dos lectores, dos formatos, dos bindings: es lo que permite que el tinte
+// pague 1 B por muestra y el rebote siga teniendo su color.
+layout(binding = 11, rgba8ui) readonly uniform uimage2D orgAlbedoColor;
+
 // [DELTA] LUMINA 2.0 P6-bis (2026-11-18): **LA GI QUE VIAJA** (`field_gi.csh`, el frame anterior).
 // Es la difusion sobre el COMPUESTO: el rebote de F15 leia `fieldA` (la directa) y por eso no podia
 // pasar de un bloque. Esto ya trae la GI de la iteracion anterior => se SUMA igual que el rebote (es
@@ -488,7 +495,7 @@ void main() {
                 // seccion => su slot del anillo es otro). `* LATTICE`, jamas un literal.
                 ivec2 ntx = orgTileTexel(int(nslot),
                         nv.x - nsec.x * LATTICE, nv.y - nsec.y * LATTICE, nv.z - nsec.z * LATTICE);
-                uvec4 alb = imageLoad(orgAlbedo, ntx);
+                uvec4 alb = imageLoad(orgAlbedoColor, ntx);
                 if (alb.a == 0u) {
                     continue;               // albedo sin subir (imagen nueva sin limpiar): no cuenta
                 }

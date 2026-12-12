@@ -47,8 +47,8 @@ class FieldBlurRadioTest {
         // los tiles que el splat recompuso: la garantia de "no difuminar dos veces el mismo tile" pasa
         // del `return` por texel al propio despacho. Si el shader volviera a la mascara, el despacho
         // por lista le daria coordenadas que no son las suyas.
-        assertTrue(k.contains("tiles[gl_WorkGroupID.y]"),
-                "el tile del blur tiene que salir de la LISTA de tiles sucios");
+        assertTrue(k.contains("tiles[pc.base + gl_WorkGroupID.y]"),
+                "el tile del blur tiene que salir de la LISTA de tiles sucios (mas la base de la ola)");
         assertFalse(sinComentarios(k).contains("sucios["),
                 "el shader volvio a leer la mascara de bits: el despacho por lista no la llena");
     }

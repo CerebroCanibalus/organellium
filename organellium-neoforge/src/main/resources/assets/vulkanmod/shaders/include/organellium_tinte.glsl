@@ -27,8 +27,16 @@
 
 #include "organellium_atlas.glsl"
 
-/** El albedo por bloque. Lo llena la CPU (`SectionAlbedo`) y su ALFA lleva el INDICE del tinte. */
-layout (binding = ORG_ALBEDO_BINDING, rgba8ui) readonly uniform uimage2D orgAlbedo;
+/**
+ * La MARCA del albedo por bloque (la imagen R8: 1 B por muestra). La llena la CPU
+ * (`SectionAlbedo`). El COLOR de superficie vive en OTRA imagen RGBA8 que solo existe cuando la
+ * GI/rebote esta encendido (la lee `field_gi` y el rebote fino del splat): separarlas es lo que deja
+ * el caso comun en 31 MB en vez de 125.
+ *
+ * <p>[DELTA] MEMORIA (2026-12-10): el calificador es `r8ui` FIJO porque esta imagen es siempre R8;
+ * una storage image `readonly` sin formato fijo no compila en Vulkan (SPIR-V lo exige). (o_-)</p>
+ */
+layout (binding = ORG_ALBEDO_BINDING, r8ui) readonly uniform uimage2D orgAlbedo;
 
 /**
  * EL ALFA QUE DICE "ESTA CELDA TINE, Y DE QUE COLOR" (ESPEJO de `SectionAlbedo.ALFA_TINTE_BASE`).
@@ -76,10 +84,12 @@ vec3 orgTinteDeBloque(ivec3 blk, ivec3 org) {
     ivec2 tx = orgTileTexel(orgRingSlot(sec), blk.x - sec.x * LATTICE,
             blk.y - sec.y * LATTICE, blk.z - sec.z * LATTICE);
     uvec4 a = imageLoad(orgAlbedo, tx);
-    if (a.a < ORG_ALFA_TINTE_BASE || a.a > ORG_ALFA_TINTE_BASE + 15u) {
+    // [DELTA] MEMORIA (2026-12-10): la MARCA va en el canal r (siempre), no en el alfa: en R8 no
+    // hay alfa y en RGBA8 el alfa es el azul del color. Un solo canal, los dos formatos. (o_-)
+    if (a.r < ORG_ALFA_TINTE_BASE || a.r > ORG_ALFA_TINTE_BASE + 15u) {
         return vec3(1.0);                 // 0 = sin subir ; 240..255 = subido y neutro
     }
-    uint c = ORG_TINTES[a.a - ORG_ALFA_TINTE_BASE];
+    uint c = ORG_TINTES[a.r - ORG_ALFA_TINTE_BASE];
     vec3 v = vec3(float((c >> 16u) & 255u), float((c >> 8u) & 255u), float(c & 255u));
     float m = max(v.r, max(v.g, v.b));
     return (m > 0.0) ? (v / m) : vec3(1.0);

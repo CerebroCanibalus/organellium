@@ -199,9 +199,9 @@ class TinteCristalTest {
                 "la funcion del tinte tiene que existir en el include compartido");
         assertTrue(tinte.contains("const uint ORG_ALFA_TINTE_BASE = 224u;"),
                 "y su marca tiene que ser la MISMA que SectionAlbedo.ALFA_TINTE_BASE (224)");
-        assertTrue(tinte.contains("ORG_TINTES[a.a - ORG_ALFA_TINTE_BASE]"),
-                "el color se resuelve por INDICE: el rgb del albedo no puede llevar el tinte porque"
-                        + " para la GI rgb == 0 significa AIRE");
+        assertTrue(tinte.contains("ORG_TINTES[a.r - ORG_ALFA_TINTE_BASE]"),
+                "el color se resuelve por INDICE: el color del albedo no puede llevar el tinte porque"
+                        + " para la GI gba == 0 significa AIRE, y la marca va en r");
         assertTrue(tinte.contains("return (m > 0.0) ? (v / m) : vec3(1.0);"),
                 "el tono se normaliza por el canal maximo: si no, el cristal rojo apagaria la luz");
         // El DDA del tinte es el MISMO del escalar (mismos acumuladores, mismos ejes).
