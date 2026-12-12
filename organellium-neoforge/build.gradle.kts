@@ -560,6 +560,10 @@ neoForge {
         providers.systemProperty("organellium.light.field.blur").orNull?.let {
             systemProperty("organellium.light.field.blur", it)
         }
+        // [DELTA] MEMORIA (2026-12-12): el techo de mallas en cola (default 64 MB, medido).
+        providers.systemProperty("organellium.chunks.budgetMB").orNull?.let {
+            systemProperty("organellium.chunks.budgetMB", it)
+        }
         providers.systemProperty("organellium.light.field.sleep").orNull?.let {
             systemProperty("organellium.light.field.sleep", it)
         }
@@ -2081,6 +2085,7 @@ systemProperty("organellium.vertigo.minQueue", providers.systemProperty("organel
             listOf(
                 "organellium.light.ladder",
                 "organellium.light.field.blur",
+                "organellium.chunks.budgetMB",
         "organellium.light.field.sleep",
         "organellium.light.far.bounceSettle",
         "organellium.perfil",
@@ -2216,6 +2221,7 @@ systemProperty("organellium.vertigo.minQueue", providers.systemProperty("organel
                 "organellium.paseador.cada",
                 "organellium.light.ladder",
                 "organellium.light.field.blur",
+                "organellium.chunks.budgetMB",
         "organellium.light.field.sleep",
         "organellium.light.far.bounceSettle",
         "organellium.perfil",
@@ -2413,6 +2419,7 @@ systemProperty("organellium.vertigo.minQueue", providers.systemProperty("organel
                 "organellium.paseador.cada",
                 "organellium.light.ladder",
                 "organellium.light.field.blur",
+                "organellium.chunks.budgetMB",
         "organellium.light.field.sleep",
         "organellium.light.far.bounceSettle",
         "organellium.perfil",

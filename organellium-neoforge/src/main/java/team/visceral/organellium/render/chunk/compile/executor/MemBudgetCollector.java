@@ -19,7 +19,18 @@ import java.util.function.Consumer;
 // Sustituye el conteo de tareas por estimación de memoria (512MB, ~128KB/chunk).
 // Collectors: urgent sin límite (IMPORTANT_*), normal con budget (REBUILD/SORT).
 public class MemBudgetCollector extends ChunkJobCollector {
-    private static final long DEFAULT_BUDGET_BYTES = 512L * 1024 * 1024;  // 512MB
+    /**
+     * [DELTA] MEMORIA (2026-12-12): el techo de la cola de mallas construidas, en MB.
+     *
+     * <p>MEDIDO antes de bajarlo (`[pipe] pendientes=` en una corrida del banco): la cola real va en
+     * <b>18-129 chunks</b>, o sea ~16 MB con la estimacion de abajo. Los 512 MB de antes eran 32x el
+     * pico observado: un techo que nunca se toca no protege nada que no pueda proteger uno mas bajo.
+     * <b>64 MB</b> son 4x el pico medido y siguen dando aire a una tormenta de chunks (vuelo rapido,
+     * vista grande). Si se toca, el efecto es BACKPRESSURE (dejar de encolar mallas), nunca perdida
+     * de datos. Perilla: {@code -Dorganellium.chunks.budgetMB}. (o_-)</p>
+     */
+    private static final long DEFAULT_BUDGET_BYTES =
+            Math.max(8L, Long.getLong("organellium.chunks.budgetMB", 64L)) * 1024 * 1024;
     private static final long DEFAULT_ESTIMATE_BYTES = 128L * 1024;       // 128KB per chunk
 
     private final long budgetBytes;
