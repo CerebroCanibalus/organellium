@@ -12,11 +12,13 @@ package team.visceral.organellium.render.mixin.memoria;
 
 import net.minecraft.client.resources.model.ModelBakery;
 import net.minecraft.client.resources.model.ModelManager;
+import net.vulkanmod.Initializer;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.Shadow;
 import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
+import team.visceral.organellium.render.model.InternerQuads;
 import team.visceral.organellium.render.model.ModelBakeryLimpieza;
 
 @Mixin(ModelManager.class)
@@ -31,5 +33,6 @@ public abstract class ModelManagerMemoriaMixin {
         if (this.modelBakery instanceof ModelBakeryLimpieza limpieza) {
             limpieza.organellium$limpiarCaches();
         }
+        Initializer.LOGGER.info("[memoria] {}", InternerQuads.resumen());
     }
 }
