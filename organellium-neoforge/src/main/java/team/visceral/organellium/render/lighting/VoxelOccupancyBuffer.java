@@ -111,8 +111,42 @@ public final class VoxelOccupancyBuffer {
      * y los `#define` que reciben los shaders. Cambiarla exige reiniciar el cliente.</p>
      */
     private static int cajaElegida() {
-        return normalizarCaja(team.visceral.organellium.glue.config.OrganelliumFlags
-                .getInt(CLAVE_CAJA, 20));
+        int pedida = team.visceral.organellium.glue.config.OrganelliumFlags
+                .getInt(CLAVE_CAJA, 20);
+        // [DELTA] MEMORIA (2026-12-14): LA CAJA NO PAGA MAS QUE LA VISTA. La esfera visible de la
+        // render distance R cabe en un cubo de lado 2R (y un cubo de lado 2R solo aprovecha el
+        // 52 % de su volumen). Si el jugador ve menos que la caja, los slots de fuera sobran: se
+        // queda el MENOR tamano probado que cubre 2R, y nunca por encima de lo pedido. El borde
+        // con fade cae como mucho en el limite de la vista (en plena niebla). (o_-)
+        int vista = vistaEnChunks();
+        if (vista > 0) {
+            pedida = Math.min(pedida, cajaQueCubre(2 * vista));
+        }
+        return normalizarCaja(pedida);
+    }
+
+    /** La render distance en chunks, o -1 si el juego no esta (tests unitarios). (o_-) */
+    private static int vistaEnChunks() {
+        try {
+            net.minecraft.client.Minecraft mc = net.minecraft.client.Minecraft.getInstance();
+            if (mc != null && mc.options != null) {
+                return mc.options.renderDistance().get();
+            }
+        } catch (Throwable ignorado) {
+            // sin juego: manda el archivo del motor
+        }
+        return -1;
+    }
+
+    /** El menor tamano probado de caja que cubre un cubo de lado `diametro` secciones. (o_-) */
+    private static int cajaQueCubre(int diametro) {
+        if (diametro <= 16) {
+            return 16;
+        }
+        if (diametro <= 20) {
+            return 20;
+        }
+        return 24;
     }
 
     /**

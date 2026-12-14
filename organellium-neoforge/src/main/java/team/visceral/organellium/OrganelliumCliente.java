@@ -116,12 +116,15 @@ public final class OrganelliumCliente {
             // [DELTA] LUMINA PERF (2026-12-02): la caja efectiva, en el log. Sin esta linea no hay forma
             // de saber si la clave del archivo llego (el sintoma de que NO llega es silencioso: el
             // default, y el campo con otra caja que la que el jugador cree).
-            LOGGER.info("[caja] campo {}x{}x{} = {} secciones (clave `{}`, se lee al arrancar)",
+            LOGGER.info("[caja] campo {}x{}x{} = {} secciones (clave `{}`={} vista={} chunks; se lee al arrancar)",
                     team.visceral.organellium.render.lighting.VoxelOccupancyBuffer.BOX_X,
                     team.visceral.organellium.render.lighting.VoxelOccupancyBuffer.BOX_Y,
                     team.visceral.organellium.render.lighting.VoxelOccupancyBuffer.BOX_Z,
                     team.visceral.organellium.render.lighting.VoxelOccupancyBuffer.SLOTS,
-                    team.visceral.organellium.render.lighting.VoxelOccupancyBuffer.CLAVE_CAJA);
+                    team.visceral.organellium.render.lighting.VoxelOccupancyBuffer.CLAVE_CAJA,
+                    team.visceral.organellium.glue.config.OrganelliumFlags.getInt(
+                            team.visceral.organellium.render.lighting.VoxelOccupancyBuffer.CLAVE_CAJA, 20),
+                    net.minecraft.client.Minecraft.getInstance().options.renderDistance().get());
             new net.vulkanmod.Initializer(modEventBus, modContainer);
 
             // [DELTA] MEMORIA (2026-12-10): el medidor de RAM engancha la VRAM del vendor y los
