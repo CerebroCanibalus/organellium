@@ -793,6 +793,12 @@ public final class OrganelliumCoralEnganche {
             //     mentia (6-12 cuando habia 2-3 pedidos reales).
             // Solo se purga el candado (no es estado). Los contadores son 1 entrada por celda.
             est.candados.remove(celda.clave());
+        } else if (cuadro.secciones() != null) {
+            // [DELTA] MEMORIA (2026-12-14): ESTE chunk ya se volco, asi que sus longs no se vuelven
+            // a leer: se sueltan AHORA (1/16 de la celda) en vez de esperar a los 16. Medido: el
+            // 77 % de la memoria viva en `cuadros` estaba ya servida. (^-^)
+            cuadro.secciones().soltar((chunk.getPos().getMinBlockX() - cuadro.startX()) / 16,
+                    (chunk.getPos().getMinBlockZ() - cuadro.startZ()) / 16);
         }
         return true;
     }
@@ -1656,10 +1662,36 @@ public final class OrganelliumCoralEnganche {
         double hitCeldas = pedidas == 0 ? 0.0 : prod / (double) pedidas;
         return String.format("t=%.1fs celdas/s=%.2f chunks/s=%.1f | pedidas=%d producidas=%d"
                         + " hitCeldas=%.2f nulos=%d | servidos=%d intentos=%d hit=%.2f"
-                        + " | ms/celda=%.1f T=%.1f ticks/celda => MSPT~+%.2f ms | cola=%d",
+                        + " | ms/celda=%.1f T=%.1f ticks/celda => MSPT~+%.2f ms | cola=%d | %s",
                 seg, celdasPorSeg, chunksPorSeg, pedidas, prod, hitCeldas, nulos,
                 est.chunksServidos, intentos, hit, msCelda, t, mspt,
-                est.listos == null ? 0 : est.listos.tamano());
+                est.listos == null ? 0 : est.listos.tamano(), memoriaCuadros(est));
+    }
+
+    /**
+     * [DELTA] MEMORIA (2026-12-14): cuanto ocupan los cuadros VIVOS contra lo que ocuparian
+     * enteros: `liberado` es la fraccion de longs ya soltados por chunk servido. (o_-)
+     */
+    static String memoriaCuadros(Estado est) {
+        long vivos = 0L;
+        long enteros = 0L;
+        int n = 0;
+        for (Map.Entry<Long, OrganelliumCoralEscritura.Cuadro> en : est.cuadros.entrySet()) {
+            var emp = en.getValue().secciones();
+            if (emp == null) {
+                continue;
+            }
+            enteros += emp.longsTotales() * 8L;
+            for (long[] a : emp.longs()) {
+                if (a != null) {
+                    vivos += a.length * 8L;
+                }
+            }
+            n++;
+        }
+        return String.format("cuadrosMem=%.1fMB de %.1fMB liberado=%.0f%% (n=%d)",
+                vivos / 1048576.0, enteros / 1048576.0,
+                enteros == 0L ? 0.0 : 100.0 * (enteros - vivos) / enteros, n);
     }
 
     public static String resumen(ServerLevel level) {

@@ -447,7 +447,7 @@ public final class CarveApplyResolutor {
             }
         }
         OrganelliumCoralEscritura.Empaquetado emp = new OrganelliumCoralEscritura.Empaquetado(
-                1, 1, 1, bits, longsPorSeccion, raw, new int[]{uniforme}, new int[]{noAire},
+                1, 1, 1, bits, longsPorSeccion, new long[][]{raw}, new int[]{uniforme}, new int[]{noAire},
                 new int[]{ticking}, new int[]{tickingFluido}, new int[]{0});
         OrganelliumCoralEscritura.instalarEn(contenedor, paleta, emp, 0);
         // [DELTA] las tres cuentas: las de vanilla movidas por delta, no un recalculo de 4096 (o_-)

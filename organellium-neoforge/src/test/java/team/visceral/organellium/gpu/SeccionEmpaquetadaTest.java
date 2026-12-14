@@ -136,7 +136,7 @@ class SeccionEmpaquetadaTest {
                 for (int sy = 0; sy < secY; sy++) {
                     int sec = emp.seccion(cx, cz, sy);
                     long[] slice = new long[longsPorSec];
-                    System.arraycopy(emp.longs(), sec * longsPorSec, slice, 0, longsPorSec);
+                    System.arraycopy(emp.longsDeSeccion(sec), (sec % emp.secY()) * longsPorSec, slice, 0, longsPorSec);
                     SimpleBitStorage storage = new SimpleBitStorage(bits, 4096, slice);
 
                     // (1) EL LAYOUT: cada bloque, por la formula de vanilla.
@@ -287,7 +287,7 @@ class SeccionEmpaquetadaTest {
         List<BlockState> estados = paleta();
         // Empaquetado sintetico: una sola seccion, uniforme, de agua.
         var emp = new OrganelliumCoralEscritura.Empaquetado(1, 1, 1,
-                OrganelliumCoralEscritura.bitsDe(estados.size()), 512, new long[512],
+                OrganelliumCoralEscritura.bitsDe(estados.size()), 512, new long[][]{new long[512]},
                 new int[]{2}, new int[]{0}, new int[]{0}, new int[]{0}, new int[]{0});
         var contenedor = new PalettedContainer<>(net.minecraft.world.level.block.Block
                 .BLOCK_STATE_REGISTRY, Blocks.AIR.defaultBlockState(),

@@ -297,7 +297,7 @@ public final class OrganelliumNoiseVolcado {
         }
         int uni = uniforme ? primero : -1;
         OrganelliumCoralEscritura.Empaquetado emp = new OrganelliumCoralEscritura.Empaquetado(
-                1, 1, 1, tablas.bits, uni >= 0 ? 0 : longs, uni >= 0 ? new long[0] : raw,
+                1, 1, 1, tablas.bits, uni >= 0 ? 0 : longs, new long[][]{uni >= 0 ? new long[0] : raw},
                 new int[]{uni}, new int[]{noAire}, new int[]{ticking}, new int[]{tickingFluido},
                 new int[]{conFluido});
         OrganelliumCoralEscritura.instalarEn(seccion.states, tablas.estados, emp, 0);

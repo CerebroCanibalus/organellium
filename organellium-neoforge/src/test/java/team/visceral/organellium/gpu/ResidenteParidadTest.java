@@ -111,7 +111,7 @@ class ResidenteParidadTest {
         var ea = a.secciones();
         int sec = ea.seccion(0, 0, 0);
         int uniA = ea.uniforme()[sec];
-        long selloA = ea.longs()[sec * ea.longsPorSeccion()];
+        long selloA = ea.longsDeSeccion(sec)[(sec % ea.secY()) * ea.longsPorSeccion()];
         assertEquals(paleta.id(Blocks.STONE.defaultBlockState()), uniA,
                 "la celda de roca tiene que dar una seccion de abajo UNIFORME de piedra");
 
@@ -123,7 +123,7 @@ class ResidenteParidadTest {
 
         assertEquals(uniA, ea.uniforme()[sec], "ALIASING: la celda A se piso al producir la B "
                 + "(sus chunks instalarian los bloques de otra celda)");
-        assertEquals(selloA, ea.longs()[sec * ea.longsPorSeccion()],
+        assertEquals(selloA, ea.longsDeSeccion(sec)[(sec % ea.secY()) * ea.longsPorSeccion()],
                 "ALIASING: los longs de la celda A se pisaron");
         assertTrue(uniA != uniB, "las dos celdas dan lo mismo: el test no probaria nada");
     }

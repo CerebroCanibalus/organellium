@@ -13,6 +13,7 @@ import java.util.Arrays;
 
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
  * [DELTA] (2026-10-26) COSTE DEL KERNEL `empaquetar` EN UNA CELDA REAL.
@@ -90,7 +91,7 @@ class EmpaquetarBenchTest {
         assertNotNull(cal, "empaquetar devolvio null");
 
         long[] ms = new long[REPS];
-        long[][] salidas = new long[REPS][];
+        long[][][] salidas = new long[REPS][][];
         for (int r = 0; r < REPS; r++) {
             long t0 = System.nanoTime();
             var emp = OrganelliumCoralGpu.empaquetar(dev, cons, BX, BY, BZ, vacio, fluido, tk, tkf);
@@ -102,7 +103,7 @@ class EmpaquetarBenchTest {
         Arrays.sort(ordenado);
         System.out.println("[EmpaquetarCoste] bloques=" + (BX * BY * BZ)
                 + " secciones=" + (BX / 16 * BY / 16 * BZ / 16)
-                + " longs=" + cal.longs().length
+                + " longs=" + cal.longsTotales()
                 + " reps(ms)=" + Arrays.toString(ms)
                 + " mediana=" + ordenado[REPS / 2] + " ms"
                 + " min=" + ordenado[0] + " max=" + ordenado[REPS - 1]);
@@ -112,7 +113,7 @@ class EmpaquetarBenchTest {
                 + java.util.Arrays.stream(cal.noAire()).sum());
 
         for (int r = 1; r < REPS; r++) {
-            assertArrayEquals(salidas[0], salidas[r],
+            assertTrue(java.util.Arrays.deepEquals(salidas[0], salidas[r]),
                     "el kernel NO es determinista (rep " + r + ")");
         }
     }

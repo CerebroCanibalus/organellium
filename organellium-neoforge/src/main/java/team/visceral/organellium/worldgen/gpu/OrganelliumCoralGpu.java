@@ -996,8 +996,16 @@ public final class OrganelliumCoralGpu {
         // sirven, y la siguiente celda reusa los buffers de la construccion => devolver los
         // arrays reusados instalaria LOS BLOQUES DE OTRA CELDA (medido en live: 282 celdas y
         // ~2.500 chunks servidos desde la cache). (o_O)
-        long[] longs = new long[cons.longs.length];
-        staging.asLongBuffer().get(longs);
+        // [DELTA] MEMORIA (2026-12-14): LOS LONGS SE GUARDAN PARTIDOS POR CHUNK (`longs[cz*secX+cx]`),
+        // no en un array de la celda entera: el que sirve un chunk suelta SU trozo y la celda viva
+        // deja de retener lo ya volcado. Medido: solo el 23 % de la memoria viva estaba servida. (o_-)
+        int porChunk = cons.secY * cons.longsPorSec;
+        long[][] longs = new long[cons.secX * cons.secZ][];
+        java.nio.LongBuffer lb = staging.asLongBuffer();
+        for (int c = 0; c < longs.length; c++) {
+            longs[c] = new long[porChunk];
+            lb.get(longs[c]);
+        }
         int[] uniforme = new int[secTotal];
         int[] noAire = new int[secTotal];
         int[] ticking = new int[secTotal];

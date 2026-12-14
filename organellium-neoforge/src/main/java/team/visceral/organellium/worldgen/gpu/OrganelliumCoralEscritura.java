@@ -130,12 +130,36 @@ public final class OrganelliumCoralEscritura {
      * recorrer la seccion.
      */
     public record Empaquetado(int secX, int secY, int secZ, int bits, int longsPorSeccion,
-                              long[] longs, int[] uniforme, int[] noAire, int[] ticking,
+                              long[][] longs, int[] uniforme, int[] noAire, int[] ticking,
                               int[] tickingFluido, int[] fluidoCuenta) {
 
         /** [DELTA] La seccion del chunk (cx,cz dentro de la celda) y la franja vertical sy. */
         public int seccion(int cx, int cz, int sy) {
             return ((cz * this.secX + cx) * this.secY + sy);
+        }
+
+        /**
+         * [DELTA] MEMORIA (2026-12-14): los longs del CHUNK de la seccion `sec`. La celda se guarda
+         * partida por chunk (`longs[cz*secX+cx]`) para poder soltar cada trozo al servirse. (o_-)
+         */
+        public long[] longsDeSeccion(int sec) {
+            long[] c = this.longs[sec / this.secY];
+            if (c == null) {
+                throw new IllegalStateException("la seccion " + sec + " ya se sirvio: sus longs se"
+                        + " soltaron. Si esto salta, un chunk se volco DOS veces para la misma"
+                        + " celda (invariante: 16 servicios por celda) (o_O)");
+            }
+            return c;
+        }
+
+        /** [DELTA] Longs de la celda entera (para la sonda; no fuerza ningun chunk vivo). (μ_μ) */
+        public int longsTotales() {
+            return this.secX * this.secY * this.secZ * this.longsPorSeccion;
+        }
+
+        /** [DELTA] Suelta el chunk (cx,cz) ya servido: deja de retenerse su 1/16 de la celda. (^-^) */
+        public void soltar(int cx, int cz) {
+            this.longs[cz * this.secX + cx] = null;
         }
     }
 
@@ -489,7 +513,7 @@ public final class OrganelliumCoralEscritura {
                                 + " hasOnlyAir={} bits={} longsPorSeccion={} longsTotal={}",
                         chunk.getPos().x, chunk.getPos().z, sy, cuadro.startY() + sy * 16, sec,
                         e.uniforme()[sec], aire, seccion.hasOnlyAir(), e.bits(),
-                        e.longsPorSeccion(), e.longs() == null ? -1 : e.longs().length);
+                        e.longsPorSeccion(), e.longsTotales());
             }
             instalarEmpaquetada(seccion, estados, e, sec);
             // [DELTA] (2026-10-23) EL CHUNK TIENE QUE QUEDAR MARCADO COMO MODIFICADO.
@@ -566,7 +590,8 @@ public final class OrganelliumCoralEscritura {
         int bits = e.bits();
         int longs = e.longsPorSeccion();
         long[] raw = new long[longs];
-        System.arraycopy(e.longs(), sec * longs, raw, 0, longs);
+        // [DELTA] MEMORIA (2026-12-14): el offset vive DENTRO del chunk, no en la celda entera. (o_-)
+        System.arraycopy(e.longsDeSeccion(sec), (sec % e.secY()) * longs, raw, 0, longs);
         PalettedContainer.Configuration<BlockState> conf = configuracion(estados.size());
         if (conf.bits() != bits) {
             throw new IllegalStateException("el ancho empaquetado (" + bits + ") no es el que "
@@ -585,13 +610,15 @@ public final class OrganelliumCoralEscritura {
         int bits = e.bits();
         int vpl = 64 / bits;
         long mascara = (1L << bits) - 1L;
-        int base = sec * e.longsPorSeccion();
+        // [DELTA] MEMORIA (2026-12-14): base dentro del chunk de la seccion (o_-)
+        int base = (sec % e.secY()) * e.longsPorSeccion();
+        long[] longsSec = e.longsDeSeccion(sec);
         int x0 = cuadro.startX() + cx * 16;
         int z0 = cuadro.startZ() + cz * 16;
         int y0 = cuadro.startY() + sy * 16;
         int puestos = 0;
         for (int i = 0; i < 4096 && puestos < cuantos; i++) {
-            int id = (int) ((e.longs()[base + i / vpl] >>> ((i % vpl) * bits)) & mascara);
+            int id = (int) ((longsSec[base + i / vpl] >>> ((i % vpl) * bits)) & mascara);
             if (id < esFluido.length && esFluido[id]) {
                 out.add(new BlockPos(x0 + (i & 15), y0 + (i >> 8), z0 + ((i >> 4) & 15)));
                 puestos++;
