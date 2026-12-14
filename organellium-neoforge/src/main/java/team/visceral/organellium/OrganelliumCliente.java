@@ -131,6 +131,10 @@ public final class OrganelliumCliente {
             // sumideros de LUMINA. Va DESPUES del Initializer porque antes no hay device que leer. (o_-)
             team.visceral.organellium.render.MemoriaGpu.registrar();
 
+            // [DELTA] MEMORIA (2026-12-14): S0 del plan `atlas-disperso.md` - que puede el device
+            // con imagenes dispersas. Solo informa. (o_-)
+            team.visceral.organellium.render.lighting.AtlasDisperso.informar();
+
             // [DELTA] LUMINA (2026-10-21) + MENU UNIFICADO (2026-10-22): con Vulkan, Opciones -> Video
             // abre la pantalla del VENDOR (net.vulkanmod.config.gui.VOptionScreen), no la nuestra (el
             // mixin nuestro esta bajo el prefijo "gui/", que el MixinPlugin descarta con el backend
