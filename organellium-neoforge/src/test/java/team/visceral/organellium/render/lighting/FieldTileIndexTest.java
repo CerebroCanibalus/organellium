@@ -107,6 +107,30 @@ class FieldTileIndexTest {
         assertEquals(java * java, OrganelliumField.TILE_W, "Java: TILE_W = LATTICE^2");
         assertEquals(java, OrganelliumField.TILE_H, "Java: TILE_H = LATTICE");
         assertEquals(16 / java, OrganelliumField.SAMPLE_STEP, "Java: SAMPLE_STEP = 16 / LATTICE");
+
+        // [DELTA] S1-bis (2026-12-15): el AGRUPADO del layout tambien tiene espejo Java/GLSL.
+        String layout = leer("/assets/vulkanmod/shaders/include/organellium_layout.glsl");
+        assertEquals(OrganelliumField.ORG_TILES_POR_PAGINA,
+                entero(layout, "const int ORG_TILES_POR_PAGINA = (\\d+);"), "layout.glsl (agrupado)");
+    }
+
+    /**
+     * [DELTA] S1-bis (2026-12-15): EL LAYOUT AGRUPADO CABE EN EL ATLAS.
+     *
+     * <p>`ATLAS_H` se redondea a filas de pagina enteras justo para esto: con la altura vieja
+     * (8000) los cuatro ultimos slots escribian fuera de la imagen y se quedaban sin luz SIN
+     * ningun error. Este gate recorre los 8000 slots. (x_x)</p>
+     */
+    @Test
+    void elLayoutAgrupadoCabeEnElAtlas() {
+        for (int slot = 0; slot < OrganelliumField.SLOTS; slot++) {
+            int tx = OrganelliumField.tileX(slot);
+            int ty = OrganelliumField.tileY(slot);
+            assertTrue(tx >= 0 && tx < OrganelliumField.TILES_PER_ROW,
+                    "slot " + slot + " con tileX=" + tx);
+            assertTrue((ty + 1) * OrganelliumField.TILE_H <= OrganelliumField.ATLAS_H,
+                    "slot " + slot + " escribe fuera del atlas: fila de tile " + ty);
+        }
     }
 
     /** Una linea normalizada (sin CR) para que el gate no dependa del fin de linea. (o_-) */
