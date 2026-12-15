@@ -48,6 +48,8 @@ public final class ImagenDispersa {
 
     private final VkDevice device;
     private final long image;
+    private final int width;
+    private final int height;
     private final int granularidadX;
     private final int granularidadY;
     private final int granularidadZ;
@@ -62,34 +64,32 @@ public final class ImagenDispersa {
     private long poolUsado;
     private final BitSet poolLibres = new BitSet();
 
-    /** Binds pendientes: {px, py, offset (CERO = pagina cero)}. */
+    /** Binds pendientes: {px, py, indice de pagina del pool (-1 = pagina cero)}. */
     private final List<long[]> pendientes = new ArrayList<>();
 
     /** Paginas privadas en uso (telemetria). */
     private int paginasPrivadas;
 
-    private ImagenDispersa(VkDevice device, long image, int gx, int gy, int gz,
+    private ImagenDispersa(VkDevice device, long image, int width, int height, int gx, int gy, int gz,
                            long bytesPagina, int tipoMemoria) {
         this.device = device;
         this.image = image;
+        this.width = width;
+        this.height = height;
         this.granularidadX = gx;
         this.granularidadY = gy;
         this.granularidadZ = gz;
-        this.paginasX = (ATLAS_W + gx - 1) / gx;
-        this.paginasY = (ATLAS_H + gy - 1) / gy;
+        this.paginasX = (width + gx - 1) / gx;
+        this.paginasY = (height + gy - 1) / gy;
         this.bytesPagina = bytesPagina;
         this.tipoMemoria = tipoMemoria;
     }
 
-    /** Dimensiones que usa la sonda (el atlas del campo). */
-    public static final int ATLAS_W = 4096;
-    public static final int ATLAS_H = 8000;
-
     /**
-     * Crea una imagen dispersa del tamano del atlas y reserva la pagina cero.
+     * Crea una imagen dispersa de {@code width x height} y reserva la pagina cero.
      * Devuelve {@code null} (con su linea de log) si el driver no permite el binding por pagina.
      */
-    public static ImagenDispersa crear(int format, int usage) {
+    public static ImagenDispersa crear(int width, int height, int format, int usage) {
         VkDevice device = DeviceManager.vkDevice;
         VkPhysicalDevice pd = DeviceManager.physicalDevice;
         if (device == null || pd == null) {
@@ -114,7 +114,7 @@ public final class ImagenDispersa {
             info.flags(VK_IMAGE_CREATE_SPARSE_BINDING_BIT | VK_IMAGE_CREATE_SPARSE_RESIDENCY_BIT);
             info.imageType(VK_IMAGE_TYPE_2D);
             info.format(format);
-            info.extent().width(ATLAS_W).height(ATLAS_H).depth(1);
+            info.extent().width(width).height(height).depth(1);
             info.mipLevels(1);
             info.arrayLayers(1);
             info.samples(VK_SAMPLE_COUNT_1_BIT);
@@ -170,11 +170,11 @@ public final class ImagenDispersa {
                 return null;
             }
             long bytesPagina = (long) gx * gy * gz * 4;   // R8G8B8A8_UINT: 4 B por texel
-            ImagenDispersa d = new ImagenDispersa(device, image, gx, gy, gz, bytesPagina, tipo);
+            ImagenDispersa d = new ImagenDispersa(device, image, width, height, gx, gy, gz, bytesPagina, tipo);
             d.reservar(stack);
             Initializer.LOGGER.info("[atlas] S1: imagen dispersa {}x{} lista: pagina={}x{}x{} ({} B)"
                             + " mipTail={} ({} B) flags=0x{} paginas={}x{}={} virtual={} MB pool={} B tipo={}",
-                    ATLAS_W, ATLAS_H, gx, gy, gz, bytesPagina, mipTail, req.imageMipTailSize(),
+                    width, height, gx, gy, gz, bytesPagina, mipTail, req.imageMipTailSize(),
                     Integer.toHexString(flags), d.paginasX, d.paginasY, d.paginasX * d.paginasY,
                     (long) d.paginasX * d.paginasY * bytesPagina / (1024 * 1024), d.poolUsado, tipo);
             return d;
@@ -240,33 +240,33 @@ public final class ImagenDispersa {
     }
 
     /**
-     * Pide una pagina PRIVADA del pool (copy-on-write). Devuelve su offset en el pool o
-     * {@code -1} si el pool esta agotado (no crece en esta version: tope medido).
+     * Pide una pagina PRIVADA del pool (copy-on-write). Devuelve su INDICE o {@code -1} si el
+     * pool esta agotado (no crece en esta version: tope medido).
      */
-    public long tomarPagina() {
+    public int tomarPagina() {
         int idx = poolLibres.nextSetBit(0);
         if (idx >= 0) {
             poolLibres.clear(idx);
             paginasPrivadas++;
-            return (long) idx * bytesPagina;
+            return idx;
         }
         if (poolUsado + bytesPagina > bytesPagina * PAGINAS_INICIALES) {
             return -1;
         }
-        long offset = poolUsado;
+        int nuevo = (int) (poolUsado / bytesPagina);
         poolUsado += bytesPagina;
         paginasPrivadas++;
-        return offset;
+        return nuevo;
     }
 
     /** Encola atar una pagina virtual a una pagina privada del pool. */
-    public void atarPrivada(int px, int py, long offset) {
-        pendientes.add(new long[]{px, py, offset});
+    public void atarPrivada(int px, int py, int pagina) {
+        pendientes.add(new long[]{px, py, pagina});
     }
 
     /** Devuelve una pagina privada al pool. */
-    public void devolverPagina(long offset) {
-        poolLibres.set((int) (offset / bytesPagina));
+    public void devolverPagina(int pagina) {
+        poolLibres.set(pagina);
         paginasPrivadas--;
     }
 
@@ -290,11 +290,11 @@ public final class ImagenDispersa {
                     b.subresource().aspectMask(VK_IMAGE_ASPECT_COLOR_BIT).mipLevel(0).arrayLayer(0);
                     b.offset().x(px * granularidadX).y(py * granularidadY).z(0);
                     // La ultima fila/columna de paginas puede salirse del atlas: se recorta al borde.
-                    b.extent().width(Math.min(granularidadX, ATLAS_W - px * granularidadX))
-                            .height(Math.min(granularidadY, ATLAS_H - py * granularidadY))
+                    b.extent().width(Math.min(granularidadX, width - px * granularidadX))
+                            .height(Math.min(granularidadY, height - py * granularidadY))
                             .depth(granularidadZ);
                     b.memory(p[2] == CERO ? memoriaCero : memoriaPool);
-                    b.memoryOffset(p[2] == CERO ? 0 : p[2]);
+                    b.memoryOffset(p[2] == CERO ? 0 : p[2] * bytesPagina);
                 }
                 VkSparseImageMemoryBindInfo.Buffer infos = VkSparseImageMemoryBindInfo.calloc(1, stack);
                 infos.get(0).image(image).pBinds(binds);
@@ -341,6 +341,14 @@ public final class ImagenDispersa {
 
     public long bytesPagina() {
         return bytesPagina;
+    }
+
+    public int granularidadX() {
+        return granularidadX;
+    }
+
+    public int granularidadY() {
+        return granularidadY;
     }
 
     /** Residente de verdad: pagina cero + paginas privadas en uso. */

@@ -2894,6 +2894,12 @@ public static final int ATLAS_H_TOTAL = ATLAS_H;
             team.visceral.organellium.render.sonda.Perfil.suma(
                     team.visceral.organellium.render.sonda.Perfil.CAMPO, tPerfil);
         }
+        // [DELTA] S1 atlas disperso (2026-12-15): se cierra el frame AQUI - los binds que el frame
+        // acumulo se envian a la MISMA cola ANTES de que el command buffer se someta (orden de cola
+        // = correccion sin semaforos).
+        if (ResidenciaAtlas.actual() != null) {
+            ResidenciaAtlas.actual().flush();
+        }
     }
 
     /**
@@ -3686,6 +3692,11 @@ public static final int ATLAS_H_TOTAL = ATLAS_H;
                 ENTRAN_SLOTS[slot] = false;
                 DIRTY[slot] = false;
                 BAKED[slot] = false;
+                // [DELTA] S1 atlas disperso (2026-12-15): el slot cambia de dueno => el contrato
+                // suelta sus paginas (el pool las recupera al cerrar el frame si nadie las reclama).
+                if (ResidenciaAtlas.actual() != null) {
+                    ResidenciaAtlas.actual().soltar(slot);
+                }
                 // [DELTA] S5-V6 (2026-11-23) **AQUI NO SE DIFIERE, Y ERA EL BUG DE "LA LUZ NO
                 // VUELVE".**
                 //
@@ -3944,6 +3955,11 @@ public static final int ATLAS_H_TOTAL = ATLAS_H;
                 // buffer y la subida NUNCA ocurria).
                 UPLOAD_PUSH.putInt(0);
                 UPLOAD_PUSH.flip();
+                // [DELTA] S1 atlas disperso (2026-12-15): la subida del cache ESCRIBE el tile de A
+                // (no escribe B) => se reclama la pagina del slot antes del dispatch.
+                if (ResidenciaAtlas.actual() != null) {
+                    ResidenciaAtlas.actual().reclamar(VoxelOccupancyBuffer.ringSlot(wx, wy, wz), cb);
+                }
                 uploadPipeline.bind(cb);
                 uploadPipeline.pushConstants(cb, UPLOAD_PUSH);
                 uploadPipeline.bindResources(cb,
@@ -5396,6 +5412,9 @@ public static final int ATLAS_H_TOTAL = ATLAS_H;
         image = VulkanImage.builder(ATLAS_W, ATLAS_H_TOTAL)
                 .setFormat(VK_FORMAT_R8G8B8A8_UINT)
                 .setUsage(VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_STORAGE_BIT)
+                // [DELTA] S1 atlas disperso (2026-12-15): si el aparato y el formato lo soportan
+                // (AtlasDisperso), la imagen nace con residencia dispersa; si no, es la de siempre.
+                .setDisperso(true)
                 // Textura ENTERA: el filtrado lineal es invalido, y ademas el atlas lo haria sangrar
                 // entre tiles vecinos (que son otra zona del mundo).
                 .setLinearFiltering(false)
@@ -5406,9 +5425,13 @@ public static final int ATLAS_H_TOTAL = ATLAS_H;
         composite = VulkanImage.builder(ATLAS_W, ATLAS_H_TOTAL)
                 .setFormat(VK_FORMAT_R8G8B8A8_UINT)
                 .setUsage(VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_STORAGE_BIT)
+                .setDisperso(true)
                 .setLinearFiltering(false)
                 .setClamp(false)
                 .createVulkanImage();
+        // [DELTA] S1 (2026-12-15): el contrato y el pool de la residencia dispersa (null si el
+        // atlas salio normal). Se crea UNA vez, con el atlas.
+        ResidenciaAtlas.crear(image, composite);
         // [DELTA] (2026-11-14) EL TEMPORAL DEL DIFUMINADO: mismo formato y tamano que B (la pasada
         // horizontal escribe aqui; la vertical vuelve a B). No se bindea a ningun sampler.
         blurImage = VulkanImage.builder(TILE_W, BLUR_FRANJA_TILES * TILE_H)
@@ -6620,6 +6643,11 @@ public static final int ATLAS_H_TOTAL = ATLAS_H;
                 // [DELTA] LUMINA PERF (2026-12-02): los grupos que hornearan esta seccion (ver BAKE_WG).
                 PUSH.putInt(BAKE_WG);
                 PUSH.flip();
+                // [DELTA] S1 atlas disperso (2026-12-15): el horneado ESCRIBE este tile en A y en B
+                // => se reclama su pagina antes del dispatch (si hace falta, se ata una privada).
+                if (ResidenciaAtlas.actual() != null) {
+                    ResidenciaAtlas.actual().reclamar(VoxelOccupancyBuffer.ringSlot(wx, wy, wz), cb);
+                }
                 bakePipeline.pushConstants(cb, PUSH);
 
                 bakePipeline.bindResources(cb,
@@ -7978,6 +8006,7 @@ public static final int ATLAS_H_TOTAL = ATLAS_H;
                 + " seccionesViejas=" + staleSections()
                 // [DELTA] P3 (2026-10-20): el far tier (el grafo de celdas con la propagacion).
                 + " | " + OrganelliumFarField.stats()
-                  + " | " + OrganelliumFieldCache.stats();
+                  + " | " + OrganelliumFieldCache.stats()
+                  + " | " + ResidenciaAtlas.statsActual();
     }
 }

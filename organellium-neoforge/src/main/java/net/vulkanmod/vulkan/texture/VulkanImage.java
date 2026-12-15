@@ -35,6 +35,12 @@ public class VulkanImage {
     private long mainImageView;
     private long attachmentImageView = 0L;
 
+    /**
+     * [DELTA] S1 del atlas disperso (2026-12-15): si no es null, la imagen es de RESIDENCIA
+     * DISPERSA (su memoria se ata por paginas, no es una allocation de VMA). (o_-)
+     */
+    private ImagenDispersa dispersa;
+
     private long[] levelImageViews;
 
     private long sampler;
@@ -85,7 +91,8 @@ public class VulkanImage {
                 ? builder.usage & ~VK_IMAGE_USAGE_SAMPLED_BIT
                 : builder.usage;
 
-        image.createImage(builder.mipLevels, builder.width, builder.height, builder.format, usage, builder.samples);
+        image.createImage(builder.mipLevels, builder.width, builder.height, builder.format, usage,
+                builder.samples, builder.disperso);
         image.mainImageView = createImageView(image.id, builder.format, image.aspect, builder.mipLevels);
 
         image.sampler = SamplerManager.getTextureSampler(builder.mipLevels, builder.samplerFlags);
@@ -147,7 +154,21 @@ public class VulkanImage {
         }
     }
 
-    private void createImage(int mipLevels, int width, int height, int format, int usage, int samples) {
+    private void createImage(int mipLevels, int width, int height, int format, int usage, int samples,
+                             boolean disperso) {
+
+        // [DELTA] S1 (2026-12-15): la residencia dispersa pide su propio camino: la memoria no se
+        // ata con VMA, se ata POR PAGINAS con vkQueueBindSparse (ver ImagenDispersa). Si el driver
+        // no puede, se cae al camino de siempre (el atlas normal). (o_-)
+        if (disperso && mipLevels == 1 && samples == 1) {
+            ImagenDispersa d = ImagenDispersa.crear(width, height, format, usage);
+            if (d != null) {
+                this.dispersa = d;
+                this.id = d.image();
+                this.allocation = 0L;
+                return;                 // NO entra en MemoryManager: no es una allocation de VMA
+            }
+        }
 
         try (MemoryStack stack = stackPush()) {
 
@@ -426,7 +447,9 @@ public class VulkanImage {
     }
 
     public void free() {
-        if (this.allocation == 0L) {
+        // [DELTA] S1 atlas disperso: una imagen dispersa no tiene allocation de VMA (allocation=0)
+        // pero SI tiene que destruirse: sin el `dispersa == null` se quedaria viva para siempre. (o_-)
+        if (this.allocation == 0L && this.dispersa == null) {
             return;
         }
 
@@ -451,6 +474,14 @@ public class VulkanImage {
             Arrays.stream(this.levelImageViews).forEach(
                     imageView -> vkDestroyImageView(Vulkan.getVkDevice(), imageView, null));
             this.levelImageViews = null;
+        }
+
+        // [DELTA] S1 atlas disperso: imagen + paginas, fuera (espera a la GPU dentro).
+        if (this.dispersa != null) {
+            this.dispersa.cerrar();
+            this.dispersa = null;
+            this.id = 0L;
+            return;
         }
 
         if (this.allocation != 0L) {
@@ -479,6 +510,11 @@ public class VulkanImage {
 
     public long getImageView() {
         return mainImageView;
+    }
+
+    /** [DELTA] S1: la residencia dispersa de esta imagen (null si es una imagen normal). (o_-) */
+    public ImagenDispersa dispersa() {
+        return dispersa;
     }
 
     public long getAttachmentView() {
@@ -534,9 +570,18 @@ public class VulkanImage {
 
         boolean levelViews = false;
 
+        // [DELTA] S1 atlas disperso: la imagen se crea con residencia dispersa (si el device puede).
+        boolean disperso = false;
+
         public Builder(int width, int height) {
             this.width = width;
             this.height = height;
+        }
+
+        /** [DELTA] S1: la imagen del atlas con residencia dispersa (la memoria se ata por paginas). */
+        public Builder setDisperso(boolean b) {
+            this.disperso = b;
+            return this;
         }
 
         public Builder setFormat(int format) {

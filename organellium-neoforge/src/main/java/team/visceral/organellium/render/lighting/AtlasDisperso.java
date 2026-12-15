@@ -151,8 +151,9 @@ public final class AtlasDisperso {
         if (d.activo() && team.visceral.organellium.glue.config.OrganelliumFlags
                 .getBoolean(CLAVE_SONDA, false)) {
             try {
-                net.vulkanmod.vulkan.texture.ImagenDispersa sonda =
-                        net.vulkanmod.vulkan.texture.ImagenDispersa.crear(FORMATO, USO);
+            net.vulkanmod.vulkan.texture.ImagenDispersa sonda =
+                    net.vulkanmod.vulkan.texture.ImagenDispersa.crear(
+                            OrganelliumField.ATLAS_W, OrganelliumField.ATLAS_H_TOTAL, FORMATO, USO);
                 if (sonda != null) {
                     sonda.atarTodoCero();
                     Initializer.LOGGER.info("[atlas] S1 sonda: {}x{} paginas atadas a la pagina cero"
