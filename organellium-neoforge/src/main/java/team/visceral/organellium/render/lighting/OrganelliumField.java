@@ -5611,7 +5611,15 @@ public static final int ATLAS_H_TOTAL = ATLAS_H;
 
     /** Bytes reales de una imagen del campo (0 si no existe todavia). (o_-) */
     private static long mb(VulkanImage img) {
-        return img == null ? 0L : (long) img.width * img.height * img.formatSize;
+        if (img == null) {
+            return 0L;
+        }
+        // [DELTA] S1 atlas disperso (2026-12-15): en una imagen dispersa lo que cuenta es lo que
+        // RESIDE (pagina cero + bloques del pool), no el espacio virtual del atlas entero. (o_-)
+        if (img.dispersa() != null) {
+            return img.dispersa().residenteBytes();
+        }
+        return (long) img.width * img.height * img.formatSize;
     }
 
     private static String MB(VulkanImage img) {

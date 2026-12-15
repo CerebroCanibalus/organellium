@@ -7,7 +7,6 @@ import org.lwjgl.system.MemoryStack;
 import org.lwjgl.vulkan.VkBindSparseInfo;
 import org.lwjgl.vulkan.VkDevice;
 import org.lwjgl.vulkan.VkImageCreateInfo;
-import org.lwjgl.vulkan.VkImageSparseMemoryRequirementsInfo2;
 import org.lwjgl.vulkan.VkMemoryAllocateInfo;
 import org.lwjgl.vulkan.VkMemoryRequirements;
 import org.lwjgl.vulkan.VkMemoryType;
@@ -35,14 +34,17 @@ import static org.lwjgl.vulkan.VK10.*;
  * hace barato el atlas: todos los tiles vacios comparten UNA pagina de ceros. Nunca se escribe una
  * pagina compartida: el que escribe pide antes una pagina PRIVADA (copy-on-write).</p>
  *
+ * <p>Las paginas privadas salen del pool en BLOQUES de {@link #PAGINAS_POR_BLOQUE} paginas que se
+ * reservan cuando hacen falta: el peor caso (todas privadas) iguala al atlas de hoy, nunca peor.</p>
+ *
  * <p>Los binds se envian con {@code vkQueueBindSparse} a la MISMA cola que dibuja, asi que el orden
  * de la cola garantiza que un bind no pisa un uso anterior en vuelo (no hacen falta semaforos
  * mientras todo vaya por la cola de graficos).</p>
  */
 public final class ImagenDispersa {
 
-    /** Paginas del pool reservadas al nacer (ademas de la pagina cero). */
-    private static final int PAGINAS_INICIALES = 64;
+    /** Paginas por bloque de memoria del pool (16 x 64 KiB = 1 MB). */
+    private static final int PAGINAS_POR_BLOQUE = 16;
     /** Marca de "esta pagina virtual ata a la pagina cero compartida". */
     private static final long CERO = -1L;
 
@@ -60,9 +62,10 @@ public final class ImagenDispersa {
 
     /** Una pagina fisica de ceros, atada a todas las paginas virtuales vacias. */
     private long memoriaCero;
-    private long memoriaPool;
-    private long poolUsado;
+    /** Bloques de memoria del pool (cada uno de PAGINAS_POR_BLOQUE paginas). */
+    private final List<Long> bloques = new ArrayList<>();
     private final BitSet poolLibres = new BitSet();
+    private int paginasEntregadas;
 
     /** Binds pendientes: {px, py, indice de pagina del pool (-1 = pagina cero)}. */
     private final List<long[]> pendientes = new ArrayList<>();
@@ -171,57 +174,88 @@ public final class ImagenDispersa {
             }
             long bytesPagina = (long) gx * gy * gz * 4;   // R8G8B8A8_UINT: 4 B por texel
             ImagenDispersa d = new ImagenDispersa(device, image, width, height, gx, gy, gz, bytesPagina, tipo);
-            d.reservar(stack);
+            d.reservarCero(mem.memoryTypeBits());
             Initializer.LOGGER.info("[atlas] S1: imagen dispersa {}x{} lista: pagina={}x{}x{} ({} B)"
-                            + " mipTail={} ({} B) flags=0x{} paginas={}x{}={} virtual={} MB pool={} B tipo={}",
+                            + " mipTail={} ({} B) flags=0x{} paginas={}x{}={} virtual={} MB tipo={}",
                     width, height, gx, gy, gz, bytesPagina, mipTail, req.imageMipTailSize(),
                     Integer.toHexString(flags), d.paginasX, d.paginasY, d.paginasX * d.paginasY,
-                    (long) d.paginasX * d.paginasY * bytesPagina / (1024 * 1024), d.poolUsado, tipo);
+                    (long) d.paginasX * d.paginasY * bytesPagina / (1024 * 1024), tipo);
             return d;
         }
     }
 
-    /** Reserva la pagina cero (visible al host para poder escribirla) y el bloque del pool. */
-    private void reservar(MemoryStack stack) {
-        int tipoCero = -1;
-        VkMemoryType.Buffer tipos = DeviceManager.memoryProperties.memoryTypes();
-        for (int i = 0; i < tipos.capacity(); i++) {
-            int f = tipos.get(i).propertyFlags();
-            if ((f & (VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT | VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT))
-                    == (VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT | VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT)) {
-                tipoCero = i;
-                break;
-            }
-        }
-        if (tipoCero < 0) {
+    /**
+     * Reserva la pagina cero (visible al host para poder escribirla a ceros).
+     *
+     * <p>El tipo de memoria TIENE que estar entre los que la imagen admite
+     * ({@code memoryTypeBits}): atar memoria incompatible es DEVICE_LOST en el primer uso
+     * (medido). Y se pide HOST_COHERENT para que la escritura a ceros del host se vea sin
+     * flush. (x_x)</p>
+     */
+    private void reservarCero(int memoryTypeBits) {
+        try (MemoryStack stack = stackPush()) {
+            int tipoCero = -1;
+            int tipoCeroSinLocal = -1;
+            int tipoCeroCualquiera = -1;
+            VkMemoryType.Buffer tipos = DeviceManager.memoryProperties.memoryTypes();
             for (int i = 0; i < tipos.capacity(); i++) {
-                if ((tipos.get(i).propertyFlags() & VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT) != 0) {
+                if ((memoryTypeBits & (1 << i)) == 0) {
+                    continue;
+                }
+                int f = tipos.get(i).propertyFlags();
+                boolean host = (f & VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT) != 0;
+                boolean cohe = (f & VK_MEMORY_PROPERTY_HOST_COHERENT_BIT) != 0;
+                boolean local = (f & VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT) != 0;
+                if (host && cohe && local && tipoCero < 0) {
                     tipoCero = i;
-                    break;
+                } else if (host && cohe && tipoCeroSinLocal < 0) {
+                    tipoCeroSinLocal = i;
+                } else if (host && tipoCeroCualquiera < 0) {
+                    tipoCeroCualquiera = i;
                 }
             }
+            if (tipoCero < 0) {
+                tipoCero = tipoCeroSinLocal >= 0 ? tipoCeroSinLocal : tipoCeroCualquiera;
+            }
+            if (tipoCero < 0) {
+                throw new IllegalStateException("no hay tipo de memoria HOST_VISIBLE valido para la pagina cero");
+            }
+            VkMemoryAllocateInfo ai = VkMemoryAllocateInfo.calloc(stack);
+            ai.sType(VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO);
+            ai.allocationSize(bytesPagina).memoryTypeIndex(tipoCero);
+            LongBuffer pMem = stack.mallocLong(1);
+            if (vkAllocateMemory(device, ai, null, pMem) != VK_SUCCESS) {
+                throw new IllegalStateException("vkAllocateMemory de la pagina cero fallo");
+            }
+            memoriaCero = pMem.get(0);
+            // La memoria recien reservada NO esta a cero: se escribe a mano (es visible al host).
+            var puntero = stack.mallocPointer(1);
+            vkMapMemory(device, memoriaCero, 0, bytesPagina, 0, puntero);
+            org.lwjgl.system.MemoryUtil.memSet(puntero.get(0), 0, bytesPagina);
+            vkUnmapMemory(device, memoriaCero);
+            if ((tipos.get(tipoCero).propertyFlags() & VK_MEMORY_PROPERTY_HOST_COHERENT_BIT) == 0) {
+                Initializer.LOGGER.warn("[atlas] S1: la pagina cero cae en memoria NO coherente (tipo {}):"
+                        + " la escritura a ceros del host puede no verse", tipoCero);
+            }
         }
-        VkMemoryAllocateInfo ai = VkMemoryAllocateInfo.calloc(stack);
-        ai.sType(VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO);
-        LongBuffer pMem = stack.mallocLong(1);
+    }
 
-        ai.allocationSize(bytesPagina).memoryTypeIndex(tipoCero);
-        if (vkAllocateMemory(device, ai, null, pMem) != VK_SUCCESS) {
-            throw new IllegalStateException("vkAllocateMemory de la pagina cero fallo");
+    /** La memoria del bloque al que pertenece la pagina (se reserva al pedirla). */
+    private long memoriaDe(int pagina) {
+        int bloque = pagina / PAGINAS_POR_BLOQUE;
+        while (bloques.size() <= bloque) {
+            try (MemoryStack stack = stackPush()) {
+                VkMemoryAllocateInfo ai = VkMemoryAllocateInfo.calloc(stack);
+                ai.sType(VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO);
+                ai.allocationSize(bytesPagina * PAGINAS_POR_BLOQUE).memoryTypeIndex(tipoMemoria);
+                LongBuffer pMem = stack.mallocLong(1);
+                if (vkAllocateMemory(device, ai, null, pMem) != VK_SUCCESS) {
+                    throw new IllegalStateException("vkAllocateMemory de un bloque del pool disperso fallo");
+                }
+                bloques.add(pMem.get(0));
+            }
         }
-        memoriaCero = pMem.get(0);
-        // La memoria recien reservada NO esta a cero: se escribe a mano (es visible al host).
-        var puntero = stack.mallocPointer(1);
-        vkMapMemory(device, memoriaCero, 0, bytesPagina, 0, puntero);
-        org.lwjgl.system.MemoryUtil.memSet(puntero.get(0), 0, bytesPagina);
-        vkUnmapMemory(device, memoriaCero);
-
-        ai.allocationSize(bytesPagina * PAGINAS_INICIALES).memoryTypeIndex(tipoMemoria);
-        if (vkAllocateMemory(device, ai, null, pMem) != VK_SUCCESS) {
-            throw new IllegalStateException("vkAllocateMemory del pool disperso fallo");
-        }
-        memoriaPool = pMem.get(0);
-        poolUsado = 0;
+        return bloques.get(bloque);
     }
 
     /** Ata TODAS las paginas virtuales a la pagina cero (estado inicial del atlas). */
@@ -240,8 +274,8 @@ public final class ImagenDispersa {
     }
 
     /**
-     * Pide una pagina PRIVADA del pool (copy-on-write). Devuelve su INDICE o {@code -1} si el
-     * pool esta agotado (no crece en esta version: tope medido).
+     * Pide una pagina PRIVADA del pool (copy-on-write). Devuelve su INDICE; el pool crece por
+     * bloques cuando hace falta (nunca "no hay").
      */
     public int tomarPagina() {
         int idx = poolLibres.nextSetBit(0);
@@ -250,11 +284,7 @@ public final class ImagenDispersa {
             paginasPrivadas++;
             return idx;
         }
-        if (poolUsado + bytesPagina > bytesPagina * PAGINAS_INICIALES) {
-            return -1;
-        }
-        int nuevo = (int) (poolUsado / bytesPagina);
-        poolUsado += bytesPagina;
+        int nuevo = paginasEntregadas++;
         paginasPrivadas++;
         return nuevo;
     }
@@ -286,6 +316,7 @@ public final class ImagenDispersa {
                     long[] p = pendientes.get(i);
                     int px = (int) p[0];
                     int py = (int) p[1];
+                    int pagina = (int) p[2];
                     VkSparseImageMemoryBind b = binds.get(i);
                     b.subresource().aspectMask(VK_IMAGE_ASPECT_COLOR_BIT).mipLevel(0).arrayLayer(0);
                     b.offset().x(px * granularidadX).y(py * granularidadY).z(0);
@@ -293,8 +324,9 @@ public final class ImagenDispersa {
                     b.extent().width(Math.min(granularidadX, width - px * granularidadX))
                             .height(Math.min(granularidadY, height - py * granularidadY))
                             .depth(granularidadZ);
-                    b.memory(p[2] == CERO ? memoriaCero : memoriaPool);
-                    b.memoryOffset(p[2] == CERO ? 0 : p[2] * bytesPagina);
+                    b.memory(pagina == CERO ? memoriaCero : memoriaDe(pagina));
+                    b.memoryOffset(pagina == CERO ? 0
+                            : (long) (pagina % PAGINAS_POR_BLOQUE) * bytesPagina);
                 }
                 VkSparseImageMemoryBindInfo.Buffer infos = VkSparseImageMemoryBindInfo.calloc(1, stack);
                 infos.get(0).image(image).pBinds(binds);
@@ -317,10 +349,10 @@ public final class ImagenDispersa {
     public void cerrar() {
         vkDeviceWaitIdle(device);
         vkDestroyImage(device, image, null);
-        if (memoriaPool != 0) {
-            vkFreeMemory(device, memoriaPool, null);
-            memoriaPool = 0;
+        for (long bloque : bloques) {
+            vkFreeMemory(device, bloque, null);
         }
+        bloques.clear();
         if (memoriaCero != 0) {
             vkFreeMemory(device, memoriaCero, null);
             memoriaCero = 0;
@@ -351,8 +383,8 @@ public final class ImagenDispersa {
         return granularidadY;
     }
 
-    /** Residente de verdad: pagina cero + paginas privadas en uso. */
+    /** Residente de verdad: pagina cero + bloques del pool reservados. */
     public long residenteBytes() {
-        return bytesPagina * (1L + paginasPrivadas);
+        return bytesPagina + (long) bloques.size() * PAGINAS_POR_BLOQUE * bytesPagina;
     }
 }
