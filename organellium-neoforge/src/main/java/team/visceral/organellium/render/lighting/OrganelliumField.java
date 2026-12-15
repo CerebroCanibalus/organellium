@@ -5366,6 +5366,35 @@ public static final int ATLAS_H_TOTAL = ATLAS_H;
     }
 
     /**
+     * [DELTA] S1-ter (2026-12-15): EL RESIDENTE DEL ATLAS Y EL PREMIO EXACTO DE LA SUELTA.
+     *
+     * <p>`soltables` = tiles DIFERIDOS (detras de la camara) que siguen horneados y por tanto
+     * reclamando pagina: es exactamente lo que se liberaria al soltar lo que no se ve, medido
+     * antes de cablear nada. `validos` = tiles horneados hoy. (o_-)</p>
+     */
+    public static String residenciaResumen() {
+        ResidenciaAtlas r = ResidenciaAtlas.actual();
+        if (r == null) {
+            return "off";
+        }
+        int validos = 0;
+        for (boolean b : BAKED) {
+            if (b) {
+                validos++;
+            }
+        }
+        int soltables = 0;
+        for (int i = 0; i < deferredCount; i++) {
+            int slot = VoxelOccupancyBuffer.ringSlot(DEFERRED[i * 3], DEFERRED[i * 3 + 1],
+                    DEFERRED[i * 3 + 2]);
+            if (slot >= 0 && slot < SLOTS && BAKED[slot]) {
+                soltables++;
+            }
+        }
+        return r.stats() + " soltables=" + soltables + " validos=" + validos;
+    }
+
+    /**
      * [DELTA] (2026-11-15) REPARTE EN BRICKS LAS SECCIONES QUE EL SPLAT ACABA DE RECOMPONER.
      *
      * <p>Lee `composite` (lo que lee el vertice) y escribe los 8 bricks de cada seccion marcada en

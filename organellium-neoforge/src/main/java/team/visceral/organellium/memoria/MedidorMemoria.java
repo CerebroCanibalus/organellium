@@ -348,6 +348,8 @@ public final class MedidorMemoria {
         if (m.rss >= 0) {
             sb.append(" | rss=").append(FormatoMemoria.bytes(m.rss));
         }
+        sb.append(" | atlas: ")
+                .append(team.visceral.organellium.render.lighting.OrganelliumField.residenciaResumen());
         String duenos = FormatoMemoria.resumenPorDominio(m.sumideros);
         if (!duenos.isEmpty()) {
             sb.append(" | duenos: ").append(duenos);
