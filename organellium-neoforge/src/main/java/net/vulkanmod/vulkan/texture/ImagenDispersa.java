@@ -328,6 +328,36 @@ public final class ImagenDispersa {
         paginasPrivadas--;
     }
 
+    /**
+     * [DELTA] S1-quater (2026-12-15): DEVUELVE AL DRIVER LOS BLOQUES VACIOS DEL FINAL.
+     *
+     * <p>El residente era el MAXIMO alcanzado porque el pool nunca soltaba memoria: medido, soltar
+     * 104 tiles apenas cambio 2 MB. Aqui se liberan los bloques finales en cuanto sus 16 paginas
+     * estan libres. Exige la GPU quieta: puede haber binds de frames anteriores en vuelo y Vulkan
+     * prohibe liberar memoria en uso. Pasa rara vez (un bloque vacio del final) y la espera no se
+     * nota en ese momento. Devuelve los bytes liberados. (o_-)</p>
+     */
+    public long compactar() {
+        int n = 0;
+        while (!bloques.isEmpty()) {
+            int base = (bloques.size() - 1) * PAGINAS_POR_BLOQUE;
+            boolean vacio = true;
+            for (int i = 0; i < PAGINAS_POR_BLOQUE; i++) {
+                if (!poolLibres.get(base + i)) {
+                    vacio = false;
+                    break;
+                }
+            }
+            if (!vacio) {
+                break;
+            }
+            vkDeviceWaitIdle(device);
+            vkFreeMemory(device, bloques.remove(bloques.size() - 1), null);
+            n++;
+        }
+        return (long) n * PAGINAS_POR_BLOQUE * bytesPagina;
+    }
+
     /** Envia a la cola de graficos todos los binds pendientes (un vkQueueBindSparse). */
     public void enviar() {
         if (pendientes.isEmpty()) {

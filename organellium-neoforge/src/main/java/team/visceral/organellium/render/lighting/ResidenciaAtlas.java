@@ -40,6 +40,9 @@ public final class ResidenciaAtlas {
 
     private static ResidenciaAtlas actual;
 
+    /** Bytes que el pool devolvio al driver (telemetria: el residente los descuenta solo). (o_-) */
+    private long liberadoBytes;
+
     private ResidenciaAtlas(ImagenDispersa a, ImagenDispersa b, ContratoPaginas contrato) {
         this.a = a;
         this.b = b;
@@ -145,6 +148,9 @@ public final class ResidenciaAtlas {
         java.util.Arrays.fill(reclamadaAhora, false);
         a.enviar();
         b.enviar();
+        // [DELTA] S1-quater (2026-12-15): si el pool se vacio, la memoria vuelve al driver y el
+        // residente publicado baja de verdad (antes era el maximo alcanzado para siempre).
+        liberadoBytes += a.compactar() + b.compactar();
     }
 
     /** Residente de verdad de las dos imagenes (pagina cero + paginas privadas). */
@@ -156,9 +162,9 @@ public final class ResidenciaAtlas {
     public String stats() {
         long virtual = (long) contrato.total() * a.bytesPagina() * 2;   // A y B
         return String.format(java.util.Locale.ROOT,
-                "disperso: privadas=%d/%d reclamadas=%d residente=%.2fMB de %.0fMB",
+                "disperso: privadas=%d/%d reclamadas=%d residente=%.2fMB de %.0fMB liberado=%.1fMB",
                 contrato.privadas(), contrato.total(), contrato.slotsReclamados(),
-                residenteBytes() / 1048576.0, virtual / 1048576.0);
+                residenteBytes() / 1048576.0, virtual / 1048576.0, liberadoBytes / 1048576.0);
     }
 
     /** La telemetria de la residencia viva, o "apagado" si el atlas es normal. */
