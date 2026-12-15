@@ -275,29 +275,40 @@ public final class ImagenDispersa {
         if (pendientes.isEmpty()) {
             return;
         }
-        VkQueue cola = DeviceManager.getGraphicsQueue().queue();
+        Queue graficos = DeviceManager.getGraphicsQueue();
+        VkQueue cola = graficos.queue();
         try (MemoryStack stack = stackPush()) {
-            VkSparseImageMemoryBind.Buffer binds = VkSparseImageMemoryBind.calloc(pendientes.size(), stack);
-            for (int i = 0; i < pendientes.size(); i++) {
-                long[] p = pendientes.get(i);
-                int px = (int) p[0];
-                int py = (int) p[1];
-                VkSparseImageMemoryBind b = binds.get(i);
-                b.subresource().aspectMask(VK_IMAGE_ASPECT_COLOR_BIT).mipLevel(0).arrayLayer(0);
-                b.offset().x(px * granularidadX).y(py * granularidadY).z(0);
-                // La ultima fila/columna de paginas puede salirse del atlas: se recorta al borde.
-                b.extent().width(Math.min(granularidadX, ATLAS_W - px * granularidadX))
-                        .height(Math.min(granularidadY, ATLAS_H - py * granularidadY))
-                        .depth(granularidadZ);
-                b.memory(p[2] == CERO ? memoriaCero : memoriaPool);
-                b.memoryOffset(p[2] == CERO ? 0 : p[2]);
+            // 2016 binds x sizeof(VkSparseImageMemoryBind) NO caben en el MemoryStack (64 KB por
+            // defecto): medido como "OutOfMemoryError: Out of stack space" en el arranque. Al heap.
+            VkSparseImageMemoryBind.Buffer binds = VkSparseImageMemoryBind.calloc(pendientes.size());
+            try {
+                for (int i = 0; i < pendientes.size(); i++) {
+                    long[] p = pendientes.get(i);
+                    int px = (int) p[0];
+                    int py = (int) p[1];
+                    VkSparseImageMemoryBind b = binds.get(i);
+                    b.subresource().aspectMask(VK_IMAGE_ASPECT_COLOR_BIT).mipLevel(0).arrayLayer(0);
+                    b.offset().x(px * granularidadX).y(py * granularidadY).z(0);
+                    // La ultima fila/columna de paginas puede salirse del atlas: se recorta al borde.
+                    b.extent().width(Math.min(granularidadX, ATLAS_W - px * granularidadX))
+                            .height(Math.min(granularidadY, ATLAS_H - py * granularidadY))
+                            .depth(granularidadZ);
+                    b.memory(p[2] == CERO ? memoriaCero : memoriaPool);
+                    b.memoryOffset(p[2] == CERO ? 0 : p[2]);
+                }
+                VkSparseImageMemoryBindInfo.Buffer infos = VkSparseImageMemoryBindInfo.calloc(1, stack);
+                infos.get(0).image(image).pBinds(binds);
+                VkBindSparseInfo info = VkBindSparseInfo.calloc(stack);
+                info.sType(VK_STRUCTURE_TYPE_BIND_SPARSE_INFO);
+                info.pImageBinds(infos);
+                // vkQueueBindSparse exige sincronizacion EXTERNA de la cola: el mismo monitor que
+                // usa `Queue.submitCommands` (synchronized) serializa los dos envios. (o_-)
+                synchronized (graficos) {
+                    vkQueueBindSparse(cola, info, VK_NULL_HANDLE);
+                }
+            } finally {
+                binds.free();
             }
-            VkSparseImageMemoryBindInfo.Buffer infos = VkSparseImageMemoryBindInfo.calloc(1, stack);
-            infos.get(0).image(image).pBinds(binds);
-            VkBindSparseInfo info = VkBindSparseInfo.calloc(stack);
-            info.sType(VK_STRUCTURE_TYPE_BIND_SPARSE_INFO);
-            info.pImageBinds(infos);
-            vkQueueBindSparse(cola, info, VK_NULL_HANDLE);
         }
         pendientes.clear();
     }

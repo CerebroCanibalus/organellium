@@ -146,16 +146,22 @@ public final class AtlasDisperso {
                     d.modo(), d.activo() ? "ON" : "OFF", razon);
         }
         // Sonda de S1: solo si el aparato es apto y se pide por flag. Crea, ata y DESTRUYE.
+        // NUNCA puede tumbar el arranque: una excepcion aqui (medido: un OOM de pila en los binds)
+        // rompia el setup del mod ENTERO y el juego arrancaba sin Organellium. (x_x)
         if (d.activo() && team.visceral.organellium.glue.config.OrganelliumFlags
                 .getBoolean(CLAVE_SONDA, false)) {
-            net.vulkanmod.vulkan.texture.ImagenDispersa sonda =
-                    net.vulkanmod.vulkan.texture.ImagenDispersa.crear(FORMATO, USO);
-            if (sonda != null) {
-                sonda.atarTodoCero();
-                Initializer.LOGGER.info("[atlas] S1 sonda: {}x{} paginas atadas a la pagina cero"
-                                + " (residente={} B); se destruye sin tocar el render",
-                        sonda.paginasX(), sonda.paginasY(), sonda.residenteBytes());
-                sonda.cerrar();
+            try {
+                net.vulkanmod.vulkan.texture.ImagenDispersa sonda =
+                        net.vulkanmod.vulkan.texture.ImagenDispersa.crear(FORMATO, USO);
+                if (sonda != null) {
+                    sonda.atarTodoCero();
+                    Initializer.LOGGER.info("[atlas] S1 sonda: {}x{} paginas atadas a la pagina cero"
+                                    + " (residente={} B); se destruye sin tocar el render",
+                            sonda.paginasX(), sonda.paginasY(), sonda.residenteBytes());
+                    sonda.cerrar();
+                }
+            } catch (Throwable t) {
+                Initializer.LOGGER.warn("[atlas] S1 sonda fallo (no rompe el arranque): {}", t.toString());
             }
         }
     }
