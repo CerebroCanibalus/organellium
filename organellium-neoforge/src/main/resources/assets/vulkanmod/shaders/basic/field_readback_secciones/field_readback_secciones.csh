@@ -1,4 +1,5 @@
 #version 450
+#include "organellium_layout.glsl"
 
 // [DELTA] S5-L128 (2026-11-23): EL READBACK POR SECCION (para que el volumen +-128 sea barato).
 //
@@ -15,7 +16,7 @@
 // Aqui se recibe la lista de SLOTS del anillo (uno por seccion) y se mapea cada uno a su tile.
 //
 // LAYOUT DEL TILE (identico a `OrganelliumField.extractTile`): el tile de un slot esta en el atlas en
-// (tileX*TILE_W, tileY*TILE_H) con tileX = slot % tilesPerRow, tileY = slot / tilesPerRow; dentro del
+// (tileX*TILE_W, tileY*TILE_H) con tileX = orgTileX(slot, tilesPerRow), tileY = orgTileY(slot, tilesPerRow); dentro del
 // tile, el texel (x en 0..TILE_W, y en 0..TILE_H). El buffer compacto guarda, para el tile k, sus
 // TILE_W*TILE_H texeles en [k*TILE_TEXELS, (k+1)*TILE_TEXELS), en el MISMO orden (y*TILE_W + x). (⌒‿⌒)
 
@@ -55,8 +56,8 @@ void main() {
     int x = local % int(pc.tileW);
     int y = local / int(pc.tileW);
     uint slot = slots[k];
-    int tileX = int(slot % pc.tilesPerRow);
-    int tileY = int(slot / pc.tilesPerRow);
+    int tileX = orgTileX(int(slot), int(pc.tilesPerRow));
+    int tileY = orgTileY(int(slot), int(pc.tilesPerRow));
     ivec2 texel = ivec2(tileX * int(pc.tileW) + x, tileY * int(pc.tileH) + y);
     uvec4 t = imageLoad(fieldA, texel);
     outData[id] = t.r | (t.g << 8) | (t.b << 16) | (t.a << 24);

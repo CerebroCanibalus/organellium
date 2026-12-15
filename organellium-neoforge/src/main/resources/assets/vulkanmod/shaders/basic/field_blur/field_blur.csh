@@ -1,4 +1,5 @@
 #version 450
+#include "organellium_layout.glsl"
 
 // [DELTA] (2026-11-14, noche): EL DIFUMINADO DEL COMPOSITO (la sombra suave que NO se filtra).
 //
@@ -80,8 +81,8 @@ void main() {
     // `gl_WorkGroupID.x` es el trozo de 64 pixeles dentro del tile (TILE_W / ancho de grupo trozos
     // por fila, TILE_H filas).
     uint slot = tiles[pc.base + gl_WorkGroupID.y];
-    int tileX = int(slot) % TILES_PER_ROW;
-    int tileY = int(slot) / TILES_PER_ROW;
+    int tileX = orgTileX(int(slot), TILES_PER_ROW);
+    int tileY = orgTileY(int(slot), TILES_PER_ROW);
     int porFila = TILE_W / int(gl_WorkGroupSize.x);
     uint trozo = gl_WorkGroupID.x;
     ivec2 p = ivec2(tileX * TILE_W + int(trozo % uint(porFila)) * int(gl_WorkGroupSize.x)

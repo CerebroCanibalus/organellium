@@ -1,3 +1,4 @@
+#include "organellium_layout.glsl"
 #ifndef ORG_ATLAS_GLSL
 #define ORG_ATLAS_GLSL
 // [DELTA] P4 (2026-10-20): EL LAYOUT DEL ATLAS Y EL ANILLO, COMPARTIDOS.
@@ -222,8 +223,8 @@ float orgEmitterWeight(int level, int dist) {
  * @param lx ly lz el INDICE DE MUESTRA dentro de la seccion (0..LATTICE-1 por eje)
  */
 ivec2 orgTileTexel(int slot, int lx, int ly, int lz) {
-    int tileX = slot % TILES_PER_ROW;
-    int tileY = slot / TILES_PER_ROW;
+    int tileX = orgTileX(slot, TILES_PER_ROW);
+    int tileY = orgTileY(slot, TILES_PER_ROW);
     return ivec2(tileX * TILE_W + ly * LATTICE + lx, tileY * TILE_H + lz);
 }
 #endif

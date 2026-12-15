@@ -947,11 +947,23 @@ public final class OrganelliumField {
     public static final int TILES_PER_ROW = 16;
     public static final int TILE_W = LATTICE * LATTICE;
     public static final int TILE_H = LATTICE;
+    /**
+     * [DELTA] S1-bis del atlas disperso (2026-12-15): filas de TILE que caben en una fila de
+     * PAGINA (la pagina medida del driver es 128x128 => 128 / TILE_H = 8). Es el AGRUPADO del
+     * layout: los 8 slots consecutivos del anillo comparten pagina. Con otra granularidad el
+     * agrupado sigue siendo CORRECTO (cualquier mapeo consistente lo es), solo deja de ser
+     * optimo. Espejo exacto: `ORG_TILES_POR_PAGINA` en `organellium_layout.glsl`. (o_-)
+     */
+    public static final int ORG_TILES_POR_PAGINA = 8;
     public static final int ATLAS_W = TILES_PER_ROW * TILE_W;
     // [DELTA] S4 (2026-11-20): la altura es la que piden los SLOTS, no la de una fila de 16 tiles.
     // Con 256 secciones daba 256 (igual que antes); con 1.024 da 1.024. El shader NO usa este numero
-    // (calcula el texel con `slot / TILES_PER_ROW`), pero la imagen si. (o_-)
-    public static final int ATLAS_H = ((SLOTS + TILES_PER_ROW - 1) / TILES_PER_ROW) * TILE_H;
+    // (calcula el texel con el layout), pero la imagen si. (o_-)
+    // [DELTA] S1-bis (2026-12-15): redondeada a filas de PAGINA enteras (500 filas de tile => 63 de
+    // pagina => 8064 texeles). Los 64 de relleno son VIRTUALES (la residencia dispersa no los ata):
+    // lo que se compra es que el ultimo grupo tenga sus 8 filas dentro del atlas. (o_-)
+    public static final int ATLAS_H = ((SLOTS + TILES_PER_ROW - 1) / TILES_PER_ROW
+            + ORG_TILES_POR_PAGINA - 1) / ORG_TILES_POR_PAGINA * ORG_TILES_POR_PAGINA * TILE_H;
     public static final int TEXELS = ATLAS_W * ATLAS_H;
 
     // ------------------------------------------------------------------------------------------
@@ -4434,8 +4446,8 @@ public static final int ATLAS_H_TOTAL = ATLAS_H;
         int lx = sondaFijaX & LATTICE_MASK;
         int ly = sondaFijaY & LATTICE_MASK;
         int lz = sondaFijaZ & LATTICE_MASK;
-        int tileX = slot % TILES_PER_ROW;
-        int tileY = slot / TILES_PER_ROW;
+        int tileX = atlasTileX(sx, sy, sz);
+        int tileY = atlasTileY(sx, sy, sz);
         int texelX = tileX * TILE_W + ly * LATTICE + lx;
         int texelY = tileY * TILE_H + lz;
         int v = ints.get(texelY * ATLAS_W + texelX);
@@ -5329,12 +5341,28 @@ public static final int ATLAS_H_TOTAL = ATLAS_H;
      * copias de `orgRingSlot` es exactamente la landmine 107.
      */
     public static int atlasTileX(int sx, int sy, int sz) {
-        return VoxelOccupancyBuffer.ringSlot(sx, sy, sz) % (ATLAS_W / TILE_W);
+        return tileX(VoxelOccupancyBuffer.ringSlot(sx, sy, sz));
     }
 
     /** La fila del tile de la seccion en el atlas de secciones. (o_-) */
     public static int atlasTileY(int sx, int sy, int sz) {
-        return VoxelOccupancyBuffer.ringSlot(sx, sy, sz) / (ATLAS_W / TILE_W);
+        return tileY(VoxelOccupancyBuffer.ringSlot(sx, sy, sz));
+    }
+
+    /**
+     * [DELTA] S1-bis (2026-12-15): EL LAYOUT AGRUPADO, espejo exacto de `orgTileX`/`orgTileY` de
+     * `organellium_layout.glsl`: los 8 slots CONSECUTIVOS comparten pagina, asi que una racha
+     * valida ocupa paginas enteras y una suelta arrastra una sola. Si una de las dos copias
+     * cambia, la luz se escribe en un tile y se lee de otro: sin error de compilacion. (x_x)
+     */
+    public static int tileX(int slot) {
+        return (slot / ORG_TILES_POR_PAGINA) % TILES_PER_ROW;
+    }
+
+    /** La fila de tile del slot: manda la fila de pagina, el resto es la posicion en el grupo. (o_-) */
+    public static int tileY(int slot) {
+        return (slot / ORG_TILES_POR_PAGINA) / TILES_PER_ROW * ORG_TILES_POR_PAGINA
+                + slot % ORG_TILES_POR_PAGINA;
     }
 
     /**

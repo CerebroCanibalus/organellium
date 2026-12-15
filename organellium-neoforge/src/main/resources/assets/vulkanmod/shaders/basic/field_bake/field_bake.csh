@@ -1,4 +1,5 @@
 #version 450
+#include "organellium_layout.glsl"
 
 // [DELTA] C1c (2026-10-19): EL HORNEADO DEL CAMPO DE IRRADIANCIA, con los EMISORES REALES.
 // [DELTA] C3 (2026-10-19): AMORTIZADO POR SECCION + FALLOFF LARGO CON FADE SUAVE.
@@ -626,8 +627,8 @@ void main() {
         // y el resultado se ve como bandas de 16 bloques con luz corrida y manchas negras.
         // La dinamica se salvaba porque `field_splat.csh` SI usa `LATTICE`.
         // Gate: `FieldTileIndexTest` exige la MISMA formula en los cuatro sitios (textual).
-        int tileX = int(slot) % TILES_PER_ROW;
-        int tileY = int(slot) / TILES_PER_ROW;
+        int tileX = orgTileX(int(slot), TILES_PER_ROW);
+        int tileY = orgTileY(int(slot), TILES_PER_ROW);
         ivec2 texel = ivec2(tileX * TILE_W + ly * LATTICE + lx, tileY * TILE_H + lz);
 
         // A = 0: la visibilidad de cielo todavia no se hornea (C2).

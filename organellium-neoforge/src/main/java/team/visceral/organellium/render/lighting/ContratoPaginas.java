@@ -3,7 +3,7 @@
 // QUE ES: la contabilidad LOGICA del atlas disperso, a DOS ESCALAS. El tile de un slot es
 // 256x16 y la pagina fisica del device es 128x128 (medido: bloque=128x128x1), asi que:
 //   - un tile ocupa DOS columnas de pagina (256/128) y UNA OCTAVA parte de una fila de pagina;
-//   - una pagina la comparten los 8 slots de la misma columna de tile (8 filas de 16 texeles).
+//   - una pagina la comparten 8 slots CONSECUTIVOS (layout agrupado: 8 filas de 16 texeles).
 // La residencia es por PAGINA, no por tile: una pagina se puede volver a la pagina CERO solo
 // cuando NINGUNO de sus 8 slots la reclama. Un tile que pide escritura arrastra a sus 7 vecinos
 // (peor caso x8 el residente, mucho menos que el atlas entero).
@@ -41,19 +41,24 @@ public final class ContratoPaginas {
         this.paginasPorTileX = tileW / paginaW;
         this.tilesPorPaginaY = paginaH / tileH;
         this.paginasX = (tilesPorFila * tileW + paginaW - 1) / paginaW;
-        int filas = ((slots + tilesPorFila - 1) / tilesPorFila * tileH + paginaH - 1) / paginaH;
+        // [DELTA] S1-bis (2026-12-15): la altura va en FILAS DE PAGINA enteras (el layout agrupado
+        // mete ORG_TILES_POR_PAGINA filas de tile en cada una): 500 filas de tile => 63 de pagina.
+        int filasDeTile = (slots + tilesPorFila - 1) / tilesPorFila;
+        int filas = (filasDeTile + tilesPorPaginaY - 1) / tilesPorPaginaY;
         this.reclamantes = new int[paginasX * filas];
         this.reclamados = new boolean[slots];
     }
 
     /** La columna de pagina (px) de la i-esima pagina del slot. */
     public int paginaX(int slot, int i) {
-        return (slot % tilesPorFila) * paginasPorTileX + i;
+        // [DELTA] S1-bis: el layout AGRUPADO (organellium_layout.glsl): la fila de pagina del slot
+        // es `slot / 8` y dentro de ella la columna de tile es el resto modulo tilesPorFila.
+        return (slot / tilesPorPaginaY) % tilesPorFila * paginasPorTileX + i;
     }
 
     /** La fila de pagina (py) del slot. */
     public int paginaY(int slot) {
-        return (slot / tilesPorFila) / tilesPorPaginaY;
+        return (slot / tilesPorPaginaY) / tilesPorFila;
     }
 
     /** El id plano de la i-esima pagina del slot. */

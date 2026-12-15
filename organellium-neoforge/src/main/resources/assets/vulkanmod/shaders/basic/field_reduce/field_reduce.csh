@@ -23,6 +23,7 @@
 // lee otra seccion y el sintoma sera "la luz gruesa esta corrida".
 
 #version 460
+#include "organellium_layout.glsl"
 
 layout (local_size_x = 64) in;
 
@@ -44,8 +45,8 @@ void main() {
     uint dim = pc.dstDim;
     uint total = dim * dim * dim;
 
-    int tx = int(slot % pc.tilesPerRow);
-    int ty = int(slot / pc.tilesPerRow);
+    int tx = orgTileX(int(slot), int(pc.tilesPerRow));
+    int ty = orgTileY(int(slot), int(pc.tilesPerRow));
     int srcW = int(pc.srcDim * pc.srcDim);
     int dstW = int(dim * dim);
 

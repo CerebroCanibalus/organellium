@@ -1,4 +1,5 @@
 #version 450
+#include "organellium_layout.glsl"
 
 // [DELTA] P4 (2026-10-20): LA SUBIDA DE UNA SECCION DESDE EL CACHE.
 //
@@ -75,8 +76,8 @@ void main() {
     if (slot >= SLOTS) {
         return;
     }
-    int tileX = int(slot) % TILES_PER_ROW;
-    int tileY = int(slot) / TILES_PER_ROW;
+    int tileX = orgTileX(int(slot), TILES_PER_ROW);
+    int tileY = orgTileY(int(slot), TILES_PER_ROW);
     // [DELTA] (2026-11-14) el decode y el texel siguen las constantes del alta resolucion.
     int lx = s & LATTICE_MASK;
     int lz = (s >> LATTICE_LOG) & LATTICE_MASK;

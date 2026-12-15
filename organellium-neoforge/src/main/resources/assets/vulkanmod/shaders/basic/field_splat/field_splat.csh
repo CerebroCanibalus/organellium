@@ -1,4 +1,5 @@
 #version 450
+#include "organellium_layout.glsl"
 
 // [DELTA] P2 (2026-10-20): EL SPLAT DE LA LUZ DINAMICA AL MISMO VOLUMEN QUE LA DEL MUNDO.
 // [DELTA] P3 (2026-10-20): Y EL FAR TIER (la luz TRANSPORTADA) se suma en la MISMA pasada.
@@ -195,8 +196,8 @@ void main() {
     if ((sucios[slot >> 5] & (1u << (slot & 31u))) == 0u) {
         return;
     }
-    int tileX = int(slot) % TILES_PER_ROW;
-    int tileY = int(slot) / TILES_PER_ROW;
+    int tileX = orgTileX(int(slot), TILES_PER_ROW);
+    int tileY = orgTileY(int(slot), TILES_PER_ROW);
 
     // La celda gruesa de esta seccion (la de la esquina, para el rango de la luz transportada).
     ivec3 orgCell = org * 2;                  // la caja en celdas (8 bloques por celda)

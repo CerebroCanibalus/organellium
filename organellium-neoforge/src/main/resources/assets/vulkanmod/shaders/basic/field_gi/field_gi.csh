@@ -1,4 +1,5 @@
 #version 450
+#include "organellium_layout.glsl"
 
 // [DELTA] LUMINA 2.0 P6-bis (2026-11-18): **LA GI QUE VIAJA (el ping-pong sobre el compuesto).**
 //
@@ -114,8 +115,8 @@ void main() {
     if (slot >= int(SLOTS)) {
         return;
     }
-    int tileX = slot % TILES_PER_ROW;
-    int tileY = slot / TILES_PER_ROW;
+    int tileX = orgTileX(slot, TILES_PER_ROW);
+    int tileY = orgTileY(slot, TILES_PER_ROW);
 
     for (uint s = gl_LocalInvocationID.x; s < SAMPLES_PER_SECTION; s += 64u) {
         // El decode sigue la MISMA constante que el horneado (`organellium_atlas.glsl`).

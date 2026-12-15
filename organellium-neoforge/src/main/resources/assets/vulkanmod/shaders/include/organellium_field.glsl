@@ -1,3 +1,4 @@
+#include "organellium_layout.glsl"
 // [DELTA] Organellium (2026-10-19) - EL CAMPO DE IRRADIANCIA: muestreo compartido (vertex + fragment).
 //
 // POR QUE ESTE ARCHIVO (y no el codigo duplicado en cada .fsh): a partir de C2c el campo se muestrea
@@ -211,8 +212,8 @@ int orgRingSlot(ivec3 worldSec) {
  */
 vec4 fieldSample(ivec3 worldSec, ivec3 ls) {
     int slot = orgRingSlot(worldSec);
-    int tileX = slot % TILES_PER_ROW;
-    int tileY = slot / TILES_PER_ROW;
+    int tileX = orgTileX(slot, TILES_PER_ROW);
+    int tileY = orgTileY(slot, TILES_PER_ROW);
     ivec2 texel = ivec2(tileX * TILE_W + ls.y * FIELD_LATTICE + ls.x, tileY * TILE_H + ls.z);
     uvec4 t = texelFetch(Sampler6, texel, 0);
     // [DELTA] (2026-11-17, noche 3) **EL ALFA SALE DE AQUI: ES LA COBERTURA** y era el dato que

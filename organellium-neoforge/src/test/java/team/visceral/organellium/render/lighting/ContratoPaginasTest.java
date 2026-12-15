@@ -23,10 +23,11 @@ class ContratoPaginasTest {
     @CsvSource({
             // slot, px0, px1, py
             "0,      0, 1, 0",     // primer tile
-            "16,     0, 1, 0",     // mismo par de paginas: 8 tiles comparten fila de pagina
-            "128,    0, 1, 1",     // 8 filas de tile mas abajo: pagina siguiente
-            "17,     2, 3, 0",     // columna de tile siguiente
-            "7999,  30, 31, 62",    // ultimo slot: ultima fila de pagina
+            "7,      0, 1, 0",     // su companero de pagina: 8 CONSECUTIVOS comparten pagina
+            "8,      2, 3, 0",     // grupo siguiente: otra columna de tile
+            "16,     4, 5, 0",     // y otra
+            "128,    0, 1, 1",     // 16 grupos mas: fila de pagina siguiente
+            "7999,  14, 15, 62",    // ultimo slot: ultima fila de pagina
     })
     void elSlotCaeEnSusPaginas(int slot, int px0, int px1, int py) {
         ContratoPaginas c = nuevo();
@@ -37,23 +38,23 @@ class ContratoPaginasTest {
     }
 
     @Test
-    void ochoSlotsDeLaMismaColumnaCompartenDosPaginas() {
+    void ochoSlotsConsecutivosCompartenDosPaginas() {
         ContratoPaginas c = nuevo();
         int nuevas = 0;
         for (int k = 0; k < 8; k++) {
-            nuevas += c.reclamar(k * 16);
+            nuevas += c.reclamar(k);
         }
-        assertEquals(2, nuevas, "los 8 slots de la columna se atan UNA vez");
+        assertEquals(2, nuevas, "los 8 slots consecutivos se atan UNA vez");
         assertEquals(2, c.privadas());
         // Se liberan 7: la pagina sigue privada para el que queda.
         int liberadas = 0;
         for (int k = 0; k < 7; k++) {
-            liberadas += c.soltar(k * 16);
+            liberadas += c.soltar(k);
         }
         assertEquals(0, liberadas);
         assertEquals(2, c.privadas());
         // El ultimo: vuelve a CERO.
-        assertEquals(2, c.soltar(7 * 16));
+        assertEquals(2, c.soltar(7));
         assertEquals(0, c.privadas());
     }
 
