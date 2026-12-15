@@ -159,13 +159,22 @@ public class VulkanImage {
 
         // [DELTA] S1 (2026-12-15): la residencia dispersa pide su propio camino: la memoria no se
         // ata con VMA, se ata POR PAGINAS con vkQueueBindSparse (ver ImagenDispersa). Si el driver
-        // no puede, se cae al camino de siempre (el atlas normal). (o_-)
+        // no puede -o algo falla- se cae al camino de siempre (el atlas normal a plena calidad):
+        // NUNCA se deja el campo a medias. (o_-)
         if (disperso && mipLevels == 1 && samples == 1) {
-            ImagenDispersa d = ImagenDispersa.crear(width, height, format, usage);
+            ImagenDispersa d = null;
+            try {
+                d = ImagenDispersa.crear(width, height, format, usage);
+            } catch (Throwable t) {
+                net.vulkanmod.Initializer.LOGGER.warn(
+                        "[atlas] la residencia dispersa fallo, se usa el atlas normal: {}", t.toString());
+            }
             if (d != null) {
                 this.dispersa = d;
                 this.id = d.image();
                 this.allocation = 0L;
+                // `ImagenDispersa.crear` deja la imagen en GENERAL (escribe la pagina cero).
+                this.currentLayout = VK_IMAGE_LAYOUT_GENERAL;
                 return;                 // NO entra en MemoryManager: no es una allocation de VMA
             }
         }

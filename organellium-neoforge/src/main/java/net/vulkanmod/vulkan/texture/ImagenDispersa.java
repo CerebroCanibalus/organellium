@@ -1,12 +1,18 @@
 package net.vulkanmod.vulkan.texture;
 
 import net.vulkanmod.Initializer;
+import net.vulkanmod.vulkan.Vulkan;
 import net.vulkanmod.vulkan.device.DeviceManager;
+import net.vulkanmod.vulkan.memory.StagingBuffer;
+import net.vulkanmod.vulkan.queue.CommandPool;
 import net.vulkanmod.vulkan.queue.Queue;
 import org.lwjgl.system.MemoryStack;
+import org.lwjgl.system.MemoryUtil;
 import org.lwjgl.vulkan.VkBindSparseInfo;
+import org.lwjgl.vulkan.VkBufferMemoryBarrier;
 import org.lwjgl.vulkan.VkDevice;
 import org.lwjgl.vulkan.VkImageCreateInfo;
+import org.lwjgl.vulkan.VkImageMemoryBarrier;
 import org.lwjgl.vulkan.VkMemoryAllocateInfo;
 import org.lwjgl.vulkan.VkMemoryRequirements;
 import org.lwjgl.vulkan.VkMemoryType;
@@ -17,6 +23,7 @@ import org.lwjgl.vulkan.VkSparseImageMemoryBind;
 import org.lwjgl.vulkan.VkSparseImageMemoryBindInfo;
 import org.lwjgl.vulkan.VkSparseImageMemoryRequirements;
 
+import java.nio.ByteBuffer;
 import java.nio.IntBuffer;
 import java.nio.LongBuffer;
 import java.util.ArrayList;
@@ -122,7 +129,9 @@ public final class ImagenDispersa {
             info.arrayLayers(1);
             info.samples(VK_SAMPLE_COUNT_1_BIT);
             info.tiling(VK_IMAGE_TILING_OPTIMAL);
-            info.usage(usage);
+            // TRANSFER_DST se anade aqui: la pagina cero se escribe con una copia de la GPU (la
+            // memoria de imagen no es visible al host en este driver). (o_-)
+            info.usage(usage | VK_IMAGE_USAGE_TRANSFER_DST_BIT);
             info.sharingMode(VK_SHARING_MODE_EXCLUSIVE);
             info.initialLayout(VK_IMAGE_LAYOUT_UNDEFINED);
 
@@ -174,7 +183,12 @@ public final class ImagenDispersa {
             }
             long bytesPagina = (long) gx * gy * gz * 4;   // R8G8B8A8_UINT: 4 B por texel
             ImagenDispersa d = new ImagenDispersa(device, image, width, height, gx, gy, gz, bytesPagina, tipo);
-            d.reservarCero(mem.memoryTypeBits());
+            d.reservarCero();
+            // La pagina cero se ata a una pagina virtual y se ESCRIBE con la GPU (64 KiB de ceros).
+            // Todo queda dentro de la creacion: si algo falla, el llamante cae al atlas normal.
+            d.atarCero(0, 0);
+            d.enviar();
+            d.escribirCero();
             Initializer.LOGGER.info("[atlas] S1: imagen dispersa {}x{} lista: pagina={}x{}x{} ({} B)"
                             + " mipTail={} ({} B) flags=0x{} paginas={}x{}={} virtual={} MB tipo={}",
                     width, height, gx, gy, gz, bytesPagina, mipTail, req.imageMipTailSize(),
@@ -185,59 +199,73 @@ public final class ImagenDispersa {
     }
 
     /**
-     * Reserva la pagina cero (visible al host para poder escribirla a ceros).
+     * Reserva la pagina cero.
      *
-     * <p>El tipo de memoria TIENE que estar entre los que la imagen admite
-     * ({@code memoryTypeBits}): atar memoria incompatible es DEVICE_LOST en el primer uso
-     * (medido). Y se pide HOST_COHERENT para que la escritura a ceros del host se vea sin
-     * flush. (x_x)</p>
+     * <p>NO se escribe desde el host: la memoria que la imagen admite es LOCAL AL DEVICE y no
+     * visible al host (medido: "no hay tipo de memoria HOST_VISIBLE valido para la pagina
+     * cero"). Se reserva en el mismo tipo que las paginas del pool y su contenido (ceros) lo
+     * escribe la GPU con {@link #cerarPaginaCero}.</p>
      */
-    private void reservarCero(int memoryTypeBits) {
+    private void reservarCero() {
         try (MemoryStack stack = stackPush()) {
-            int tipoCero = -1;
-            int tipoCeroSinLocal = -1;
-            int tipoCeroCualquiera = -1;
-            VkMemoryType.Buffer tipos = DeviceManager.memoryProperties.memoryTypes();
-            for (int i = 0; i < tipos.capacity(); i++) {
-                if ((memoryTypeBits & (1 << i)) == 0) {
-                    continue;
-                }
-                int f = tipos.get(i).propertyFlags();
-                boolean host = (f & VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT) != 0;
-                boolean cohe = (f & VK_MEMORY_PROPERTY_HOST_COHERENT_BIT) != 0;
-                boolean local = (f & VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT) != 0;
-                if (host && cohe && local && tipoCero < 0) {
-                    tipoCero = i;
-                } else if (host && cohe && tipoCeroSinLocal < 0) {
-                    tipoCeroSinLocal = i;
-                } else if (host && tipoCeroCualquiera < 0) {
-                    tipoCeroCualquiera = i;
-                }
-            }
-            if (tipoCero < 0) {
-                tipoCero = tipoCeroSinLocal >= 0 ? tipoCeroSinLocal : tipoCeroCualquiera;
-            }
-            if (tipoCero < 0) {
-                throw new IllegalStateException("no hay tipo de memoria HOST_VISIBLE valido para la pagina cero");
-            }
             VkMemoryAllocateInfo ai = VkMemoryAllocateInfo.calloc(stack);
             ai.sType(VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO);
-            ai.allocationSize(bytesPagina).memoryTypeIndex(tipoCero);
+            ai.allocationSize(bytesPagina).memoryTypeIndex(tipoMemoria);
             LongBuffer pMem = stack.mallocLong(1);
             if (vkAllocateMemory(device, ai, null, pMem) != VK_SUCCESS) {
                 throw new IllegalStateException("vkAllocateMemory de la pagina cero fallo");
             }
             memoriaCero = pMem.get(0);
-            // La memoria recien reservada NO esta a cero: se escribe a mano (es visible al host).
-            var puntero = stack.mallocPointer(1);
-            vkMapMemory(device, memoriaCero, 0, bytesPagina, 0, puntero);
-            org.lwjgl.system.MemoryUtil.memSet(puntero.get(0), 0, bytesPagina);
-            vkUnmapMemory(device, memoriaCero);
-            if ((tipos.get(tipoCero).propertyFlags() & VK_MEMORY_PROPERTY_HOST_COHERENT_BIT) == 0) {
-                Initializer.LOGGER.warn("[atlas] S1: la pagina cero cae en memoria NO coherente (tipo {}):"
-                        + " la escritura a ceros del host puede no verse", tipoCero);
-            }
         }
+    }
+
+    /**
+     * Escribe CEROS en la pagina cero. Es una copia de la GPU (la memoria de imagen no es visible
+     * al host): 64 KiB desde el staging a la pagina virtual (0,0), que es la unica atada a la
+     * memoria cero - como todas las paginas virtuales aliasan la misma memoria fisica, una copia
+     * basta para todas. Se ejecuta una vez por imagen, al crearla.
+     */
+    private void escribirCero() {
+        Queue cola = DeviceManager.getGraphicsQueue();
+        StagingBuffer st = Vulkan.getStagingBuffer();
+        ByteBuffer ceros = MemoryUtil.memCalloc((int) bytesPagina);
+        CommandPool.CommandBuffer cb = cola.beginCommands();
+        try (MemoryStack stack = stackPush()) {
+            st.align(4);
+            st.copyBuffer((int) bytesPagina, ceros);
+            int offset = (int) st.getOffset();
+
+            VkBufferMemoryBarrier.Buffer bb = VkBufferMemoryBarrier.calloc(1, stack);
+            bb.get(0).srcAccessMask(VK_ACCESS_HOST_WRITE_BIT).dstAccessMask(VK_ACCESS_TRANSFER_READ_BIT)
+                    .srcQueueFamilyIndex(VK_QUEUE_FAMILY_IGNORED)
+                    .dstQueueFamilyIndex(VK_QUEUE_FAMILY_IGNORED)
+                    .buffer(st.getId()).offset(0).size(VK_WHOLE_SIZE);
+            VkImageMemoryBarrier.Buffer ib = VkImageMemoryBarrier.calloc(1, stack);
+            ib.get(0).srcAccessMask(0).dstAccessMask(VK_ACCESS_TRANSFER_WRITE_BIT)
+                    .oldLayout(VK_IMAGE_LAYOUT_UNDEFINED).newLayout(VK_IMAGE_LAYOUT_GENERAL)
+                    .srcQueueFamilyIndex(VK_QUEUE_FAMILY_IGNORED)
+                    .dstQueueFamilyIndex(VK_QUEUE_FAMILY_IGNORED)
+                    .image(image);
+            ib.get(0).subresourceRange().aspectMask(VK_IMAGE_ASPECT_COLOR_BIT).baseMipLevel(0)
+                    .levelCount(1).baseArrayLayer(0).layerCount(1);
+            vkCmdPipelineBarrier(cb.getHandle(), VK_PIPELINE_STAGE_HOST_BIT,
+                    VK_PIPELINE_STAGE_TRANSFER_BIT, 0, null, bb, ib);
+
+            ImageUtil.copyBufferToImageCmd(cb.getHandle(), st.getId(), image, 0, granularidadX,
+                    granularidadY, 0, 0, offset, granularidadX, granularidadY);
+
+            ib.get(0).srcAccessMask(VK_ACCESS_TRANSFER_WRITE_BIT)
+                    .dstAccessMask(VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT)
+                    .oldLayout(VK_IMAGE_LAYOUT_GENERAL).newLayout(VK_IMAGE_LAYOUT_GENERAL);
+            vkCmdPipelineBarrier(cb.getHandle(), VK_PIPELINE_STAGE_TRANSFER_BIT,
+                    VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT | VK_PIPELINE_STAGE_VERTEX_SHADER_BIT,
+                    0, null, null, ib);
+        } finally {
+            MemoryUtil.memFree(ceros);
+        }
+        cola.submitCommands(cb);
+        cola.waitIdle();
+        cb.reset();
     }
 
     /** La memoria del bloque al que pertenece la pagina (se reserva al pedirla). */

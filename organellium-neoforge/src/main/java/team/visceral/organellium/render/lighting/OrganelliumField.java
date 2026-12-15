@@ -5430,8 +5430,13 @@ public static final int ATLAS_H_TOTAL = ATLAS_H;
                 .setClamp(false)
                 .createVulkanImage();
         // [DELTA] S1 (2026-12-15): el contrato y el pool de la residencia dispersa (null si el
-        // atlas salio normal). Se crea UNA vez, con el atlas.
-        ResidenciaAtlas.crear(image, composite);
+        // atlas salio normal). Se crea UNA vez, con el atlas. Si falla, NO tumba el campo (el
+        // arranque se rompia entero con una excepcion aqui: nunca mas). (x_x)
+        try {
+            ResidenciaAtlas.crear(image, composite);
+        } catch (Throwable t) {
+            Initializer.LOGGER.error("[atlas] la residencia dispersa fallo; el atlas sigue como imagen normal", t);
+        }
         // [DELTA] (2026-11-14) EL TEMPORAL DEL DIFUMINADO: mismo formato y tamano que B (la pasada
         // horizontal escribe aqui; la vertical vuelve a B). No se bindea a ningun sampler.
         blurImage = VulkanImage.builder(TILE_W, BLUR_FRANJA_TILES * TILE_H)
