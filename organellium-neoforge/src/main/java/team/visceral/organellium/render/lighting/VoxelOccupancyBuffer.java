@@ -118,10 +118,12 @@ public final class VoxelOccupancyBuffer {
         // 52 % de su volumen). Si el jugador ve menos que la caja, los slots de fuera sobran: se
         // queda el MENOR tamano probado que cubre 2R, y nunca por encima de lo pedido. El borde
         // con fade cae como mucho en el limite de la vista (en plena niebla). (o_-)
-        // Interruptor `organellium.light.field.box.vista` (ON): apagado, la caja es la del archivo
-        // tal cual - es el brazo de CONTROL del A/B visual de esta pieza. (μ_μ)
+        // Interruptor `organellium.light.field.box.vista` (OFF por defecto): apagado, la caja es la
+        // del archivo tal cual. Se midio (14-12, planicie pareada) que bajar a caja 16 APAGA y
+        // DESATURA los pozos de las antorchas (min 176,4 -> 138,7; calidez R-B 91 -> 23): el detalle
+        // se pierde. El General lo rechazo. Queda solo como brazo de experimento. (o_O)
         int vista = team.visceral.organellium.glue.config.OrganelliumFlags
-                .getBoolean("organellium.light.field.box.vista", true) ? vistaEnChunks() : -1;
+                .getBoolean("organellium.light.field.box.vista", false) ? vistaEnChunks() : -1;
         if (vista > 0) {
             pedida = Math.min(pedida, cajaQueCubre(2 * vista));
         }
