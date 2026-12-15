@@ -1948,6 +1948,15 @@ public static final int ATLAS_H_TOTAL = ATLAS_H;
     private static final boolean DIFERIR_ATRAS =
             !"false".equalsIgnoreCase(System.getProperty("organellium.light.field.diferirAtras", "true"));
     /**
+     * [DELTA] S1-ter (2026-12-15): 1 = SOLTAR la pagina de lo que queda detras. Medido con el
+     * instrumento del atlas: son 330 tiles de 2.953 validos => ~11 MB. OFF por defecto hasta que
+     * la foto juzgue el salto al volver a mirar (cae a la luz de vanilla por cobertura 0, nunca
+     * a negro). (o_-)
+     */
+    private static final boolean SOLTAR_ATRAS =
+            team.visceral.organellium.glue.config.OrganelliumFlags
+                    .getBoolean("organellium.light.atlas.soltar", false);
+    /**
      * [DELTA] S5-D2b (2026-11-23): EL FRUSTUM EXACTO.
      *
      * <p>[DELTA] LUMINA PERF (2026-12-03): <b>ENCENDIDO POR DEFECTO.</b> Estaba apagado "hasta
@@ -2054,6 +2063,13 @@ public static final int ATLAS_H_TOTAL = ATLAS_H;
         DEFERRED[deferredCount * 3 + 1] = wy;
         DEFERRED[deferredCount * 3 + 2] = wz;
         deferredCount++;
+        // [DELTA] S1-ter (2026-12-15): la seccion queda DETRAS => su tile puede volver a CERO. La
+        // mascara de validez la excluye del splat en el mismo frame (se sube cada frame desde
+        // BAKED) y el horneado la re-reclama sola cuando vuelva: entra por esta misma lista.
+        if (SOLTAR_ATRAS && BAKED[slot] && ResidenciaAtlas.actual() != null) {
+            BAKED[slot] = false;
+            ResidenciaAtlas.actual().soltar(slot);
+        }
     }
 
     /** [DELTA] S5-D2: al girar (o al mover la caja) las diferidas vuelven a la cola. (o_-) */
