@@ -48,6 +48,13 @@ public final class AtlasDisperso {
     public static final int USO = VK10.VK_IMAGE_USAGE_SAMPLED_BIT | VK10.VK_IMAGE_USAGE_STORAGE_BIT;
 
     /**
+     * Sonda de S1 (default OFF): crea una imagen dispersa del tamano del atlas, la ata ENTERA a la
+     * pagina cero, la publica en el log y la destruye. Valida en un arranque el mip tail, la
+     * granularidad real y que `vkQueueBindSparse` funciona en este driver, sin tocar el render.
+     */
+    public static final String CLAVE_SONDA = "organellium.light.atlas.sonda";
+
+    /**
      * Lo que el device dice del FORMATO del atlas. {@code soportado} es la puerta de S1; la
      * granularidad es el tamano minimo de pagina (el pool de S1 se reserva con el).
      */
@@ -137,6 +144,19 @@ public final class AtlasDisperso {
                     s.granularidadX(), s.granularidadY(), s.granularidadZ(),
                     Integer.toHexString(s.flags()),
                     d.modo(), d.activo() ? "ON" : "OFF", razon);
+        }
+        // Sonda de S1: solo si el aparato es apto y se pide por flag. Crea, ata y DESTRUYE.
+        if (d.activo() && team.visceral.organellium.glue.config.OrganelliumFlags
+                .getBoolean(CLAVE_SONDA, false)) {
+            net.vulkanmod.vulkan.texture.ImagenDispersa sonda =
+                    net.vulkanmod.vulkan.texture.ImagenDispersa.crear(FORMATO, USO);
+            if (sonda != null) {
+                sonda.atarTodoCero();
+                Initializer.LOGGER.info("[atlas] S1 sonda: {}x{} paginas atadas a la pagina cero"
+                                + " (residente={} B); se destruye sin tocar el render",
+                        sonda.paginasX(), sonda.paginasY(), sonda.residenteBytes());
+                sonda.cerrar();
+            }
         }
     }
 
