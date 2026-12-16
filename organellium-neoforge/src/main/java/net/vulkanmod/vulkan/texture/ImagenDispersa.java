@@ -322,6 +322,11 @@ public final class ImagenDispersa {
         pendientes.add(new long[]{px, py, pagina});
     }
 
+    /** Paginas privadas en uso (telemetria y tope del desalojo). (o_-) */
+    public int paginasPrivadas() {
+        return paginasPrivadas;
+    }
+
     /** Devuelve una pagina privada al pool. */
     public void devolverPagina(int pagina) {
         poolLibres.set(pagina);

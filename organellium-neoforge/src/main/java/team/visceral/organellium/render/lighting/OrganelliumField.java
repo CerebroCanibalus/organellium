@@ -5382,6 +5382,53 @@ public static final int ATLAS_H_TOTAL = ATLAS_H;
     }
 
     /**
+     * [DELTA] F2 del rediseno del atlas (2026-12-16): LA VICTIMA DEL DESALOJO.
+     *
+     * <p>Recorre los slots reclamados y elige, con {@link PoliticaResidencia#victima}, el que no se
+     * ve y esta mas lejos. No se elige nunca uno pendiente: su re-horneado devolveria la pagina y el
+     * pico no bajaria (medido en `vista1`). Si todo se ve, devuelve -1 y se prefiere crecer.</p>
+     */
+    private static int victimaDeDesalojo() {
+        int ox = VoxelOccupancyBuffer.originSx();
+        int oy = VoxelOccupancyBuffer.originSy();
+        int oz = VoxelOccupancyBuffer.originSz();
+        if (ox == Integer.MIN_VALUE || ResidenciaAtlas.actual() == null) {
+            return -1;
+        }
+        int mejor = -1;
+        double mejorD = -1;
+        for (int s = 0; s < SLOTS; s++) {
+            if (!BAKED[s] || DIRTY[s]) {
+                continue;
+            }
+            int sx = ox + s % VoxelOccupancyBuffer.BOX_X;
+            int t = s / VoxelOccupancyBuffer.BOX_X;
+            int sz = oz + t % VoxelOccupancyBuffer.BOX_Z;
+            int sy = oy + t / VoxelOccupancyBuffer.BOX_Z;
+            if (valeHornearAhora(sx, sy, sz)) {
+                continue;                          // en vista (o cerca): no se toca
+            }
+            double dx = sx * 16.0 + 8.0 - camFieldX;
+            double dy = sy * 16.0 + 8.0 - camFieldY;
+            double dz = sz * 16.0 + 8.0 - camFieldZ;
+            double d = dx * dx + dy * dy + dz * dz;
+            if (d > mejorD) {
+                mejorD = d;
+                mejor = s;
+            }
+        }
+        return mejor;
+    }
+
+    /** Suelta la pagina de un slot desalojado: la mascara lo excluye ya y el cache lo restaura. (o_-) */
+    private static void desalojarSlot(int slot) {
+        BAKED[slot] = false;
+        if (ResidenciaAtlas.actual() != null) {
+            ResidenciaAtlas.actual().soltar(slot);
+        }
+    }
+
+    /**
      * [DELTA] S1-ter (2026-12-15): EL RESIDENTE DEL ATLAS Y EL PREMIO EXACTO DE LA SUELTA.
      *
      * <p>`soltables` = tiles DIFERIDOS (detras de la camara) que siguen horneados y por tanto
@@ -5506,7 +5553,8 @@ public static final int ATLAS_H_TOTAL = ATLAS_H;
         // atlas salio normal). Se crea UNA vez, con el atlas. Si falla, NO tumba el campo (el
         // arranque se rompia entero con una excepcion aqui: nunca mas). (x_x)
         try {
-            ResidenciaAtlas.crear(image, composite);
+            ResidenciaAtlas.crear(image, composite,
+                    OrganelliumField::victimaDeDesalojo, OrganelliumField::desalojarSlot);
         } catch (Throwable t) {
             Initializer.LOGGER.error("[atlas] la residencia dispersa fallo; el atlas sigue como imagen normal", t);
         }

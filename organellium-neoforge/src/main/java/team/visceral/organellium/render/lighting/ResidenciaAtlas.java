@@ -40,6 +40,20 @@ public final class ResidenciaAtlas {
 
     private static ResidenciaAtlas actual;
 
+    /** [DELTA] F2: desalojo provisto por el campo (victima -> slot, -1 = no hay). (o_-) */
+    private static java.util.function.IntSupplier victimaEv = () -> -1;
+    private static java.util.function.IntConsumer desalojoEv = s -> { };
+
+    /**
+     * [DELTA] F2 (2026-12-16): TOPE de paginas privadas POR IMAGEN. 0 = sin tope (identidad: no se
+     * desaloja nada). Por encima del tope se desaloja con `PoliticaResidencia` en vez de crecer:
+     * es la unica forma de que el residente no sea el maximo alcanzado. (o_-)
+     */
+    private static int topePaginas() {
+        return team.visceral.organellium.glue.config.OrganelliumFlags
+                .getInt("organellium.light.atlas.paginasMax", 0);
+    }
+
     /** Bytes que el pool devolvio al driver (telemetria: el residente los descuenta solo). (o_-) */
     private long liberadoBytes;
 
@@ -58,7 +72,11 @@ public final class ResidenciaAtlas {
      * Crea la residencia si las DOS imagenes del atlas salieron dispersas, y las ata enteras a
      * la pagina cero. Devuelve null si el atlas es normal (el camino de siempre).
      */
-    public static ResidenciaAtlas crear(VulkanImage a, VulkanImage b) {
+    public static ResidenciaAtlas crear(VulkanImage a, VulkanImage b,
+                                        java.util.function.IntSupplier victima,
+                                        java.util.function.IntConsumer desalojo) {
+        victimaEv = victima;
+        desalojoEv = desalojo;
         if (a == null || b == null || a.dispersa() == null || b.dispersa() == null) {
             return null;
         }
@@ -143,6 +161,20 @@ public final class ResidenciaAtlas {
             b.devolverPagina(poolB[id]);
             poolA[id] = -1;
             poolB[id] = -1;
+        }
+        // [DELTA] F2 (2026-12-16): SI HAY TOPE, SE DESALOJA EN VEZ DE CRECER. La victima la elige
+        // el campo (fuera de vista, no pendiente, la mas lejana): soltarla ahora solo baja el pico
+        // si NO se re-hornea, y eso es lo que la politica garantiza. Sus binds a cero salen el
+        // frame siguiente (la mascara ya la excluye en este).
+        int tope = topePaginas();
+        if (tope > 0) {
+            for (int guardia = 0; guardia < 4096 && a.paginasPrivadas() > tope; guardia++) {
+                int s = victimaEv.getAsInt();
+                if (s < 0) {
+                    break;                   // todo se ve o esta pendiente: no se quita luz visible
+                }
+                desalojoEv.accept(s);
+            }
         }
         aCero.clear();
         java.util.Arrays.fill(reclamadaAhora, false);
