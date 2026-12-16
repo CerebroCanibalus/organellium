@@ -79,6 +79,9 @@ const int ORG_BOX_Z = ORG_CAJA_Z;
 const int FIELD_LATTICE = 16;
 const int FIELD_LATTICE_MASK = FIELD_LATTICE - 1;
 const int FIELD_LATTICE_LOG = 4;
+// [DELTA] (2026-12-16) La seccion de mundo que la ultima muestra del vertice leyo: la escribe
+// `orgCampoGrad` y la pinta el instrumento de la PARIDAD (`w = 10`). (o_-)
+ivec3 orgSeccionMuestra = ivec3(0);
 const int FIELD_SAMPLE_STEP = 16 / FIELD_LATTICE;
 
 // Atlas 2D (4096 x 256 texeles con lattice 16). El vendor no tiene texturas 3D y no hacen falta: la
@@ -465,6 +468,13 @@ vec4 orgCampoGrad(vec3 blockWorld, out vec3 grad, bool conGradiente) {
                 ivec3 smp = clamp(s0 + ivec3(dx, dy, dz), ivec3(0), tope);
                 ivec3 boxSec = smp >> FIELD_LATTICE_LOG;   // la seccion dentro de la caja (0..BOX-1)
                 ivec3 ls = smp & FIELD_LATTICE_MASK;
+                // [DELTA] (2026-12-16) La seccion de mundo que este vertice acaba de leer, para el
+                // instrumento de la PARIDAD (`w = 10`): es el valor REAL del camino, no una copia de
+                // la formula. El ultimo corner con peso gana (en el centro de una seccion los 8
+                // coinciden). (o_-)
+                if (w > 0.0) {
+                    orgSeccionMuestra = originSec + boxSec;
+                }
                 vec4 m = fieldSample(originSec + boxSec, ls);
                 if (w > 0.0) {
                     light += w * m.rgb;

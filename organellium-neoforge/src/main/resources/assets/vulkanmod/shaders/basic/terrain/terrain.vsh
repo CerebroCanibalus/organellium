@@ -143,7 +143,17 @@ void main() {
     // la vez, sin poder decir cual de los dos mentia (costo: horas).
     // AHORA: el vertex pinta el MISMO valor que aplica (el `fld` de la rama normal) y el fragment
     // lo muestra tal cual => lo que se ve ES la luz que se va a aplicar.
-    if (u_OrgField.w > 7.5) {
+    if (u_OrgField.w > 9.5) {
+        // [DELTA] (2026-12-16) **EL INSTRUMENTO DE LA PARIDAD DE SECCION.** R, G, B = la paridad de
+        // la seccion de mundo que el VERTICE acaba de leer por cada eje. Se lee como un tablero de
+        // 16 bloques alineado con la plataforma de la foto: si el tablero esta DESPLAZADO una
+        // seccion respecto a los bloques, el mapeo seccion->slot del vertice esta corrido (y con
+        // el, la luz). Se calcula llamando al camino real, no copiando la formula. (o_-)
+        orgFieldMaskTerreno(preWavePos);
+        lightCol = vec3(float(orgSeccionMuestra.x & 1),
+                float(orgSeccionMuestra.y & 1),
+                float(orgSeccionMuestra.z & 1));
+    } else if (u_OrgField.w > 7.5) {
         // [DELTA] LUMINA 2.0 (2026-11-19, T9) **EL INSTRUMENTO DE LA COLA: DONDE SE ROMPE EL CAMINO.**
         //
         // POR QUE EXISTE: la escalera corre (`[escalera] n=16 arbol maxI=102`), y sin embargo la ganancia

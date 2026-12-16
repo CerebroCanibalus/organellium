@@ -522,6 +522,17 @@ public final class OrganelliumField {
             "true".equalsIgnoreCase(flagString("organellium.light.field.terminos"));
 
     /**
+     * [DELTA] (2026-12-16) <b>EL INSTRUMENTO DE LA PARIDAD DE SECCION (`w = 10`).</b>
+     *
+     * <p>Pinta en R/G/B la paridad de la seccion de mundo que el vertice leyo. Es el unico numero que
+     * separa "el atlas no tiene el dato" de "el vertice busca en otra seccion": un tablero de 16
+     * bloques desplazado respecto a la plataforma de la foto acusa al mapeo seccion->slot. Default
+     * OFF ({@code organellium.light.field.paridad=true}). (o_-)</p>
+     */
+    private static volatile boolean paridadDebug =
+            "true".equalsIgnoreCase(flagString("organellium.light.field.paridad"));
+
+    /**
      * [DELTA] (2026-11-19) **EL INSTRUMENTO DEL COLOR (`u_OrgField.w = 7`).**
      *
      * <p>El tinte del cristal ya esta en el horneado (medido: el color del campo cambia con el flag)
@@ -5907,6 +5918,9 @@ public static final int ATLAS_H_TOTAL = ATLAS_H;
         // corre igual y el instrumento se aplica AL FINAL, dentro de esa rama. (o_-)
         if (terminosComp) {
             return 0.25f;
+        }
+        if (paridadDebug) {
+            return 10;                       // la paridad de la seccion que lee el vertice
         }
         if (colaDebug) {
             return 8;                        // el instrumento de la COLA (T9)
