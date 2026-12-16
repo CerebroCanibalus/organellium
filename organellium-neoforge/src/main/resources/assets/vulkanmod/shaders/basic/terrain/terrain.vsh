@@ -143,7 +143,25 @@ void main() {
     // la vez, sin poder decir cual de los dos mentia (costo: horas).
     // AHORA: el vertex pinta el MISMO valor que aplica (el `fld` de la rama normal) y el fragment
     // lo muestra tal cual => lo que se ve ES la luz que se va a aplicar.
-    if (u_OrgField.w > 9.5) {
+    if (u_OrgField.w > 10.5) {
+        // [DELTA] (2026-12-16) **EL INSTRUMENTO DE LA IDENTIDAD.** R = el alfa que entrega el CAMINO
+        // del vertice (`orgFieldMaskTerreno`), G = el alfa de un `texelFetch` DIRECTO al bloque
+        // exacto (seccion y ls calculados desde la posicion de mundo, recuperando la camara de los
+        // uniformes), B = la luma del directo. Si G se enciende donde R no, el camino esta corrido;
+        // si los dos se apagan, el vertex no ve el atlas que la sonda si lee. (o_-)
+        vec4 porCamino = orgFieldMaskTerreno(preWavePos);
+        ivec3 oSecId = ivec3(u_OrgFieldSec.xyz);
+        vec3 camId = vec3(oSecId) * 16.0 - u_OrgField.xyz;
+        ivec3 blk = ivec3(floor(preWavePos + camId));
+        ivec3 secV = blk >> 4;
+        ivec3 lsV = blk & 15;
+        int slotV = orgRingSlot(secV);
+        ivec2 texelV = ivec2(orgTileX(slotV, TILES_PER_ROW) * TILE_W + lsV.y * FIELD_LATTICE + lsV.x,
+                orgTileY(slotV, TILES_PER_ROW) * TILE_H + lsV.z);
+        uvec4 directo = texelFetch(Sampler6, texelV, 0);
+        lightCol = vec3(porCamino.a, float(directo.a) / 255.0,
+                dot(vec3(directo.rgb) / 255.0, vec3(0.299, 0.587, 0.114)));
+    } else if (u_OrgField.w > 9.5) {
         // [DELTA] (2026-12-16) **EL INSTRUMENTO DE LA PARIDAD DE SECCION.** R, G, B = la paridad de
         // la seccion de mundo que el VERTICE acaba de leer por cada eje. Se lee como un tablero de
         // 16 bloques alineado con la plataforma de la foto: si el tablero esta DESPLAZADO una

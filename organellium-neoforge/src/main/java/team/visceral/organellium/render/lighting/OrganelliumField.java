@@ -533,6 +533,17 @@ public final class OrganelliumField {
             "true".equalsIgnoreCase(flagString("organellium.light.field.paridad"));
 
     /**
+     * [DELTA] (2026-12-16) <b>EL INSTRUMENTO DE LA IDENTIDAD (`w = 11`).</b>
+     *
+     * <p>R = alfa del camino del vertice; G = alfa de un `texelFetch` directo al bloque exacto; B =
+     * luma del directo. Es lo que separa "el camino seccion->slot->ls esta corrido" de "el vertex no
+     * ve el atlas": si G se enciende con R apagado, el camino miente; si se apagan los dos, el
+     * sampler del vertice no es el atlas. Default OFF ({@code organellium.light.field.identidad=true}). (o_-)</p>
+     */
+    private static volatile boolean identidadDebug =
+            "true".equalsIgnoreCase(flagString("organellium.light.field.identidad"));
+
+    /**
      * [DELTA] (2026-11-19) **EL INSTRUMENTO DEL COLOR (`u_OrgField.w = 7`).**
      *
      * <p>El tinte del cristal ya esta en el horneado (medido: el color del campo cambia con el flag)
@@ -5918,6 +5929,9 @@ public static final int ATLAS_H_TOTAL = ATLAS_H;
         // corre igual y el instrumento se aplica AL FINAL, dentro de esa rama. (o_-)
         if (terminosComp) {
             return 0.25f;
+        }
+        if (identidadDebug) {
+            return 11;                       // camino del vertice vs fetch directo, en el mismo pixel
         }
         if (paridadDebug) {
             return 10;                       // la paridad de la seccion que lee el vertice
