@@ -6059,7 +6059,7 @@ public static final int ATLAS_H_TOTAL = ATLAS_H;
         // tiles sucios (binding 2, SSBO desde LUMINA PERF 2026-12-02) y 2 uints de push (8 B).
         blurPipeline = new ComputePipeline("basic/field_blur/field_blur",
                 new int[]{VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE,
-                        VK_DESCRIPTOR_TYPE_STORAGE_BUFFER},
+                        VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER},
                 BLUR_PUSH_SIZE);
         // [DELTA] P1 LUMINA-P (2026-11-17, noche 12): LA REDUCCION. Dos storage images (el nivel N y
         // el N+1) y 16 B de push. Sin SSBO: la reduccion no necesita ni mundo ni emisores, solo el
@@ -7542,7 +7542,8 @@ public static final int ATLAS_H_TOTAL = ATLAS_H;
                 blurPipeline.bindResources(cb,
                         new ComputePipeline.StorageImageResource(composite.getImageView()),
                         new ComputePipeline.StorageImageResource(blurImage.getImageView()),
-                        new ComputePipeline.BufferResource(dirtyListBuffer.getId(), 0, VK_WHOLE_SIZE));
+                        new ComputePipeline.BufferResource(dirtyListBuffer.getId(), 0, VK_WHOLE_SIZE),
+                        new ComputePipeline.BufferResource(bakedMaskBuffer.getId(), 0, VK_WHOLE_SIZE));
                 blurPipeline.dispatch(cb, BLUR_TROZOS_POR_TILE, n, 1);
 
                 // ---- barrera entre las dos pasadas: T escrita -> T leida, y B leida -> B escrita
@@ -7565,7 +7566,8 @@ public static final int ATLAS_H_TOTAL = ATLAS_H;
                 blurPipeline.bindResources(cb,
                         new ComputePipeline.StorageImageResource(blurImage.getImageView()),
                         new ComputePipeline.StorageImageResource(composite.getImageView()),
-                        new ComputePipeline.BufferResource(dirtyListBuffer.getId(), 0, VK_WHOLE_SIZE));
+                        new ComputePipeline.BufferResource(dirtyListBuffer.getId(), 0, VK_WHOLE_SIZE),
+                        new ComputePipeline.BufferResource(bakedMaskBuffer.getId(), 0, VK_WHOLE_SIZE));
                 blurPipeline.dispatch(cb, BLUR_TROZOS_POR_TILE, n, 1);
 
                 // ---- barrera para la ola siguiente: B escrita -> B leida, T leida -> T escrita

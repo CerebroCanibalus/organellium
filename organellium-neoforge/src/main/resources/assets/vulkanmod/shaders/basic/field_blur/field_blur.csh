@@ -72,6 +72,11 @@ layout (std430, binding = 2) readonly buffer TilesSucios {
 };
 
 #include "organellium_atlas.glsl"
+// [DELTA] F1 del rediseno del atlas (2026-12-16): LA MASCARA DE VALIDEZ. El blur escribe B y no
+// la miraba: si un slot se suelta (su pagina vuelve a la cero COMPARTIDA), escribir su tile
+// corromperia todos sus alias. Con este corte, un slot sin dato no se lee ni se escribe. (x_x)
+#define ORG_MASK_BINDING 3
+#include "organellium_mask.glsl"
 
 void main() {
     // [DELTA] LUMINA PERF (2026-12-02): **EL TILE SALE DE LA LISTA, NO DE LA COORDENADA.**
@@ -81,6 +86,10 @@ void main() {
     // `gl_WorkGroupID.x` es el trozo de 64 pixeles dentro del tile (TILE_W / ancho de grupo trozos
     // por fila, TILE_H filas).
     uint slot = tiles[pc.base + gl_WorkGroupID.y];
+    // [DELTA] F1: sin dato valido no se toca el tile (puede estar atado a la pagina cero compartida).
+    if (!tileValido(int(slot))) {
+        return;
+    }
     int tileX = orgTileX(int(slot), TILES_PER_ROW);
     int tileY = orgTileY(int(slot), TILES_PER_ROW);
     int porFila = TILE_W / int(gl_WorkGroupSize.x);
