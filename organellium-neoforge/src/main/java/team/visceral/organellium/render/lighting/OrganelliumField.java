@@ -4338,6 +4338,12 @@ public static final int ATLAS_H_TOTAL = ATLAS_H;
     private static float sondaUltimaLuma = -1.0f;
     private static float sondaMaxSalto;
     private static long sondaCambios;
+    // [DELTA] (2026-12-16) El resumen de la lectura ANTERIOR del atlas (el ciclo alterna A y B): con
+    // los tres numeros iguales, las dos imagenes son el mismo dato en todo el atlas. (o_-)
+    private static boolean censoTieneAnterior;
+    private static long censoSumaAnterior;
+    private static long censoHashAnterior;
+    private static int censoAlfaAnterior;
 
     /**
      * Enciende la sonda de un bloque FIJO (G3). Devuelve la frase que se le contesta al comando, que
@@ -4543,6 +4549,9 @@ public static final int ATLAS_H_TOTAL = ATLAS_H;
         // `tilesValidos` del log: si el censo es mucho menor, el atlas no es legible entero. (o_-)
         int tilesConDato = 0;
         int tilesConAlfa = 0;
+        long sumaCenso = 0L;
+        long hashCenso = 0xcbf29ce484222325L;
+        int alfaCenso = 0;
         for (int sl = 0; sl < SLOTS; sl++) {
             int tx = tileX(sl);
             int ty = tileY(sl);
@@ -4552,6 +4561,11 @@ public static final int ATLAS_H_TOTAL = ATLAS_H;
                 int fila = (ty * TILE_H + yy) * ATLAS_W + tx * TILE_W;
                 for (int xx = 0; xx < TILE_W; xx++) {
                     int vv = ints.get(fila + xx);
+                    sumaCenso += vv;
+                    hashCenso = (hashCenso ^ (vv & 0xFFFFFFFFL)) * 0x100000001b3L;
+                    if ((vv >>> 24) != 0) {
+                        alfaCenso++;
+                    }
                     if (vv != 0) {
                         dato = true;
                     }
@@ -4567,13 +4581,25 @@ public static final int ATLAS_H_TOTAL = ATLAS_H;
                 tilesConAlfa++;
             }
         }
+        // [DELTA] (2026-12-16) **A CONTRA B, ENTEROS.** La fusion de las dos imagenes del atlas en
+        // una sola es el camino de memoria que no toca la ley: solo vale si el compuesto no cambia
+        // NINGUN texel respecto al horneado. Se compara el resumen de ESTA lectura con el de la
+        // anterior (el ciclo alterna A y B), asi que `ABIguales=true` es "las dos imagenes son el
+        // mismo dato en todo el atlas". (o_-)
+        boolean hayPar = censoTieneAnterior;
+        boolean abIguales = hayPar && censoSumaAnterior == sumaCenso
+                && censoHashAnterior == hashCenso && censoAlfaAnterior == alfaCenso;
+        censoTieneAnterior = true;
+        censoSumaAnterior = sumaCenso;
+        censoHashAnterior = hashCenso;
+        censoAlfaAnterior = alfaCenso;
         Initializer.LOGGER.info("[sonda fija] imagen={} n={} ({},{},{}) slot={} texel=({},{}) v=0x{} nivel={} "
                         + "luma={} fade={} autoridad={} salto={} maxSalto={} cambios={} maxTileLuma={} nivelDelMax={} "
                         // [DELTA] LUMINA (2026-11-30): LA REJILLA, EN LA MISMA LINEA. `grilla=self/abajo` es
                         // lo que la CPU cree del staging (0..3: 0 aire, 3 cubo lleno). Separa "el atlas
                         // pinta luz y el staging dice AIRE" (dato podrido) de "el staging dice piedra y el
                         // atlas pinta luz igual" (ley del horneado). Sin esto, el fantasma no tiene bando.
-                        + "grilla={}/{} atlasCenso={}/{} de {}",
+                        + "grilla={}/{} atlasCenso={}/{} de {} par={} suma={} alfaTex={} hash=0x{}",
                 sondaUltimaCompuesto ? "B(compuesto)" : "A(horneado)",
                 sondaFijaN, sondaFijaX, sondaFijaY, sondaFijaZ, slot, texelX, texelY,
                 Integer.toHexString(v), a * 15 / 255,
@@ -4585,7 +4611,8 @@ public static final int ATLAS_H_TOTAL = ATLAS_H;
                 String.format(java.util.Locale.ROOT, "%.5f", maxLuma255 / 255.0f), maxNivel,
                 VoxelOccupancyBuffer.opacidadRel(sondaFijaX, sondaFijaY, sondaFijaZ),
                 VoxelOccupancyBuffer.opacidadRel(sondaFijaX, sondaFijaY - 1, sondaFijaZ),
-                tilesConDato, tilesConAlfa, SLOTS);
+                tilesConDato, tilesConAlfa, SLOTS,
+                abIguales, censoSumaAnterior, censoAlfaAnterior, Long.toHexString(censoHashAnterior));
     }
 
     /**
