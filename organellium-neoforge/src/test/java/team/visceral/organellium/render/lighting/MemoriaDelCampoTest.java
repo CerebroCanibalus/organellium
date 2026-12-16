@@ -127,7 +127,7 @@ class MemoriaDelCampoTest {
         String activar = entre(src, "public static synchronized void activarColor()", "/**");
         assertTrue(activar.contains("DATA = nuevo;") && activar.contains("ALFA = null;"),
                 "activarColor tiene que quedarse con el array de color y soltar el de 1 byte");
-        assertTrue(activar.contains("NEUTRO | ((ALFA[i] & 0xFF) << 24)"),
+        assertTrue(activar.contains("NEUTRO | (alfaDe(i) << 24)"),
                 "y sembrarlo con el MISMO valor que el modo barato ya entrega");
     }
 

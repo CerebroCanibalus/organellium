@@ -5708,7 +5708,7 @@ public static final int ATLAS_H_TOTAL = ATLAS_H;
                 BOX_X, SLOTS, MB(image), MB(composite), MB(blurImage), MB(albedoImage),
                 MB(albedoColorImage), MB(giImage),
                 MB(shadowAtlas), MBf(gpuCampo + gpuSombra),
-                MBf(SectionAlbedo.BYTES),
+                MBf(SectionAlbedo.residentes()),
                 SectionAlbedo.conColor() ? "4 B/muestra: la GI/rebote esta encendido" : "1 B/muestra: sin GI ni rebote",
                 MBf(VoxelOccupancyBuffer.BYTES), MBf(SectionEmitters.BYTES), MBf(heap));
     }
@@ -5732,7 +5732,7 @@ public static final int ATLAS_H_TOTAL = ATLAS_H;
 
     /** [DELTA] MEMORIA (2026-12-10) Heap propio del campo: albedo + grilla + emisores. (o_-) */
     public static long bytesHeap() {
-        return SectionAlbedo.BYTES + VoxelOccupancyBuffer.BYTES + SectionEmitters.BYTES;
+        return SectionAlbedo.residentes() + VoxelOccupancyBuffer.BYTES + SectionEmitters.BYTES;
     }
 
     /** Bytes reales de una imagen del campo (0 si no existe todavia). (o_-) */

@@ -73,7 +73,7 @@ public final class SectionAlbedo {
      * del albedo que se usa con la GI y el rebote apagados, porque el tinte del cristal lo lee del
      * alfa y el color que lo acompania es una constante. Se suelta (a null) al activar el color.</p>
      */
-    private static byte[] ALFA = CON_COLOR ? null : new byte[SECTIONS * SAMPLES];
+    private static byte[][] ALFA = CON_COLOR ? null : new byte[SECTIONS][];
 
     private static final boolean[] SUCIA = new boolean[SECTIONS];
     private static final int[] QUEUE = new int[SECTIONS];
@@ -182,7 +182,12 @@ public final class SectionAlbedo {
         if (DATA != null) {
             DATA[idx] = ahora;
         } else {
-            ALFA[idx] = (byte) alfa;
+            byte[] sec = ALFA[rslot];
+            if (sec == null) {
+                sec = new byte[SAMPLES];
+                ALFA[rslot] = sec;
+            }
+            sec[s] = (byte) alfa;
         }
         if (!SUCIA[rslot]) {
             SUCIA[rslot] = true;
@@ -212,7 +217,9 @@ public final class SectionAlbedo {
         if (DATA != null) {
             java.util.Arrays.fill(DATA, rslot * SAMPLES, (rslot + 1) * SAMPLES, 0);
         } else {
-            java.util.Arrays.fill(ALFA, rslot * SAMPLES, (rslot + 1) * SAMPLES, (byte) 0);
+            if (ALFA[rslot] != null) {
+                java.util.Arrays.fill(ALFA[rslot], (byte) 0);
+            }
         }
         if (!SUCIA[rslot]) {
             SUCIA[rslot] = true;
@@ -242,7 +249,7 @@ public final class SectionAlbedo {
      */
     public static int muestra(int rslot, int s) {
         int idx = rslot * SAMPLES + s;
-        return DATA != null ? DATA[idx] : (NEUTRO | ((ALFA[idx] & 0xFF) << 24));
+        return DATA != null ? DATA[idx] : (NEUTRO | (alfaDe(idx) << 24));
     }
 
     /**
@@ -275,7 +282,7 @@ public final class SectionAlbedo {
         }
         int[] nuevo = new int[SECTIONS * SAMPLES];
         for (int i = 0; i < nuevo.length; i++) {
-            nuevo[i] = NEUTRO | ((ALFA[i] & 0xFF) << 24);
+            nuevo[i] = NEUTRO | (alfaDe(i) << 24);
         }
         DATA = nuevo;
         ALFA = null;
@@ -291,11 +298,36 @@ public final class SectionAlbedo {
 
     /** El ALFA de una muestra del array vivo (el dato que SIEMPRE existe). (o_-) */
     private static int alfaDe(int idx) {
-        return DATA != null ? (DATA[idx] >>> 24) & 0xFF : ALFA[idx] & 0xFF;
+        if (DATA != null) {
+            return (DATA[idx] >>> 24) & 0xFF;
+        }
+        // [DELTA] F3 (2026-12-16): el ALFA es POR SECCION y PEREZOSO: una seccion sin dato no ocupa
+        // nada (antes eran 31,25 MB planos; con ~2.900 secciones vivas queda en ~12 MB). (o_-)
+        byte[] sec = ALFA[idx / SAMPLES];
+        return sec == null ? 0 : sec[idx % SAMPLES] & 0xFF;
     }
 
     private static String MBf(long bytes) {
         return String.format(java.util.Locale.ROOT, "%.2f", bytes / (1024.0 * 1024.0));
+    }
+
+    /**
+     * [DELTA] F3 (2026-12-16): LO QUE OCUPA DE VERDAD (la reserva es {@link #BYTES}). El ALFA es por
+     * seccion y perezoso: solo cuentan las secciones con dato. Es lo que publica la telemetria. (o_-)
+     */
+    public static long residentes() {
+        if (DATA != null) {
+            return (long) DATA.length * Integer.BYTES;
+        }
+        long n = 0;
+        if (ALFA != null) {
+            for (byte[] sec : ALFA) {
+                if (sec != null) {
+                    n += sec.length;
+                }
+            }
+        }
+        return n;
     }
 
     public static String stats() {
