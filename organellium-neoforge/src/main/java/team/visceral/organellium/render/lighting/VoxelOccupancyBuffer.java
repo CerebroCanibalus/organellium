@@ -1445,6 +1445,12 @@ public final class VoxelOccupancyBuffer {
      * {@link #reiniciarMundo} y lo consume {@link #tick} una sola vez.
      */
     private static boolean rebuildCompleto;
+    /**
+     * [DELTA] S1-diag (2026-12-16): cuantas peticiones de chunk se han publicado. Con caja 16 vuelven
+     * TODAS ausentes (medido: 195/195) y sin ver el origen y la coordenada pedida no se sabe si el
+     * defecto es el origen de la caja, la coordenada o el mundo. Se publican las primeras. (o_-)
+     */
+    public static int diagPedidos;
 
     public static String stats() {
         return "ssbo grilla: origen=(" + originSx + "," + originSy + "," + originSz + ")"

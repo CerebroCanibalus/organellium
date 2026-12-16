@@ -378,6 +378,14 @@ public final class VoxelOccupancy {
         // chunk pero si lo espera cuando esta generandose, y eso se paga en el hilo de render (el
         // pico de 40 ms del A/B corto cayo en la ventana en la que el mundo generaba). (x_x)
         LevelChunk chunk = ChunksCargados.de(level, sx, sz, 0);
+        // [DELTA] S1-diag (2026-12-16): las primeras peticiones, con el origen de la caja delante.
+        if (VoxelOccupancyBuffer.diagPedidos < 8 && VoxelOccupancyBuffer.originSx() != Integer.MIN_VALUE) {
+            VoxelOccupancyBuffer.diagPedidos++;
+            net.vulkanmod.Initializer.LOGGER.info(
+                    "[grilla] pedido seccion=({},{},{}) origen=({},{},{}) chunk={}",
+                    sx, sy, sz, VoxelOccupancyBuffer.originSx(), VoxelOccupancyBuffer.originSy(),
+                    VoxelOccupancyBuffer.originSz(), chunk != null);
+        }
         if (chunk == null) {
             return null;
         }
