@@ -4283,6 +4283,15 @@ public static final int ATLAS_H_TOTAL = ATLAS_H;
 
     /** [DELTA] T3-m: true = la sonda lee el CAMPO HORNEADO (`fieldA`) en vez del albedo. (o_-) */
     private static boolean albedoProbeCampo;
+    /**
+     * [DELTA] S1-diagnostico (2026-12-16): la sonda alterna A (horneado) y B (compuesto) en cada
+     * ciclo, para ver en la MISMA corrida cual de los dos tiene luz en el texel. Con A identico
+     * entre cajas y B a cero, el defecto esta en quien escribe B; con los dos iguales, en la
+     * muestra del vertice. (o_-)
+     */
+    private static boolean sondaLeeCompuesto;
+    /** Que imagen se leyo en el ciclo que esta en vuelo (la etiqueta de la linea). */
+    private static boolean sondaUltimaCompuesto;
 
     // ---- [DELTA] (2026-11-19, T2-A2) LA SONDA DE UN BLOQUE FIJO: EL INSTRUMENTO DE G3 ----
     //
@@ -4402,7 +4411,9 @@ public static final int ATLAS_H_TOTAL = ATLAS_H;
             if (sonda == null) {
                 return;
             }
-            VulkanImage imgSonda = albedoProbeCampo ? image : albedoImage;
+            VulkanImage imgSonda = albedoProbeCampo
+                    ? (sondaLeeCompuesto ? composite : image) : albedoImage;
+            sondaUltimaCompuesto = sondaLeeCompuesto;
             VulkanImage.transitionLayout(stack, cb, imgSonda, 0,
                     imgSonda.getCurrentLayout(), VK_IMAGE_LAYOUT_GENERAL,
                     VK_PIPELINE_STAGE_ALL_COMMANDS_BIT,
@@ -4421,9 +4432,10 @@ public static final int ATLAS_H_TOTAL = ATLAS_H;
             sonda.bind(cb);
             sonda.pushConstants(cb, READBACK_PUSH);
             sonda.bindResources(cb,
-                    new ComputePipeline.StorageImageResource(
-                            albedoProbeCampo ? image.getImageView() : albedoImage.getImageView()),
+                    new ComputePipeline.StorageImageResource(imgSonda.getImageView()),
                     new ComputePipeline.BufferResource(albedoProbeBuffer.getId(), 0, VK_WHOLE_SIZE));
+            // El siguiente ciclo lee la otra imagen.
+            sondaLeeCompuesto = !sondaLeeCompuesto;
             sonda.dispatch(cb, TEXELS / 64, 1, 1);
             VkBufferMemoryBarrier.Buffer outBarrier = VkBufferMemoryBarrier.calloc(1, stack);
             fillBarrier(outBarrier.get(0), albedoProbeBuffer.getId(), 0L, VK_WHOLE_SIZE,
@@ -4501,13 +4513,14 @@ public static final int ATLAS_H_TOTAL = ATLAS_H;
                 }
             }
         }
-        Initializer.LOGGER.info("[sonda fija] n={} ({},{},{}) slot={} texel=({},{}) v=0x{} nivel={} "
+        Initializer.LOGGER.info("[sonda fija] imagen={} n={} ({},{},{}) slot={} texel=({},{}) v=0x{} nivel={} "
                         + "luma={} fade={} autoridad={} salto={} maxSalto={} cambios={} maxTileLuma={} nivelDelMax={} "
                         // [DELTA] LUMINA (2026-11-30): LA REJILLA, EN LA MISMA LINEA. `grilla=self/abajo` es
                         // lo que la CPU cree del staging (0..3: 0 aire, 3 cubo lleno). Separa "el atlas
                         // pinta luz y el staging dice AIRE" (dato podrido) de "el staging dice piedra y el
                         // atlas pinta luz igual" (ley del horneado). Sin esto, el fantasma no tiene bando.
                         + "grilla={}/{}",
+                sondaUltimaCompuesto ? "B(compuesto)" : "A(horneado)",
                 sondaFijaN, sondaFijaX, sondaFijaY, sondaFijaZ, slot, texelX, texelY,
                 Integer.toHexString(v), a * 15 / 255,
                 String.format(java.util.Locale.ROOT, "%.5f", luma),
