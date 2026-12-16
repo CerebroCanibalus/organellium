@@ -4513,13 +4513,45 @@ public static final int ATLAS_H_TOTAL = ATLAS_H;
                 }
             }
         }
+        // [DELTA] (2026-12-16) **EL CENSO DEL ATLAS ENTERO.** El readback ya trae TODOS los texeles al
+        // host, pero hasta hoy solo se publicaba uno: con eso no se puede distinguir "el atlas es
+        // legible y el vertice lee otra cosa" de "la residencia deja paginas sin atar y casi todo se
+        // lee a cero". Se cuenta, con el MISMO camino del layout que el shader (`tileX`/`tileY`):
+        // `dato` = algun texel no nulo, `alfa` = algun texel con cobertura. Se compara con
+        // `tilesValidos` del log: si el censo es mucho menor, el atlas no es legible entero. (o_-)
+        int tilesConDato = 0;
+        int tilesConAlfa = 0;
+        for (int sl = 0; sl < SLOTS; sl++) {
+            int tx = tileX(sl);
+            int ty = tileY(sl);
+            boolean dato = false;
+            boolean alfa = false;
+            for (int yy = 0; yy < TILE_H; yy++) {
+                int fila = (ty * TILE_H + yy) * ATLAS_W + tx * TILE_W;
+                for (int xx = 0; xx < TILE_W; xx++) {
+                    int vv = ints.get(fila + xx);
+                    if (vv != 0) {
+                        dato = true;
+                    }
+                    if ((vv >>> 24) != 0) {
+                        alfa = true;
+                    }
+                }
+            }
+            if (dato) {
+                tilesConDato++;
+            }
+            if (alfa) {
+                tilesConAlfa++;
+            }
+        }
         Initializer.LOGGER.info("[sonda fija] imagen={} n={} ({},{},{}) slot={} texel=({},{}) v=0x{} nivel={} "
                         + "luma={} fade={} autoridad={} salto={} maxSalto={} cambios={} maxTileLuma={} nivelDelMax={} "
                         // [DELTA] LUMINA (2026-11-30): LA REJILLA, EN LA MISMA LINEA. `grilla=self/abajo` es
                         // lo que la CPU cree del staging (0..3: 0 aire, 3 cubo lleno). Separa "el atlas
                         // pinta luz y el staging dice AIRE" (dato podrido) de "el staging dice piedra y el
                         // atlas pinta luz igual" (ley del horneado). Sin esto, el fantasma no tiene bando.
-                        + "grilla={}/{}",
+                        + "grilla={}/{} atlasCenso={}/{} de {}",
                 sondaUltimaCompuesto ? "B(compuesto)" : "A(horneado)",
                 sondaFijaN, sondaFijaX, sondaFijaY, sondaFijaZ, slot, texelX, texelY,
                 Integer.toHexString(v), a * 15 / 255,
@@ -4530,7 +4562,8 @@ public static final int ATLAS_H_TOTAL = ATLAS_H;
                 String.format(java.util.Locale.ROOT, "%.5f", sondaMaxSalto), sondaCambios,
                 String.format(java.util.Locale.ROOT, "%.5f", maxLuma255 / 255.0f), maxNivel,
                 VoxelOccupancyBuffer.opacidadRel(sondaFijaX, sondaFijaY, sondaFijaZ),
-                VoxelOccupancyBuffer.opacidadRel(sondaFijaX, sondaFijaY - 1, sondaFijaZ));
+                VoxelOccupancyBuffer.opacidadRel(sondaFijaX, sondaFijaY - 1, sondaFijaZ),
+                tilesConDato, tilesConAlfa, SLOTS);
     }
 
     /**
