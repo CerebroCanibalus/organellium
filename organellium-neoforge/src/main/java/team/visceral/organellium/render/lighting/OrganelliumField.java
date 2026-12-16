@@ -3747,6 +3747,16 @@ public static final int ATLAS_H_TOTAL = ATLAS_H;
                 // sola en cuanto la miras (el barrido de rescate la devuelve a la cola). (o_-)
                 if (!valeHornearAhora(wx, wy, wz)) {
                     omitidasVista++;
+                    // [DELTA] S1-quinquies (2026-12-15): fuera de vista y con tile VALIDO => se
+                    // suelta su pagina. `diferir` hace las dos cosas con la bandera puesta:
+                    // anota la seccion (que es su camino de vuelta: al girar se re-encola) y,
+                    // como el tile esta horneado, lo marca BAKED=false y devuelve la pagina.
+                    // El tope (512) acota el retorno: la lista diferida no se desborda y girar
+                    // no dispara una tormenta de horneado. Fuera de vista manda vanilla: no hay
+                    // cambio visible (lo documenta el bloque de arriba).
+                    if (SOLTAR_ATRAS && BAKED[slot] && deferredCount < 512) {
+                        diferir(wx, wy, wz);
+                    }
                     continue;
                 }
                 encolarDirecto(wx, wy, wz);
