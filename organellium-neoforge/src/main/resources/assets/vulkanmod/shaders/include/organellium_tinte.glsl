@@ -65,6 +65,15 @@ const uint ORG_TINTES[16] = uint[16](
         0x999999u, 0x4C7F99u, 0x7F3FB2u, 0x334CB2u, 0x664C33u, 0x667F33u, 0x993333u, 0x191919u);
 
 /**
+ * [DELTA] (2026-12-17) **CUANTO SATURA EL FILTRO.** El tono normalizado (`v/m`, el canal dominante a
+ * 1) se eleva a este exponente. POR QUE: el General reporto el tinte "demasiado tenue" - con el tono
+ * crudo un azul deja pasar 0,29 de rojo y 0,43 de verde, que sobre una antorcha naranja casi se lee
+ * como blanco. Con 1,6 el azul queda en 0,14 / 0,25 / 1: mismo brillo en el canal dominante, el resto
+ * filtrado de verdad. 1,0 = identidad (el tono crudo, el comportamiento anterior). (o_-)
+ */
+const float ORG_TINTE_SATURACION = 1.6;
+
+/**
  * El TINTE de UN bloque (1,1,1 = neutro). Lee el alfa de su texel en el MISMO atlas que el campo.
  *
  * <p>Sin preguntar por `tileValido`: si el tile no esta subido el alfa es 0 y no tine. Un dato que
@@ -92,7 +101,8 @@ vec3 orgTinteDeBloque(ivec3 blk, ivec3 org) {
     uint c = ORG_TINTES[a.r - ORG_ALFA_TINTE_BASE];
     vec3 v = vec3(float((c >> 16u) & 255u), float((c >> 8u) & 255u), float(c & 255u));
     float m = max(v.r, max(v.g, v.b));
-    return (m > 0.0) ? (v / m) : vec3(1.0);
+    // [DELTA] (2026-12-17) el exponente de saturacion (ver `ORG_TINTE_SATURACION`). (o_-)
+    return (m > 0.0) ? pow(v / m, vec3(ORG_TINTE_SATURACION)) : vec3(1.0);
 }
 
 /**
