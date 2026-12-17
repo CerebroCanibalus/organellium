@@ -521,7 +521,12 @@ public final class VoxelOccupancy {
         if (state.getBlock() instanceof net.minecraft.world.level.block.EntityBlock) {
             double v = Math.max(volumenDeForma(state.getOcclusionShape(level, POS)),
                     volumenDeForma(state.getCollisionShape(level, POS)));
-            return codigoPorVolumen(v);
+            // [DELTA] (2026-12-17) **UN OBJETO SOLIDO CON ENTIDAD BLOQUEA, NO SOLO ATENUA.** El
+            // General lo pidio con nombre propio: un cofre es un solido CERRADO (no se ve la luz a
+            // traves de el), asi que por encima de medio bloque se trata como OPACO. Lo fino
+            // (senal, atril, palanca) sigue por volumen y no tapa. Sin cache: la forma depende del
+            // mundo y de la posicion (ver arriba). (o_-)
+            return v >= 0.5 ? OPACO : codigoPorVolumen(v);
         }
         Integer cacheado = CODIGOS.get(state);
         if (cacheado != null) {
