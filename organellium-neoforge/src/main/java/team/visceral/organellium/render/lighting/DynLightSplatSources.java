@@ -108,6 +108,30 @@ public final class DynLightSplatSources {
     }
 
     /**
+     * [DELTA] (2026-12-16) La fuente `i` tal como se subio: posicion de MUNDO y nivel de vanilla.
+     *
+     * <p>Lo usa la mascara del splat para marcar solo las secciones al alcance cuando una fuente se
+     * MUEVE (antes se marcaban las ocho mil). Devuelve false si la ranura esta inerte o fuera del
+     * conteo de este frame (el staging conserva valores viejos mas alla de `n`). (o_-)</p>
+     */
+    public static boolean fuente(int i, int n, int[] out) {
+        if (i < 0 || i >= n || i >= MAX) {
+            return false;
+        }
+        int base = i * UINTS_PER_SOURCE;
+        int level = STAGING_I.get(base + 3) & 255;
+        int factor = (STAGING_I.get(base + 3) >>> 8) & 255;
+        if (level <= 0 || factor <= 0) {
+            return false;
+        }
+        out[0] = STAGING_I.get(base);
+        out[1] = STAGING_I.get(base + 1);
+        out[2] = STAGING_I.get(base + 2);
+        out[3] = level;
+        return true;
+    }
+
+    /**
      * Llena el staging con las fuentes de este frame (convertidas a MUNDO) y lo sube a la GPU.
      *
      * @param camX la posicion de la camara en el mundo: las fuentes llegan RELATIVAS a la camara

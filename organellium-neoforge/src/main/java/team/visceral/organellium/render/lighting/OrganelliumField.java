@@ -388,6 +388,74 @@ public final class OrganelliumField {
         }
     }
 
+    // [DELTA] (2026-12-16) LAS FUENTES DINAMICAS DE LA ULTIMA COMPOSICION (x,y,z,nivel por fuente):
+    // al MOVERSE una fuente se marcan solo las secciones a su alcance (y las de su posicion vieja),
+    // no las ocho mil. `fuentesMarcadas` es la telemetria de cuantas se marcan asi.
+    private static int[] fuentesUltimas = new int[0];
+    private static long fuentesMarcadas;
+
+    /** Las fuentes de este frame, aplanadas (x,y,z,nivel por fuente). (o_-) */
+    private static int[] fuentesActuales() {
+        int n = Math.min(team.visceral.organellium.render.chunk.DynLightSource.splatCount(),
+                DynLightSplatSources.MAX);
+        int[] out = new int[n * 4];
+        int[] uno = new int[4];
+        int m = 0;
+        for (int i = 0; i < n; i++) {
+            if (!DynLightSplatSources.fuente(i, n, uno)) {
+                continue;
+            }
+            out[m * 4] = uno[0];
+            out[m * 4 + 1] = uno[1];
+            out[m * 4 + 2] = uno[2];
+            out[m * 4 + 3] = uno[3];
+            m++;
+        }
+        if (m == n) {
+            return out;
+        }
+        int[] recorte = new int[m * 4];
+        System.arraycopy(out, 0, recorte, 0, m * 4);
+        return recorte;
+    }
+
+    /**
+     * Marca las secciones al alcance de cada fuente de `lista` (x,y,z,nivel por fuente).
+     *
+     * <p>El alcance de la ley es `nivel` bloques ({@code i255 = (nivel-d)*255/nivel}) mas una
+     * seccion de interpolacion (el vertice lee 8 corners a +-1 bloque). Con nivel &lt;= 15 eso es
+     * siempre r = 1: un cubo de 27 secciones por fuente, frente a las 8.000 de la mascara completa.
+     * (o_-)</p>
+     */
+    private static void marcarAlcanceFuentes(int[] lista) {
+        int ox = VoxelOccupancyBuffer.originSx();
+        int oy = VoxelOccupancyBuffer.originSy();
+        int oz = VoxelOccupancyBuffer.originSz();
+        if (ox == Integer.MIN_VALUE) {
+            return;
+        }
+        for (int i = 0; i + 3 < lista.length; i += 4) {
+            int sx = lista[i] >> 4;
+            int sy = lista[i + 1] >> 4;
+            int sz = lista[i + 2] >> 4;
+            int r = (lista[i + 3] + 16) / 16;
+            int x0 = Math.max(ox, sx - r);
+            int x1 = Math.min(ox + BOX_X - 1, sx + r);
+            int y0 = Math.max(oy, sy - r);
+            int y1 = Math.min(oy + BOX_Y - 1, sy + r);
+            int z0 = Math.max(oz, sz - r);
+            int z1 = Math.min(oz + BOX_Z - 1, sz + r);
+            for (int bx = x0; bx <= x1; bx++) {
+                for (int by = y0; by <= y1; by++) {
+                    for (int bz = z0; bz <= z1; bz++) {
+                        marcarMascara(VoxelOccupancyBuffer.ringSlot(bx, by, bz));
+                        fuentesMarcadas++;
+                    }
+                }
+            }
+        }
+    }
+
     /** Todas las secciones: cuando cambia algo de la caja entera. (o_-) */
     private static void mascaraCompleta() {
         java.util.Arrays.fill(SPLAT_MASK, -1);
@@ -2684,11 +2752,15 @@ public static final int ATLAS_H_TOTAL = ATLAS_H;
                 // sombras y el difuminado iban a saltos (cada vez que otra puerta llenaba la mascara).
                 // La FIRMA si distingue el movimiento: se compara antes de decidir. (x_x)
                 int firmaActual = (dynSources == 0) ? lastSplatFirma : DynLightSplatSources.firma();
+                int[] fuentesAhora = fuentesActuales();
                 if (dynSources != lastSplatSources) {
                     mascaraCompleta(0);
                 } else if (firmaActual != lastSplatFirma) {
-                    // La fuente se MOVIO (o cambio de intensidad/color): su radio entero a recomponer.
-                    mascaraCompleta(8);
+                    // La fuente se MOVIO (o cambio de intensidad/color): antes se marcaban las ocho
+                    // mil secciones enteras. Ahora, SOLO las secciones al alcance de su posicion
+                    // NUEVA y de la VIEJA (la vieja hay que borrarla). [DELTA] 2026-12-16 (o_-)
+                    marcarAlcanceFuentes(fuentesUltimas);
+                    marcarAlcanceFuentes(fuentesAhora);
                 } else if (sombrasCambiaron) {
                     // Los proyectores de sombra se movieron: el atlas de sombra cambio y el splat lo lee.
                     mascaraCompleta(9);
@@ -2712,6 +2784,7 @@ public static final int ATLAS_H_TOTAL = ATLAS_H;
                     mascaraCompleta(7);
                 }
                 lastSplatFirma = firmaActual;
+                fuentesUltimas = fuentesAhora;
                 lastSombraCount = sombraCount;
                 lastSombraSlots = sombraSlots;
                 // [DELTA] LUMINA PERF (2026-12-01): la marca que separa el tramite del compute.
