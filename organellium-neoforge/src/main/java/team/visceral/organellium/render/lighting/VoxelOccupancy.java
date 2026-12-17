@@ -459,15 +459,6 @@ public final class VoxelOccupancy {
         if (state.isAir()) {
             return NADA;
         }
-        // [DELTA] (2026-12-17) TEMPORAL DE DIAGNOSTICO: el cofre.
-        if (state.is(net.minecraft.world.level.block.Blocks.CHEST)) {
-            net.vulkanmod.Initializer.LOGGER.info(
-                    "[codigo] chest pos={},{},{} canOcclude={} entidad={} volOcl={} volCol={}",
-                    x, y, z, state.canOcclude(),
-                    state.getBlock() instanceof net.minecraft.world.level.block.EntityBlock,
-                    volumenDeForma(state.getOcclusionShape(level, new BlockPos.MutableBlockPos(x, y, z))),
-                    volumenDeForma(state.getCollisionShape(level, new BlockPos.MutableBlockPos(x, y, z))));
-        }
         // [DELTA] (2026-11-15) EL AGUA ATENUA: ES FINA, NO INVISIBLE.
         //
         // MEDIDO en el codigo (2026-11-15): `WaterBlock` se registra con `noCollission()`, que pone
@@ -508,21 +499,12 @@ public final class VoxelOccupancy {
         // El mismo primer filtro de antes: vidrio, hojas y plantas no son oclusores.
         POS.set(x, y, z);
         if (!state.canOcclude()) {
-            // [DELTA] (2026-12-17) **UN BLOQUE CON ENTIDAD Y COLISION LLENA SI TAPA LA LUZ.**
-            //
-            // POR QUE: el cofre llama a `noOcclusion()` => `canOcclude` false => NADA, y la luz lo
-            // cruzaba ENTERO aunque te tape la vista (el General lo reporto). Un bloque con block
-            // entity es un OBJETO solido, no un material atravesable: se lee su forma de COLISION
-            // (el cofre es un cubo; la senal, fina, sigue sin tapar). Las hojas, el vidrio, el agua y
-            // las plantas NO tienen entidad: no cambian. MEDIDO con la sonda de ocupacion, que es
-            // lo que desmintio las dos versiones anteriores: (cofre)=0 antes, =3 despues. (o_-)
+            // [DELTA] (2026-12-17) **UN BLOQUE CON ENTIDAD TAPA POR SU COLISION, SIN CACHE.**
+            // La forma de colision DEPENDE DEL MUNDO Y DE LA POSICION: en un chunk sin cargar sale
+            // vacia. MEDIDO con el diagnostico: el primer cofre barrido en un chunk sin cargar daba
+            // volumen 1,6e-4 y ese 0 se cacheaba por ESTADO, envenenando a TODOS los cofres. (x_x)
             if (state.getBlock() instanceof net.minecraft.world.level.block.EntityBlock) {
-                Integer c = CODIGOS.get(state);
-                if (c == null) {
-                    c = codigoPorVolumen(volumenDeForma(state.getCollisionShape(level, POS)));
-                    CODIGOS.put(state, c);
-                }
-                return c;
+                return codigoPorVolumen(volumenDeForma(state.getCollisionShape(level, POS)));
             }
             return NADA;
         }
@@ -530,6 +512,16 @@ public final class VoxelOccupancy {
         // en el propio BlockState. Es el caso del 95 % del terreno y no llega a tocar la forma.
         if (state.isSolidRender(level, POS)) {
             return OPACO;
+        }
+        // [DELTA] (2026-12-17) **UN BLOQUE CON ENTIDAD Y FORMA DE OCLUSION VACIA TAPA POR SU
+        // COLISION.** El cofre tiene `canOcclude` TRUE pero su forma de OCLUSION es vacia => caia en
+        // NADA y la luz lo cruzaba ENTERO aunque te tape la vista (el General lo reporto). Se toma el
+        // MAYOR de las dos formas y NO se cachea (razon arriba). Las hojas, el vidrio, el agua y las
+        // plantas no tienen entidad: no cambian. (o_-)
+        if (state.getBlock() instanceof net.minecraft.world.level.block.EntityBlock) {
+            double v = Math.max(volumenDeForma(state.getOcclusionShape(level, POS)),
+                    volumenDeForma(state.getCollisionShape(level, POS)));
+            return codigoPorVolumen(v);
         }
         Integer cacheado = CODIGOS.get(state);
         if (cacheado != null) {
