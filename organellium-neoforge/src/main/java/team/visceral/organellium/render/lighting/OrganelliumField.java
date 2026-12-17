@@ -2927,7 +2927,7 @@ public static final int ATLAS_H_TOTAL = ATLAS_H;
                                 + "grillaRefrescos={} grillaCambios={} "
                                 + "grillaBuilds={} grillaEvic={} grillaBudget={} sinCertificado={} grillaFaltan={} "
                                 + "coalescidos={} neutros={} vuelcos={} descartados={} "
-                                + "splats={} dormidos={} splatSecciones={}/" + SLOTS + " splatTrabajo={} blurTiles={}"
+                                + "splats={} dormidos={} splatSecciones={}/" + SLOTS + " splatTrabajo={} marcasFuente={} fuentesN=" + team.visceral.organellium.render.chunk.DynLightSource.splatCount() + " blurTiles={}"
                                 + " reboteRestante={} mascaraCompleta[{}] "
                                 + "atlasEntero={} transiciones[hechas={} evitadas={}] sombrasVacias={} albedo={} cache={} bricks={} gi={} "
                                 + "horneadoMax={}@{}ms horneadoVentana={} presupuesto={}ms tarjeta={}ms/s "
@@ -2953,7 +2953,7 @@ public static final int ATLAS_H_TOTAL = ATLAS_H;
                         VoxelOccupancy.budgetEfectivo(), VoxelOccupancyBuffer.certificadosSinDato(),
                         VoxelOccupancyBuffer.faltantes(),
                         coalescidos, neutros, vuelcos, descartados,
-                        splats, splatsSaltados, splatBits, splatTrabajo, listaSuciosCount, OrganelliumFarField.restantes(),
+                        splats, splatsSaltados, splatBits, splatTrabajo, fuentesMarcadas, listaSuciosCount, OrganelliumFarField.restantes(),
                         motivosMascara(),
                         campoListo(), transicionesHechas, transicionesEvitadas, sombrasVacias, SectionAlbedo.stats()
                                 + " tinteVistos(" + SectionEmitters.tinteVistos() + ")",
