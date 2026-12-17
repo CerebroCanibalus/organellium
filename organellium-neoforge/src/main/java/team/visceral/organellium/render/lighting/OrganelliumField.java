@@ -3364,6 +3364,17 @@ public static final int ATLAS_H_TOTAL = ATLAS_H;
                 // (3) EL CAMPO: la seccion cambiada y su halo. `markDirtyAroundWorld` los empuja del
                 // mas lejos al mas cerca => la seccion cambiada se hornea PRIMERO (en este frame).
                 markDirtyAroundWorld(sx, sy, sz);
+                // [DELTA] (2026-12-17) LO TRANSLUCIDO SE LEE MAS LEJOS DE LO QUE SE HORNEA. El tinte
+                // del vidrio viaja por el rayo hasta donde llega el emisor (~15 bloques): una seccion
+                // a 2 de distancia cuya luz lo cruza conserva el tinte VIEJO hasta que algo la
+                // re-hornee (el "tarda mucho en actualizar" del General). Radio 2 = 5x5x5 entra
+                // todas las que pueden ver el rayo, y solo se paga en cambios de vidrio. (o_-)
+                net.minecraft.world.level.block.state.BlockState cambiado =
+                        level.getBlockState(new net.minecraft.core.BlockPos(x, y, z));
+                if (VoxelOccupancy.indiceDeTinte(cambiado) >= 0
+                        || cambiado.getBlock() instanceof net.minecraft.world.level.block.HalfTransparentBlock) {
+                    markDirtyAroundWorld(sx, sy, sz, 2);
+                }
                 changesInstant++;
                 changeFrame = frame;
                 changeSecX = sx;
@@ -3409,6 +3420,21 @@ public static final int ATLAS_H_TOTAL = ATLAS_H;
      * presupuesto por frame son 8).
      */
     public static void markDirtyAroundWorld(int wx, int wy, int wz) {
+        markDirtyAroundWorld(wx, wy, wz, halo());
+    }
+
+    /**
+     * [DELTA] (2026-12-17) EL MISMO HALO CON RADIO EXPLICITO, para cambios que se LEEN MAS LEJOS DE
+     * LO QUE HORNEA.
+     *
+     * <p>POR QUE: el tinte del cristal se aplica al HORNEAR, y el rayo de una seccion lee el color de
+     * las celdas de vidrio que cruza hasta donde llega el emisor (~15 bloques). Un cambio de vidrio
+     * refresca su seccion y el halo de horneado, pero una seccion a 2 de distancia cuya luz cruza ese
+     * vidrio se queda con el tinte VIEJO hasta que algo la re-hornee (el "tarda mucho en
+     * actualizar" del General). Con radio 2 (5x5x5) entran todas las secciones que pueden ver el
+     * rayo. Solo se paga en cambios de vidrio, que son raros. (o_-)
+     */
+    public static void markDirtyAroundWorld(int wx, int wy, int wz, int nb) {
         // [DELTA] P7 (2026-10-20): EL MUNDO CAMBIO (los emisores o la geometria). El far tier depende
         // de esto => su gather se recalcula. Sin esta seÃ±al, el far tier se recalculaba en cada
         // horneado (frame a frame) para obtener el mismo resultado.
@@ -3419,7 +3445,6 @@ public static final int ATLAS_H_TOTAL = ATLAS_H;
         if (ox == Integer.MIN_VALUE) {
             return;                       // la caja todavia no existe
         }
-        int nb = halo();
         // [DELTA] 2026-10-19: una CORTEZA por iteracion (de lejos a cerca). La distancia es la de
         // CHEBYSHEV (la de las secciones: el halo son anillos de secciones, no una esfera).
         for (int shell = nb; shell >= 0; shell--) {

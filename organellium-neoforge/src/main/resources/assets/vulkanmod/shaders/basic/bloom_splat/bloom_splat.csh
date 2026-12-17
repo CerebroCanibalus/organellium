@@ -161,11 +161,20 @@ void main() {
         // arriba para que un bloque pegado a la camara no se coma la pantalla. (x_x)
         float prof = max(clip.w, 0.5);
         // [DELTA] S5-V3 (2026-11-23) **LA OCLUSION: si la geometria esta DELANTE del emisor, este
-        // texel no recibe su halo.** El margen crece con la distancia y no baja de 0,75 bloques: el
-        // emisor viaja en el CENTRO del bloque, asi que su propia cara visible esta ~0,5 bloques por
-        // delante y un margen menor se comeria el halo de la lava al acercarse. (⌒‿⌒)
-        if (pc.prof.z > 0.5 && prof > dEscena + max(0.75, 0.05 * prof)) {
-            continue;
+        // texel no recibe su halo.**
+        // [DELTA] (2026-12-17) **EL BORDE ES SUAVE, NO UN CORTE.** Un escalon en la silueta del
+        // bloque se lee como "el bloom atraviesa" o como un borde duro; una rampa dice lo que pasa
+        // de verdad (el oclusor tapa una PARTE del halo). Dos tramos con su razon:
+        //   1 hasta 0,75 bloques por delante: el emisor viaja en el CENTRO de su bloque y la lava es
+        //     solida EMISIVA - su propia cara no puede apagar su halo.
+        //   0 a los 2 bloques: ahi la geometria tapa la linea de vista de sobra.
+        // Entre medias el peso baja lineal: el halo se ve a medias en vez de desaparecer en seco.
+        float oclus = 1.0;
+        if (pc.prof.z > 0.5) {
+            oclus = clamp((dEscena + 2.0 - prof) / 1.25, 0.0, 1.0);
+            if (oclus <= 0.0) {
+                continue;
+            }
         }
         float txPorBloque = pc.projY * 0.5 * pc.tam.y / prof;
         float r = clamp((pc.radio + pc.radioNivel * level) * txPorBloque, 2.0, 160.0);
@@ -221,7 +230,7 @@ void main() {
         // colores distintos sale GRIS. Es exactamente la landmine 144 ("ambar+azul+rojo = GRIS") otra
         // vez, esta vez en el bloom: en la foto del General los halos salian grises sin fuente gris
         // ninguna. Ahora se elige por ENERGIA escalar y el color viaja ENTERO. (x_x)
-        float energia = w * (level / 15.0) * vis;
+        float energia = w * (level / 15.0) * vis * oclus;
         if (energia > mejor) {
             mejor = energia;
             acc = c * energia;

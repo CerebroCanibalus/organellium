@@ -497,12 +497,27 @@ public final class VoxelOccupancy {
             }
         }
         // El mismo primer filtro de antes: vidrio, hojas y plantas no son oclusores.
+        POS.set(x, y, z);
         if (!state.canOcclude()) {
+            // [DELTA] (2026-12-17) **UN BLOQUE CON ENTIDAD Y COLISION LLENA SI TAPA LA LUZ.**
+            //
+            // POR QUE: `noOcclusion()` (cofre, barril, horno de mesa...) los dejaba en NADA y la luz
+            // los cruzaba ENTEROS aunque te tapen la vista - el General lo reporto con los cofres.
+            // Un bloque con block entity es un OBJETO solido, no un material atravesable; su volumen
+            // se lee de la forma de COLISION (el cofre es un cubo, la senal es fina y no tapa). Las
+            // hojas, el vidrio, el agua y las plantas NO tienen entidad: siguen en NADA. (o_-)
+            if (state.getBlock() instanceof net.minecraft.world.level.block.EntityBlock) {
+                Integer c = CODIGOS.get(state);
+                if (c == null) {
+                    c = codigoPorVolumen(volumenDeForma(state.getCollisionShape(level, POS)));
+                    CODIGOS.put(state, c);
+                }
+                return c;
+            }
             return NADA;
         }
         // Cubo lleno: la respuesta de vanilla (`isSolidRender` = canOcclude + forma llena), cacheada
         // en el propio BlockState. Es el caso del 95 % del terreno y no llega a tocar la forma.
-        POS.set(x, y, z);
         if (state.isSolidRender(level, POS)) {
             return OPACO;
         }
