@@ -160,21 +160,11 @@ void main() {
         // 2 unidades de ndc). Se acota por abajo para que una fuente lejana no desaparezca y por
         // arriba para que un bloque pegado a la camara no se coma la pantalla. (x_x)
         float prof = max(clip.w, 0.5);
-        // [DELTA] (2026-12-17) **EL MARGEN ES EL DEL BLOQUE DEL EMISOR Y EL DE LA HUELLA, NO UN 5 % DE
-        // LA DISTANCIA.** Antes: `max(0.75, 0.05 * prof)` - a 40 bloques eso son 2 bloques de
-        // tolerancia, asi que un cofre, un slab o una escalera a medio bloque delante del emisor NO
-        // lo tapaban nunca (reportado: "ciertos bloques no lo tapan aunque esten totalmente
-        // cubiertos"). Dos cantidades, cada una con su razon:
-        //   - 0,5: el emisor viaja en el CENTRO de su bloque, asi que su propia cara visible esta a
-        //     medio bloque. Solo lo que este MAS delante que eso es un oclusor (y asi la lava, que es
-        //     solida y emisiva, conserva su halo).
-        //   - la HUELLA de un texel del bloom a esa distancia (`prof / (projY*0.5*tam.y)` bloques):
-        //     por debajo de eso el muestreo no puede resolver el oclusor y culear daria moteado.
-        // La oclusion sigue siendo POR TEXEL: un bloque que tapa la mitad del halo corta solo esa
-        // mitad. (o_-)
-        float huella = prof / max(pc.projY * 0.5 * pc.tam.y, 1.0);
-        float margen = max(0.5, huella);
-        if (pc.prof.z > 0.5 && prof > dEscena + margen) {
+        // [DELTA] S5-V3 (2026-11-23) **LA OCLUSION: si la geometria esta DELANTE del emisor, este
+        // texel no recibe su halo.** El margen crece con la distancia y no baja de 0,75 bloques: el
+        // emisor viaja en el CENTRO del bloque, asi que su propia cara visible esta ~0,5 bloques por
+        // delante y un margen menor se comeria el halo de la lava al acercarse. (⌒‿⌒)
+        if (pc.prof.z > 0.5 && prof > dEscena + max(0.75, 0.05 * prof)) {
             continue;
         }
         float txPorBloque = pc.projY * 0.5 * pc.tam.y / prof;
