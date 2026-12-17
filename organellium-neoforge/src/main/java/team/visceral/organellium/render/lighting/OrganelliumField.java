@@ -378,6 +378,11 @@ public final class OrganelliumField {
     // el rebote sin asentar, las fuentes dinamicas, las secciones que llegan del cache o el movimiento
     // de caja- se manda TODO a 1: una seccion de menos es luz vieja en pantalla, y eso no se negocia.
     private static final int[] SPLAT_MASK = new int[MASK_INTS];
+
+    // [DELTA] (2026-12-16) EL TRABAJO ACUMULADO DEL SPLAT: secciones recompuestas sumadas en CADA
+    // corrida. La instantanea de la mascara no sirve para A/B (muestrea cuando cae el log); esto
+    // acumula lo que de verdad se hizo. (o_-)
+    private static long splatTrabajo;
     /** Bits puestos en la ultima composicion (telemetria: 256 = se recompuso todo). */
     private static int splatBits;
 
@@ -2759,8 +2764,14 @@ public static final int ATLAS_H_TOTAL = ATLAS_H;
                     // La fuente se MOVIO (o cambio de intensidad/color): antes se marcaban las ocho
                     // mil secciones enteras. Ahora, SOLO las secciones al alcance de su posicion
                     // NUEVA y de la VIEJA (la vieja hay que borrarla). [DELTA] 2026-12-16 (o_-)
-                    marcarAlcanceFuentes(fuentesUltimas);
-                    marcarAlcanceFuentes(fuentesAhora);
+                    if (FAR_APORTA || GI_ENABLED) {
+                        // El far tier y la GI escriben MAS ALLA del alcance del nucleo: recortar
+                        // dejaria luz vieja pegada en los tiles. Con ellos vivos, mascara completa.
+                        mascaraCompleta(8);
+                    } else {
+                        marcarAlcanceFuentes(fuentesUltimas);
+                        marcarAlcanceFuentes(fuentesAhora);
+                    }
                 } else if (sombrasCambiaron) {
                     // Los proyectores de sombra se movieron: el atlas de sombra cambio y el splat lo lee.
                     mascaraCompleta(9);
@@ -2916,7 +2927,7 @@ public static final int ATLAS_H_TOTAL = ATLAS_H;
                                 + "grillaRefrescos={} grillaCambios={} "
                                 + "grillaBuilds={} grillaEvic={} grillaBudget={} sinCertificado={} grillaFaltan={} "
                                 + "coalescidos={} neutros={} vuelcos={} descartados={} "
-                                + "splats={} dormidos={} splatSecciones={}/" + SLOTS + " blurTiles={}"
+                                + "splats={} dormidos={} splatSecciones={}/" + SLOTS + " splatTrabajo={} blurTiles={}"
                                 + " reboteRestante={} mascaraCompleta[{}] "
                                 + "atlasEntero={} transiciones[hechas={} evitadas={}] sombrasVacias={} albedo={} cache={} bricks={} gi={} "
                                 + "horneadoMax={}@{}ms horneadoVentana={} presupuesto={}ms tarjeta={}ms/s "
@@ -2942,7 +2953,7 @@ public static final int ATLAS_H_TOTAL = ATLAS_H;
                         VoxelOccupancy.budgetEfectivo(), VoxelOccupancyBuffer.certificadosSinDato(),
                         VoxelOccupancyBuffer.faltantes(),
                         coalescidos, neutros, vuelcos, descartados,
-                        splats, splatsSaltados, splatBits, listaSuciosCount, OrganelliumFarField.restantes(),
+                        splats, splatsSaltados, splatBits, splatTrabajo, listaSuciosCount, OrganelliumFarField.restantes(),
                         motivosMascara(),
                         campoListo(), transicionesHechas, transicionesEvitadas, sombrasVacias, SectionAlbedo.stats()
                                 + " tinteVistos(" + SectionEmitters.tinteVistos() + ")",
@@ -7574,6 +7585,7 @@ public static final int ATLAS_H_TOTAL = ATLAS_H;
         for (int m : SPLAT_MASK) {
             splatBits += Integer.bitCount(m);
         }
+        splatTrabajo += splatBits; // [DELTA] 2026-12-16: el trabajo acumulado, para el A/B (o_-)
         if (splatBits == 0) {
             splatsVacios++;
             return;
