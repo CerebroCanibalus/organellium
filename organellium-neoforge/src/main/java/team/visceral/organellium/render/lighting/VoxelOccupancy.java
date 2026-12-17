@@ -519,9 +519,12 @@ public final class VoxelOccupancy {
         // MAYOR de las dos formas y NO se cachea (razon arriba). Las hojas, el vidrio, el agua y las
         // plantas no tienen entidad: no cambian. (o_-)
         if (state.getBlock() instanceof net.minecraft.world.level.block.EntityBlock) {
-            double v = Math.max(volumenDeForma(state.getOcclusionShape(level, POS)),
-                    volumenDeForma(state.getCollisionShape(level, POS)));
-            return codigoPorVolumen(v);
+            double vo = volumenDeForma(state.getOcclusionShape(level, POS));
+            double vc = volumenDeForma(state.getCollisionShape(level, POS));
+            net.vulkanmod.Initializer.LOGGER.info(
+                    "[codigo] entidad {} pos={},{},{} vo={} vc={} solidRender={}",
+                    state.getBlock(), x, y, z, vo, vc, state.isSolidRender(level, POS));
+            return codigoPorVolumen(Math.max(vo, vc));
         }
         Integer cacheado = CODIGOS.get(state);
         if (cacheado != null) {
