@@ -499,6 +499,22 @@ public final class VoxelOccupancy {
         // El mismo primer filtro de antes: vidrio, hojas y plantas no son oclusores.
         POS.set(x, y, z);
         if (!state.canOcclude()) {
+            // [DELTA] (2026-12-17) **UN BLOQUE CON ENTIDAD Y COLISION LLENA SI TAPA LA LUZ.**
+            //
+            // POR QUE: el cofre llama a `noOcclusion()` => `canOcclude` false => NADA, y la luz lo
+            // cruzaba ENTERO aunque te tape la vista (el General lo reporto). Un bloque con block
+            // entity es un OBJETO solido, no un material atravesable: se lee su forma de COLISION
+            // (el cofre es un cubo; la senal, fina, sigue sin tapar). Las hojas, el vidrio, el agua y
+            // las plantas NO tienen entidad: no cambian. MEDIDO con la sonda de ocupacion, que es
+            // lo que desmintio las dos versiones anteriores: (cofre)=0 antes, =3 despues. (o_-)
+            if (state.getBlock() instanceof net.minecraft.world.level.block.EntityBlock) {
+                Integer c = CODIGOS.get(state);
+                if (c == null) {
+                    c = codigoPorVolumen(volumenDeForma(state.getCollisionShape(level, POS)));
+                    CODIGOS.put(state, c);
+                }
+                return c;
+            }
             return NADA;
         }
         // Cubo lleno: la respuesta de vanilla (`isSolidRender` = canOcclude + forma llena), cacheada
@@ -511,17 +527,6 @@ public final class VoxelOccupancy {
             return cacheado;
         }
         int codigo = codigoPorVolumen(volumenDeForma(state.getOcclusionShape(level, POS)));
-        // [DELTA] (2026-12-17) **UN BLOQUE CON ENTIDAD Y COLISION LLENA SI TAPA LA LUZ.**
-        //
-        // POR QUE: un cofre tiene `canOcclude` TRUE (no llama a noOcclusion) pero su FORMA DE OCLUSION
-        // es vacia => caia en NADA y la luz lo cruzaba entero aunque te tape la vista. MEDIDO con la
-        // sonda de ocupacion: el cofre daba 0 y el General lo reporto. Un bloque con block entity es
-        // un OBJETO solido, no un material atravesable: si su forma de oclusion no aporta, se lee la
-        // de COLISION (el cofre es un cubo; la senal, fina, sigue sin tapar). Las hojas, el vidrio,
-        // el agua y las plantas no tienen entidad y no cambian. (o_-)
-        if (codigo == NADA && state.getBlock() instanceof net.minecraft.world.level.block.EntityBlock) {
-            codigo = codigoPorVolumen(volumenDeForma(state.getCollisionShape(level, POS)));
-        }
         CODIGOS.put(state, codigo);
         return codigo;
     }
