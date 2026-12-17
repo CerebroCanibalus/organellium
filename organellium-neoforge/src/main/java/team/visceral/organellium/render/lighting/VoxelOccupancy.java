@@ -459,6 +459,15 @@ public final class VoxelOccupancy {
         if (state.isAir()) {
             return NADA;
         }
+        // [DELTA] (2026-12-17) TEMPORAL DE DIAGNOSTICO: el cofre.
+        if (state.is(net.minecraft.world.level.block.Blocks.CHEST)) {
+            net.vulkanmod.Initializer.LOGGER.info(
+                    "[codigo] chest pos={},{},{} canOcclude={} entidad={} volOcl={} volCol={}",
+                    x, y, z, state.canOcclude(),
+                    state.getBlock() instanceof net.minecraft.world.level.block.EntityBlock,
+                    volumenDeForma(state.getOcclusionShape(level, new BlockPos.MutableBlockPos(x, y, z))),
+                    volumenDeForma(state.getCollisionShape(level, new BlockPos.MutableBlockPos(x, y, z))));
+        }
         // [DELTA] (2026-11-15) EL AGUA ATENUA: ES FINA, NO INVISIBLE.
         //
         // MEDIDO en el codigo (2026-11-15): `WaterBlock` se registra con `noCollission()`, que pone
