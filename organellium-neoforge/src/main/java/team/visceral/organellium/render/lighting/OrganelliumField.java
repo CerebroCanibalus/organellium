@@ -2594,7 +2594,12 @@ public static final int ATLAS_H_TOTAL = ATLAS_H;
                         && (ahoraGather - lastGatherMs) < OrganelliumFarField.CADENCIA_MS) {
                     farCambio = false;
                 }
-                if (farCambio) {
+                // [DELTA] (2026-12-17) EL GATHER NO CORRE SI NO APORTA: con la cola apagada sus dos
+                // pesos valen 0 y el splat lo multiplica por cero. MEDIDO en el banco (`lava1`):
+                // k_far=0.0, gain=0.0, pedido=false y aun asi gathers=28 y `lejos`=1,2 ms de GPU en
+                // cada gather. El primero SI se hace: sus imagenes (gather y rebote) las enlaza el
+                // splat aunque pesen 0, y una imagen jamas escrita tiene contenido INDEFINIDO. (o_-)
+                if (farCambio && (FAR_APORTA || firstTime)) {
                     lastGatherMs = ahoraGather;
                     OrganelliumFarField.updateSource(cb, true);
                     lastFarVersion = worldVersion;
