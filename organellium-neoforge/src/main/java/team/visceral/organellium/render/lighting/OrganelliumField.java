@@ -1873,11 +1873,6 @@ public static final int ATLAS_H_TOTAL = ATLAS_H;
                     int slot = VoxelOccupancyBuffer.ringSlot(wx, wy, wz);
                     if (!EstadoSeccion.tieneOcupacion(slot, wx, wy, wz)) {
                         faltan++;
-                        // [DELTA] (2026-12-17) Y SE PIDE: el barrido la sirve ANTES que al resto
-                        // (ver `VoxelOccupancyBuffer.pedirBarrido`). Sin esto solo se CONTABA la
-                        // ceguera (`haloDesconocido`, 15.671 en una sesion) y la seccion se horneaba
-                        // con el halo leido como AIRE (el fantasma) o esperaba sin fin.
-                        VoxelOccupancyBuffer.pedirBarrido(wx, wy, wz);
                     }
                 }
             }
