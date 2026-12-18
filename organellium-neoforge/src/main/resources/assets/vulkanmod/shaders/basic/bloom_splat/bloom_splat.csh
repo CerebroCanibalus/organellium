@@ -161,20 +161,11 @@ void main() {
         // arriba para que un bloque pegado a la camara no se coma la pantalla. (x_x)
         float prof = max(clip.w, 0.5);
         // [DELTA] S5-V3 (2026-11-23) **LA OCLUSION: si la geometria esta DELANTE del emisor, este
-        // texel no recibe su halo.**
-        // [DELTA] (2026-12-17) **EL BORDE ES SUAVE, NO UN CORTE.** Un escalon en la silueta del
-        // bloque se lee como "el bloom atraviesa" o como un borde duro; una rampa dice lo que pasa
-        // de verdad (el oclusor tapa una PARTE del halo). Dos tramos con su razon:
-        //   1 hasta 0,75 bloques por delante: el emisor viaja en el CENTRO de su bloque y la lava es
-        //     solida EMISIVA - su propia cara no puede apagar su halo.
-        //   0 a los 2 bloques: ahi la geometria tapa la linea de vista de sobra.
-        // Entre medias el peso baja lineal: el halo se ve a medias en vez de desaparecer en seco.
-        float oclus = 1.0;
-        if (pc.prof.z > 0.5) {
-            oclus = clamp((dEscena + 2.0 - prof) / 1.25, 0.0, 1.0);
-            if (oclus <= 0.0) {
-                continue;
-            }
+        // texel no recibe su halo.** El margen crece con la distancia y no baja de 0,75 bloques: el
+        // emisor viaja en el CENTRO del bloque, asi que su propia cara visible esta ~0,5 bloques por
+        // delante y un margen menor se comeria el halo de la lava al acercarse. (⌒‿⌒)
+        if (pc.prof.z > 0.5 && prof > dEscena + max(0.75, 0.05 * prof)) {
+            continue;
         }
         float txPorBloque = pc.projY * 0.5 * pc.tam.y / prof;
         float r = clamp((pc.radio + pc.radioNivel * level) * txPorBloque, 2.0, 160.0);
@@ -216,6 +207,15 @@ void main() {
         // La ENERGIA por nivel: un nivel 15 (lava) pesa 1 y uno de 7 (redstone) 0,47. Es la misma
         // idea que el alcance `level*2` del far tier: lo debil no puede tener un halo de lava. (o_-)
         //
+        // [DELTA] (2026-12-18) **LA OCLUSION SUAVE ES LA DE LA REJILLA, CON UNA CURVA.**
+        //
+        // `vis` ya es la transmitancia (0..1) de la linea de vista al emisor, medida por el MISMO
+        // march de oclusion que la luz. Se le aplica un smoothstep para que el borde no sea lineal:
+        // con un slab delante (MEDIO, vis 0,5) queda 0,5 y con un cofre (OPACO, vis 0) desaparece.
+        // El camino de PROFUNDIDAD por texel se midio roto (la profundidad leida era el plano
+        // lejano en toda la pantalla) y se descarto el 18-12: esta es la oclusion del bloom. (o_-)
+        float visSuave = vis * vis * (3.0 - 2.0 * vis);
+        //
         // [DELTA] S4-undecies (2026-11-22) **SE COMBINA POR MAXIMO, NO POR SUMA.**
         //
         // Una masa de emisores (lava, un incendio) suma decenas de halos en el mismo texel: con la
@@ -230,15 +230,7 @@ void main() {
         // colores distintos sale GRIS. Es exactamente la landmine 144 ("ambar+azul+rojo = GRIS") otra
         // vez, esta vez en el bloom: en la foto del General los halos salian grises sin fuente gris
         // ninguna. Ahora se elige por ENERGIA escalar y el color viaja ENTERO. (x_x)
-        // La energia: kernel x nivel x visibilidad de la lista x la visibilidad del CENTRO (pre-pase)
-        // x la oclusion suave por texel. El color viaja entero.
-        float visCentro = uintBitsToFloat(lista[b + 6u]);
-        // [DELTA] (2026-12-17) INSTRUMENTO (`forma = 6`): pinta el MAXIMO `visCentro` de la lista.
-        // Gris a 0,2 = el pre-pase midio el emisor tapado; blanco = llega 1,0 (no lo midio).
-        if (pc.forma == 6u) {
-            mejor = max(mejor, visCentro);
-        }
-        float energia = w * (level / 15.0) * vis * visCentro * oclus;
+        float energia = w * (level / 15.0) * visSuave;
         if (energia > mejor) {
             mejor = energia;
             acc = c * energia;
@@ -246,11 +238,6 @@ void main() {
     }
 
     imageStore(bloomDest, px, vec4(clamp(acc, 0.0, 8.0), 1.0));
-    if (pc.forma == 6u) {
-        // [DELTA] (2026-12-17) el instrumento: la profundidad de la ESCENA en este texel, en bloques
-        // (x64 para que quepa en 0..1). En el texel del centro es la del emisor.
-        imageStore(bloomDest, px, vec4(vec3(clamp(dEscena / 64.0, 0.0, 1.0)), 1.0));
-    }
     if (pc.forma == 5u) {
         // [DELTA] S5-V3h: EL BISECTO. R = slots validos (x16, se satura), G = emisores del registro
         // (x4), B = `pc.camY` tal como llega al shader (252 => llego; 0 => el push no llego). (x_x)
