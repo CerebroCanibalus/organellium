@@ -233,6 +233,11 @@ void main() {
         // La energia: kernel x nivel x visibilidad de la lista x la visibilidad del CENTRO (pre-pase)
         // x la oclusion suave por texel. El color viaja entero.
         float visCentro = uintBitsToFloat(lista[b + 6u]);
+        // [DELTA] (2026-12-17) INSTRUMENTO (`forma = 6`): pinta el MAXIMO `visCentro` de la lista.
+        // Gris a 0,2 = el pre-pase midio el emisor tapado; blanco = llega 1,0 (no lo midio).
+        if (pc.forma == 6u) {
+            mejor = max(mejor, visCentro);
+        }
         float energia = w * (level / 15.0) * vis * visCentro * oclus;
         if (energia > mejor) {
             mejor = energia;
@@ -241,6 +246,10 @@ void main() {
     }
 
     imageStore(bloomDest, px, vec4(clamp(acc, 0.0, 8.0), 1.0));
+    if (pc.forma == 6u) {
+        // [DELTA] (2026-12-17) el instrumento: el MAXIMO `visCentro` de la lista, plano en pantalla.
+        imageStore(bloomDest, px, vec4(vec3(mejor), 1.0));
+    }
     if (pc.forma == 5u) {
         // [DELTA] S5-V3h: EL BISECTO. R = slots validos (x16, se satura), G = emisores del registro
         // (x4), B = `pc.camY` tal como llega al shader (252 => llego; 0 => el push no llego). (x_x)
