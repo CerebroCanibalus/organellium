@@ -230,7 +230,10 @@ void main() {
         // colores distintos sale GRIS. Es exactamente la landmine 144 ("ambar+azul+rojo = GRIS") otra
         // vez, esta vez en el bloom: en la foto del General los halos salian grises sin fuente gris
         // ninguna. Ahora se elige por ENERGIA escalar y el color viaja ENTERO. (x_x)
-        float energia = w * (level / 15.0) * vis * oclus;
+        // La energia: kernel x nivel x visibilidad de la lista x la visibilidad del CENTRO (pre-pase)
+        // x la oclusion suave por texel. El color viaja entero.
+        float visCentro = uintBitsToFloat(lista[b + 6u]);
+        float energia = w * (level / 15.0) * vis * visCentro * oclus;
         if (energia > mejor) {
             mejor = energia;
             acc = c * energia;

@@ -241,6 +241,11 @@ public final class OrganelliumBloom {
             ByteBuffer.allocateDirect(PUSH_LISTA_BYTES).order(ByteOrder.LITTLE_ENDIAN);
     private static final ByteBuffer PUSH_SPLAT =
             ByteBuffer.allocateDirect(PUSH_SPLAT_BYTES).order(ByteOrder.LITTLE_ENDIAN);
+    // [DELTA] (2026-12-17): la visibilidad por emisor pre-pase. mat4 (64) + vec4 prof (16) + uint
+    // voltearY (4); std430 lo redondea al alineamiento mayor (16) => 96.
+    private static final int PUSH_VIS_BYTES = 96;
+    private static final ByteBuffer PUSH_VIS =
+            ByteBuffer.allocateDirect(PUSH_VIS_BYTES).order(ByteOrder.LITTLE_ENDIAN);
     private static final float[] MVP = new float[16];
     /** P[1][1] de la proyeccion del frame (escala vertical): bloques -> texeles en el splat. (o_-) */
     private static float PROJ_Y = 1.0f;
@@ -253,6 +258,8 @@ public final class OrganelliumBloom {
     private static StorageBuffer lista;
     private static VulkanImage bloom;
     private static ComputePipeline pSplat;
+    /** [DELTA] (2026-12-17): el pre-pase que mide la visibilidad del CENTRO de cada emisor. (o_-) */
+    private static ComputePipeline pVis;
     private static GraphicsPipeline pAdd;
     private static int ancho;
     private static int alto;
@@ -344,6 +351,14 @@ public final class OrganelliumBloom {
                                 VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER},
                         PUSH_SPLAT_BYTES);
             }
+            if (pVis == null) {
+                // [DELTA] (2026-12-17): la lista (binding 0) y la profundidad (binding 1). Un hilo
+                // por emisor: mide si el CENTRO del emisor se ve y lo deja en la lista.
+                pVis = new ComputePipeline("basic/bloom_vis/bloom_vis",
+                        new int[]{VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,
+                                VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER},
+                        PUSH_VIS_BYTES);
+            }
             if (pAdd == null) {
                 OrganelliumBloomUniforms.registrar();
                 PipelineRegistry.register(BloomAddPipeline.class);
@@ -356,7 +371,7 @@ public final class OrganelliumBloom {
                         GANANCIA, RADIO, RADIO_NIVEL, ALCANCE, MODO, FORMA, VOLTEAR, TOPE, ESTRICTA,
                         PROJ_Y);
             }
-            return pAdd != null && pSplat != null && bloom != null && lista != null;
+            return pAdd != null && pSplat != null && pVis != null && bloom != null && lista != null;
         } catch (Throwable t) {
             fallo = true;
             LOGGER.error("[bloom] no se pudo construir la cadena del bloom: {}", t.toString());
@@ -587,6 +602,10 @@ public final class OrganelliumBloom {
                 LISTA_CPU[b + 3] = SectionEmitters.packed(slot, 2 + e * 2);
                 LISTA_CPU[b + 4] = level;
                 LISTA_CPU[b + 5] = Float.floatToIntBits(tr / 255.0f);
+                // [DELTA] (2026-12-17): el ultimo uint es la visibilidad del CENTRO, que mide el
+                // pre-pase en GPU. 1,0 aqui para que la lista siga siendo correcta si ese pase no
+                // corre (su ausencia no puede apagar el bloom).
+                LISTA_CPU[b + 6] = Float.floatToIntBits(1.0f);
                 n++;
             }
         }
@@ -739,6 +758,35 @@ public final class OrganelliumBloom {
                     VK_ACCESS_TRANSFER_WRITE_BIT, VK_ACCESS_SHADER_READ_BIT);
             vkCmdPipelineBarrier(cb, VK_PIPELINE_STAGE_TRANSFER_BIT,
                     VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, 0, null, b1, null);
+
+            // [DELTA] (2026-12-17) EL PRE-PASE DE VISIBILIDAD, entre la subida de la lista y el splat:
+            // un hilo por emisor mira la profundidad en su CENTRO y deja el factor en la lista. Es lo
+            // que apaga el disco de un emisor TAPADO (la oclusion por texel solo recorta la silueta).
+            if (pVis != null) {
+                PUSH_VIS.clear();
+                for (int i = 0; i < 16; i++) {
+                    PUSH_VIS.putFloat(MVP[i]);
+                }
+                PUSH_VIS.putFloat(PROJ_22);
+                PUSH_VIS.putFloat(PROJ_32);
+                PUSH_VIS.putFloat(OCLUSION_PROFUNDIDAD ? 1.0f : 0.0f);
+                PUSH_VIS.putFloat(PROJ_ZCERO);
+                PUSH_VIS.putInt(VOLTEAR);
+                PUSH_VIS.flip();
+                pVis.bind(cb);
+                pVis.pushConstants(cb, PUSH_VIS);
+                pVis.bindResources(cb,
+                        new ComputePipeline.BufferResource(lista.getId(), 0, VK_WHOLE_SIZE),
+                        new ComputePipeline.SamplerResource(prof.getImageView(), prof.getSampler(),
+                                VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL));
+                pVis.dispatch(cb, (TOPE + 63) / 64, 1, 1);
+                // La lista la ESCRIBE este pase y la LEE el splat: barrera COMPUTE -> COMPUTE.
+                VkBufferMemoryBarrier.Buffer b2 = VkBufferMemoryBarrier.calloc(1, stack);
+                fillBarrier(b2.get(0), lista.getId(), 0L, VK_WHOLE_SIZE,
+                        VK_ACCESS_SHADER_WRITE_BIT, VK_ACCESS_SHADER_READ_BIT);
+                vkCmdPipelineBarrier(cb, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
+                        VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, 0, null, b2, null);
+            }
 
             // 2) EL SPLAT: lee la lista que acaba de subir la transferencia.
 
