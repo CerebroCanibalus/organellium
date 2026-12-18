@@ -392,26 +392,7 @@ public final class OrganelliumBloom {
      */
     private static VulkanImage prepararProfundidad(int w, int h) {
         SwapChain cadena = Vulkan.getSwapChain();
-        // [DELTA] (2026-12-17) **LA PROFUNDIDAD QUE EL BLOOM LEE ES LA CAPTURADA DEL PASE PRINCIPAL.**
-        //
-        // MEDIDO con el instrumento `forma=6` (pinta la profundidad leida): el attachment del
-        // swapchain devolvia el PLANO LEJANO en toda la pantalla (incluso un cofre a 4 bloques), asi
-        // que la oclusion del bloom nunca culeo nada. El consumidor que SI funciona (el HiZ del
-        // culling) no usa ese attachment: usa `mainPass.getCapturedOpaqueDepth()`, que es la
-        // profundidad que el mundo dejo capturada. Se usa la MISMA fuente, con el attachment como
-        // respaldo para no quedarnos sin bloom si algun dia no hay captura. (x_x)
-        VulkanImage src = null;
-        try {
-            var principal = Renderer.getInstance().getMainPass();
-            if (principal != null) {
-                src = principal.getCapturedOpaqueDepth();
-            }
-        } catch (Throwable t) {
-            src = null;
-        }
-        if (src == null) {
-            src = cadena == null ? null : cadena.getDepthAttachment();
-        }
+        VulkanImage src = cadena == null ? null : cadena.getDepthAttachment();
         if (src == null || src.width != w || src.height != h) {
             if (!avisadoProfundidad) {
                 avisadoProfundidad = true;
