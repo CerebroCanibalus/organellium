@@ -194,6 +194,17 @@ public final class VoxelOccupancyBuffer {
     /** Slot por el que va el refresco incremental. -1 = la caja cambio y hay que rehacerla. */
     private static int rebuildCursor;
 
+    // [DELTA] (2026-12-17) LA COLA DE LO QUE EL HORNEADO PIDE. Cuando el horneado de una seccion
+    // encuentra vecinas sin rejilla certificada, las pide AQUI y el barrido las sirve ANTES que al
+    // round-robin (que tarda vueltas enteras de 8.000). MEDIDO en una sesion real: haloDesconocido
+    // 15.671 con haloPeor=26, o sea se horneo a ciegas muchisimo. Se deduplica por coordenada.
+    private static final int PRIO_MAX = 256;
+    private static final int PRIO_POR_FRAME = 8;
+    private static final int[] PRIO = new int[PRIO_MAX * 3];
+    private static int prioCabeza;
+    private static int prioCount;
+    private static long prioServidas;
+
     /**
      * [DELTA] P7 (2026-10-20): TELEMETRIA DEL CAMBIO DE BLOQUE.
      *
@@ -652,6 +663,41 @@ public final class VoxelOccupancyBuffer {
     }
 
     /**
+     * [DELTA] (2026-12-17) PIDE EL BARRIDO DE UNA SECCION: la sirve {@link #tick} antes que al resto.
+     *
+     * <p>POR QUE: el horneado de una seccion recorre el halo de 26 vecinas; si su rejilla no esta,
+     * la lee como aire (el fantasma) o la espera sin fin. El barrido round-robin tarda vueltas
+     * enteras, asi que pedirla es lo unico que la adelanta. Se ignora lo que ya tiene dato, lo que
+     * esta fuera de la caja y lo repetido.</p>
+     */
+    public static void pedirBarrido(int sx, int sy, int sz) {
+        if (originSx == Integer.MIN_VALUE) {
+            return;
+        }
+        if (sx < originSx || sx >= originSx + BOX_X || sy < originSy || sy >= originSy + BOX_Y
+                || sz < originSz || sz >= originSz + BOX_Z) {
+            return;
+        }
+        if (slotConDato(ringSlot(sx, sy, sz))) {
+            return;
+        }
+        for (int i = 0; i < prioCount; i++) {
+            int j = (prioCabeza + i) % PRIO_MAX;
+            if (PRIO[j * 3] == sx && PRIO[j * 3 + 1] == sy && PRIO[j * 3 + 2] == sz) {
+                return;
+            }
+        }
+        if (prioCount >= PRIO_MAX) {
+            return;
+        }
+        int j = (prioCabeza + prioCount) % PRIO_MAX;
+        PRIO[j * 3] = sx;
+        PRIO[j * 3 + 1] = sy;
+        PRIO[j * 3 + 2] = sz;
+        prioCount++;
+    }
+
+    /**
      * El trabajo por frame: refresca {@code slotsPerFrame} slots (round-robin) y sube el buffer.
      *
      * <p><b>Por que incremental y ⊘"por evento"</b>: la version anterior subia la caja solo cuando el
@@ -726,6 +772,19 @@ public final class VoxelOccupancyBuffer {
         // regimen (nada viejo) esto sigue siendo n*2, exactamente como antes. (⌒‿⌒)
         int viejas = sinDatoFresco();
         int presupuestoViejas = Math.max(n * 2, Math.min(viejas, RECUPERACION_POR_FRAME));
+        // [DELTA] (2026-12-17) LO QUE EL HORNEADO PIDIO, PRIMERO: son las vecinas de un halo que ya
+        // esta esperando. Van delante de las "viejas" porque una seccion vieja tiene su slot con luz
+        // (aunque sea de otra) y una pedida por el halo no tiene NADA: su horneado sale a ciegas. (o_-)
+        int prioHecho = 0;
+        while (prioCount > 0 && prioHecho < PRIO_POR_FRAME) {
+            int j = prioCabeza;
+            prioCabeza = (prioCabeza + 1) % PRIO_MAX;
+            prioCount--;
+            writeSlot(level, ringSlot(PRIO[j * 3], PRIO[j * 3 + 1], PRIO[j * 3 + 2]));
+            prioServidas++;
+            prioHecho++;
+            done++;
+        }
         // [DELTA] LUMINA PERF (2026-12-01) **AQUI NO VA TECHO DE TIEMPO. MEDIDO Y DESCARTADO.**
         //
         // Se probo (t3-on) el mismo techo de 3 ms que si funciona en `SectionEmitters`, y el
@@ -1405,6 +1464,8 @@ public final class VoxelOccupancyBuffer {
         originSz = 0;
         dirty = true;
         rebuildCursor = 0;
+        prioCabeza = 0;
+        prioCount = 0;
         staleCursor = 0;
         subidaPendiente = true;
         versionGrilla++;                              // [DELTA] LUMINA PERF: otro mundo, otra textura (o_-)
