@@ -248,8 +248,8 @@ void main() {
     imageStore(bloomDest, px, vec4(clamp(acc, 0.0, 8.0), 1.0));
     if (pc.forma == 6u) {
         // [DELTA] (2026-12-17) el instrumento: la profundidad de la ESCENA en este texel, en bloques
-        // (x64 para que quepa en 0..1). En el texel del centro es la del emisor.
-        imageStore(bloomDest, px, vec4(vec3(clamp(dEscena / 64.0, 0.0, 1.0)), 1.0));
+        // (x16 para que quepa en 0..1: 16 bloques ya saturan). En el texel del centro es la del emisor.
+        imageStore(bloomDest, px, vec4(vec3(clamp(dEscena / 16.0, 0.0, 1.0)), 1.0));
     }
     if (pc.forma == 5u) {
         // [DELTA] S5-V3h: EL BISECTO. R = slots validos (x16, se satura), G = emisores del registro
