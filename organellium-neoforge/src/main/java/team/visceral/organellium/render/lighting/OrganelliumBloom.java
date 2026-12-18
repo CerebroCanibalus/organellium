@@ -777,7 +777,7 @@ public final class OrganelliumBloom {
                 pVis.pushConstants(cb, PUSH_VIS);
                 pVis.bindResources(cb,
                         new ComputePipeline.BufferResource(lista.getId(), 0, VK_WHOLE_SIZE),
-                        new ComputePipeline.SamplerResource(prof.getImageView(), prof.getSampler(),
+                        new ComputePipeline.SamplerResource(prof.getDepthSampleView(), prof.getSampler(),
                                 VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL));
                 pVis.dispatch(cb, (TOPE + 63) / 64, 1, 1);
                 // La lista la ESCRIBE este pase y la LEE el splat: barrera COMPUTE -> COMPUTE.
@@ -834,7 +834,7 @@ public final class OrganelliumBloom {
                     new ComputePipeline.StorageImageResource(bloom.getImageView()),
                     // [DELTA] S5-V3c: la profundidad del mundo, MUESTREADA DIRECTA (tiene SAMPLED y su
                     // layout es el de lectura: copiarla era invalido, no tiene TRANSFER_SRC). (x_x)
-                    new ComputePipeline.SamplerResource(prof.getImageView(), prof.getSampler(),
+                    new ComputePipeline.SamplerResource(prof.getDepthSampleView(), prof.getSampler(),
                             VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL));
             pSplat.dispatch(cb, (ancho + 7) / 8, (alto + 7) / 8, 1);
 
