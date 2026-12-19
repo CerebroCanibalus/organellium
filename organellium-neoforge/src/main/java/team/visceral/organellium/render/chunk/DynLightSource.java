@@ -506,8 +506,16 @@ public final class DynLightSource {
                     }
                 }
                 // Un mob ARDIENDO emite aunque no lleve nada: sin esto, el fuego no ilumina. (^o^)
+                // [DELTA] (2026-12-18) **EL MOB ARDIENDO ALUMBRA COMO EL BLOQUE DE FUEGO: NIVEL 15.**
+                //
+                // MEDIDO en `mobFuego3` (zombi con `Fire` en la oscuridad, sonda en su cabeza): con
+                // (10/15)*GAIN*0.6 = nivel 6 y factor 0,4 el compuesto daba `0xff03070d` (luma 0,031)
+                // y la llama se veia marron oscuro. La causa: desde R2/R3 la entidad compone con
+                // NUESTRO campo (el lightmap 15 que vanilla pone al sprite de fuego se ignora dentro
+                // de la caja) y un nivel 6, tras el suelo de `orgPropio` (0,0995), no llega ni a
+                // verse. El fuego es un fuego: el bloque emite 15, el mob da 15. (o_o)
                 if (ent.isOnFire()) {
-                    DynLightCandidates.offer(ent.getX(), ey, ent.getZ(), (10 / 15.0f) * GAIN * 0.6f,
+                    DynLightCandidates.offer(ent.getX(), ey, ent.getZ(), (15 / 15.0f) * GAIN,
                             FLAME_R, FLAME_G, FLAME_B, radius, cam.x, cam.y, cam.z,
                             (float) look.x, (float) look.y, (float) look.z);
                 }
