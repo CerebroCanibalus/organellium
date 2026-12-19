@@ -1,18 +1,10 @@
-// [DELTA] (2026-11-07) - Module: neoforge
+// [DELTA] (2026-11-07, reescrito 2026-12-18) - Module: neoforge
 //
-// LA PUERTA DEL REFRESCO DEL MENU. El General reporto: "las opciones debajo no cambian cuando
-// cambio entre motores". Eran DOS causas, y las dos se miden aqui sin abrir el juego:
-//   (1) el predicado leia `settings.engine`, que el `CyclingOption` NO toca hasta el "Apply"
-//       (solo mueve `newValue`) => el gris no se recalculaba al ciclar; y
-//   (2) nadie llamaba a `updateActiveState()` al cambiar => aunque el predicado hubiera sido
-//       correcto, el widget seguia pintado como estaba.
-// El test reproduce el ORDEN REAL de la pantalla: crear los widgets (VOptionList.addAll), aplicar
-// el estado inicial (OptionPage.updateOptionStates) y despues ciclar el selector. (^o^)
-//
-// [DELTA] (2026-11-15) EL TEST YA NO CUENTA POSICIONES. Antes fijaba el orden de UN bloque de trece
-// filas por indice (`o[8]` era "arboles locos"), asi que partir la pagina en bloques con cabecera
-// (Motor / Biomas / Oceanos / Experimental) lo habria dejado midiendo otra cosa sin avisar. Ahora
-// las perillas se buscan por su CLAVE, que es lo que de verdad las identifica. (o_O)
+// LA PUERTA DEL REFRESCO DEL MENU. Hasta hoy el General reporto: "las opciones debajo no cambian
+// cuando cambio entre motores" (MARX/LENIN). Con la decision del 18-12 (DOS ESTADOS, NO TRES) el
+// selector de motores se fue: queda el interruptor maestro de NUESTRO worldgen (GPU). Lo que esta
+// puerta fija ahora es lo mismo que aquel defecto: al mover el interruptor, las perillas que solo
+// existen con motor ON se tienen que repintar (gris <-> vivo) SIN "Apply". (o_-)
 package team.visceral.organellium.render.gui;
 
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -29,10 +21,8 @@ import java.util.List;
 
 class WorldgenVendorOptionsTest {
 
-    private static final String MOTOR = "organellium.options.worldgen.engine.name";
-    private static final String PARALELO = "organellium.options.worldgen.motor.name";
-    private static final String HILOS_MARX = "organellium.options.worldgen.hilos_marx.name";
-    private static final String HILOS_LENIN = "organellium.options.worldgen.hilos_lenin.name";
+    private static final String MOTOR = "organellium.options.worldgen.motor.name";
+    private static final String HILOS = "organellium.options.worldgen.hilos_lenin.name";
     private static final String ARBOLES_LOCOS = "organellium.options.worldgen.arboles_locos.name";
 
     /** Todas las perillas de la pagina, en el orden en que la pantalla las pinta. (o_-) */
@@ -79,18 +69,15 @@ class WorldgenVendorOptionsTest {
     }
 
     @Test
-    void alCambiarDeMotorSeRefrescanLasOpcionesDependientes() {
-        EngineSettings estado = new EngineSettings();        // MARX por defecto
+    @SuppressWarnings("unchecked")
+    void alApagarElMotorSeGrisanLasDependientes() {
+        EngineSettings estado = new EngineSettings();
+        estado.motor = true;
         Option<?>[] o = plana(estado);
 
-        Option<?> paralelo = porClave(o, PARALELO);
-        Option<?> hilosMarx = porClave(o, HILOS_MARX);
-        Option<?> hilosLenin = porClave(o, HILOS_LENIN);
+        Option<?> hilos = porClave(o, HILOS);
         Option<?> locos = porClave(o, ARBOLES_LOCOS);
-
-        // El selector es el unico `CyclingOption` del bloque; el cast solo devuelve el tipo.
-        @SuppressWarnings("unchecked")
-        Option<EngineSettings.Motor> motor = (Option<EngineSettings.Motor>) porClave(o, MOTOR);
+        Option<Boolean> motor = (Option<Boolean>) porClave(o, MOTOR);
 
         // 1) La pantalla crea TODOS los widgets y despues aplica el estado inicial.
         for (Option<?> x : o) {
@@ -100,23 +87,19 @@ class WorldgenVendorOptionsTest {
             x.updateActiveState();
         }
 
-        assertTrue(paralelo.getWidget().active, "con MARX el motor paralelo tiene que estar vivo");
-        assertTrue(hilosMarx.getWidget().active, "con MARX los hilos de MARX tienen que estar vivos");
-        assertFalse(hilosLenin.getWidget().active, "con MARX los hilos de LENIN van en gris");
-        assertFalse(locos.getWidget().active, "con MARX los arboles de LENIN van en gris");
+        assertTrue(hilos.getWidget().active, "con el motor ON los hilos del driver tienen que estar vivos");
+        assertTrue(locos.getWidget().active, "con el motor ON los arboles graciosos se pueden tocar");
 
-        // 2) EL BUG: ciclar el selector (sin "Apply") tiene que repintar el gris.
-        motor.setNewValue(EngineSettings.Motor.LENIN);
+        // 2) EL BUG: mover el interruptor (sin "Apply") tiene que repintar el gris.
+        motor.setNewValue(false);
 
-        assertFalse(paralelo.getWidget().active, "con LENIN el motor paralelo tiene que ir en gris");
-        assertFalse(hilosMarx.getWidget().active, "con LENIN los hilos de MARX van en gris");
-        assertTrue(hilosLenin.getWidget().active, "con LENIN los hilos de LENIN tienen que estar vivos");
-        assertTrue(locos.getWidget().active, "con LENIN los arboles graciosos se pueden tocar");
+        assertFalse(hilos.getWidget().active, "con el motor OFF los hilos van en gris");
+        assertFalse(locos.getWidget().active, "con el motor OFF los arboles van en gris");
 
         // 3) Y volver atras tambien (el gris no puede quedarse pegado).
-        motor.setNewValue(EngineSettings.Motor.MARX);
+        motor.setNewValue(true);
 
-        assertTrue(paralelo.getWidget().active, "al volver a MARX el paralelo revive");
-        assertFalse(hilosLenin.getWidget().active, "al volver a MARX los hilos de LENIN se apagan");
+        assertTrue(hilos.getWidget().active, "al volver a ON los hilos reviven");
+        assertTrue(locos.getWidget().active, "al volver a ON los arboles reviven");
     }
 }

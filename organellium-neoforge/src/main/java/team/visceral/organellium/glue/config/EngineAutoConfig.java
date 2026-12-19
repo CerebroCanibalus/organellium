@@ -134,43 +134,23 @@ public final class EngineAutoConfig {
     /**
      * Perfil conservador validado. Exposed para tests (cores inyectables).
      *
-     * <p>[DELTA] LUMINA (2026-10-21): la iluminacion NO va aqui. OJO: `applyIfAbsent` convierte
+     * <p>[DELTA] (2026-10-21) LUMINA: la iluminacion NO va aqui. OJO: `applyIfAbsent` convierte
      * CADA clave de este archivo en un system property =&gt; si la clave de LUMINA estuviera aqui, su
-     * "true" PISARIA el valor del archivo del jugador
-     * ({@code organellium-light.properties}) =&gt; el jugador no podria apagar el motor. El archivo
-     * de iluminacion POSEE sus cuatro claves enteras (y se escribe en la primera jugada con los
-     * defaults: motor ON).</p>
+     * "true" PISARIA el valor del archivo del jugador ({@code organellium-light.properties}) =&gt; el
+     * jugador no podria apagar el motor. El archivo de iluminacion POSEE sus cuatro claves enteras
+     * (y se escribe en la primera jugada con los defaults: motor ON).</p>
+     *
+     * <p>[DELTA] (2026-12-18) DOS ESTADOS, NO TRES (decision del General): el motor de CPU (MARX)
+     * se DESECHA. El archivo ya no elige entre dos motores: {@code organellium.motor.enabled} es el
+     * interruptor maestro de NUESTRO worldgen (GPU). OFF = vanilla o el mod que el jugador ponga.
+     * Se dejan de escribir las claves que solo existian para MARX ({@code organellium.gpu},
+     * {@code organellium.fastnoise}, {@code organellium.smoothSending}, {@code ferrumius.enabled}):
+     * en codigo su default ya es el de siempre, asi que una instalacion nueva no nota nada y la
+     * vieja conserva sus lineas. (o_-)</p>
      */
     static Properties detectProfile(int cores) {
-        return detectProfile(cores, "off");
-    }
-
-    /**
-     * [DELTA] (2026-11-07) **MARX ES EL MOTOR POR DEFECTO** (decision del General: LENIN sigue
-     * siendo demasiado experimental para que lo elija la casa).
-     *
-     * <p>Antes esto preguntaba por un device OpenCL con fp64 y escribia {@code on} (LENIN) si lo
-     * habia. Consecuencia: TODO el que tenia GPU arrancaba en el camino experimental sin haberlo
-     * pedido, y los tickets de "se ve raro" llegaban con el motor equivocado puesto. Ahora el
-     * primer arranque escribe {@code off} (MARX) SIEMPRE y LENIN se elige en el menu (Worldgen -&gt;
-     * Worldgen Engine) o con {@code -Dorganellium.gpu=on}.</p>
-     *
-     * <p>NO se migran los archivos que ya existen: si un jugador ya tiene {@code on}, ese valor es
-     * suyo (pudo elegirlo en el menu) y reescribirlo seria pisarle una decision. El archivo se
-     * escribe UNA vez y manda siempre.</p>
-     */
-    static String detectEngine() {
-        LOGGER.info("[AutoConfig] motor por defecto MARX (CPU); LENIN (GPU) es opt-in desde el menu");
-        return "off";
-    }
-
-    static Properties detectProfile(int cores, String engine) {
         Properties p = new Properties();
-        p.setProperty("organellium.gpu", engine);
         p.setProperty("organellium.motor.enabled", Boolean.toString(cores >= MOTOR_MIN_CORES));
-        p.setProperty("organellium.fastnoise", "true");
-        p.setProperty("organellium.smoothSending", "true");
-        p.setProperty("ferrumius.enabled", "true");
         // [DELTA] (2026-11-13) EL STACK VALIDADO. Medido en r8, 289 chunks, maquina limpia:
         // 63,35 ch/s, la mejor tasa del proyecto, con NOISE un 82,5 % mas barato.
         // Ver docs/plans/stacks.md y docs/perf/ab-ledger.md (entrada 13-11 noche bis). (^o^)
@@ -234,7 +214,7 @@ public final class EngineAutoConfig {
      * existe (ese es el contrato entero del archivo).
      */
     static void writeFirstRun(Path path) throws IOException {
-        Properties profile = detectProfile(cores(), detectEngine());
+        Properties profile = detectProfile(cores());
         StringBuilder sb = new StringBuilder();
         sb.append("# Organellium - configuracion de motor (auto-generada en la PRIMERA JUGADA).\n");
         sb.append("# Organellium NUNCA cambia un valor que pongas aqui. Solo puede ANIADIR\n");
@@ -242,8 +222,8 @@ public final class EngineAutoConfig {
         sb.append("# Edite libremente: lo que ponga aqui manda (los flags -D explicitos tienen\n");
         sb.append("# prioridad sobre este archivo). Borrarlo = pedir re-auto-tune en el proximo\n");
         sb.append("# arranque. Claves: cualquier system property organellium.* / ferrumius.*.\n");
-        sb.append("# Perfil: conservador validado (motor si cores>=").append(MOTOR_MIN_CORES)
-          .append(", fastnoise, smoothSending, ferrumius).\n");
+        sb.append("# Perfil: motor de worldgen propio (GPU) si cores>=").append(MOTOR_MIN_CORES)
+          .append(". organellium.motor.enabled=false = worldgen vanilla / otro mod.\n");
         for (String key : profile.stringPropertyNames()) {
             sb.append(key).append('=').append(profile.getProperty(key)).append('\n');
         }

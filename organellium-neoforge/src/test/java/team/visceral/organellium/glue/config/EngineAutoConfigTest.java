@@ -19,12 +19,13 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  */
 public class EngineAutoConfigTest {
 
-    /** Claves del set conservador (si cambia el set, cambiar aca). */
+    /** Claves del set conservador (si cambia el set, cambiar aca). (o_-) */
     private static final String[] MANAGED_KEYS = {
             "organellium.motor.enabled",
-            "organellium.fastnoise",
-            "organellium.smoothSending",
-            "ferrumius.enabled",
+            "organellium.coral.enabled",
+            "organellium.coral.reglas",
+            "organellium.coral.barba",
+            "organellium.pastor.bomba",
     };
 
     @TempDir
@@ -74,20 +75,23 @@ public class EngineAutoConfigTest {
         for (String key : MANAGED_KEYS) {
             assertTrue(ok.getProperty(key) != null, "falta clave en el perfil: " + key);
         }
-        assertEquals("true", ok.getProperty("ferrumius.enabled"));
-        assertEquals("true", ok.getProperty("organellium.fastnoise"));
-        assertEquals("true", ok.getProperty("organellium.smoothSending"));
+        assertEquals("true", ok.getProperty("organellium.coral.enabled"));
     }
 
     /**
-     * [DELTA] (2026-11-07) EL PRIMER ARRANQUE ELIGE MARX, con GPU y sin ella. LENIN es opt-in
-     * (decision del General: es demasiado experimental para que lo elija la casa). (o_-)
+     * [DELTA] (2026-12-18) DOS ESTADOS, NO TRES: el perfil ya NO escribe el selector de motores
+     * (`organellium.gpu`) ni las perillas que solo existian para el motor de CPU (fastnoise,
+     * smoothSending, ferrumius). `organellium.motor.enabled` es el interruptor de NUESTRO worldgen.
+     * (o_-)
      */
     @Test
-    void elPrimerArranqueEligeMarxAunqueHayaGpu() {
-        assertEquals("off", EngineAutoConfig.detectProfile(8, EngineAutoConfig.detectEngine())
-                .getProperty("organellium.gpu"));
-        assertEquals("off", EngineAutoConfig.detectEngine());
+    void elPerfilYaNoEscribeElMotorDeCpu() {
+        Properties ok = EngineAutoConfig.detectProfile(8);
+        assertEquals(null, ok.getProperty("organellium.gpu"), "ya no hay selector MARX/LENIN");
+        assertEquals(null, ok.getProperty("organellium.fastnoise"));
+        assertEquals(null, ok.getProperty("organellium.smoothSending"));
+        assertEquals(null, ok.getProperty("ferrumius.enabled"));
+        assertEquals("true", ok.getProperty("organellium.motor.enabled"));
     }
 
     @Test
@@ -108,7 +112,7 @@ public class EngineAutoConfigTest {
         for (String key : MANAGED_KEYS) {
             assertTrue(System.getProperty(key) != null, "no se aplico: " + key);
         }
-        assertEquals("true", System.getProperty("ferrumius.enabled"));
+        assertEquals("true", System.getProperty("organellium.coral.enabled"));
     }
 
     @Test
@@ -139,10 +143,10 @@ public class EngineAutoConfigTest {
         EngineAutoConfig.writeFirstRun(file);
 
         // -D explicito (dev/bench) presente: el archivo NO lo pisa.
-        System.setProperty("ferrumius.enabled", "false");
+        System.setProperty("organellium.coral.enabled", "false");
         EngineAutoConfig.applyIfAbsent(file);
 
-        assertEquals("false", System.getProperty("ferrumius.enabled"),
+        assertEquals("false", System.getProperty("organellium.coral.enabled"),
                 "-D explicito tiene prioridad sobre el archivo");
     }
 
@@ -158,7 +162,7 @@ public class EngineAutoConfigTest {
         String content = Files.readString(file);
         assertTrue(content.startsWith("# Organellium"), "el header se conserva");
         assertTrue(content.contains("organellium.motor.enabled=false"), "clave actualizada");
-        assertTrue(content.contains("organellium.fastnoise=true"), "las demas claves intactas");
+        assertTrue(content.contains("organellium.coral.enabled=true"), "las demas claves intactas");
         assertTrue(content.contains("organellium.custom.keep=7"), "claves nuevas agregadas");
         // Reemplazo idempotente: escribir dos veces no duplica la linea.
         EngineAutoConfig.writeUserValue(file, "organellium.motor.enabled", "true");
@@ -179,18 +183,16 @@ public class EngineAutoConfigTest {
         // 1) Valor del archivo manda.
         EngineSettings fromFile = EngineSettings.loadFrom(file);
         assertFalse(fromFile.motor, "valor del jugador (false) manda sobre el perfil");
-        assertTrue(fromFile.rustSurface, "perfil auto-tune intacto en las demas claves");
 
-        // 2) Sin archivo -> sysprop efectiva.
+        // 2) Sin archivo ni sysprop -> default false; con sysprop -> ella manda. (o_-)
         for (String key : MANAGED_KEYS) {
             System.clearProperty(key);
         }
-        System.setProperty(EngineSettings.KEY_FAST_NOISE, "true");
+        EngineSettings fromNada = EngineSettings.loadFrom(tmp.resolve("no-existe.properties"));
+        assertFalse(fromNada.motor, "sin archivo ni sysprop -> default false");
+        System.setProperty(EngineSettings.KEY_MOTOR, "true");
         EngineSettings fromSysprop = EngineSettings.loadFrom(tmp.resolve("no-existe.properties"));
-        assertTrue(fromSysprop.fastNoise, "fallback a system property");
-        assertFalse(fromSysprop.motor, "sin archivo ni sysprop -> default false");
-        assertFalse(fromSysprop.rustSurface);
-        assertFalse(fromSysprop.smoothSending);
+        assertTrue(fromSysprop.motor, "fallback a system property");
     }
 
     // [DELTA] (2026-12-12) La puerta del LOD se borro con el subsistema: el test que fijaba

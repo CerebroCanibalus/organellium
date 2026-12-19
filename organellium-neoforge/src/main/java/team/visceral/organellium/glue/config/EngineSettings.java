@@ -24,39 +24,27 @@ public final class EngineSettings {
     public static final String KEY_MOTOR = "organellium.motor.enabled";
 
     /**
-     * [DELTA] (2026-10-29) EL MOTOR: MARX (CPU) o LENIN (GPU).
+     * [DELTA] (2026-12-18) **DOS ESTADOS, NO TRES**(decision del General): el motor de CPU (MARX)
+     * se DESECHA. `KEY_MOTOR` pasa a ser el interruptor maestro de NUESTRO worldgen:
      *
-     * <p>Se guarda en `organellium.gpu`, que es la clave que `OrganelliumGpuConfig` ya parsea
-     * (`on`/`off`/`auto`). Asi el menu y el motor leen la MISMA cosa sin cableado nuevo.</p>
+     * <ul>
+     *   <li><b>ON</b> = nuestro generador (el coral, GPU/OpenCL). Es el UNICO motor propio: no hay
+     *       "Tier 2" de CPU de reserva; si no hay OpenCL, el motor queda OFF y se dice.</li>
+     *   <li><b>OFF</b> = no tocamos worldgen: genera vanilla o el mod que el jugador ponga (C2ME,
+     *       etc.).</li>
+     * </ul>
      *
-     * <p>`auto` NO se guarda nunca desde la UI: el primer arranque DETECTA y escribe `on` o `off`,
-     * y a partir de ahi manda el jugador. Es lo que pidio el diseno: la eleccion automatica ocurre
-     * UNA vez.</p>
+     * <p>Historia: hasta hoy `organellium.motor.enabled` era el "motor paralelo de CPU" (MARX) y
+     * `organellium.gpu` (KEY_ENGINE) elegia MARX/LENIN. El selector y todo lo que solo existia
+     * para MARX (hilosMarx, fastNoise, rustSurface, smoothSending) se retiraron con el motor de
+     * CPU. (o_-)</p>
      */
-    public static final String KEY_ENGINE = "organellium.gpu";
-
-    /** Los dos motores. MARX = CPU (universal). LENIN = GPU (experimental). */
-    public enum Motor {
-        MARX, LENIN
-    }
-    public static final String KEY_RUST_SURFACE = "ferrumius.enabled";
-    public static final String KEY_FAST_NOISE = "organellium.fastnoise";
-    public static final String KEY_SMOOTH_SENDING = "organellium.smoothSending";
-
-    public static final String[] KEYS = { KEY_MOTOR, KEY_RUST_SURFACE, KEY_FAST_NOISE, KEY_SMOOTH_SENDING };
-
     public boolean motor;
-    public Motor engine = Motor.MARX;
-    public boolean rustSurface;
-    public boolean fastNoise;
-    public boolean smoothSending;
 
     /**
-     * [DELTA] (2026-10-29) MEJORAS VISUALES DEL WORLDGEN, POR MOTOR.
-     *
-     * <p>Estas cinco son de **LENIN**: el que aplica el dither, la corona y los oceanos es el coral,
-     * que es el camino GPU. En MARX no hacen nada, asi que en el menu se apagan (gris) cuando el
-     * motor es MARX en vez de mentir con un interruptor que no cambia nada.</p>
+     * [DELTA] MEJORAS VISUALES DEL WORLDGEN. Son de nuestro motor (el coral): el que aplica el
+     * dither, la corona y los oceanos es la via GPU. En el menu se apagan (gris) con el motor OFF
+     * en vez de mentir con un interruptor que no cambia nada.
      *
      * <p>Cambian el TERRENO: la etiqueta roja del menu avisa de que no se pueden cambiar despues de
      * generar el mundo. (mu_mu)</p>
@@ -74,24 +62,15 @@ public final class EngineSettings {
     public static final String KEY_OCEANOS_TRANSICION = "organellium.oceanos.transicion";
 
     /**
-     * [DELTA] (2026-10-29) HILOS POR MOTOR. **0 = automatico** (el valor de siempre).
+     * HILOS PROPIOS DEL DRIVER DE NUESTRO MOTOR. **0 = automatico** (el valor de siempre).
      *
-     * <p>Mapeo a las perillas REALES del motor, no a una inventada:</p>
-     * <ul>
-     *   <li><b>MARX</b> -&gt; {@code organellium.threading.pool}: los workers que hacen las fases en
-     *       CPU. Es el que decide cuantos nucleos se lleva el worldgen.</li>
-     *   <li><b>LENIN</b> -&gt; {@code organellium.driver.threads}: los hilos PROPIOS del driver. Con
-     *       el trabajo pesado en la GPU, lo que queda en CPU es la orquestacion; 0 = compartir el
-     *       pool de fases (el default, que ya esta medido como el bueno).</li>
-     * </ul>
-     *
-     * <p>OJO: los dos escriben claves DISTINTAS a proposito. Si compartieran una, cambiar el motor
-     * cambiaria los hilos del otro sin avisar. (x_x)</p>
+     * <p>{@code organellium.driver.threads}: con el trabajo pesado en la GPU, lo que queda en CPU
+     * es la orquestacion; 0 = compartir el pool de fases (el default, ya medido como el bueno).
+     * {@code organellium.threading.pool} (los hilos de MARX) se retiro con el motor de CPU.
+     * (x_x)</p>
      */
-    public int hilosMarx;
     public int hilosLenin;
 
-    public static final String KEY_HILOS_MARX = "organellium.threading.pool";
     public static final String KEY_HILOS_LENIN = "organellium.driver.threads";
 
     /**
@@ -150,16 +129,11 @@ public final class EngineSettings {
     static EngineSettings loadFrom(ValueSource fileSource) {
         EngineSettings s = new EngineSettings();
         s.motor = resolve(fileSource, KEY_MOTOR);
-        s.engine = resolverMotor(fileSource.read(KEY_ENGINE));
-        s.rustSurface = resolve(fileSource, KEY_RUST_SURFACE);
-        s.fastNoise = resolve(fileSource, KEY_FAST_NOISE);
-        s.smoothSending = resolve(fileSource, KEY_SMOOTH_SENDING);
         s.biomasFranja = entero(fileSource, KEY_BIOMAS_FRANJA, 0);
         s.biomasDither = resolve(fileSource, KEY_BIOMAS_DITHER);
         s.biomasCorona = resolve(fileSource, KEY_BIOMAS_CORONA);
         s.oceanosProfundidad = entero(fileSource, KEY_OCEANOS_PROFUNDIDAD, 0);
         s.oceanosTransicion = entero(fileSource, KEY_OCEANOS_TRANSICION, 64);
-        s.hilosMarx = entero(fileSource, KEY_HILOS_MARX, 0);
         s.hilosLenin = entero(fileSource, KEY_HILOS_LENIN, 0);
         // [DELTA] (2026-11-07) Los arboles graciosos (solo LENIN). APAGADO por defecto: es un
         // defecto cosmetico que se conserva porque lo pidieron, no la forma buena. (mu_mu)
@@ -167,22 +141,6 @@ public final class EngineSettings {
         // [DELTA] (2026-11-15) El LOD ya NO se lee de aqui: se retiro del menu y con el su clave.
         // [DELTA] (2026-12-12) El subsistema se borro: no queda ninguna clave del LOD. (o_-)
         return s;
-    }
-
-    /**
-     * Texto del archivo -> motor. `on`/`true`/`gpu`/`lenin` => LENIN; todo lo demas => MARX.
-     *
-     * <p>`auto` se resuelve como MARX a proposito: si el archivo dice `auto` es un archivo viejo o
-     * escrito a mano, y el motor seguro es el que funciona en cualquier maquina. (o_-)</p>
-     */
-    static Motor resolverMotor(String valor) {        if (valor == null) {
-            return Motor.MARX;
-        }
-        String v = valor.trim().toLowerCase(java.util.Locale.ROOT);
-        return switch (v) {
-            case "on", "true", "1", "gpu", "lenin" -> Motor.LENIN;
-            default -> Motor.MARX;
-        };
     }
 
     private static boolean resolve(ValueSource fileSource, String key) {
@@ -193,20 +151,15 @@ public final class EngineSettings {
         return value != null && Boolean.parseBoolean(value.trim());
     }
 
-    /** Persiste las 4 claves al archivo del jugador (via de la UI). */
+    /** Persiste las claves al archivo del jugador (via de la UI). (^-^) */
     public void persist() {
         try {
             EngineAutoConfig.writeUserValue(KEY_MOTOR, Boolean.toString(motor));
-            EngineAutoConfig.writeUserValue(KEY_ENGINE, engine == Motor.LENIN ? "on" : "off");
-            EngineAutoConfig.writeUserValue(KEY_RUST_SURFACE, Boolean.toString(rustSurface));
-            EngineAutoConfig.writeUserValue(KEY_FAST_NOISE, Boolean.toString(fastNoise));
-            EngineAutoConfig.writeUserValue(KEY_SMOOTH_SENDING, Boolean.toString(smoothSending));
             EngineAutoConfig.writeUserValue(KEY_BIOMAS_FRANJA, Integer.toString(biomasFranja));
             EngineAutoConfig.writeUserValue(KEY_BIOMAS_DITHER, Boolean.toString(biomasDither));
             EngineAutoConfig.writeUserValue(KEY_BIOMAS_CORONA, Boolean.toString(biomasCorona));
             EngineAutoConfig.writeUserValue(KEY_OCEANOS_PROFUNDIDAD, Integer.toString(oceanosProfundidad));
             EngineAutoConfig.writeUserValue(KEY_OCEANOS_TRANSICION, Integer.toString(oceanosTransicion));
-            EngineAutoConfig.writeUserValue(KEY_HILOS_MARX, Integer.toString(hilosMarx));
             EngineAutoConfig.writeUserValue(KEY_HILOS_LENIN, Integer.toString(hilosLenin));
             EngineAutoConfig.writeUserValue(KEY_ARBOLES_LOCA, Boolean.toString(arbolesLocos));
         } catch (IOException e) {

@@ -1,8 +1,9 @@
-// [DELTA] (2026-10-29) - Module: neoforge
+// [DELTA] (2026-12-18) - Module: neoforge
 //
-// EL MAPEO DEL MOTOR, fijado por test. El archivo del jugador guarda `organellium.gpu` con texto
-// libre (`on`/`off`/`auto`/lo que escriba a mano), y de ahi sale MARX o LENIN. Si alguien cambia el
-// parseo sin querer, esto lo dice antes que un jugador con el mundo a medio generar. (o_-)
+// DOS ESTADOS, NO TRES (decision del General). El motor de CPU (MARX) se DESECHO: lo que fija
+// este test es el contrato nuevo: `organellium.motor.enabled` es el interruptor maestro de
+// NUESTRO worldgen (GPU); no hay selector de motores ni se leen las claves que solo existian
+// para el motor de CPU. (o_-)
 package team.visceral.organellium.glue.config;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -13,39 +14,35 @@ import org.junit.jupiter.api.Test;
 
 class EngineMotorTest {
 
+    /** Sin archivo ni sysprop el interruptor esta apagado: la casa manda por el archivo. */
     @Test
-    void onGpuLeninYTrueSonLenin() {
-        assertEquals(EngineSettings.Motor.LENIN, EngineSettings.resolverMotor("on"));
-        assertEquals(EngineSettings.Motor.LENIN, EngineSettings.resolverMotor("ON"));
-        assertEquals(EngineSettings.Motor.LENIN, EngineSettings.resolverMotor("true"));
-        assertEquals(EngineSettings.Motor.LENIN, EngineSettings.resolverMotor("gpu"));
-        assertEquals(EngineSettings.Motor.LENIN, EngineSettings.resolverMotor(" LENIN "));
+    void sinArchivoElMotorEstaApagado() {
+        assertFalse(EngineSettings.loadFrom(key -> null).motor);
     }
 
-    /** `auto` y lo desconocido caen a MARX: el motor seguro es el que funciona en cualquier maquina. */
+    /** El interruptor es booleano: `true` = nuestro worldgen (GPU); `false` = vanilla / otro mod. */
     @Test
-    void offAutoYBasuraSonMarx() {
-        assertEquals(EngineSettings.Motor.MARX, EngineSettings.resolverMotor("off"));
-        assertEquals(EngineSettings.Motor.MARX, EngineSettings.resolverMotor("false"));
-        assertEquals(EngineSettings.Motor.MARX, EngineSettings.resolverMotor("auto"));
-        assertEquals(EngineSettings.Motor.MARX, EngineSettings.resolverMotor(""));
-        assertEquals(EngineSettings.Motor.MARX, EngineSettings.resolverMotor("loquesea"));
-        assertEquals(EngineSettings.Motor.MARX, EngineSettings.resolverMotor(null));
+    void elInterruptorBooleanoEnciendeOApagaElMotor() {
+        assertTrue(EngineSettings.loadFrom(
+                key -> EngineSettings.KEY_MOTOR.equals(key) ? "true" : null).motor);
+        assertFalse(EngineSettings.loadFrom(
+                key -> EngineSettings.KEY_MOTOR.equals(key) ? "false" : null).motor);
     }
 
     /**
-     * Sin archivo, el default de codigo es MARX. [DELTA] (2026-11-07) y el primer arranque TAMBIEN
-     * escribe MARX: LENIN ya no se auto-elige (ver {@code EngineAutoConfig.detectEngine}).
+     * [DELTA] (2026-12-18) UN ARCHIVO VIEJO CON `organellium.gpu=on` NO RESUCITA NADA: el selector
+     * MARX/LENIN ya no se lee. Lo unico que decide es el interruptor. (x_x)
      */
     @Test
-    void elDefaultDeCodigoEsMarx() {
-        EngineSettings s = EngineSettings.loadFrom(key -> null);
-        assertEquals(EngineSettings.Motor.MARX, s.engine);
+    void elSelectorViejoYaNoEnciendeElMotor() {
+        EngineSettings viejo = EngineSettings.loadFrom(
+                key -> "organellium.gpu".equals(key) ? "on" : null);
+        assertFalse(viejo.motor, "sin el interruptor, el motor esta apagado");
     }
 
     /**
-     * [DELTA] (2026-11-07) LOS ARBOLES GRACIOSOS SON OPT-IN: es un defecto cosmetico que se
-     * conserva porque lo pidieron, no la forma buena. Sin archivo => APAGADO. (mu_mu)
+     * [DELTA] (2026-12-18) LOS ARBOLES GRACIOSOS SIGUEN SIENDO OPT-IN: es un defecto cosmetico que
+     * se conserva porque lo pidieron, no la forma buena. Sin archivo => APAGADO. (mu_mu)
      */
     @Test
     void losArbolesLocosSonOptIn() {
