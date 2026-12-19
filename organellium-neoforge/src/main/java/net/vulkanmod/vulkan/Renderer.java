@@ -682,6 +682,15 @@ public class Renderer {
             Pipeline.recreateDescriptorSets(framesNum);
 
             drawer.createResources(framesNum);
+
+            // [DELTA] (2026-12-18) **EL FRAME TIMER SE REHACE CON EL TAMANO NUEVO.**
+            // MEDIDO en la partida del General (log 18-12 19:02:38): subio la opcion `frameQueue`
+            // (2 -> 4) y el cliente murio con `ArrayIndexOutOfBoundsException: Index 2 out of bounds
+            // for length 2` en `FrameTimer.onBeginFrame`: `written[]` y el queryPool se crearon con
+            // el framesNum del ARRANQUE y `currentFrame` pasa a recorrer el rango NUEVO. El device ya
+            // esta en idle (waitIdle arriba) => se puede destruir y re-crear sin riesgo. (x_x)
+            FrameTimer.destroy();
+            FrameTimer.init(framesNum);
         }
 
         createSyncObjects();
