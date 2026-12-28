@@ -25,12 +25,30 @@ layout(binding = 1) uniform UBO {
 
 layout(location = 0) in vec4 vertexColor;
 layout(location = 1) in vec2 texCoord0;
+// [DELTA] FASE A TAMIZ (2026-12-24): rect y repeticion de los quads greedy. (o_-)
+layout(location = 3) flat in vec4 tileAM;
+layout(location = 4) flat in vec2 vTileRepeat;
 layout(location = 2) in vec3 v_FragViewPos;
 
 layout(location = 0) out vec4 fragColor;
 
+// [DELTA] FASE A TAMIZ (2026-12-24): UV de un quad greedy (identico a terrain.fsh). (o_-)
+vec2 orgUvGreedyS(vec2 uv) {
+    if (vTileRepeat.x + vTileRepeat.y <= 2.5) {
+        return uv;
+    }
+    vec2 inTile = (uv - tileAM.xy) / max(tileAM.zw, vec2(1e-6));
+    vec2 t = inTile * vTileRepeat;
+    vec2 w = mix(inTile, t - floor(t), step(1.5, vTileRepeat));
+    // sin clamp extra: en el borde del sprite el uv es EXACTAMENTE el del quad original. (o_-)
+    return tileAM.xy + w * tileAM.zw;
+}
+
 void main() {
-    vec4 tex = texture(Sampler0, texCoord0);
+    vec4 tex = ((vTileRepeat.x + vTileRepeat.y <= 2.5)
+        ? texture(Sampler0, orgUvGreedyS(texCoord0))
+        : textureGrad(Sampler0, orgUvGreedyS(texCoord0), dFdx(texCoord0) * vTileRepeat,
+                dFdy(texCoord0) * vTileRepeat));
     vec3 albedo = tex.rgb * vertexColor.rgb;
     float coverage = tex.a * vertexColor.a;
     vec4 color = vec4(mix(vec3(1.0), albedo, coverage), 1.0);

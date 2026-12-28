@@ -85,7 +85,7 @@ public final class FrameTimer {
      * se puede elegir que optimizar; la pieza se partio en tres y `lejos`/`subidas`/`sombra` dicen
      * quien paga. (x_x)</p>
      */
-    public static final int MARCAS = 12;
+    public static final int MARCAS = 23;
     public static final int M_ENTRADA = 2;
     public static final int M_HORNEADO = 3;
     public static final int M_LEJOS = 4;
@@ -94,6 +94,34 @@ public final class FrameTimer {
     public static final int M_SPLAT = 7;
     public static final int M_BLUR = 8;
     public static final int M_FIN_CAMPO = 9;
+
+    // [DELTA] DISECCION (2026-12-20): MARCAS DE FASE (GPU) DEL FRAME ENTERO. Las nueve de arriba
+    // solo cubren el interior del tick del campo; la GPU del frame (1,9 ms medidos) se iba casi
+    // entera en terreno/entidades/GUI y no tenia reparto. Estas marcas las escriben
+    // `VulkanDynLightFeed` (inicio/fin de AFTER_SKY) y `FasesGpu` (eventos de etapa de NeoForge). (o_-)
+    public static final int M_SKY_FIN = 10;
+    public static final int M_OPACO_FIN = 11;
+    public static final int M_ENTIDADES_FIN = 12;
+    public static final int M_BE_FIN = 13;
+    public static final int M_TRANSLUCIDO_FIN = 14;
+    public static final int M_PARTICULAS_FIN = 15;
+    public static final int M_CLIMA_FIN = 16;
+    public static final int M_NIVEL_FIN = 17;
+    public static final int M_PRE_CAMPO = 18;
+
+    // [DELTA] LUMINA PERF (2026-12-21): split de `opaco` en la CAPA OPACA REAL del terreno
+    // (`renderSectionLayer` con CUTOUT_MIPPED) contra el resto del tramo (capas muertas y eventos).
+    // Las escribe `WorldRenderer.renderSectionLayer` SIEMPRE que el nivel se dibuja (regla de todas
+    // las marcas en todos los frames). El compute de tabla y el raster van JUNTOS aqui: separarlos
+    // exige la tabla global (un compute antes de los draws), que es la fase siguiente. (o_-)
+    public static final int M_TERRENO_INICIO = 19;
+    public static final int M_TERRENO_FIN = 20;
+    // [DELTA] LUMINA PERF (2026-12-21): sub-reparto del opaco real por FASES de grabado: compute
+    // del lote (19 -> 21), draws del pase principal (21 -> 22) y pase de fade (22 -> 20). Con el
+    // lote, los computes van todos antes de los draws, asi que los timestamps los separan. En el
+    // camino CPU las dos primeras marcas van juntas (compute = 0, main = todo). (o_-)
+    public static final int M_TERRENO_COMPUTE_FIN = 21;
+    public static final int M_TERRENO_MAIN_FIN = 22;
 
     /**
      * [DELTA] LUMINA PERF (2026-12-02) <b>CUANTOS TRAMOS SE PUBLICAN.</b>
@@ -105,6 +133,10 @@ public final class FrameTimer {
      * puerta {@code TramosDelCampoTest} comprueba que la lista de marcas y este numero cuadran. (x_x)</p>
      */
     public static final int TRAMOS = 7;
+    /** [DELTA] DISECCION (2026-12-20): segmentos de GPU del frame entero (ver `fasesDesde`). (o_-) */
+    public static final int FASES = 10;
+    private static final String[] NOMBRE_FASE = {"preCampo", "campo", "opaco", "entidades", "be",
+        "translucido", "particulas", "clima", "post", "resto"};
 
     private final int framesNum;
     private final long queryPool;
@@ -127,6 +159,15 @@ public final class FrameTimer {
     // fue un crash en el primer frame: `Index 5 out of bounds for length 5`). (x_x)
     private final double[] accTramo = new double[TRAMOS];
     private final int[] accTramoN = new int[TRAMOS];
+    // [DELTA] DISECCION (2026-12-20): acumuladores de las fases GPU del frame (ver FASES). (o_-)
+    private final double[] accFase = new double[FASES];
+    private final int[] accFaseN = new int[FASES];
+    // [DELTA] LUMINA PERF (2026-12-21): sub-reparto de `opaco` (antes / terreno / despues). (o_-)
+    private final double[] accOpaco = new double[3];
+    private final int[] accOpacoN = new int[3];
+    // [DELTA] LUMINA PERF (2026-12-21): fases del terreno (compute / draws opaco / fade). (o_-)
+    private final double[] accTerreno = new double[3];
+    private final int[] accTerrenoN = new int[3];
     private int samples;
     private long lastReportNanos = 0;
     private boolean anyGpuSample = false;
@@ -171,6 +212,33 @@ public final class FrameTimer {
                     if (ultimosTramos[i] >= 0) {
                         accTramo[i] += ultimosTramos[i];
                         accTramoN[i]++;
+                    }
+                }
+            }
+            // [DELTA] DISECCION (2026-12-20): las fases GPU del frame entero, del MISMO frame. (o_-)
+            if (ultimasFases != null) {
+                for (int i = 0; i < FASES; i++) {
+                    if (ultimasFases[i] >= 0) {
+                        accFase[i] += ultimasFases[i];
+                        accFaseN[i]++;
+                    }
+                }
+            }
+            // [DELTA] LUMINA PERF (2026-12-21): el sub-reparto de `opaco` del MISMO frame. (o_-)
+            if (ultimasOpaco != null) {
+                for (int i = 0; i < 3; i++) {
+                    if (ultimasOpaco[i] >= 0) {
+                        accOpaco[i] += ultimasOpaco[i];
+                        accOpacoN[i]++;
+                    }
+                }
+            }
+            // [DELTA] LUMINA PERF (2026-12-21): las fases del terreno del MISMO frame. (o_-)
+            if (ultimoTerreno != null) {
+                for (int i = 0; i < 3; i++) {
+                    if (ultimoTerreno[i] >= 0) {
+                        accTerreno[i] += ultimoTerreno[i];
+                        accTerrenoN[i]++;
                     }
                 }
             }
@@ -246,6 +314,9 @@ public final class FrameTimer {
     }
 
     private double[] ultimosTramos;
+    private double[] ultimasFases;
+    private double[] ultimasOpaco;
+    private double[] ultimoTerreno;
 
     private double readGpuMs(int frame) {
         // [DELTA] LUMINA PERF (2026-12-01) **UNA QUERY CADA VEZ, Y EL FRAME ENTERO O NADA.**
@@ -276,6 +347,54 @@ public final class FrameTimer {
         }
         if (!alguna) {
             return -1;
+        }
+        // [DELTA] DISECCION (2026-12-20): FASES GPU DEL FRAME ENTERO. Se leen ANTES del reparto del
+        // campo porque no dependen de las marcas 2..9: con el campo apagado (A/B) las fases siguen
+        // siendo medibles. Si falta CUALQUIERA de las que delimitan una fase, se descarta el frame
+        // entero (mismo criterio que los tramos: promedio de denominadores distintos miente). (o_-)
+        boolean fasesOk = hay[0] && hay[1] && hay[M_PRE_CAMPO] && hay[M_SKY_FIN]
+                && hay[M_OPACO_FIN] && hay[M_ENTIDADES_FIN] && hay[M_BE_FIN]
+                && hay[M_TRANSLUCIDO_FIN] && hay[M_PARTICULAS_FIN] && hay[M_CLIMA_FIN]
+                && hay[M_NIVEL_FIN];
+        if (fasesOk) {
+            int[] pilas = {0, M_PRE_CAMPO, M_SKY_FIN, M_OPACO_FIN, M_ENTIDADES_FIN, M_BE_FIN,
+                    M_TRANSLUCIDO_FIN, M_PARTICULAS_FIN, M_CLIMA_FIN, M_NIVEL_FIN, 1};
+            double[] fases = new double[FASES];
+            for (int i = 0; i < FASES; i++) {
+                long d = t[pilas[i + 1]] - t[pilas[i]];
+                fases[i] = d < 0 ? -1 : (d * (double) timestampPeriod) / 1.0e6;
+            }
+            ultimasFases = fases;
+        } else {
+            ultimasFases = null;
+        }
+        // [DELTA] LUMINA PERF (2026-12-21): sub-reparto de `opaco` = antes / terreno opaco real /
+        // despues (marcas 10, 19, 20, 11). Si falta alguna marca, no hay sub-reparto pero las fases
+        // de siempre siguen valiendo. (o_-)
+        if (hay[M_SKY_FIN] && hay[M_TERRENO_INICIO] && hay[M_TERRENO_FIN] && hay[M_OPACO_FIN]) {
+            int[] cortes = {M_SKY_FIN, M_TERRENO_INICIO, M_TERRENO_FIN, M_OPACO_FIN};
+            double[] sub = new double[3];
+            for (int i = 0; i < 3; i++) {
+                long d = t[cortes[i + 1]] - t[cortes[i]];
+                sub[i] = d < 0 ? -1 : (d * (double) timestampPeriod) / 1.0e6;
+            }
+            ultimasOpaco = sub;
+        } else {
+            ultimasOpaco = null;
+        }
+        // [DELTA] LUMINA PERF (2026-12-21): fases del terreno = compute (19->21), draws opacos
+        // (21->22) y fade (22->20). (o_-)
+        if (hay[M_TERRENO_INICIO] && hay[M_TERRENO_COMPUTE_FIN] && hay[M_TERRENO_MAIN_FIN]
+                && hay[M_TERRENO_FIN]) {
+            int[] cortes = {M_TERRENO_INICIO, M_TERRENO_COMPUTE_FIN, M_TERRENO_MAIN_FIN, M_TERRENO_FIN};
+            double[] sub = new double[3];
+            for (int i = 0; i < 3; i++) {
+                long d = t[cortes[i + 1]] - t[cortes[i]];
+                sub[i] = d < 0 ? -1 : (d * (double) timestampPeriod) / 1.0e6;
+            }
+            ultimoTerreno = sub;
+        } else {
+            ultimoTerreno = null;
         }
         // [DELTA] LUMINA PERF (2026-12-01): el frame solo cuenta si estan TODAS las marcas que se usan
         // (0..M_FIN_CAMPO). El indice 7 del pool queda libre y NO se comprueba. (x_x)
@@ -317,6 +436,12 @@ public final class FrameTimer {
             accUploadMs = accTerrainMs = accSetupMs = 0;
             java.util.Arrays.fill(accTramo, 0);
             java.util.Arrays.fill(accTramoN, 0);
+            java.util.Arrays.fill(accFase, 0);
+            java.util.Arrays.fill(accFaseN, 0);
+            java.util.Arrays.fill(accOpaco, 0);
+            java.util.Arrays.fill(accOpacoN, 0);
+            java.util.Arrays.fill(accTerreno, 0);
+            java.util.Arrays.fill(accTerrenoN, 0);
             samples = 0;
             anyGpuSample = false;
             lastReportNanos = now;
@@ -355,8 +480,28 @@ public final class FrameTimer {
         lastGcMillis = gcNow;
 
         Initializer.LOGGER.info(String.format(
-                "  breakdown: upload=%.2fms  setup/cull=%.2fms  terrain=%.2fms  entities/BE/GUI=%.2fms  |  GC=%.2fms/frame",
+                "  breakdown: upload=%.2fms  setup/cull=%.2fms  terrain=%.2fms  resto(cpu)=%.2fms  |  GC=%.2fms/frame",
                 upload, setup, terrain, renderOther, gcMsPerFrame));
+        // [DELTA] DISECCION (2026-12-20): la GPU del frame entero por fases (ver `FASES`). `campo` es
+        // el hook AFTER_SKY (LUMINA); `opaco` es el terreno (donde vive el muestreo por vertice);
+        // `resto` es GUI/present/pipelines. Todo CPU/GPU del mismo conjunto de frames. (o_-)
+        Initializer.LOGGER.info(String.format(
+                "  GPU fases: preCampo=%s campo=%s opaco=%s entidades=%s be=%s translucido=%s"
+                        + " particulas=%s clima=%s post=%s resto=%s  (frame GPU %s)",
+                ms(fase(0)), ms(fase(1)), ms(fase(2)), ms(fase(3)), ms(fase(4)), ms(fase(5)),
+                ms(fase(6)), ms(fase(7)), ms(fase(8)), ms(fase(9)), ms(gpu)));
+
+        // [DELTA] LUMINA PERF (2026-12-21): que parte de `opaco` es la capa opaca REAL del terreno
+        // (`renderSectionLayer` CUTOUT_MIPPED: binds + cull compute + raster) y que parte son capas
+        // muertas y eventos. El compute de tabla y el raster van juntos aqui hasta la tabla global. (o_-)
+        Initializer.LOGGER.info(String.format(
+                "  GPU opaco: antes=%s terreno=%s despues=%s  (opaco=%s)",
+                ms(subOpaco(0)), ms(subOpaco(1)), ms(subOpaco(2)), ms(fase(2))));
+        // [DELTA] LUMINA PERF (2026-12-21): las fases del terreno opaco: compute del lote, draws del
+        // pase principal y pase de fade. (o_-)
+        Initializer.LOGGER.info(String.format(
+                "  GPU terreno: compute=%s main=%s fade=%s  (opaco real=%s)",
+                ms(subTerreno(0)), ms(subTerreno(1)), ms(subTerreno(2)), ms(subOpaco(1))));
 
         // [DELTA] LUMINA PERF (2026-12-01) **EL REPARTO DE LA TARJETA DENTRO DEL CAMPO.** Es la linea
         // que dice DONDE se van los 4,4 ms; sin ella todo lo demas es una hipotesis. (o_-)
@@ -412,6 +557,12 @@ public final class FrameTimer {
         accUploadMs = accTerrainMs = accSetupMs = 0;
         java.util.Arrays.fill(accTramo, 0);
         java.util.Arrays.fill(accTramoN, 0);
+        java.util.Arrays.fill(accFase, 0);
+        java.util.Arrays.fill(accFaseN, 0);
+        java.util.Arrays.fill(accOpaco, 0);
+        java.util.Arrays.fill(accOpacoN, 0);
+        java.util.Arrays.fill(accTerreno, 0);
+        java.util.Arrays.fill(accTerrenoN, 0);
         samples = 0;
         anyGpuSample = false;
         lastReportNanos = now;
@@ -420,6 +571,21 @@ public final class FrameTimer {
     /** Un tramo de GPU acumulado (0=horneado 1=fuentes 2=splat 3=blur 4=resto). -1 = sin datos. (o_-) */
     private double tramo(int i) {
         return accTramoN[i] > 0 ? accTramo[i] / accTramoN[i] : -1;
+    }
+
+    /** [DELTA] DISECCION (2026-12-20): una fase GPU del frame (ver `NOMBRE_FASE`). -1 = sin datos. (o_-) */
+    private double fase(int i) {
+        return accFaseN[i] > 0 ? accFase[i] / accFaseN[i] : -1;
+    }
+
+    /** [DELTA] LUMINA PERF (2026-12-21): sub-tramo de `opaco` (0=antes 1=terreno 2=despues). -1 = sin datos. (o_-) */
+    private double subOpaco(int i) {
+        return accOpacoN[i] > 0 ? accOpaco[i] / accOpacoN[i] : -1;
+    }
+
+    /** [DELTA] LUMINA PERF (2026-12-21): fase del terreno (0=compute 1=main 2=fade). -1 = sin datos. (o_-) */
+    private double subTerreno(int i) {
+        return accTerrenoN[i] > 0 ? accTerreno[i] / accTerrenoN[i] : -1;
     }
 
     private static String ms(double v) {

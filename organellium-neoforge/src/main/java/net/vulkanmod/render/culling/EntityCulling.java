@@ -16,7 +16,7 @@ public final class EntityCulling {
     private static final byte VISIBLE = 1;
     private static final int MAX_SECTIONS_TO_TEST = 32;
 
-    private static short cachedFrame = Short.MIN_VALUE;
+    private static int cachedFrame = Integer.MIN_VALUE;
     private static final Long2ByteOpenHashMap sectionVisibilityCache = new Long2ByteOpenHashMap();
 
     static {
@@ -27,51 +27,67 @@ public final class EntityCulling {
     }
 
     public static boolean isVisible(Frustum frustum, AABB aabb) {
-//        if (!Initializer.CONFIG.entityCulling) {
-//            return frustum.isVisible(aabb);
-//        }
+        // [DELTA] CULLING 2.0 F4 (2026-12-20): la perilla entityCulling VUELVE a decidir y el cull
+        // lee VisibilityState: frustum del frame, seccion visitada por el grafo aplicado e Hi-Z del
+        // frame (solo fresco). Sin dato = visible. (o_O)
+        if (!CullFlags.ENTITIES || !Initializer.CONFIG.entityCulling || VisibilityState.conservative()) {
+            return frustum.isVisible(aabb);
+        }
 
         if (!frustum.isVisible(aabb)) {
+            CullProbe.entidad(true, false, false);
             return false;
         }
 
-        if (!aabb.hasNaN() && DepthOcclusion.hidden(aabb.minX, aabb.minY, aabb.minZ,
-                aabb.maxX, aabb.maxY, aabb.maxZ, 2.0)) {
+        if (aabb.hasNaN() || aabb.isInfinite()) {
+            return true;
+        }
+
+        boolean seccionVisible = true;
+        WorldRenderer worldRenderer = WorldRenderer.getInstance();
+        if (worldRenderer != null && worldRenderer.getSectionGrid() != null
+                && VisibilityState.graphFrame() > 0) {
+            int minSectionX = sectionCoord(aabb.minX);
+            int maxSectionX = sectionCoord(aabb.maxX);
+            int minSectionY = sectionCoord(aabb.minY);
+            int maxSectionY = sectionCoord(aabb.maxY);
+            int minSectionZ = sectionCoord(aabb.minZ);
+            int maxSectionZ = sectionCoord(aabb.maxZ);
+            int sectionCount = (maxSectionX - minSectionX + 1)
+                    * (maxSectionY - minSectionY + 1)
+                    * (maxSectionZ - minSectionZ + 1);
+            if (sectionCount > 0 && sectionCount <= MAX_SECTIONS_TO_TEST) {
+                SectionGrid grid = worldRenderer.getSectionGrid();
+                seccionVisible = false;
+                int frame = VisibilityState.graphFrame();
+                resetCacheIfFrameChanged(frame);
+                outer:
+                for (int sx = minSectionX; sx <= maxSectionX; sx++) {
+                    for (int sy = minSectionY; sy <= maxSectionY; sy++) {
+                        for (int sz = minSectionZ; sz <= maxSectionZ; sz++) {
+                            // [DELTA] (2026-12-20) OJO: `getSectionAtSectionPos` espera la Y RELATIVA
+                            // a `minBuildHeight` (0..gridHeight-1), no la Y de seccion del mundo;
+                            // isSectionVisible usa `getSectionAtBlockPos` que hace esa resta. (o_O)
+                            if (isSectionVisible(grid, frame, sx, sy, sz)) {
+                                seccionVisible = true;
+                                break outer;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        if (!seccionVisible) {
+            CullProbe.entidad(false, true, false);
             return false;
         }
 
-//        WorldRenderer worldRenderer = WorldRenderer.getInstance();
-//        if (worldRenderer == null || worldRenderer.getSectionGrid() == null || aabb.hasNaN()) {
-//            return true;
-//        }
-//
-//        int minSectionX = sectionCoord(aabb.minX);
-//        int maxSectionX = sectionCoord(aabb.maxX);
-//        int minSectionY = sectionCoord(aabb.minY);
-//        int maxSectionY = sectionCoord(aabb.maxY);
-//        int minSectionZ = sectionCoord(aabb.minZ);
-//        int maxSectionZ = sectionCoord(aabb.maxZ);
-//
-//        int sectionCount = (maxSectionX - minSectionX + 1)
-//                * (maxSectionY - minSectionY + 1)
-//                * (maxSectionZ - minSectionZ + 1);
-//        if (sectionCount <= 0 || sectionCount > MAX_SECTIONS_TO_TEST) {
-//            return true;
-//        }
-//
-//        short frame = worldRenderer.getLastFrame();
-//        resetCacheIfFrameChanged(frame);
-//
-//        SectionGrid sectionGrid = worldRenderer.getSectionGrid();
-//        for (int sectionX = minSectionX; sectionX <= maxSectionX; sectionX++) {
-//            for (int sectionY = minSectionY; sectionY <= maxSectionY; sectionY++) {
-//                for (int sectionZ = minSectionZ; sectionZ <= maxSectionZ; sectionZ++) {
-//                    if (isSectionVisible(sectionGrid, frame, sectionX, sectionY, sectionZ)) {
-//                        return true;
-//                    }
-//                }
-//            }
-//        }
+        if (VisibilityState.hizFresh(1) && DepthOcclusion.active()
+                && DepthOcclusion.hidden(aabb.minX, aabb.minY, aabb.minZ,
+                        aabb.maxX, aabb.maxY, aabb.maxZ, 2.0)) {
+            CullProbe.entidad(false, false, true);
+            return false;
+        }
 
         return true;
     }
@@ -80,7 +96,7 @@ public final class EntityCulling {
         return SectionPos.blockToSectionCoord(Mth.floor(coordinate));
     }
 
-    private static void resetCacheIfFrameChanged(short frame) {
+    private static void resetCacheIfFrameChanged(int frame) {
         if (cachedFrame == frame) {
             return;
         }
@@ -89,7 +105,7 @@ public final class EntityCulling {
         sectionVisibilityCache.clear();
     }
 
-    private static boolean isSectionVisible(SectionGrid sectionGrid, short frame, int sectionX, int sectionY, int sectionZ) {
+    private static boolean isSectionVisible(SectionGrid sectionGrid, int frame, int sectionX, int sectionY, int sectionZ) {
         long key = SectionPos.asLong(sectionX, sectionY, sectionZ);
         byte cached = sectionVisibilityCache.get(key);
         if (cached != UNKNOWN) {

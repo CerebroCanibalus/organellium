@@ -129,6 +129,11 @@ public class Uniforms {
         // derivada y la niebla quiere el muestreo suave. (o_-)
         vec4f_uniformMap.put("u_OrgTaps",
                 team.visceral.organellium.render.lighting.OrganelliumField::tapsBuf);
+        // [DELTA] VITRINA LIT (2026-12-20): origen de la seccion cacheada de BE relativo a la camara.
+        // Se registra ACA por nombre (se resuelve al construir el pipeline); lo escribe
+        // `VitrinaAlmacen.dibujar` por seccion visible y lo devuelve a 0 al terminar. (o_-)
+        vec4f_uniformMap.put("u_OrgEntityOffset",
+                team.visceral.organellium.render.be.VitrinaAlmacen::offsetBuf);
     // [DELTA] F-SUN (2026-10-19): 1 = la sombra del sol/luna (el CSM del vendor) se aplica en el
     // terreno; 0 = apagado. Lo lee el fragment (los dos shaders del terreno).
     vec1f_uniformMap.put("u_OrgSunShadow", team.visceral.organellium.render.lighting.SunShadow::value);
@@ -210,6 +215,11 @@ public class Uniforms {
         // kawase_down.fsh (umbral de brillo) y kawase_composite.fsh (ganancias + ON/OFF).
         vec4f_uniformMap.put("KawaseParams", net.vulkanmod.render.post.KawaseUniforms::params);
         vec4f_uniformMap.put("KawaseComposite", net.vulkanmod.render.post.KawaseUniforms::composite);
+
+        // [DELTA] GRANO (2026-12-19): el UBO del pase de dither (x/y = 1/tamano, z = fuerza LSB).
+        // Se registra ACA por nombre (mismo contrato que la niebla: se resuelve al construir el
+        // pipeline, no en el primer frame). (o_-)
+        vec4f_uniformMap.put("GranoParams", team.visceral.organellium.render.post.Grano::uniform);
 
     }
 }

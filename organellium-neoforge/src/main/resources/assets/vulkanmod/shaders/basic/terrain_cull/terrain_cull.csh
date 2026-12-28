@@ -62,15 +62,33 @@ layout (std430, binding = 3) buffer StatsData {
 // reserva) pero no se toca ni un texel. (o_o)
 layout (binding = 4) uniform sampler2D depthPyramid;
 
+// [DELTA] LUMINA PERF (2026-12-21): LISTA GLOBAL DE VISIBLES (binding 5). Cada entrada empaqueta
+// (area << 16) | slot: los slots de la cola visible de cada area (BFS direccional de SectionGraph),
+// que es la culling que este kernel no sabe reproducir (MEDIDO en vista 16: sin esto emitia ~1400
+// secciones contra ~1080 de la CPU). UN dispatch recorre todas las areas: invocacion i = entrada i.
+layout (std430, binding = 5) readonly buffer VisData {
+    uint vis[];
+};
+
+// [DELTA] LUMINA PERF (2026-12-21): METADATA DE AREA (binding 6), 8 uints por area (G1-bis global):
+//   +0..2 origenRel xyz (bits de float), +3..7 libre.
+// [DELTA] TAMIZ T3 (2026-12-21): la salida y los contadores son GLOBALES del pase (push bases), asi
+// que la metadata ya no lleva out/count/visibles por area. (o_-)
+layout (std430, binding = 6) readonly buffer AreaMeta {
+    uint meta[];
+};
+
 layout (push_constant) uniform CullData {
     mat4 viewProj;   // 0..64
-    vec4 originRel;  // 64..80: xyz = origen del area RELATIVO A LA CAMARA (bloques); w = slotCount
-    uvec4 bases;     // 80..96: x = tipos, y = base de salida (en uints), z = indice del contador, w = tipo
-    // [DELTA] (2026-10-29) F5: lo que se anade para el cull de verdad. 32 B y ni uno mas: el push
-    // constant de F4-B eran 96 y el limite practico del driver son 128, asi que aqui se acaba el
-    // presupuesto. Si algun dia hace falta otro dato, sale de un ubo, no de aqui. (o_o)
-    vec4 lod;        // 96..112: x = nearSq, y = farSq, z = ancho de la piramide, w = alto
-    uvec4 cull;      // 112..128: x = banderas, y = mips, z = base de los contadores, w = sesgo (bits)
+    vec4 lod;        // 64..80: x = nearSq, y = farSq, z = ancho de la piramide, w = alto
+    // [DELTA] (2026-10-29) F5 / LUMINA PERF 21-12: banderas del cull, mips, reloj de fade y sesgo.
+    uvec4 cull;      // 80..96: x = banderas, y = mips, z = fadeNowMs, w = sesgo (bits)
+    // [DELTA] LUMINA PERF (2026-12-21): datos del lote global: totalVisible, base de la lista de
+    // visibles (uints), base de la metadata (uints) y uints por area en la TABLA GLOBAL. (o_-)
+    uvec4 lote;      // 96..112: x = totalVisible, y = visBase, z = metaBase, w = areaStrideUints
+    // [DELTA] TAMIZ T3 (2026-12-21): y = base de salida (uints), z = mainCount | fadeCount<<16,
+    // w = tipo (renderType ordinal). Un draw por pase lee la lista global y su contador. (o_-)
+    uvec4 bases;     // 112..128: x = tipos, y = outBaseUint, z = counts empaquetados, w = tipo
 };
 
 const uint RECORD_UINTS = 8u;   // 32 B por registro
@@ -83,6 +101,15 @@ const float INFLATE = 1.0;      // margen en bloques: el borde del frustum no de
 const uint CULL_OCCLUSION = 1u;
 const uint CULL_DISTANCE = 2u;
 const uint CULL_STATS = 4u;
+// [DELTA] LUMINA PERF (2026-12-21): fade en la tabla (G1-bis). Con CULL_FADE el kernel calcula el
+// alfa de la seccion con `fadeNowMs - records[recBase + 6]` (inicio del fade en ms, uint; la resta
+// va en unsigned y aguanta la vuelta del reloj) y REPARTE en el mismo dispatch: las asentadas a la
+// lista principal (contador mainCount) y las que se desvanecen a la lista de fade contigua
+// (base outBase + totalVisible, contador fadeCount, alfa en el byte alto de firstInstance). Antes
+// eran dos dispatches por area y MEDIDO el compute fijo costaba ~8 us por dispatch. FADE_MS cuadra
+// con `RenderSection.FADE_DURATION_MS` (gate `FadeEnTablaTest`). (o_-)
+const uint CULL_FADE = 8u;
+const uint FADE_MS = 400u;
 
 // Indices de los contadores. El host los lee en este mismo orden al volcar la sonda.
 const uint STAT_FRUSTUM = 0u;
@@ -168,14 +195,31 @@ bool occluded(vec3 mn, vec3 mx) {
 }
 
 void main() {
-    uint slot = gl_GlobalInvocationID.x;
+    // [DELTA] LUMINA PERF (2026-12-21): UNA invocacion por seccion visible, de TODAS las areas.
+    // `vis[lote.y + inv]` = (area << 16) | slot; la metadata de esa area trae su origen relativo,
+    // su base de salida y su contador. La tabla es global: recBase = area * areaStrideUints +
+    // (slot * tipos + tipo) * 8. (o_-)
+    uint inv = gl_GlobalInvocationID.x;
 
-    if (slot >= uint(originRel.w)) {
+    if (inv >= lote.x) {
         return;
     }
 
-    // Registro: (slot * tipos + tipo) * 8 uints. El mismo indexado que SectionTable.addressOf. (x_x)
-    uint recBase = (slot * bases.x + bases.w) * RECORD_UINTS;
+    uint entry = vis[lote.y + inv];
+    uint area = entry >> 16u;
+    uint slot = entry & 0xFFFFu;
+    uint mb = lote.z + area * 8u;
+
+    vec3 originRel = vec3(uintBitsToFloat(meta[mb]), uintBitsToFloat(meta[mb + 1u]),
+            uintBitsToFloat(meta[mb + 2u]));
+
+    // [DELTA] TAMIZ T3 (2026-12-21): salida y contadores GLOBALES del pase (push bases). (o_-)
+    uint outBaseUint = bases.y;
+    uint mainCountIndex = bases.z & 0xFFFFu;
+    uint fadeCountIndex = bases.z >> 16u;
+
+    // Registro: area * stride + (slot * tipos + tipo) * 8 uints. Mismo indexado que SectionTable. (x_x)
+    uint recBase = area * lote.w + (slot * bases.x + bases.w) * RECORD_UINTS;
     uint indexCount = records[recBase];
 
     if (indexCount == 0u) {
@@ -186,6 +230,17 @@ void main() {
 
     if ((recFlags & FLAG_HAS_GEOMETRY) == 0u) {
         return;
+    }
+
+    // [DELTA] LUMINA PERF (2026-12-21): FADE POR TIEMPO EN LA GPU (G1-bis). El alfa se deriva del
+    // reloj (cull.z) y del inicio guardado en el registro (word 6); el emit elige lista: principal
+    // (asentada) o fade (con `fadeAlpha << 24` en firstInstance). (o_-)
+    uint fadeAlpha = 127u;
+
+    if ((cull.x & CULL_FADE) != 0u) {
+        uint edad = cull.z - records[recBase + 6u];
+
+        fadeAlpha = edad >= FADE_MS ? 127u : (edad * 127u) / FADE_MS;
     }
 
     // El slot PACKA la posicion relativa: relX | (relZ << 3) | (relY << 6). (o_o)
@@ -200,37 +255,29 @@ void main() {
 
     if (!frustumVisible(mn, mx)) {
         if (conStats) {
-            atomicAdd(stats[cull.z + STAT_FRUSTUM], 1u);
+            atomicAdd(stats[STAT_FRUSTUM], 1u);
         }
 
         return;
     }
 
-    // [DELTA] (2026-10-29) F5: DISTANCIA, gratis. Las cajas viven RELATIVAS A LA CAMARA (terrain.vsh:
-    // wavePos = pos + CameraWorldPos), asi que el ojo esta en el ORIGEN y la distancia al centro de la
-    // caja es su propia longitud: no hay que restar la camara ni consultar el campo distSq del
-    // registro, que ademas se queda viejo en cuanto el jugador se mueve. (o_o)
+    // [DELTA] (2026-10-29) F5: DISTANCIA, gratis. Las cajas viven RELATIVAS A LA CAMARA. (o_o)
     if ((cull.x & CULL_DISTANCE) != 0u) {
         vec3 centro = 0.5 * (mn + mx);
         float d2 = dot(centro, centro);
         bool grueso = (recFlags & FLAG_LOD_COARSE) != 0u;
 
         if (grueso) {
-            // El grueso DENTRO del radio fino sobra: la seccion de cerca lo tapa y dibujarlo seria
-            // pagar geometria para taparla con otra geometria. (o_o)
             if (d2 < lod.x) {
                 if (conStats) {
-                    atomicAdd(stats[cull.z + STAT_GRUESO_CERCA], 1u);
+                    atomicAdd(stats[STAT_GRUESO_CERCA], 1u);
                 }
 
                 return;
             }
         } else if (d2 > lod.y) {
-            // El fino FUERA del radio fino solo se tira si el host ha declarado que la malla gruesa
-            // cubre esa banda. Con `lod.y` infinito (default) esta rama no se toma NUNCA y por eso no
-            // puede abrir un agujero en el horizonte. (x_x)
             if (conStats) {
-                atomicAdd(stats[cull.z + STAT_FINO_LEJOS], 1u);
+                atomicAdd(stats[STAT_FINO_LEJOS], 1u);
             }
 
             return;
@@ -240,23 +287,34 @@ void main() {
     if ((cull.x & CULL_OCCLUSION) != 0u && cull.y > 0u) {
         if (occluded(mn, mx)) {
             if (conStats) {
-                atomicAdd(stats[cull.z + STAT_OCLUIDAS], 1u);
+                atomicAdd(stats[STAT_OCLUIDAS], 1u);
             }
 
             return;
         }
     }
 
-    uint dst = atomicAdd(counts[bases.z], 1u);
-    uint outBase = bases.y + dst * CMD_UINTS;
+    uint dst;
+    uint outBase;
+    uint firstInstance = records[recBase + 4u];
+
+    if ((cull.x & CULL_FADE) != 0u && fadeAlpha < 127u) {
+        // Lista de fade GLOBAL: contigua despues de la principal del pase (totalVisible comandos). (o_-)
+        dst = atomicAdd(counts[fadeCountIndex], 1u);
+        outBase = outBaseUint + lote.x * CMD_UINTS + dst * CMD_UINTS;
+        firstInstance |= fadeAlpha << 24;
+    } else {
+        dst = atomicAdd(counts[mainCountIndex], 1u);
+        outBase = outBaseUint + dst * CMD_UINTS;
+    }
 
     outCmds[outBase] = records[recBase];
     outCmds[outBase + 1u] = records[recBase + 1u];
     outCmds[outBase + 2u] = records[recBase + 2u];
     outCmds[outBase + 3u] = records[recBase + 3u];
-    outCmds[outBase + 4u] = records[recBase + 4u];
+    outCmds[outBase + 4u] = firstInstance;
 
     if (conStats) {
-        atomicAdd(stats[cull.z + STAT_EMITIDAS], 1u);
+        atomicAdd(stats[STAT_EMITIDAS], 1u);
     }
 }

@@ -27,13 +27,29 @@ public final class DepthOcclusion {
     private DepthOcclusion() {
     }
 
+    private static int ageFrames = Integer.MAX_VALUE;
+
     public static void refresh() {
+        // [DELTA] CULLING 2.0 F3 (2026-12-20): publica la ventana anterior y la edad del Hi-Z. (o_-)
+        CullProbe.oclusion(grid != null, testedCount, culledCount, ageFrames);
         frameStamp++;
         grid = null;
         testedCount = 0;
         culledCount = 0;
+        ageFrames = Integer.MAX_VALUE;
+
+        // [DELTA] CULLING 2.0 F6 (2026-12-20): fuente PROPIA declarada: el Hi-Z de CPU es el
+        // readback del anillo; solo decide si su edad real es <= 1 frame (si no, no oculta). (o_-)
+        FrameDepth.usar("hiz_cpu", FrameDepth.Fuente.HIZ_CPU,
+                "readback DepthSnapshot: solo decide con edad <= 1; en regimen normal no oculta por CPU");
+        if (VisibilityState.conservative()) {
+            // [DELTA] CULLING 2.0 F6: modo conservador = solo grafo + frustum. (o_-)
+            VisibilityState.setHizState(false, Integer.MAX_VALUE, frameStamp);
+            return;
+        }
 
         if (!DepthSnapshot.available()) {
+            VisibilityState.setHizState(false, Integer.MAX_VALUE, frameStamp);
             return;
         }
 
@@ -61,6 +77,8 @@ public final class DepthOcclusion {
         camZ = cam[2];
 
         buildMips();
+        ageFrames = DepthSnapshot.ageFrames();
+        VisibilityState.setHizState(true, ageFrames, frameStamp);
     }
 
     private static void buildMips() {
@@ -142,6 +160,11 @@ public final class DepthOcclusion {
 
     public static int getCulledCount() {
         return culledCount;
+    }
+
+    /** [DELTA] CULLING 2.0 F3: edad en frames del Hi-Z que decide la oclusion. (o_-) */
+    public static int ageFrames() {
+        return ageFrames;
     }
 
     public static boolean hidden(double minX, double minY, double minZ,

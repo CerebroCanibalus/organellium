@@ -1,4 +1,4 @@
-{
+﻿{
   "version": "1.0",
   "project": "organellium",
   "root": "<neoforge-workspace>/organellium",
@@ -145,6 +145,14 @@
             "luzBajaPct": 50
         }
     },
+    "ab-vectors": {
+      "description": "A/B de render: Organellium (Vulkan, LUMINA OFF) vs Vectors (NeoForge + libliblib). Escena con entidades, movimiento y luces. Ambos lados automatizados via Gradle (organellium-neoforge + vectors-baseline).",
+      "command": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts\\vectors_ab.ps1 -Tag ab-vectors -Sec 12 -View 12 -LightOff",
+      "preScript": "Prepare-ClientWorld",
+      "ignoreExitCode": true,
+      "timeoutSec": 1200,
+      "gate": "abVectorsOk"
+    },
     "all": {
       "description": "Ejecuta unit + gametest + bench (secuencial)",
       "sequence": [
@@ -286,3 +294,4 @@
     ]
   }
 }
+

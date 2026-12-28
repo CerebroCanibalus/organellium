@@ -44,6 +44,24 @@ public class VFrustum {
         this.viewVector = this.matrix.transformTranspose(new Vector4f(0.0F, 0.0F, 1.0F, 0.0F));
     }
 
+    /** [DELTA] CULLING 2.0 (2026-12-20): matriz vista-proyeccion (misma que usa testFrustum). (o_-) */
+    public Matrix4f getMatrix() {
+        return this.matrix;
+    }
+
+    /** [DELTA] CULLING 2.0 (2026-12-20): offset de camara del frustum (el eje del espacio local). (o_-) */
+    public double getCamX() {
+        return this.camX;
+    }
+
+    public double getCamY() {
+        return this.camY;
+    }
+
+    public double getCamZ() {
+        return this.camZ;
+    }
+
     public int cubeInFrustum(float x1, float y1, float z1, float x2, float y2, float z2) {
         float f = (float) (x1 - this.camX);
         float f1 = (float) (y1 - this.camY);

@@ -134,6 +134,9 @@ public final class ReseteoNivel {
         // [DELTA] S3 (2026-11-20): (8) era LA ESCALERA (`LadderEmitters.reiniciarMundo`). Ya no
         // existe: sus columnas, su arbol de agregados y sus alturas se han borrado con ella.
         if (cuenta) {
+            // [DELTA] LUMINA PERF (2026-12-21): mundo nuevo => el muestreo espera a que lo visible
+            // este horneado antes de sustituir la luz de vanilla (ver `muestreoActivo`). (o_-)
+            OrganelliumField.marcarArranque();
             reseteos++;
         }
         // Los contadores son de DESPUES del reseteo: es lo que prueba que quedo a cero (G19).

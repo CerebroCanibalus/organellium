@@ -129,14 +129,26 @@ public abstract class LevelRendererMixin {
     private void setupRender(Camera camera, Frustum frustum, boolean isCapturedFrustum, boolean spectator, CallbackInfo ci) {
         FrameTimer timer = FrameTimer.instance();
         long t = timer != null ? System.nanoTime() : 0;
+        // [DELTA] DISECCION (2026-12-20): el culling/grafo como pieza de TOPE del CPU (`Perfil.SETUP`). (o_-)
+        long tPerfil = team.visceral.organellium.render.sonda.Perfil.t();
+        // [DELTA] LUMINA PERF (2026-12-21): `setup_total` de la sonda `[fases]` = este bloque. (o_-)
+        team.visceral.organellium.render.sonda.FasesFrame.marca(
+                team.visceral.organellium.render.sonda.FasesFrame.SETUP_INICIO);
 
         this.volcanic$worldRenderer.setupRenderer(camera, frustum, isCapturedFrustum, spectator);
 
+        team.visceral.organellium.render.sonda.FasesFrame.marca(
+                team.visceral.organellium.render.sonda.FasesFrame.SETUP_FIN); // [DELTA] LUMINA PERF (2026-12-21) (o_-)
         if (timer != null) timer.addSetupNanos(System.nanoTime() - t);
+        team.visceral.organellium.render.sonda.Perfil.suma(
+                team.visceral.organellium.render.sonda.Perfil.SETUP, tPerfil);
     }
 
     @Inject(method = "renderSectionLayer", at = @At("HEAD"))
     private void renderSectionLayer(RenderType renderType, double camX, double camY, double camZ, Matrix4f modelView, Matrix4f projectionMatrix, CallbackInfo ci) {
+        // [DELTA] LUMINA PERF (2026-12-21): `terreno` (capa) y `resto_capa` de la sonda `[fases]`. (o_-)
+        team.visceral.organellium.render.sonda.FasesFrame.marca(
+                team.visceral.organellium.render.sonda.FasesFrame.CAPA_INICIO);
         FrameTimer timer = FrameTimer.instance();
         long t = timer != null ? System.nanoTime() : 0;
         VRenderSystem.captureExternalLodViewMatrix(modelView);
@@ -164,6 +176,12 @@ public abstract class LevelRendererMixin {
             VRenderSystem.captureWorldViewMatrix(modelView, camX, camY, camZ);
 
         this.volcanic$worldRenderer.renderSectionLayer(renderType, camX, camY, camZ, modelView, projectionMatrix);
+        // [DELTA] MERMA (2026-12-22): el terreno lejano (mismo generador, paso s) se dibuja en las
+        // capas opaca y translucida, despues del terreno cercano. (o_-)
+        team.visceral.organellium.render.merma.MermaGestor.INSTANCIA
+                .alRenderizarCapa(renderType, camX, camY, camZ);
+        team.visceral.organellium.render.sonda.FasesFrame.marca(
+                team.visceral.organellium.render.sonda.FasesFrame.CAPA_FIN); // [DELTA] LUMINA PERF (2026-12-21) (o_-)
         if (timer != null) timer.addTerrainNanos(System.nanoTime() - t);
     }
 

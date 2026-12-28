@@ -192,7 +192,7 @@ function Do-Profile {
     if ($radius -lt 1) { $radius = 1 }
     if ($radius -gt 128) { $radius = 128 }
     if ($view -lt 2) { $view = 2 }
-    if ($view -gt 32) { $view = 32 }
+    if ($view -gt 125) { $view = 125 }
     $total = [int][Math]::Pow(2 * $radius + 1, 2)
 
     Write-Host "[INFO] profile(pregen) radius=$radius ($total chunks) view=$view seed=$seed regen=$regen"

@@ -31,4 +31,6 @@ public final class ExternalLodWaterTexturedPipeline implements PipelineDefinitio
 
     @Sampler(binding = 1) int uLightMap;
     @Sampler(binding = 2) int uBlockAtlas;
+    // [DELTA] MERMA (2026-12-23): atlas 1x1 promedio por sprite (una lectura en vez de 4). (o_-)
+    @Sampler(binding = 3) int uBlockAtlasProm;
 }

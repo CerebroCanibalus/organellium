@@ -30,6 +30,11 @@ layout(binding = 0) uniform UniformBufferObject {
    float u_OrgCuevas;
    float u_OrgGamma;
    float u_OrgOscuridad;
+   // [DELTA] VITRINA (2026-12-20): ORIGEN DE LA SECCION CACHEADA, relativo a la camara (xyz); w = 0.
+   // La malla del cache vive en coordenadas de SECCION y la traslacion va en ModelViewMat; el shader
+   // necesita la posicion relativa a la camara para el campo, la niebla y la luz dinamica. En el
+   // camino vivo vale 0 y `orgPos == Position` bit a bit. std140: offset 144, bloque 160 B. (o_-)
+   vec4 u_OrgEntityOffset;
 };
 
 layout(binding = 3) uniform sampler2D Sampler1;
@@ -53,7 +58,7 @@ vec4 orgLuzEntidad(vec3 camRelPos, ivec2 lightUV) {
     vec3 block = max(vec3(0.0), full - sky);
     // [DELTA] (2026-11-17) PLENA LUZ (la GUI y lo que se dibuja full-bright): el campo se APAGA
     // aqui; manda el lightmap de vanilla tal cual (ver `orgPlenaLuz`). (o_-)
-    bool plena = orgPlenaLuz(full, sky);
+    bool plena = orgPlenaLuzEntidad(full, sky, lightUV);
     vec4 fld = plena ? vec4(0.0) : orgFieldMaskCerca(camRelPos);
     // [DELTA] (2026-11-14) EL FADE va a su propio varying (el alfa vuelve a 1.0, que es
     // el del modelo): lo usa el fragment para el GATE del sombreado por cara.
@@ -115,10 +120,13 @@ layout(location = 4) out vec3 v_FragViewPos;
 
 void main() {
     gl_Position = MVP * vec4(Position, 1.0);
+    // [DELTA] VITRINA (2026-12-20): posicion relativa a la camara para campo, niebla y luz dinamica;
+    // la geometria sigue en `Position` (ModelViewMat ya la traslada). En vivo el offset es 0. (o_-)
+    vec3 orgPos = Position + u_OrgEntityOffset.xyz;
 
-    vertexDistance = fog_distance(Position.xyz, 0);
-    vertexColor = minecraft_mix_light(Light0_Direction, Light1_Direction, Normal, Color) * orgLuzEntidad(Position.xyz, UV2);
+    vertexDistance = fog_distance(orgPos, 0);
+    vertexColor = minecraft_mix_light(Light0_Direction, Light1_Direction, Normal, Color) * orgLuzEntidad(orgPos, UV2);
     overlayColor = texelFetch(Sampler1, UV1, 0);
     texCoord0 = UV0;
-    v_FragViewPos = Position;
+    v_FragViewPos = orgPos;
 }

@@ -204,12 +204,19 @@ public class ChunkAreaManager {
             // [DELTA] (2026-10-29) la tabla de secciones es off-heap (32 B x 64 x seccionesY x tipos).
             chunkArea.releaseTable();
         }
+
+        // [DELTA] TAMIZ T3 (2026-12-21): los vertex buffers compartidos de los opacos son STATIC y
+        // no pertenecen a ninguna area: se sueltan aqui, una vez por descarga de mundo. (o_-)
+        DrawBuffers.releaseSharedBuffers();
     }
 
     public String[] getStats() {
         long vbSize = 0, ibSize = 0, frag = 0;
         long vbUsed = 0, ibUsed = 0;
         int count = 0;
+        // [DELTA] TAMIZ T3 (2026-12-21): los buffers compartidos se cuentan UNA vez (identidad). (o_-)
+        java.util.Set<net.vulkanmod.render.chunk.buffer.AreaBuffer> vistos =
+                java.util.Collections.newSetFromMap(new java.util.IdentityHashMap<>());
 
         for (ChunkArea chunkArea : this.chunkAreasArr) {
             DrawBuffers drawBuffers = chunkArea.drawBuffers;
@@ -218,6 +225,9 @@ public class ChunkAreaManager {
                 var vertexBuffers = drawBuffers.getVertexBuffers();
 
                 for (var buffer : vertexBuffers.values()) {
+                    if (!vistos.add(buffer)) {
+                        continue;
+                    }
                     vbSize += buffer.getSize();
                     vbUsed += buffer.getUsed();
                     frag += buffer.fragmentation();
@@ -254,6 +264,8 @@ public class ChunkAreaManager {
         long indexUsedBytes = 0;
         long totalFragmentationBytes = 0;
         int allocatedAreasCount = 0;
+        java.util.Set<net.vulkanmod.render.chunk.buffer.AreaBuffer> vistos =
+                java.util.Collections.newSetFromMap(new java.util.IdentityHashMap<>());
 
         for (ChunkArea chunkArea : this.chunkAreasArr) {
             DrawBuffers drawBuffers = chunkArea.drawBuffers;
@@ -262,6 +274,9 @@ public class ChunkAreaManager {
                 var vertexBuffers = drawBuffers.getVertexBuffers();
                 if (vertexBuffers != null) {
                     for (var buffer : vertexBuffers.values()) {
+                        if (!vistos.add(buffer)) {
+                            continue;
+                        }
                         vertexSizeBytes += buffer.getSize();
                         vertexUsedBytes += buffer.getUsed();
                         totalFragmentationBytes += buffer.fragmentation();

@@ -21,6 +21,11 @@ public class OrganelliumPreLaunch {
         // vean el archivo ya escrito. Fail-soft interno.
         team.visceral.organellium.glue.config.LuminaConfig.run();
 
+        // [DELTA] CALMA (2026-12-19): las perillas de arranque suave (hilos y prioridad del pool de
+        // fondo de vanilla). Solo publica sus valores en el log: el mixin `UtilCalmaMixin` es quien
+        // los aplica cuando `Util` se inicializa. (o_-)
+        team.visceral.organellium.glue.bootstrap.Calma.aplicar();
+
         if(FMLLoader.getDist() == Dist.CLIENT) {
             GraphicsAdapterProbe.findAdapters();
             OrganelliumWorkarounds.init();

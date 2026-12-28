@@ -196,7 +196,8 @@ class EspejoUboTest {
      * <p>Las cuatro perillas viajaban solo en el UBO del terreno, asi que un mob en una cueva con
      * `extrema` se veia con la luz de siempre mientras el suelo estaba a negro (declarado en
      * `Oscuridad.java`). Ahora van al final del UBO del VERTICE de los 11 pipelines de entidad, con el
-     * MISMO idioma (cuatro `float`: 128/132/136/140, bloque de 144 B).</p>
+     * MISMO idioma (cuatro `float`: 128/132/136/140) y detras `u_OrgEntityOffset` (vec4 en 144, bloque
+     * de 160 B, VITRINA LIT 2026-12-20).</p>
      *
      * <p>Se comparan los DOS lados de cada pareja (Java por reflexion, GLSL por `LayoutUbo`): nombres,
      * tipos, orden y offsets. El caso que esto caza no da error de compilacion; da uniform basura y un
@@ -204,17 +205,19 @@ class EspejoUboTest {
      */
     @Test
     void elUboDeEntidadLlevaLaOscuridadAlFinal() throws Exception {
-        String[] nombres = {"u_OrgNoche", "u_OrgCuevas", "u_OrgGamma", "u_OrgOscuridad"};
+        String[] nombres = {"u_OrgNoche", "u_OrgCuevas", "u_OrgGamma", "u_OrgOscuridad",
+                "u_OrgEntityOffset"};
+        String[] tipos = {"float", "float", "float", "float", "Vector4f"};
         int n = 0;
         for (int i = 0; i < PIPELINES_ENTIDAD.length; i++) {
             String clase = "net.vulkanmod.rendergraph.core.pipeline." + PIPELINES_ENTIDAD[i] + "$VertexUbo";
             List<String[]> java = camposJava(clase);
-            assertTrue(java.size() >= 7, clase + ": la reflexion no vio el VertexUbo (el test no probo nada)");
-            for (int k = 0; k < 4; k++) {
-                String[] j = java.get(java.size() - 4 + k);
-                assertEquals(nombres[k], j[0], clase + ": el miembro " + (java.size() - 4 + k)
+            assertTrue(java.size() >= 8, clase + ": la reflexion no vio el VertexUbo (el test no probo nada)");
+            for (int k = 0; k < 5; k++) {
+                String[] j = java.get(java.size() - 5 + k);
+                assertEquals(nombres[k], j[0], clase + ": el miembro " + (java.size() - 5 + k)
                         + " del VertexUbo no es el que toca (las perillas van al final)");
-                assertEquals("float", j[1], clase + ": `" + nombres[k] + "` tiene que ser un `float`");
+                assertEquals(tipos[k], j[1], clase + ": `" + nombres[k] + "` tiene que ser un `" + tipos[k] + "`");
             }
             Path vsh = entidad(SHADERS_ENTIDAD[i]);
             LayoutUbo glsl = LayoutUbo.desdeGlsl(Files.readString(vsh));
@@ -231,11 +234,18 @@ class EspejoUboTest {
             assertEquals(132, glsl.offsetDe("u_OrgCuevas"), vsh.getFileName() + ": cuevas en 132");
             assertEquals(136, glsl.offsetDe("u_OrgGamma"), vsh.getFileName() + ": gamma en 136");
             assertEquals(140, glsl.offsetDe("u_OrgOscuridad"), vsh.getFileName() + ": el flag en 140");
-            assertEquals(144, glsl.bytes(), vsh.getFileName() + ": el bloque mide 144 B (128 + 4 floats)");
+            // [DELTA] VITRINA LIT (2026-12-20): el origen de la seccion cacheada cae en 144 (vec4) y
+            // el bloque pasa a 160 B. Sin el en Java o en GLSL el UBO se desalinea y la luz de los BE
+            // cacheados lee el campo en la seccion equivocada. (o_-)
+            assertEquals(144, glsl.offsetDe("u_OrgEntityOffset"), vsh.getFileName() + ": el offset en 144");
+            assertEquals(160, glsl.bytes(), vsh.getFileName() + ": el bloque mide 160 B (144 + un vec4)");
             n++;
         }
         assertEquals(11, n, "son 11 los pipelines/shader de entidad con el UBO del vertice");
-        System.out.println("[ubo] espejo de ENTIDAD OK: " + n + " pipelines, 144 B, oscuridad al final");
+        String uniforms = Files.readString(Path.of("src/main/java/net/vulkanmod/vulkan/shader/Uniforms.java"));
+        assertTrue(uniforms.contains("\"u_OrgEntityOffset\""),
+                "falta `u_OrgEntityOffset` en `Uniforms.vec4f_uniformMap` (el valor no llegaria)");
+        System.out.println("[ubo] espejo de ENTIDAD OK: " + n + " pipelines, 160 B, oscuridad + offset al final");
     }
 
     private static Path entidad(String carpeta) {

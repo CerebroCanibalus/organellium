@@ -80,6 +80,37 @@ class MenuLangTest {
             }
         }
 
+        // [DELTA] MODULOS EN EL MENU (2026-12-19): los bloques de los modulos propios.
+        for (OptionBlock[] grupo : new OptionBlock[][] {
+                ModulosVendorOptions.granoBloques(), ModulosVendorOptions.vitrinaBloques(),
+                ModulosVendorOptions.calmaBloques(), ModulosVendorOptions.ligeroBloques(),
+                ModulosVendorOptions.ritmoBloques(), ModulosVendorOptions.pulsoBloques(),
+                ModulosVendorOptions.mateBloques(), ModulosVendorOptions.brujulaBloques() }) {
+            for (OptionBlock bloque : grupo) {
+                claves.add(new String[] { bloque.title(), "modulos/cabecera" });
+                for (Option<?> opcion : bloque.options()) {
+                    claves.add(new String[] { opcion.getName().getString(), "modulos" });
+                }
+            }
+        }
+        claves.add(new String[] { ModulosVendorOptions.CLAVE_REINICIO, "modulos/reinicio" });
+        claves.add(new String[] { "organellium.options.valor.auto", "modulos/auto" });
+        // [DELTA] VANILLA EN EL MENU (2026-12-19): cabeceras de los bloques de vanilla.
+        for (String clave : new String[] {
+                "organellium.options.blocks.vision", "organellium.options.blocks.hud",
+                "organellium.options.blocks.chat", "organellium.options.blocks.chat_extra" }) {
+            claves.add(new String[] { clave, "vanilla/cabecera" });
+        }
+
+        // [DELTA] MERMA (2026-12-23) OPCIONES: bloque "Distancias" (degradado + vision).
+        for (String clave : new String[] {
+                MermaVendorOptions.CLAVE_BLOQUE, MermaVendorOptions.CLAVE_NOMBRE_DEGRADADO,
+                MermaVendorOptions.CLAVE_TOOLTIP_DEGRADADO, MermaVendorOptions.CLAVE_NOMBRE_VISION,
+                MermaVendorOptions.CLAVE_TOOLTIP_VISION, MermaVendorOptions.CLAVE_VALOR_ALTO,
+                MermaVendorOptions.CLAVE_AVISO_VISION }) {
+            claves.add(new String[] { clave, "merma" });
+        }
+
         return claves;
     }
 

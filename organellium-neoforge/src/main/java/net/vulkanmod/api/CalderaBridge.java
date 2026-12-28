@@ -6,6 +6,10 @@ import net.minecraft.client.renderer.texture.TextureAtlas;
 import net.minecraft.world.inventory.InventoryMenu;
 import net.minecraft.world.phys.Vec3;
 import net.vulkanmod.Initializer;
+import net.vulkanmod.render.culling.CullFlags;
+import net.vulkanmod.render.culling.CullProbe;
+import net.vulkanmod.render.culling.FrameDepth;
+import net.vulkanmod.render.culling.VisibilityState;
 import net.vulkanmod.compat.external.ExternalTerrainRenderBridge;
 import net.vulkanmod.gl.GlTexture;
 import net.vulkanmod.render.DepthSnapshot;
@@ -75,17 +79,23 @@ public final class CalderaBridge {
     //
     // La GPU del General tiene 6 GB (una GTX 1060), asi que 64 + 32 MB de indices no aprietan.
     // Se puede cambiar con `-Dorganellium.lod.arena.mb=N` (por defecto 64).
+    // [DELTA] MERMA (2026-12-22): la arena por defecto sube a 192 MB: RD 128 con paso 2..16 pide
+    // ~0.4-1.2 M de quads (cota inferior F0 + factor real), o sea hasta ~140 MB de vertices internos
+    // (24 B) + indices. Sigue configurable con `-Dorganellium.lod.arena.mb=N`; se reserva solo al
+    // primer upload (perezosa). El agua pasa de 1 MB a 16 MB por el mismo motivo. (o_-)
     private static final int OPAQUE_ARENA_VERTEX_BYTES =
-            Math.max(4, Integer.getInteger("organellium.lod.arena.mb", 64)) * 1024 * 1024;
+            Math.max(4, Integer.getInteger("organellium.lod.arena.mb", 192)) * 1024 * 1024;
     private static final int OPAQUE_ARENA_INDEX_BYTES = OPAQUE_ARENA_VERTEX_BYTES / 2;
-    private static final int WATER_ARENA_VERTEX_BYTES = 1_048_576;
-    private static final int WATER_ARENA_INDEX_BYTES = 524_288;
+    private static final int WATER_ARENA_VERTEX_BYTES = 16 * 1024 * 1024;
+    private static final int WATER_ARENA_INDEX_BYTES = 8 * 1024 * 1024;
 
     private static final int ORIGIN_SLOTS = 1024;
     private static final int ORIGIN_STRIDE_BYTES = 16;
     private static final int MAX_BATCH_CELLS = ORIGIN_SLOTS - 1;
     private static final int INDIRECT_COMMAND_BYTES = 20;
-    private static final int INDIRECT_BUFFER_BYTES = 262_144;
+    // [DELTA] MERMA (2026-12-23) item 1024: 1 MB de comandos por frame (52.000 comandos) para la
+    // vista de 1024 chunks; los IndirectBuffer de todas formas crecen, esto evita el tiron inicial. (o_-)
+    private static final int INDIRECT_BUFFER_BYTES = 1_048_576;
 
     private static final Matrix4f COMBINED_MATRIX_SCRATCH = new Matrix4f();
     private static final int LIGHTMAP_TEXTURE_SLOT = 0;
@@ -146,6 +156,8 @@ public final class CalderaBridge {
     private static volatile float fogRed = 0.0f;
     private static volatile float fogGreen = 0.0f;
     private static volatile float fogBlue = 0.0f;
+    /** [DELTA] MERMA (2026-12-24): contador de fase del dither temporal (va en FogColor.w). (o_-) */
+    private static int ditherFase = 0;
 
     private static boolean lodSessionActive;
     private static boolean pyramidReady;
@@ -153,6 +165,21 @@ public final class CalderaBridge {
     private static GraphicsPipeline batchPipeline;
     private static boolean batchIndirect;
     private static boolean batchCull;
+    // [DELTA] MERMA (2026-12-23) item 5: pase COMPACTO como TAMIZ/TableDraw: la lista compacta de
+    // comandos y su contador viven en VRAM y los decide la GPU; la CPU no sabe cuantas celdas se
+    // dibujan (vkCmdDrawIndexedIndirectCount). (o_-)
+    private static boolean batchCompact;
+    // [DELTA] MERMA (2026-12-23) item 1024: 128 lotes compactos por frame; a 1024 chunks el
+    // frustum tiene decenas de lotes de 1023 teselas (opaco + agua). (o_-)
+    private static final int COMPACT_SLOTS = 128;
+    private static IndirectBuffer[] compactSrc;
+    private static IndirectBuffer[][] compactDst;
+    private static IndirectBuffer[][] compactCount;
+    private static int[] compactUsed;
+    private static int lastCompactFrame = -1;
+    private static long compactBatches;
+    private static long compactCells;
+    private static boolean compactLogged;
     private static int batchDrawCount;
     private static int batchBoundArena = -1;
     private static boolean batchTexturesSaved;
@@ -217,34 +244,72 @@ public final class CalderaBridge {
         return occlusionRefreshFrame;
     }
 
+    private static boolean conservadorLogged;
+    private static boolean perFrameLogged;
+
+    private static boolean esConservador() {
+        boolean shaderpack = false;
+        boolean post = false;
+        boolean escalada = false;
+        try {
+            shaderpack = net.vulkanmod.render.sodium.SodiumShaderBridge.isActive();
+            post = net.vulkanmod.vulkan.pass.DefaultMainPass.postShaderActive();
+            escalada = post && "radiance".equals(Initializer.CONFIG.selectedShader);
+        } catch (Throwable ignored) {
+            return false;
+        }
+        return CullFlags.conservadorPorShader(shaderpack, post, escalada);
+    }
+
     public static void onFrameBegin(VkCommandBuffer commandBuffer) {
         DepthSnapshot.beginFrame();
-        // [DELTA] (2026-10-31) LA COBERTURA DEL FRAME ANTERIOR. Va aqui, junto a `DepthSnapshot`,
-        // porque el fence de este slot ya se espero (`Renderer` lo espera antes de llamar a esto).
-        // (o_-)
+        // [DELTA] (2026-10-31) LA COBERTURA DEL FRAME ANTERIOR. (o_-)
         coverageBeginFrame();
         DepthOcclusion.refresh();
 
-        boolean refreshFrame = (occlusionFrameCounter++ % OCCLUSION_REFRESH_INTERVAL) == 0;
+        boolean conservador = esConservador();
+        if (conservador && !conservadorLogged) {
+            conservadorLogged = true;
+            Initializer.LOGGER.info("[cull] shader=conservador motivo=shaderpack/radiance/escala");
+        }
+        CullProbe.contexto(conservador ? "conservador" : "gpu",
+                WorldRenderer.getInstance() != null ? WorldRenderer.getInstance().getRenderDistance() : 0, 0);
+
+        // [DELTA] CULLING 2.0 F3/F6 (2026-12-20): Hi-Z y snapshot por frame en el camino gpu.
+        // Con shaderpack/radiance manda el modo conservador: no se construye ni se usa Hi-Z. (o_-)
+        boolean perFrame = CullFlags.HIZ_PER_FRAME && !conservador;
+        int tick = (int) (occlusionFrameCounter++);
+        boolean refreshFrame = perFrame || (tick % OCCLUSION_REFRESH_INTERVAL) == 0;
         occlusionRefreshFrame = refreshFrame;
 
         if (commandBuffer == null) {
             pyramidReady = false;
+            VisibilityState.setHizState(false, Integer.MAX_VALUE, tick);
             return;
         }
         if (WorldRenderer.getInstance() == null || Minecraft.getInstance().level == null) {
             pyramidReady = false;
+            VisibilityState.setHizState(false, Integer.MAX_VALUE, tick);
             return;
         }
 
-        boolean snapshotWanted = Initializer.CONFIG.lodDepthSnapshot;
-        boolean cullWanted = lodSessionActive
+        boolean snapshotWanted = !conservador && (Initializer.CONFIG.lodDepthSnapshot || perFrame);
+        boolean cullWanted = !conservador && lodSessionActive
                 && Initializer.CONFIG.lodGpuCulling
                 && Initializer.CONFIG.indirectDraw
                 && DeviceManager.supportsFastIndirectDraw()
                 && LodCulling.isAvailable();
         if (!snapshotWanted && !cullWanted) {
             pyramidReady = false;
+            CullProbe.hizGpu(false);
+            VisibilityState.setHizState(false, Integer.MAX_VALUE, tick);
+            // [DELTA] CULLING 2.0 F6: tambien en modo conservador se publica el FrameDepth del
+            // frame (valid=false, conservative=true) para que todos los consumidores lo sepan. (o_-)
+            int frame = Renderer.getCurrentFrame();
+            Vec3 cam = WorldRenderer.getCameraPos();
+            FrameDepth.publish(frame, false, 0, 0, null,
+                    cam != null ? cam.x : 0.0, cam != null ? cam.y : 0.0, cam != null ? cam.z : 0.0,
+                    conservador, conservador ? "shaderpack/radiance/escala" : "");
             return;
         }
 
@@ -261,6 +326,12 @@ public final class CalderaBridge {
             Initializer.LOGGER.error("[Caldera] HiZ pyramid build failed", t);
         }
         pyramidReady = built && cullWanted;
+        CullProbe.hizGpu(built && HiZPyramid.isReady());
+        if (perFrame && built && !perFrameLogged) {
+            perFrameLogged = true;
+            Initializer.LOGGER.info("[cull] Hi-Z por frame listo: {}x{} mips={} (FrameDepth)",
+                    HiZPyramid.getWidth(), HiZPyramid.getHeight(), HiZPyramid.getMipCount());
+        }
 
         if (built && snapshotWanted) {
             try {
@@ -269,6 +340,20 @@ public final class CalderaBridge {
                 Initializer.LOGGER.error("[Caldera] depth snapshot record failed", t);
             }
         }
+
+        // [DELTA] CULLING 2.0 F6: una sola fuente de profundidad/Hi-Z por frame. (o_-)
+        int frame = Renderer.getCurrentFrame();
+        boolean hizOk = built && HiZPyramid.isReady();
+        float[] vp = DepthSnapshot.viewProj();
+        double[] cam = DepthSnapshot.cameraPos();
+        Vec3 camara = WorldRenderer.getCameraPos();
+        FrameDepth.publish(frame, hizOk, HiZPyramid.getWidth(), HiZPyramid.getHeight(),
+                vp, cam != null ? cam[0] : (camara != null ? camara.x : 0.0),
+                cam != null ? cam[1] : (camara != null ? camara.y : 0.0),
+                cam != null ? cam[2] : (camara != null ? camara.z : 0.0),
+                conservador, conservador ? "shaderpack/radiance/escala" : "");
+        VisibilityState.setHizState(hizOk || DepthSnapshot.available(),
+                DepthSnapshot.available() ? DepthSnapshot.ageFrames() : Integer.MAX_VALUE, frame);
     }
 
     public static boolean occlusionAvailable() {
@@ -482,7 +567,7 @@ public final class CalderaBridge {
 
     public static void drawLodCell(int handle, double cellOriginX, double cellOriginZ) {
         try {
-            drawLodCellInternal(handle, cellOriginX, cellOriginZ, 0L);
+            drawLodCellInternal(handle, cellOriginX, cellOriginZ, 0L, 0.0f);
         } catch (Throwable t) {
             Initializer.LOGGER.error("[Caldera] drawLodCell failed", t);
         }
@@ -497,7 +582,22 @@ public final class CalderaBridge {
      */
     public static void drawLodCell(int handle, double cellOriginX, double cellOriginZ, long clave) {
         try {
-            drawLodCellInternal(handle, cellOriginX, cellOriginZ, clave);
+            drawLodCellInternal(handle, cellOriginX, cellOriginZ, clave, 0.0f);
+        } catch (Throwable t) {
+            Initializer.LOGGER.error("[Caldera] drawLodCell failed", t);
+        }
+    }
+
+    /**
+     * [DELTA] MERMA (2026-12-24) APARICION: igual que el anterior, con el alpha de aparicion de
+     * la celda (0 = sin animacion, opaca; en (0,1) = fraccion visible con dither Bayer, mismo
+     * patron que el fade de chunks de vanilla). Viaja en el canal w de `CellOrigins` (vector) o
+     * en el w del push constant (camino directo, sin instancias). (o_-)
+     */
+    public static void drawLodCell(int handle, double cellOriginX, double cellOriginZ,
+                                   long clave, float aparicion) {
+        try {
+            drawLodCellInternal(handle, cellOriginX, cellOriginZ, clave, aparicion);
         } catch (Throwable t) {
             Initializer.LOGGER.error("[Caldera] drawLodCell failed", t);
         }
@@ -596,11 +696,13 @@ public final class CalderaBridge {
             pushOrigin(pipeline, 0.0f, (float) (-batchCamY - Y_BIAS), 0.0f);
             batchDrawCount = 0;
             batchCull = Initializer.CONFIG.lodGpuCulling && LodCulling.isAvailable();
+            batchCompact = batchCull && DeviceManager.supportsDrawIndirectCount();
         } else {
             CELL_ORIGINS.buffer.limit(ORIGIN_STRIDE_BYTES);
             renderer.uploadAndBindUBOs(pipeline);
             CELL_ORIGINS.buffer.limit(ORIGIN_SLOTS * ORIGIN_STRIDE_BYTES);
             batchCull = false;
+            batchCompact = false;
         }
 
         batchIndirect = indirect;
@@ -609,7 +711,8 @@ public final class CalderaBridge {
         return true;
     }
 
-    private static void drawLodCellInternal(int handle, double cellOriginX, double cellOriginZ, long clave) {
+    private static void drawLodCellInternal(int handle, double cellOriginX, double cellOriginZ,
+                                            long clave, float aparicion) {
         GraphicsPipeline pipeline = batchPipeline;
         if (pipeline == null) {
             return;
@@ -645,7 +748,8 @@ public final class CalderaBridge {
             CELL_ORIGINS.putFloat(originOffset, (float) (cellOriginX - batchCamX));
             CELL_ORIGINS.putFloat(originOffset + 4, 0.0f);
             CELL_ORIGINS.putFloat(originOffset + 8, (float) (cellOriginZ - batchCamZ));
-            CELL_ORIGINS.putFloat(originOffset + 12, 0.0f);
+            // [DELTA] MERMA (2026-12-24) APARICION: alpha de aparicion de la celda en w (antes 0). (o_-)
+            CELL_ORIGINS.putFloat(originOffset + 12, aparicion);
 
             long ptr = BATCH_COMMANDS_PTR + (long) batchDrawCount * INDIRECT_COMMAND_BYTES;
             MemoryUtil.memPutInt(ptr, drawIndexCount);
@@ -681,17 +785,24 @@ public final class CalderaBridge {
             batchBoundArena = mesh.arena();
         }
 
-        pushOrigin(pipeline, (float) (cellOriginX - batchCamX), (float) (-batchCamY - Y_BIAS), (float) (cellOriginZ - batchCamZ));
+        pushOrigin(pipeline, (float) (cellOriginX - batchCamX), (float) (-batchCamY - Y_BIAS),
+                (float) (cellOriginZ - batchCamZ), aparicion);
         VK10.vkCmdDrawIndexed(Renderer.getCommandBuffer(), drawIndexCount, 1, mesh.firstIndex(), mesh.vertexOffset(), 0);
     }
 
     private static void pushOrigin(GraphicsPipeline pipeline, float x, float y, float z) {
+        pushOrigin(pipeline, x, y, z, 0.0f);
+    }
+
+    private static void pushOrigin(GraphicsPipeline pipeline, float x, float y, float z, float w) {
         try (MemoryStack stack = MemoryStack.stackPush()) {
             ByteBuffer pushData = stack.malloc(16);
             pushData.putFloat(0, x);
             pushData.putFloat(4, y);
             pushData.putFloat(8, z);
-            pushData.putFloat(12, 0.0f);
+            // [DELTA] MERMA (2026-12-24) APARICION: w = alpha de aparicion (0 = sin animacion);
+            // los shaders de MERMA lo leen como respaldo del camino directo (sin instancias). (o_-)
+            pushData.putFloat(12, w);
             VK10.vkCmdPushConstants(Renderer.getCommandBuffer(), pipeline.getLayout(), VK10.VK_SHADER_STAGE_VERTEX_BIT, 0, pushData);
         }
     }
@@ -735,6 +846,11 @@ public final class CalderaBridge {
         Renderer.getInstance().uploadAndBindUBOs(batchPipeline);
         CELL_ORIGINS.buffer.limit(ORIGIN_SLOTS * ORIGIN_STRIDE_BYTES);
 
+        if (batchCompact && flushCompact(batchDrawCount)) {
+            batchDrawCount = 0;
+            return;
+        }
+
         IndirectBuffer indirectBuffer = indirectBuffers[Renderer.getCurrentFrame()];
         BATCH_COMMANDS.position(0);
         BATCH_COMMANDS.limit(batchDrawCount * INDIRECT_COMMAND_BYTES);
@@ -748,6 +864,117 @@ public final class CalderaBridge {
 
         VK10.vkCmdDrawIndexedIndirect(Renderer.getCommandBuffer(), indirectBuffer.getId(), indirectOffset, batchDrawCount, INDIRECT_COMMAND_BYTES);
         batchDrawCount = 0;
+    }
+
+    /**
+     * [DELTA] MERMA (2026-12-23) item 5: EL PASE COMPACTO (mismo modelo que TAMIZ/TableDraw).
+     *
+     * <p>Los comandos del lote y sus cajas se suben como siempre; el kernel compartido
+     * (`LodCulling.prepareCompact`: frustum + Hi-Z) descarta lo invisible y escribe la lista
+     * COMPACTA y su contador en VRAM. El draw es un `vkCmdDrawIndexedIndirectCount` con el tope
+     * `drawCount` en CPU: cuantas celdas se dibujan lo decide la GPU (la CPU no lo sabe). (o_-)</p>
+     */
+    private static boolean flushCompact(int drawCount) {
+        try {
+            prepareCompactFrame();
+            int frame = Renderer.getCurrentFrame();
+            int slot = compactUsed[frame];
+            if (slot >= COMPACT_SLOTS) {
+                return false;
+            }
+            IndirectBuffer src = compactSrc[frame];
+            BATCH_COMMANDS.position(0);
+            BATCH_COMMANDS.limit(drawCount * INDIRECT_COMMAND_BYTES);
+            src.recordCopyCmd(BATCH_COMMANDS);
+            BATCH_COMMANDS.clear();
+            long srcOffset = src.getOffset();
+
+            IndirectBuffer dst = compactDst[frame][slot];
+            IndirectBuffer cnt = compactCount[frame][slot];
+            compactUsed[frame] = slot + 1;
+
+            BATCH_AABBS.position(0);
+            BATCH_AABBS.limit(drawCount * LodCulling.AABB_STRIDE_BYTES);
+            long aabbOffset = LodCulling.uploadAabbs(BATCH_AABBS);
+            BATCH_AABBS.clear();
+
+            FloatBuffer mvpSrc = VRenderSystem.getExternalLodMVP().buffer.asFloatBuffer();
+            mvpSrc.position(0);
+            CULL_MATRIX_SCRATCH.set(mvpSrc);
+
+            int flags = pyramidReady ? LodCulling.FLAG_OCCLUSION : 0;
+            int coverageBase = LodCulling.reserveCoverage(drawCount);
+            boolean ok = LodCulling.prepareCompact(Renderer.getCommandBuffer(),
+                    LodCulling.getAabbBuffer(), aabbOffset, src, srcOffset,
+                    dst, 0L, cnt, 0L, drawCount, CULL_MATRIX_SCRATCH, flags, coverageBase);
+            if (!ok) {
+                if (coverageBase >= 0) {
+                    LodCulling.releaseCoverage(drawCount);
+                }
+                return false;
+            }
+            if (coverageBase >= 0) {
+                recordCoverageKeys(coverageBase, drawCount);
+            }
+            pushOrigin(batchPipeline, 0.0f, (float) (-batchCamY - Y_BIAS), 0.0f);
+            org.lwjgl.vulkan.VK12.vkCmdDrawIndexedIndirectCount(Renderer.getCommandBuffer(),
+                    dst.getId(), 0L, cnt.getId(), 0L, drawCount, INDIRECT_COMMAND_BYTES);
+            compactBatches++;
+            compactCells += drawCount;
+            if (!compactLogged) {
+                compactLogged = true;
+                Initializer.LOGGER.info("[Caldera] LOD compact: lista y contador en VRAM, "
+                        + "1 drawIndexedIndirectCount por lote (la GPU decide cuantas celdas)");
+            }
+            return true;
+        } catch (Throwable t) {
+            batchCompact = false;
+            Initializer.LOGGER.error("[Caldera] LOD compact fallo; se sigue por indirect", t);
+            return false;
+        }
+    }
+
+    private static void prepareCompactFrame() {
+        int framesNum = Math.max(1, Renderer.getFramesNum());
+        if (compactSrc == null || compactSrc.length != framesNum) {
+            if (compactSrc != null) {
+                for (IndirectBuffer b : compactSrc) {
+                    b.freeBuffer();
+                }
+                for (int i = 0; i < compactDst.length; i++) {
+                    for (IndirectBuffer b : compactDst[i]) {
+                        b.freeBuffer();
+                    }
+                    for (IndirectBuffer b : compactCount[i]) {
+                        b.freeBuffer();
+                    }
+                }
+            }
+            compactSrc = new IndirectBuffer[framesNum];
+            compactDst = new IndirectBuffer[framesNum][COMPACT_SLOTS];
+            compactCount = new IndirectBuffer[framesNum][COMPACT_SLOTS];
+            compactUsed = new int[framesNum];
+            for (int i = 0; i < framesNum; i++) {
+                compactSrc[i] = new IndirectBuffer(INDIRECT_BUFFER_BYTES, MemoryTypes.HOST_MEM);
+                for (int s = 0; s < COMPACT_SLOTS; s++) {
+                    compactDst[i][s] = new IndirectBuffer(
+                            MAX_BATCH_CELLS * INDIRECT_COMMAND_BYTES, MemoryTypes.HOST_MEM);
+                    compactCount[i][s] = new IndirectBuffer(16, MemoryTypes.HOST_MEM);
+                }
+            }
+            lastCompactFrame = -1;
+        }
+        int frame = Renderer.getCurrentFrame();
+        if (frame != lastCompactFrame) {
+            lastCompactFrame = frame;
+            compactSrc[frame].reset();
+            compactUsed[frame] = 0;
+        }
+    }
+
+    /** true si el pase compacto (contador en GPU) llego a usarse en este proceso. (o_-) */
+    public static boolean compactLodActivo() {
+        return compactBatches > 0;
     }
 
     private static boolean dispatchCull(IndirectBuffer indirectBuffer, long indirectOffset, int drawCount) {
@@ -910,6 +1137,7 @@ public final class CalderaBridge {
             batchIndirect = false;
         }
         batchCull = false;
+        batchCompact = false;
         batchBoundArena = -1;
         batchPipeline = null;
         if (batchWaterStateSaved) {
@@ -1047,7 +1275,7 @@ public final class CalderaBridge {
             return;
         }
         try {
-            drawLodCellInternal(handle, cellOriginX, cellOriginZ, 0L);
+            drawLodCellInternal(handle, cellOriginX, cellOriginZ, 0L, 0.0f);
         } finally {
             endLodDrawInternal();
         }
@@ -1166,7 +1394,7 @@ public final class CalderaBridge {
             return;
         }
         try {
-            drawLodCellInternal(handle, cellOriginX, cellOriginZ, 0L);
+            drawLodCellInternal(handle, cellOriginX, cellOriginZ, 0L, 0.0f);
         } finally {
             endLodDrawInternal();
         }
@@ -1177,7 +1405,7 @@ public final class CalderaBridge {
             return;
         }
         try {
-            drawLodCellInternal(handle, cellOriginX, cellOriginZ, 0L);
+            drawLodCellInternal(handle, cellOriginX, cellOriginZ, 0L, 0.0f);
         } finally {
             endLodDrawInternal();
         }
@@ -1188,7 +1416,7 @@ public final class CalderaBridge {
             return;
         }
         try {
-            drawLodCellInternal(handle, cellOriginX, cellOriginZ, 0L);
+            drawLodCellInternal(handle, cellOriginX, cellOriginZ, 0L, 0.0f);
         } finally {
             endLodDrawInternal();
         }
@@ -1243,7 +1471,11 @@ public final class CalderaBridge {
         FOG_COLOR.putFloat(0, shaderFog.getFloat(0));
         FOG_COLOR.putFloat(4, shaderFog.getFloat(4));
         FOG_COLOR.putFloat(8, shaderFog.getFloat(8));
-        FOG_COLOR.putFloat(12, 0.0f);
+        // [DELTA] MERMA (2026-12-24): fase temporal del dither en el canal w de ExternalLodFogColor
+        // (ningun shader usaba ese canal): gira cada lote de dibujo con la razon aurea para que la
+        // trama ordenada no quede fija a la pantalla. (o_-)
+        ditherFase++;
+        FOG_COLOR.putFloat(12, (float) ((ditherFase * 0.61803398875) % 1.0));
 
         float start = fogStartBlocks;
         float end = fogEndBlocks;
@@ -1283,6 +1515,10 @@ public final class CalderaBridge {
         }
 
         VTextureSelector.bindTexture(BLOCK_ATLAS_TEXTURE_SLOT, atlasImage);
+        // [DELTA] MERMA (2026-12-23): atlas 1x1 promedio por sprite (F4). La bandera en
+        // ExternalLodRenderParams.x dice al shader si puede leerlo (si no, promedio de 4 tomas). (o_-)
+        boolean prom = AtlasPromedioLod.asegurar(atlas, atlasImage);
+        ExternalTerrainRenderBridge.getRenderParams().putFloat(0, prom ? 1.0f : 0.0f);
         return true;
     }
 }

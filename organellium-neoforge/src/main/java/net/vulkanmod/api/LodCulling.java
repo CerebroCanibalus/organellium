@@ -35,7 +35,9 @@ public final class LodCulling {
 
     private static final int WORKGROUP_SIZE = 64;
     private static final int PUSH_SIZE = 112;
-    private static final int AABB_BUFFER_BYTES = 65_536;
+    // [DELTA] MERMA (2026-12-23) item 1024: 2 MB (65.536 cajas por frame) para que la vista de
+    // 1024 chunks (miles de teselas en el frustum, varios lotes) no redimensione a media lista. (o_-)
+    private static final int AABB_BUFFER_BYTES = 2_097_152;
     private static final float DEPTH_BIAS = 1.0e-4f;
 
     /**
@@ -45,8 +47,10 @@ public final class LodCulling {
      * dibuja decenas de columnas y el externo otras tantas). 4.096 celdas son 32 KB por frame en
      * memoria de HOST: nada, y deja tres ordenes de magnitud de colchon. (o_-)</p>
      */
+    // [DELTA] MERMA (2026-12-23) item 1024: 65.536 celdas/frame (512 KB en HOST) para medir la
+    // cobertura de varios lotes de la vista de 1024 chunks sin quedarse corto. (o_-)
     private static final int COVERAGE_CAPACITY =
-            Math.max(256, Integer.getInteger("organellium.lod.cobertura.max", 4096));
+            Math.max(256, Integer.getInteger("organellium.lod.cobertura.max", 65_536));
     private static final int COVERAGE_BUFFER_BYTES = COVERAGE_CAPACITY * COVERAGE_STRIDE_BYTES;
 
     private static ComputePipeline cullPipeline;
@@ -196,6 +200,10 @@ public final class LodCulling {
 
         prepareCoverageFrame();
 
+        // [DELTA] CULLING 2.0 F6 (2026-12-20): declara la fuente y no ocluye sin sello del frame. (o_-)
+        net.vulkanmod.render.culling.FrameDepth.usar("lod_cull",
+                net.vulkanmod.render.culling.FrameDepth.Fuente.FRAME_DEPTH,
+                "cull GPU del LOD lee HiZPyramid publicada en FrameDepth");
         try (MemoryStack stack = stackPush()) {
             int effectiveFlags = flags & ~FLAG_COMPACT;
 
@@ -203,7 +211,8 @@ public final class LodCulling {
             if (pyramidImage == null) {
                 pyramidImage = HiZPyramid.getOrCreateFallback(commandBuffer, stack);
                 effectiveFlags &= ~FLAG_OCCLUSION;
-            } else if (!HiZPyramid.isReady()) {
+            } else if (!HiZPyramid.isReady()
+                    || !net.vulkanmod.render.culling.FrameDepth.esDelFrame(Renderer.getCurrentFrame())) {
                 effectiveFlags &= ~FLAG_OCCLUSION;
             }
 
@@ -252,6 +261,18 @@ public final class LodCulling {
                                          Buffer srcCommands, long srcOffset, Buffer dstCommands, long dstOffset,
                                          Buffer countBuffer, long countOffset, int drawCount,
                                          Matrix4f viewProj, int flags) {
+        return prepareCompact(commandBuffer, aabbBuffer, aabbOffset, srcCommands, srcOffset,
+                dstCommands, dstOffset, countBuffer, countOffset, drawCount, viewProj, flags, -1);
+    }
+
+    /**
+     * [DELTA] MERMA (2026-12-23) item 5: igual, pero midiendo la cobertura de cada celda en
+     * `coverageBase` (>= 0) ademas de compactar: mismo kernel que el camino sin compactar. (o_-)
+     */
+    public static boolean prepareCompact(VkCommandBuffer commandBuffer, Buffer aabbBuffer, long aabbOffset,
+                                         Buffer srcCommands, long srcOffset, Buffer dstCommands, long dstOffset,
+                                         Buffer countBuffer, long countOffset, int drawCount,
+                                         Matrix4f viewProj, int flags, int coverageBase) {
         if (drawCount <= 0 || commandBuffer == null || aabbBuffer == null || srcCommands == null
                 || dstCommands == null || countBuffer == null || viewProj == null || !ensurePipeline()) {
             return false;
@@ -269,6 +290,9 @@ public final class LodCulling {
 
         prepareCoverageFrame();
 
+        net.vulkanmod.render.culling.FrameDepth.usar("lod_cull",
+                net.vulkanmod.render.culling.FrameDepth.Fuente.FRAME_DEPTH,
+                "cull GPU del LOD lee HiZPyramid publicada en FrameDepth");
         try (MemoryStack stack = stackPush()) {
             int effectiveFlags = flags | FLAG_COMPACT;
 
@@ -276,7 +300,8 @@ public final class LodCulling {
             if (pyramidImage == null) {
                 pyramidImage = HiZPyramid.getOrCreateFallback(commandBuffer, stack);
                 effectiveFlags &= ~FLAG_OCCLUSION;
-            } else if (!HiZPyramid.isReady()) {
+            } else if (!HiZPyramid.isReady()
+                    || !net.vulkanmod.render.culling.FrameDepth.esDelFrame(Renderer.getCurrentFrame())) {
                 effectiveFlags &= ~FLAG_OCCLUSION;
             }
 
@@ -310,7 +335,7 @@ public final class LodCulling {
 
             pushCullData(commandBuffer, stack, viewProj, drawCount, effectiveFlags,
                     (int) (srcOffset >> 2), (int) (aabbOffset / AABB_STRIDE_BYTES),
-                    (int) (dstOffset >> 2), (int) (countOffset >> 2), -1);
+                    (int) (dstOffset >> 2), (int) (countOffset >> 2), coverageBase);
 
             cullPipeline.dispatch(commandBuffer, (drawCount + WORKGROUP_SIZE - 1) / WORKGROUP_SIZE, 1, 1);
 
@@ -321,6 +346,13 @@ public final class LodCulling {
             vkCmdPipelineBarrier(commandBuffer,
                     VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_PIPELINE_STAGE_DRAW_INDIRECT_BIT,
                     0, null, drawBarriers, null);
+
+            if (coverageBase >= 0) {
+                hostReadBarrier(commandBuffer, stack,
+                        coverageBuffers[Renderer.getCurrentFrame()].getId(),
+                        (long) coverageBase * COVERAGE_STRIDE_BYTES,
+                        (long) drawCount * COVERAGE_STRIDE_BYTES);
+            }
             return true;
         } catch (Throwable t) {
             Initializer.LOGGER.error("[LodCulling] prepareCompact failed", t);

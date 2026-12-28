@@ -314,6 +314,10 @@ public class Renderer {
             // Se hace al principio (y no en la capa de translucidos) por eso, y porque la cola del
             // grafo ya esta lista: el orden queda listo para el dibujo del MISMO frame. (x_x)
             net.vulkanmod.render.chunk.WorldRenderer.sortTranslucentsAtFrameStart(commandBuffer);
+            // [DELTA] TAMIZ T5-MESHER-GPU (2026-12-25): consumir resultados del compute de cubos
+            // (copias GPU->GPU a la arena) y despachar los jobs pendientes; mismo punto que el sort
+            // de translucidos: FUERA de render pass y con el fence del slot ya esperado. (o_-)
+            team.visceral.organellium.render.tamiz.MesherGpu.alInicioDeFrame(commandBuffer);
         }
         mainPass.begin(commandBuffer, stack);
 

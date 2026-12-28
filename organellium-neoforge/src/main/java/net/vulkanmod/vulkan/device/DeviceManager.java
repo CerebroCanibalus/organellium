@@ -40,6 +40,13 @@ public abstract class DeviceManager {
     private static boolean supportsCoreDrawIndirectCount;
     private static boolean supportsBufferDeviceAddress;
     private static boolean supportsDescriptorIndexing;
+    // [DELTA] TAMIZ T2 (2026-12-25): extension VK_EXT_mesh_shader pedida y encendida en el device.
+    // Sin ella el camino de tabla + compute + indirect sigue siendo el unico (fallback T1). (o_-)
+    private static boolean supportsMeshShader;
+
+    public static boolean supportsMeshShader() {
+        return supportsMeshShader;
+    }
 
     public static boolean supportsTimelineSemaphores() {
         return supportsTimelineSemaphores;
@@ -224,11 +231,27 @@ public abstract class DeviceManager {
             deviceFeatures.features().logicOp(device.availableFeatures.features().logicOp());
 
             deviceFeatures.features().multiDrawIndirect(device.isDrawIndirectSupported());
+            // [DELTA] TAMIZ T6 FLUIDOS (2026-12-26): el compute de fluidos hace el flujo en double
+            // (`Mth.atan2`/normalize); solo se pide si el device lo declara. (o_-)
+            deviceFeatures.features().shaderFloat64(
+                    device.availableFeatures.features().shaderFloat64());
+            // [DELTA] TAMIZ T6 FLUIDOS (2026-12-26): Mth.atan2 usa bits de double (int64).
+            deviceFeatures.features().shaderInt64(
+                    device.availableFeatures.features().shaderInt64());
 
             if (device.availableFeatures.features().wideLines()) {
                 deviceFeatures.features().wideLines(true);
                 VRenderSystem.canSetLineWidth = true;
             }
+
+            // [DELTA] TAMIZ T3 (2026-12-25): binding/residencia dispersa (arena de paginas de
+            // `AreaBuffer` y atlas de LUMINA). Solo se pide lo que el device declara. (o_-)
+            deviceFeatures.features().sparseBinding(
+                    device.availableFeatures.features().sparseBinding());
+            deviceFeatures.features().sparseResidencyBuffer(
+                    device.availableFeatures.features().sparseResidencyBuffer());
+            deviceFeatures.features().sparseResidencyImage2D(
+                    device.availableFeatures.features().sparseResidencyImage2D());
 
             VkDeviceCreateInfo createInfo = VkDeviceCreateInfo.calloc(stack);
             createInfo.sType$Default();
@@ -316,6 +339,66 @@ public abstract class DeviceManager {
             supportsDescriptorIndexing = hasDescriptorIndexing;
             supportsCoreDrawIndirectCount = hasDrawIndirectCount;
 
+            // [DELTA] TAMIZ T2 (2026-12-25): probe de VK_EXT_mesh_shader (probe -> pedir -> publicar).
+            // El flag `organellium.mesher.tamiz.mesh` nace OFF; sin el ni se pide la extension y el
+            // camino sigue por tabla + compute + indirect. Si el device no declara task/mesh o los
+            // minimos de la spec, se cae al camino T1 sin romper nada. (o_-)
+            boolean meshFlag = team.visceral.organellium.glue.config.OrganelliumFlags
+                    .getBoolean("organellium.mesher.tamiz.mesh", false);
+            boolean meshExt = false;
+            java.util.Set<String> extensionesPresentes = new java.util.HashSet<>();
+            VkExtensionProperties.Buffer meshAvail = getAvailableExtension(stack, physicalDevice);
+            for (int i = 0; i < meshAvail.capacity(); i++) {
+                extensionesPresentes.add(meshAvail.get(i).extensionNameString());
+            }
+            meshExt = extensionesPresentes.contains(
+                    org.lwjgl.vulkan.EXTMeshShader.VK_EXT_MESH_SHADER_EXTENSION_NAME);
+            boolean meshTask = false;
+            boolean meshSh = false;
+            int meshMaxV = 0;
+            int meshMaxP = 0;
+            if (meshExt) {
+                org.lwjgl.vulkan.VkPhysicalDeviceMeshShaderFeaturesEXT availMesh =
+                        org.lwjgl.vulkan.VkPhysicalDeviceMeshShaderFeaturesEXT.calloc(stack);
+                availMesh.sType$Default();
+                VkPhysicalDeviceFeatures2 probeMesh = VkPhysicalDeviceFeatures2.calloc(stack);
+                probeMesh.sType$Default();
+                probeMesh.pNext(availMesh.address());
+                org.lwjgl.vulkan.VK11.vkGetPhysicalDeviceFeatures2(physicalDevice, probeMesh);
+                meshTask = availMesh.taskShader();
+                meshSh = availMesh.meshShader();
+                org.lwjgl.vulkan.VkPhysicalDeviceMeshShaderPropertiesEXT meshProps =
+                        org.lwjgl.vulkan.VkPhysicalDeviceMeshShaderPropertiesEXT.calloc(stack);
+                meshProps.sType$Default();
+                org.lwjgl.vulkan.VkPhysicalDeviceProperties2 props2 =
+                        org.lwjgl.vulkan.VkPhysicalDeviceProperties2.calloc(stack);
+                props2.sType$Default();
+                props2.pNext(meshProps.address());
+                org.lwjgl.vulkan.VK11.vkGetPhysicalDeviceProperties2(physicalDevice, props2);
+                meshMaxV = meshProps.maxMeshOutputVertices();
+                meshMaxP = meshProps.maxMeshOutputPrimitives();
+            }
+            String meshMotivo = team.visceral.organellium.render.tamiz.MeshShaderGate.motivoRechazo(
+                    meshFlag, meshExt, meshTask, meshSh, meshMaxV, meshMaxP);
+            boolean meshActivo = meshMotivo == null;
+            org.lwjgl.vulkan.VkPhysicalDeviceMeshShaderFeaturesEXT deviceMeshFeatures = null;
+            if (meshActivo) {
+                deviceMeshFeatures = org.lwjgl.vulkan.VkPhysicalDeviceMeshShaderFeaturesEXT.calloc(stack);
+                deviceMeshFeatures.sType$Default();
+                deviceMeshFeatures.taskShader(meshTask);
+                deviceMeshFeatures.meshShader(meshSh);
+            }
+            supportsMeshShader = meshActivo;
+            if (deviceMeshFeatures != null) {
+                if (deviceVulkan12Features != null) {
+                    deviceVulkan12Features.pNext(deviceMeshFeatures.address());
+                } else if (dynamicRenderingFeaturesKHR != null) {
+                    dynamicRenderingFeaturesKHR.pNext(deviceMeshFeatures.address());
+                } else {
+                    deviceVulkan11Features.pNext(deviceMeshFeatures.address());
+                }
+            }
+
             // via the loader (validation mode) the portability driver requires VK_KHR_portability_subset
             java.util.Set<String> deviceExtensions = new java.util.HashSet<>(Vulkan.REQUIRED_EXTENSION);
             if (net.vulkanmod.vulkan.MoltenVKConfig.validationEnabled()) {
@@ -323,6 +406,10 @@ public abstract class DeviceManager {
             }
             if (device.isDrawIndirectCountSupported()) {
                 deviceExtensions.add(KHRDrawIndirectCount.VK_KHR_DRAW_INDIRECT_COUNT_EXTENSION_NAME);
+            }
+            // [DELTA] TAMIZ T2 (2026-12-25): solo con flag + probe completo se pide la extension. (o_-)
+            if (meshActivo) {
+                deviceExtensions.add(org.lwjgl.vulkan.EXTMeshShader.VK_EXT_MESH_SHADER_EXTENSION_NAME);
             }
             // [DELTA] U1 R3: extension del Gaussian AA (solo si el probe dio soporte).
             if (net.vulkanmod.render.aa.GaussianAASampleLocations.deviceSupported()) {
@@ -342,9 +429,14 @@ public abstract class DeviceManager {
             // [DELTA] (2026-10-29) REDISENO F1: se publica lo que el device acepto. Va en el log SIEMPRE,
             // porque una feature pedida y no disponible cambia el camino del motor en silencio. (o_o)
             net.vulkanmod.Initializer.LOGGER.info(
-                    "[vk12] timeline={} bda={} descriptorIndexing={} drawIndirectCount={} (probe previo, solo se pide lo soportado)",
+                    "[vk12] timeline={} bda={} descriptorIndexing={} drawIndirectCount={} meshShader={} (probe previo, solo se pide lo soportado)",
                     supportsTimelineSemaphores, supportsBufferDeviceAddress, supportsDescriptorIndexing,
-                    supportsCoreDrawIndirectCount);
+                    supportsCoreDrawIndirectCount, supportsMeshShader);
+            // [DELTA] TAMIZ T2 (2026-12-25): sonda del probe de mesh shader (L9: se publica siempre,
+            // aunque el flag este apagado). (o_-)
+            net.vulkanmod.Initializer.LOGGER.info(
+                    "[tamiz] mesh flag={} ext={} task={} mesh={} maxOutV={} maxOutP={} activo={} motivo={}",
+                    meshFlag, meshExt, meshTask, meshSh, meshMaxV, meshMaxP, meshActivo, meshMotivo);
 
             graphicsQueue = new GraphicsQueue(stack, indices.graphicsFamily);
             transferQueue = new TransferQueue(stack, indices.transferFamily);

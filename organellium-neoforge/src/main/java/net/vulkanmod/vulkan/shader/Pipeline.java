@@ -335,7 +335,8 @@ public abstract class Pipeline implements RenderPipeline {
         this.descriptorSets[frame].bindSets(commandBuffer, uniformBuffer, VK_PIPELINE_BIND_POINT_GRAPHICS);
     }
 
-    static long createShaderModule(ByteBuffer spirvCode) {
+    // [DELTA] TAMIZ T2 MESH (2026-12-25): publico para que el pipeline task/mesh cree sus modulos. (o_-)
+    public static long createShaderModule(ByteBuffer spirvCode) {
 
         try (MemoryStack stack = stackPush()) {
 

@@ -71,6 +71,8 @@ public class MixinPlugin implements IMixinConfigPlugin {
 
     @Override
     public void onLoad(String mixinPackage) {
+        // [DELTA] (2026-12-16): asegurar el backend antes de leer la propiedad. (^o^)
+        team.visceral.organellium.common.util.Backend.asegurar();
         // [DELTA] (2026-10-28) STACK CANONICO (ley L18/L19) ANTES QUE NADA. Los gates de mixin se
         // evaluan en el arranque de Mixin, ANTES del constructor del mod: si el stack se aplicara
         // alli, `ChunkGenerationTaskCamadaMixin`/`ChunkMapBombaMixin` ya habrian decidido con el
@@ -134,6 +136,38 @@ public class MixinPlugin implements IMixinConfigPlugin {
      * [MixinGate] para DEMOSTRAR que el tratamiento se aplico (o no).</p>
      */
     private static final Map<String, String> FLAG_GATED_MIXINS = Map.ofEntries(
+            // [DELTA] MODULOS (2026-12-19): los cuatro modulos nuevos, con kill-switch propio
+            // (prefijo `?` = default ON; `-D...=false` => el mixin NI SE APLICA y vanilla exacto).
+            Map.entry("team.visceral.organellium.glue.mixin.pulso.ChunkMapPulsoAccessor",
+                    "?organellium.pulso"),
+            Map.entry("team.visceral.organellium.glue.mixin.pulso.ServerChunkCachePulsoMixin",
+                    "?organellium.pulso"),
+            Map.entry("team.visceral.organellium.glue.mixin.pulso.ServerLevelPulsoMixin",
+                    "?organellium.pulso"),
+            Map.entry("team.visceral.organellium.glue.mixin.mate.MthMateMixin",
+                    "?organellium.mate"),
+            Map.entry("team.visceral.organellium.glue.mixin.ritmo.BlockableEventLoopRitmoAccessor",
+                    "?organellium.ritmo"),
+            Map.entry("team.visceral.organellium.glue.mixin.ritmo.MinecraftServerRitmoMixin",
+                    "?organellium.ritmo"),
+            Map.entry("team.visceral.organellium.glue.mixin.ritmo.ChunkMapTrackedEntityRitmoMixin",
+                    "?organellium.ritmo"),
+            Map.entry("team.visceral.organellium.glue.mixin.ritmo.SlimeRitmoMixin",
+                    "?organellium.ritmo"),
+            Map.entry("team.visceral.organellium.render.mixin.ligero.FallbackResourceManagerLigeroMixin",
+                    "?organellium.ligero"),
+            Map.entry("team.visceral.organellium.render.mixin.ligero.FallbackResourceManagerPackEntryLigeroAccessor",
+                    "?organellium.ligero"),
+            Map.entry("team.visceral.organellium.render.mixin.ligero.ReloadableResourceManagerLigeroMixin",
+                    "?organellium.ligero"),
+            Map.entry("team.visceral.organellium.render.mixin.ritmo.MinecraftRitmoMixin",
+                    "?organellium.ritmo"),
+            Map.entry("team.visceral.organellium.render.mixin.ritmo.DeltaTrackerTimerRitmoMixin",
+                    "?organellium.ritmo"),
+            Map.entry("team.visceral.organellium.render.mixin.ritmo.IntegratedServerRitmoMixin",
+                    "?organellium.ritmo"),
+            Map.entry("team.visceral.organellium.render.mixin.ritmo.BodyRotationControlRitmoMixin",
+                    "?organellium.ritmo"),
             Map.entry("team.visceral.organellium.worldgen.mixin.server.SurfaceRulesContextMixin",
             "organellium.surface.noAllocBiome"),
             Map.entry("team.visceral.organellium.worldgen.mixin.world.chunk.PalettedContainerWriteLockMixin",

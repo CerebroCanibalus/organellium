@@ -31,8 +31,12 @@ public class GlDebugInfoM {
 
     @Unique
     private static String vulkanMod$getCpuInfo() {
+        String cpu = net.vulkanmod.vulkan.SystemInfo.cpuInfo;
+        if (cpu == null || cpu.isBlank()) {
+            cpu = System.getProperty("os.arch", "unknown");
+        }
         return "%s, %d logical processors".formatted(
-                System.getProperty("os.arch", "unknown"),
+                cpu,
                 Runtime.getRuntime().availableProcessors());
     }
 }

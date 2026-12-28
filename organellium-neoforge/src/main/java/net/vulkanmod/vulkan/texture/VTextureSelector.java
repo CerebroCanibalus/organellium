@@ -16,7 +16,9 @@ import net.vulkanmod.vulkan.shader.descriptor.ImageDescriptor;
 import java.nio.ByteBuffer;
 
 public abstract class VTextureSelector {
-    public static final int SIZE = 12;
+    // [DELTA] LUMINA PERF (2026-12-21): 13 = el atlas de ESQUINAS del campo (Sampler12). (o_-)
+    // [DELTA] MERMA (2026-12-23): 14 = atlas 1x1 promedio por sprite del lejano (slot 13). (o_-)
+    public static final int SIZE = 14;
 
     private static final VulkanImage[] boundTextures = new VulkanImage[SIZE];
 

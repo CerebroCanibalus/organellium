@@ -25,6 +25,9 @@ public final class VanillaBaselineMod {
     public VanillaBaselineMod(IEventBus modEventBus) {
         // Register benchmark autopilot (client-side FPS sampling + movement)
         NeoForge.EVENT_BUS.register(VanillaBaselineBenchmark.getInstance());
+
+        // [DELTA] 2026-12-20: modo `perfil` (orbita + histograma de frame) para el A/B vs Sodium.
+        NeoForge.EVENT_BUS.register(VanillaPerfilBenchmark.getInstance());
         
         // Register server telemetry harness (TPS/MSPT/chunk metrics)
         NeoForge.EVENT_BUS.register(VanillaServerHarness.getInstance());

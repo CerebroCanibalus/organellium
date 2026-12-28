@@ -23,8 +23,12 @@
 //
 // COMO SE LEE (una linea cada 3 s, y la del PEOR frame cuando cambia):
 //   [perfil] 3.0s frames=1042 fps=306 | p50=3.10 p95=4.40 p99=8.75 max=52.30 ms | tirones=2
-//         | campo=1.12 splat=0.31 blur=0.42 escalera=0.02 horneado=0.10 terreno=1.90 | resto=0.98
-//   [perfil] PEOR 52.30ms | campo=31.20 splat=18.90 blur=11.00 terreno=2.10 | resto=19.00
+//         | hook=1.12 campo=0.84 ocupacion=0.31 setup=0.55 terreno=0.20 bloom=0.06 ... | resto=0.98
+//   [perfil] PEOR 52.30ms | hook=31.20 campo=25.00 ... | resto=19.00
+//
+// [DELTA] DISECCION (2026-12-20): `resto` = p50 - (hook + bloom + setup + terreno). `hook` es el
+// handler de AFTER_SKY entero (LUMINA + ocupacion + publicar); `campo` y `ocupacion` son SUYOS, y
+// `horneado/lejos/splat/blur/cache` son del campo: se muestran pero NO se suman dos veces. (o_-)
 //
 // ASCII puro. (o_O)
 package team.visceral.organellium.render.sonda;
@@ -43,19 +47,40 @@ public final class Perfil {
     public static final boolean ON = OrganelliumFlags.getBoolean("organellium.perfil", false);
 
     // ---- LAS PIEZAS (buckets). Anadir una = anadir el nombre y subir N.
+    // [DELTA] DISECCION (2026-12-20): las piezas de TOPE son HOOK + BLOOM + SETUP + TERRENO y son
+    // las UNICAS que restan del p50 para el `resto`. CAMPO y OCUPACION son SUBCONJUNTOS de HOOK;
+    // HORNEADO/LEJOS/SPLAT/BLUR/CACHE lo son de CAMPO: se publican para ver el reparto interno,
+    // pero NO se suman al tope (antes se sumaban y el `resto` salia corto). (o_-)
+    /** El tick del campo (`OrganelliumField.tick`). Subconjunto de HOOK. (o_-) */
     public static final int CAMPO = 0;
-    public static final int SPLAT = 1;
-    public static final int BLUR = 2;
-    public static final int ESCALERA = 3;
-    public static final int HORNEADO = 4;
-    public static final int TERRENO = 5;
-    /** [DELTA] S5-V39 (2026-11-24): el FAR TIER, que corre DENTRO de `campo` y puede ser el tiron. */
-    public static final int LEJOS = 6;
-    /** [DELTA] S5-V40 (2026-11-24): el CACHE de disco (lee por seccion DENTRO del tick). */
-    public static final int CACHE = 7;
-    public static final int N = 8;
-    private static final String[] NOMBRE = {"campo", "splat", "blur", "escalera", "horneado", "terreno",
-        "lejos", "cache"};
+    /** El tick de ocupacion/emisores/validez (`VoxelOccupancyProbe.tick`). Subconjunto de HOOK. (o_-) */
+    public static final int OCUPACION = 1;
+    /** El hook del bloom (`OrganelliumBloom.dibujar`). TOPE. (o_-) */
+    public static final int BLOOM = 2;
+    /** `WorldRenderer.setupRenderer` (cull/grafo/reconstrucciones). TOPE. (o_-) */
+    public static final int SETUP = 3;
+    /** `renderSectionLayer` (grabacion de comandos del terreno). TOPE. (o_-) */
+    public static final int TERRENO = 4;
+    /** El handler de AFTER_SKY entero (`VulkanDynLightFeed`). TOPE; contiene CAMPO y OCUPACION. (o_-) */
+    public static final int HOOK = 5;
+    /** [DELTA] S5-V39: horneado. Subconjunto de CAMPO. (o_-) */
+    public static final int HORNEADO = 6;
+    /** [DELTA] S5-V39: splat de la luz dinamica. Subconjunto de CAMPO. (o_-) */
+    public static final int SPLAT = 7;
+    /** [DELTA] S5-V39: difuminado del composito. Subconjunto de CAMPO. (o_-) */
+    public static final int BLUR = 8;
+    /** [DELTA] S5-V39: far tier. Subconjunto de CAMPO. (o_-) */
+    public static final int LEJOS = 9;
+    /** [DELTA] S5-V40: cache de disco. Subconjunto de CAMPO. (o_-) */
+    public static final int CACHE = 10;
+    public static final int N = 11;
+    private static final String[] NOMBRE = {"campo", "ocupacion", "bloom", "setup", "terreno", "hook",
+        "horneado", "splat", "blur", "lejos", "cache"};
+
+    /** Si la pieza es de TOPE (se resta del p50 para `resto`). (o_-) */
+    private static boolean esTope(int i) {
+        return i == HOOK || i == BLOOM || i == SETUP || i == TERRENO;
+    }
 
     /**
      * Histograma: 0,25 ms por bin hasta 1024 ms (lo que pase de ahi se cuenta aparte).
@@ -86,6 +111,8 @@ public final class Perfil {
     private static long inicioAnterior;
     private static long ventana;
     private static long frames;
+    /** [DELTA] DISECCION (2026-12-20): suma de dt de la ventana (media real del frame). (o_-) */
+    private static long sumaDt;
     private static long rebasados;
     private static long tirones;
     private static long publicaciones;
@@ -126,6 +153,7 @@ public final class Perfil {
             if (dt > 1_000_000_000L) {
                 ventana = ahora;
                 frames = 0;
+                sumaDt = 0;
                 rebasados = 0;
                 tirones = 0;
                 peorMs = 0f;
@@ -162,6 +190,7 @@ public final class Perfil {
                 }
             }
             frames++;
+            sumaDt += dt;
             if (ahora - ventana >= CADA_NS) {
                 publicar(ahora);
             }
@@ -186,9 +215,11 @@ public final class Perfil {
         if (!ON) {
             return;
         }
+        FasesFrame.reiniciar(); // [DELTA] LUMINA PERF (2026-12-21): la ventana de tramos arranca con el barrido. (o_-)
         inicioAnterior = 0L;
         ventana = 0L;
         frames = 0;
+        sumaDt = 0;
         rebasados = 0;
         tirones = 0;
         publicaciones = 0;
@@ -216,7 +247,9 @@ public final class Perfil {
         float sumaMs = 0f;
         for (int i = 0; i < N; i++) {
             ms[i] = SUMA[i] / (float) frames / 1_000_000.0f;
-            sumaMs += ms[i];
+            if (esTope(i)) {
+                sumaMs += ms[i];             // solo el TOPE: las subpiezas no se restan dos veces (o_-)
+            }
             ORDEN[i] = i;
         }
         // Insercion: 6 elementos, se hace una vez cada 3 s.
@@ -239,13 +272,21 @@ public final class Perfil {
             int i = ORDEN[k];
             sb.append(String.format(java.util.Locale.ROOT, " %s=%.2f", NOMBRE[i], ms[i]));
         }
-        sb.append(String.format(java.util.Locale.ROOT, " | resto=%.2f", Math.max(0f, p50 - sumaMs)));
+        // [DELTA] DISECCION (2026-12-20): `resto` se resta de la MEDIA real del frame (`sumaDt`), no
+        // del p50: restar medias de piezas a un percentil mezcla dos estadisticos y en ventanas con
+        // un pico da un resto que no cierra. (o_-)
+        float mediaMs = sumaDt / (float) frames / 1_000_000.0f;
+        float restoHook = Math.max(0f, ms[HOOK] - ms[OCUPACION] - ms[CAMPO]);
+        sb.append(String.format(java.util.Locale.ROOT, " | resto=%.2f (media=%.2f restoHook=%.2f)",
+                Math.max(0f, mediaMs - sumaMs), mediaMs, restoHook));
         net.vulkanmod.Initializer.LOGGER.info(sb.toString());
 
         if (peorNueva) {
             float sp = 0f;
             for (int i = 0; i < N; i++) {
-                sp += PEOR[i] / 1_000_000.0f;
+                if (esTope(i)) {
+                    sp += PEOR[i] / 1_000_000.0f;
+                }
             }
             StringBuilder w = new StringBuilder(160);
             w.append(String.format(java.util.Locale.ROOT, "[perfil] PEOR %.2fms |", peorMs));
@@ -263,6 +304,7 @@ public final class Perfil {
 
         publicaciones++;
         frames = 0;
+        sumaDt = 0;
         rebasados = 0;
         tirones = 0;
         peorMs = 0f;

@@ -43,8 +43,14 @@ import static org.lwjgl.vulkan.VK10.*;
  */
 public final class TranslucentSortGpu {
 
-    /** Bandera de la fase. Apagada: el camino es el de CPU, byte a byte. (o_o) */
-    public static final boolean ENABLED = bool("organellium.render.translucent.sort.gpu", false);
+    /**
+     * Bandera de la fase. [DELTA] TAMIZ (2026-12-25): ON por defecto tras validar la puerta en
+     * humo (`[sort-gpu] PUERTA: orden valido 2/2 | index del draw valido 2/2 | monotono=true |
+     * diferencia de orden 0/274`, 0 errores); kill-switch `-Dorganellium.render.translucent.sort.gpu=false`
+     * deja el camino de CPU byte a byte. Si el kernel no puede con una seccion, `submit` devuelve
+     * false y el llamante cae a `resortTransparency` de CPU. (o_o)
+     */
+    public static final boolean ENABLED = bool("organellium.render.translucent.sort.gpu", true);
 
     /** Techo por seccion: es el tamano del shared del kernel (1024 * 2 arrays * 4 B = 8 KB). (o_o) */
     public static final int MAX_QUADS = 1024;
@@ -230,10 +236,14 @@ public final class TranslucentSortGpu {
         }
 
         final int vertexSize = Renderer.getInstance().getPipelineManager().TERRAIN_VERTEX_FORMAT.getVertexSize();
+        // [DELTA] TAMIZ T3 VERTICE16 (2026-12-25): formato de 16 B = flags.x 2 (posicion 12 bits
+        // 1/128, sin sesgo) para que el kernel lea los mismos centros que la CPU. (o_-)
+        final boolean v16 = Renderer.getInstance().getPipelineManager().TERRAIN_VERTEX_FORMAT
+                == CustomVertexFormat.COMPRESSED_TERRAIN16;
         final boolean compressed = Renderer.getInstance().getPipelineManager().TERRAIN_VERTEX_FORMAT
                 == CustomVertexFormat.COMPRESSED_TERRAIN;
-        final float scale = compressed ? (1.0f / 2048.0f) : 1.0f;
-        final float posOffset = compressed ? 4.0f : 0.0f;
+        final float scale = v16 ? (1.0f / 128.0f) : (compressed ? (1.0f / 2048.0f) : 1.0f);
+        final float posOffset = v16 ? 0.0f : (compressed ? 4.0f : 0.0f);
 
         if (vertexSize <= 0 || vertexSize % 4 != 0) {
             rejectsFormat++;
@@ -278,7 +288,7 @@ public final class TranslucentSortGpu {
                 push.putFloat(12, strideUints);
 
                 final int verifySlot = verifySlot(job, verifyBase);
-                push.putInt(16, compressed ? 1 : 0);
+                push.putInt(16, v16 ? 2 : (compressed ? 1 : 0));
                 push.putInt(20, verifySlot);
                 // El POS_OFFSET viaja como bits de float: el kernel lo necesita DENTRO del decode de
                 // cada vertice, no sumado al final (ver el comentario de quadCenter en el .csh). (x_x)
@@ -410,7 +420,7 @@ public final class TranslucentSortGpu {
     private static AreaBuffer areaIndices(RenderSection section) {
         final var buffers = section.getChunkArea() != null ? section.getChunkArea().getDrawBuffers() : null;
 
-        return buffers == null ? null : buffers.getIndexBuffer();
+        return buffers == null ? null : buffers.getIndexBuffer(TerrainRenderType.TRANSLUCENT);
     }
 
     // --- verificacion: el orden de la GPU contra el de la CPU, sobre los mismos datos -----------

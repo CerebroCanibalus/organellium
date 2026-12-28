@@ -49,9 +49,15 @@ public final class ResidenciaAtlas {
      * desaloja nada). Por encima del tope se desaloja con `PoliticaResidencia` en vez de crecer:
      * es la unica forma de que el residente no sea el maximo alcanzado. (o_-)
      */
+    // [DELTA] DISECCION (2026-12-20): LA BANDERA SE LEE UNA VEZ, NO POR FRAME. `topePaginas()` se
+    // llamaba en `flush()` cada frame y `OrganelliumFlags.getInt` relee el archivo del disco
+    // (`Files.readAllLines`): MEDIDO `[campo] media: atlas=0.20-0.22 ms` por frame. Es un flag de
+    // reinicio: constante estatica y el metodo devuelve el campo. (x_x)
+    private static final int PAGINAS_MAX = team.visceral.organellium.glue.config.OrganelliumFlags
+            .getInt("organellium.light.atlas.paginasMax", 0);
+
     private static int topePaginas() {
-        return team.visceral.organellium.glue.config.OrganelliumFlags
-                .getInt("organellium.light.atlas.paginasMax", 0);
+        return PAGINAS_MAX;   // (o_-)
     }
 
     /** Bytes que el pool devolvio al driver (telemetria: el residente los descuenta solo). (o_-) */

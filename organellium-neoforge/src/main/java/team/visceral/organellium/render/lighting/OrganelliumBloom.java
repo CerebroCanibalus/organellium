@@ -225,6 +225,23 @@ public final class OrganelliumBloom {
     // los tira" y de "la caja no tiene dato". (o_-)
     private static final long[] CAND = new long[TOPE];
     private static int candN;
+    // [DELTA] LUMINA PERF (2026-12-20): CACHE DE LA LISTA DEL BLOOM. Medido con JFR en el A/B vs
+    // Sodium: `construirLista` (8.000 slots + monticulo + 128 marches) era ~0,5-0,8 ms/frame del
+    // Render thread. Ahora la SELECCION y la oclusion se rehacen solo si la camara se movio >0,25 b,
+    // giro >1 grado, cambio la caja o cambio un emisor/la grilla; cada frame solo se reescriben las
+    // posiciones relativas de los elegidos (<= 128). (o_O)
+    private static final int[] CACHE_X = new int[TOPE];
+    private static final int[] CACHE_Y = new int[TOPE];
+    private static final int[] CACHE_Z = new int[TOPE];
+    private static final int[] CACHE_COLOR = new int[TOPE];
+    private static final int[] CACHE_LEVEL = new int[TOPE];
+    private static final int[] CACHE_TR = new int[TOPE];
+    private static int cacheN;
+    private static double cacheCamX, cacheCamY, cacheCamZ;
+    private static float cacheYaw, cachePitch;
+    private static long cacheEmisores = -1L;
+    private static long cacheGrilla = -1L;
+    private static boolean cacheValida;
     private static int ultEnAlcance;
     private static int ultMarcha;
     private static int ultSinDato;
@@ -304,6 +321,7 @@ public final class OrganelliumBloom {
         if (mc == null || mc.level == null || mc.gameRenderer == null) {
             return;                       // menu o carga: no hay escena que tenido. (o_o)
         }
+        long tBloom = team.visceral.organellium.render.sonda.Perfil.t();
         try {
             dibujar(event, mc);
         } catch (Throwable t) {
@@ -311,6 +329,9 @@ public final class OrganelliumBloom {
                 avisadoExcepcion = true;
                 LOGGER.error("[bloom] excepcion en la cadena del bloom: {}", t.toString());
             }
+        } finally {
+            team.visceral.organellium.render.sonda.Perfil.suma(
+                    team.visceral.organellium.render.sonda.Perfil.BLOOM, tBloom);
         }
     }
 
@@ -391,6 +412,13 @@ public final class OrganelliumBloom {
      * @return la imagen a muestrear, o null si este frame no hay profundidad utilizable.
      */
     private static VulkanImage prepararProfundidad(int w, int h) {
+        // [DELTA] CULLING 2.0 F6 (2026-12-20): fuente PROPIA declarada. El bloom ocluye halos
+        // con la profundidad de la escena del MISMO frame a resolucion completa (swapchain);
+        // la piramide de FrameDepth es reducida y del frame anterior: no sirve para el halo. (o_-)
+        net.vulkanmod.render.culling.FrameDepth.usar("bloom",
+                net.vulkanmod.render.culling.FrameDepth.Fuente.ESCENA_ACTUAL,
+                "muestrea el depth attachment de la swapchain del frame actual; necesita "
+                        + "resolucion completa y la escena viva, no la piramide reducida del frame anterior");
         SwapChain cadena = Vulkan.getSwapChain();
         VulkanImage src = cadena == null ? null : cadena.getDepthAttachment();
         if (src == null || src.width != w || src.height != h) {
@@ -509,11 +537,62 @@ public final class OrganelliumBloom {
      * </ol>
      */
     private static void construirLista(Vec3 cam) {
+        Minecraft mc = Minecraft.getInstance();
+        float yaw = 0.0f;
+        float pitch = 0.0f;
+        if (mc != null && mc.gameRenderer != null) {
+            var camara = mc.gameRenderer.getMainCamera();
+            yaw = camara.getYRot();
+            pitch = camara.getXRot();
+        }
+        long verEmisores = SectionEmitters.versionEmisores();
+        long verGrilla = VoxelOccupancyBuffer.versionGrilla();
+        boolean recomputar = !cacheValida || verEmisores != cacheEmisores || verGrilla != cacheGrilla;
+        double mdx = cam.x - cacheCamX;
+        double mdy = cam.y - cacheCamY;
+        double mdz = cam.z - cacheCamZ;
+        if (mdx * mdx + mdy * mdy + mdz * mdz > 0.25 * 0.25) {
+            recomputar = true;
+        }
+        if (Math.abs(net.minecraft.util.Mth.wrapDegrees(yaw - cacheYaw)) > 1.0f
+                || Math.abs(pitch - cachePitch) > 1.0f) {
+            recomputar = true;
+        }
+        if (recomputar) {
+            recomputarLista(cam, yaw, pitch, verEmisores, verGrilla);
+        }
+        // Cada frame: SOLO las posiciones relativas a la camara actual (los elegidos ya pasaron
+        // frustum/oclusion y su color/nivel/transmitancia no cambiaron). (o_-)
         java.util.Arrays.fill(LISTA_CPU, 0);
-        int n = 0;
+        int n = Math.min(cacheN, TOPE);
+        for (int i = 0; i < n; i++) {
+            int b = 1 + i * ENTRADA_UINTS;
+            LISTA_CPU[b] = Float.floatToIntBits((float) (CACHE_X[i] + 0.5 - cam.x));
+            LISTA_CPU[b + 1] = Float.floatToIntBits((float) (CACHE_Y[i] + 0.5 - cam.y));
+            LISTA_CPU[b + 2] = Float.floatToIntBits((float) (CACHE_Z[i] + 0.5 - cam.z));
+            LISTA_CPU[b + 3] = CACHE_COLOR[i];
+            LISTA_CPU[b + 4] = CACHE_LEVEL[i];
+            LISTA_CPU[b + 5] = Float.floatToIntBits(CACHE_TR[i] / 255.0f);
+            // [DELTA] (2026-12-17): el ultimo uint es la visibilidad del CENTRO, que mide el
+            // pre-pase en GPU. 1,0 aqui para que la lista siga siendo correcta si ese pase no
+            // corre (su ausencia no puede apagar el bloom).
+            LISTA_CPU[b + 6] = Float.floatToIntBits(1.0f);
+        }
+        LISTA_CPU[0] = n;
+        // La CENTINELA del instrumento (`forma = 4/5`): el ultimo uint del buffer no lo usa nadie.
+        LISTA_CPU[LISTA_UINTS - 1] = 0xBEEF;
+        LISTA_STAGING.clear();
+        for (int i = 0; i < LISTA_UINTS; i++) {
+            LISTA_STAGING.putInt(LISTA_CPU[i]);
+        }
+        LISTA_STAGING.flip();
+    }
+
+    private static void recomputarLista(Vec3 cam, float yaw, float pitch, long verEmisores, long verGrilla) {
         int enAlcance = 0;
         int marcha = 0;
         int sinDato = 0;
+        int n = 0;
         int ox = VoxelOccupancyBuffer.originSx();
         if (ox != Integer.MIN_VALUE) {
             int oy = VoxelOccupancyBuffer.originSy();
@@ -525,6 +604,11 @@ public final class OrganelliumBloom {
             int camY = (int) Math.floor(cam.y);
             int camZ = (int) Math.floor(cam.z);
             double a2 = (double) ALCANCE * ALCANCE;
+            // [DELTA] LUMINA PERF (2026-12-20): UNA consulta de entidades por frame y no 128
+            // (`getEntities` por candidato + Vec3/AABB por candidato era el coste oculto del bloom,
+            // medido con JFR en el A/B vs Sodium). (o_-)
+            java.util.List<net.minecraft.world.entity.Entity> entidades =
+                    entidadesCercanas(cam, ALCANCE + 2.0);
 
             // (1) LOS MAS CERCANOS: monticulo MAXIMO acotado, clave = dist2 << 32 | slot << 6 | e.
             candN = 0;
@@ -556,6 +640,13 @@ public final class OrganelliumBloom {
                     double dz = ez + 0.5 - cam.z;
                     double d2 = dx * dx + dy * dy + dz * dz;
                     if (d2 > a2) {
+                        continue;
+                    }
+                    // [DELTA] LUMINA PERF (2026-12-20): fuera del frustum no se ofrece (el halo mide
+                    // ~2.5 bloques; margen 4). Medido con JFR: 1499 emisores ofrecidos/frame y 128
+                    // marches, la mayoria DETRAS de la camara. (o_-)
+                    if (!net.vulkanmod.render.culling.VisibilityState.boxVisibleWorld(
+                            ex - 4.0, ey - 4.0, ez - 4.0, ex + 5.0, ey + 5.0, ez + 5.0)) {
                         continue;
                     }
                     enAlcance++;
@@ -591,35 +682,93 @@ public final class OrganelliumBloom {
                     sinDato++;
                 }
                 int tr = VoxelOcclusion.transmitencia(GRID, camX, camY, camZ, ex, ey, ez, ESTRICTA);
+                // [DELTA] (2026-12-18) LAS ENTIDADES TAMBIEN TAPAN, SUAVE.
+                //
+                // POR QUE: la rejilla de ocupacion es de BLOQUES; un mob, un cofre andante o una
+                // entidad grande no existe para ella, asi que el halo se pintaba ENCIMA de ellos.
+                // Es una comprobacion de segmento contra AABB en la CPU (barata: pocas entidades)
+                // y atenua, no corta: una entidad delante deja el halo a un 40 % por cada una.
+                float visEnt = visEntidades(cam, ex + 0.5, ey + 0.5, ez + 0.5, entidades);
+                if (visEnt < 1.0f) {
+                    tr = Math.round(tr * visEnt);
+                }
                 if (tr == 0) {
                     continue;
                 }
                 marcha++;
-                int b = 1 + n * ENTRADA_UINTS;
-                LISTA_CPU[b] = Float.floatToIntBits((float) (ex + 0.5 - cam.x));
-                LISTA_CPU[b + 1] = Float.floatToIntBits((float) (ey + 0.5 - cam.y));
-                LISTA_CPU[b + 2] = Float.floatToIntBits((float) (ez + 0.5 - cam.z));
-                LISTA_CPU[b + 3] = SectionEmitters.packed(slot, 2 + e * 2);
-                LISTA_CPU[b + 4] = level;
-                LISTA_CPU[b + 5] = Float.floatToIntBits(tr / 255.0f);
-                // [DELTA] (2026-12-17): el ultimo uint es la visibilidad del CENTRO, que mide el
-                // pre-pase en GPU. 1,0 aqui para que la lista siga siendo correcta si ese pase no
-                // corre (su ausencia no puede apagar el bloom).
-                LISTA_CPU[b + 6] = Float.floatToIntBits(1.0f);
-                n++;
+                if (n < TOPE) {
+                    CACHE_X[n] = ex;
+                    CACHE_Y[n] = ey;
+                    CACHE_Z[n] = ez;
+                    CACHE_COLOR[n] = SectionEmitters.packed(slot, 2 + e * 2);
+                    CACHE_LEVEL[n] = level;
+                    CACHE_TR[n] = tr;
+                    n++;
+                }
             }
         }
+        cacheN = n;
+        cacheCamX = cam.x;
+        cacheCamY = cam.y;
+        cacheCamZ = cam.z;
+        cacheYaw = yaw;
+        cachePitch = pitch;
+        cacheEmisores = verEmisores;
+        cacheGrilla = verGrilla;
+        cacheValida = true;
         ultEnAlcance = enAlcance;
         ultMarcha = marcha;
         ultSinDato = sinDato;
-        LISTA_CPU[0] = n;
-        // La CENTINELA del instrumento (`forma = 4/5`): el ultimo uint del buffer no lo usa nadie.
-        LISTA_CPU[LISTA_UINTS - 1] = 0xBEEF;
-        LISTA_STAGING.clear();
-        for (int i = 0; i < LISTA_UINTS; i++) {
-            LISTA_STAGING.putInt(LISTA_CPU[i]);
+    }
+
+    /**
+     * [DELTA] (2026-12-18) LA VISIBILIDAD DEL EMISOR A TRAVES DE ENTIDADES (1 = nada delante).
+     *
+     * <p>La rejilla de ocupacion es de BLOQUES: un mob no existe para ella y el halo se pintaba
+     * ENCIMA. Se prueba el SEGMENTO ojo-&gt;emisor contra la caja de cada entidad de la envolvente.
+     * Atenua por entidad (x0,4) en vez de cortar: es un resplandor, no una sombra dura. El jugador
+     * (la camara) y las entidades sin caja util se dejan fuera. (o_-)</p>
+     */
+    private static java.util.List<net.minecraft.world.entity.Entity> entidadesCercanas(Vec3 ojo, double radio) {
+        net.minecraft.client.Minecraft mc = net.minecraft.client.Minecraft.getInstance();
+        net.minecraft.world.level.Level nivel = mc == null ? null : mc.level;
+        if (nivel == null) {
+            return java.util.Collections.emptyList();
         }
-        LISTA_STAGING.flip();
+        net.minecraft.world.phys.AABB caja = new net.minecraft.world.phys.AABB(
+                ojo.x - radio, ojo.y - radio, ojo.z - radio,
+                ojo.x + radio, ojo.y + radio, ojo.z + radio);
+        java.util.List<net.minecraft.world.entity.Entity> todas =
+                nivel.getEntities((net.minecraft.world.entity.Entity) null, caja);
+        java.util.List<net.minecraft.world.entity.Entity> utiles = null;
+        for (net.minecraft.world.entity.Entity e : todas) {
+            if (e == mc.player || e.isSpectator() || e.isRemoved()) {
+                continue;
+            }
+            if (utiles == null) {
+                utiles = new java.util.ArrayList<>(todas.size());
+            }
+            utiles.add(e);
+        }
+        return utiles == null ? java.util.Collections.emptyList() : utiles;
+    }
+
+    private static float visEntidades(Vec3 ojo, double ex, double ey, double ez,
+                                      java.util.List<net.minecraft.world.entity.Entity> entidades) {
+        if (entidades.isEmpty()) {
+            return 1.0f;
+        }
+        Vec3 destino = new Vec3(ex, ey, ez);
+        float f = 1.0f;
+        for (net.minecraft.world.entity.Entity e : entidades) {
+            if (e.getBoundingBox().clip(ojo, destino).isPresent()) {
+                f *= 0.4f;
+                if (f < 0.1f) {
+                    return 0.1f;   // suelo: no se apaga del todo, pero casi (o_-)
+                }
+            }
+        }
+        return f;
     }
 
     /**

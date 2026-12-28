@@ -51,6 +51,8 @@ public abstract class PipelineManager {
     // imagen (docs/plans/niebla-gpu.md). Lazy: sin el flag organellium.fog.pas NUNCA se compila el
     // SPIR-V ni existe la variante en el camino.
     public static final String PIPELINE_NIEBLA = "core.niebla";
+    // [DELTA] GRANO (2026-12-19): el pase de dither de cuantizacion del present (render/post).
+    public static final String PIPELINE_GRANO = "core.grano";
 
     protected final Map<String, Function<TerrainRenderType, GraphicsPipeline>> terrainRoleProviders = new HashMap<>();
     private final Map<String, GraphicsPipeline> namedPipelines = new HashMap<>();

@@ -65,4 +65,25 @@ public interface VertexBuilder {
         }
     }
 
+    /**
+     * [DELTA] TAMIZ T3 VERTICE16 (2026-12-25): marcador de stride 16 B. El empaquetado real lo
+     * hace `TerrainBufferBuilder.vertex` con `Vertice16.packTo` porque necesita midUV y
+     * materialId del quad; este builder solo aporta el stride al contrato de `VertexBuilder`.
+     * (o_-)
+     */
+    class CompressedVertex16Builder implements VertexBuilder {
+        private static final int VERTEX_SIZE = 16;
+
+        @Override
+        public void vertex(long ptr, float x, float y, float z, int color, float u, float v,
+                           int light, int packedNormal) {
+            // no se llama: TerrainBufferBuilder.vertex despacha a Vertice16.packTo (o_-)
+        }
+
+        @Override
+        public int getStride() {
+            return VERTEX_SIZE;
+        }
+    }
+
 }

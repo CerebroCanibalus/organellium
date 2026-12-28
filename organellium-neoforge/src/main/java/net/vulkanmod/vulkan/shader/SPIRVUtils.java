@@ -54,6 +54,8 @@ public class SPIRVUtils {
      * el sintoma seria "la luz esta corrida" solo en instalaciones con cache. (o_-)</p>
      */
     private static volatile String orgDefines = "";
+    private static volatile String baseOrgDefines = "";
+    private static volatile boolean terrain16;
 
     /** Fija los defines del motor. Idempotente: llamarlo dos veces con lo mismo no cuesta nada. */
     public static void setOrgDefines(String defines) {
@@ -61,9 +63,30 @@ public class SPIRVUtils {
         if (nuevo.isEmpty()) {
             return;
         }
-        if (!nuevo.equals(orgDefines)) {
-            orgDefines = nuevo;
+        if (!nuevo.equals(baseOrgDefines)) {
+            baseOrgDefines = nuevo;
+            recomponerDefines();
         }
+    }
+
+    /**
+     * [DELTA] TAMIZ T3 VERTICE16 (2026-12-25): activa `#define ORG_TERRAIN16 1` para que los
+     * vertex shaders declaren `in uvec4 V16` y decodifiquen el formato de 16 B. Se conserva al
+     * pasar los defines de la caja (que se reescriben al arrancar). (o_-)
+     */
+    public static void setTerrain16(boolean on) {
+        if (terrain16 != on) {
+            terrain16 = on;
+            recomponerDefines();
+        }
+    }
+
+    private static void recomponerDefines() {
+        String d = baseOrgDefines;
+        if (terrain16) {
+            d = d.isEmpty() ? "#define ORG_TERRAIN16 1" : d + "\n#define ORG_TERRAIN16 1";
+        }
+        orgDefines = d;
     }
 
     /** El prefijo de defines vigente (para la telemetria y las puertas). */
@@ -459,7 +482,10 @@ public class SPIRVUtils {
         VERTEX_SHADER(shaderc_glsl_vertex_shader),
         GEOMETRY_SHADER(shaderc_glsl_geometry_shader),
         FRAGMENT_SHADER(shaderc_glsl_fragment_shader),
-        COMPUTE_SHADER(shaderc_glsl_compute_shader);
+        COMPUTE_SHADER(shaderc_glsl_compute_shader),
+        // [DELTA] TAMIZ T2 MESH (2026-12-25): etapas de GL_EXT_mesh_shader (shaderc 3.3.3 las trae). (o_-)
+        TASK_SHADER(shaderc_glsl_task_shader),
+        MESH_SHADER(shaderc_glsl_mesh_shader);
 
         private final int kind;
 

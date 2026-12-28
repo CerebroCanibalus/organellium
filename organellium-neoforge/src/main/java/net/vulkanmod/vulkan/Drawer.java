@@ -124,6 +124,25 @@ public class Drawer {
 
     }
 
+    // [DELTA] VITRINA (2026-12-19): dibuja un VertexBuffer PERSISTENTE (el cache de cofres) sin
+    // copiarlo al buffer por-frame; elige el index buffer de quads segun el vertexCount (mismo
+    // criterio que draw(ByteBuffer,...)). El vertexBuffer tiene offset 0. (o_-)
+    public void drawCached(VertexBuffer vertexBuffer, int vertexCount) {
+        if (vertexBuffer == null || vertexCount <= 0) {
+            return;
+        }
+        int indexCount = vertexCount * 3 / 2;
+        AutoIndexBuffer autoIndexBuffer;
+        if (indexCount > AutoIndexBuffer.U16_MAX_INDEX_COUNT) {
+            this.quadsIntIndexBuffer.checkCapacity(vertexCount);
+            autoIndexBuffer = this.quadsIntIndexBuffer;
+        } else {
+            this.quadsIndexBuffer.checkCapacity(vertexCount);
+            autoIndexBuffer = this.quadsIndexBuffer;
+        }
+        drawIndexed(vertexBuffer, autoIndexBuffer.getIndexBuffer(), indexCount);
+    }
+
     public void drawIndexed(VertexBuffer vertexBuffer, IndexBuffer indexBuffer, int indexCount) {
         VkCommandBuffer commandBuffer = Renderer.getCommandBuffer();
 

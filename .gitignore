@@ -225,6 +225,8 @@ organellium-neoforge/config/
 
 # Memoria viva LOCAL (no va al repo). Snapshots completos -> docs/history/AGENTS-*-full.md
 AGENTS.md
+# [DELTA] 2026-12-22: indice de arquitectura local, al lado de AGENTS.md; tampoco se publica.
+/arquitectura.md
 
 # [DELTA] P7 (2026-10-20): el directorio de juego AISLADO de la prueba de luz (no va al repo)
 organellium-neoforge/run-light/

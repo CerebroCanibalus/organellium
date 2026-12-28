@@ -241,6 +241,14 @@ public final class BenchmarkAutoPilot {
     private double perfilCx;
     private double perfilCy;
     private double perfilCz;
+    /** [DELTA] BANCO (2026-12-21): centro parseado del `cam` absoluto + contadores de la espera
+     *  adaptativa (orbe mientras carga hasta que el mesher esta ocioso). (o_-) */
+    private boolean perfilCentroListo;
+    private int perfilCarga;
+    private int perfilIdle;
+    private static final int PERFIL_CARGA_MIN = 40;
+    private static final int PERFIL_CARGA_MAX = 3600;
+    private static final int PERFIL_IDLE_TICKS = 20;
     /** Radio de la orbita en bloques: 16 cabe en el area pregenerada del banco (+-30). */
     private static final double PERFIL_RADIO = 16.0;
     /**
@@ -314,7 +322,7 @@ public final class BenchmarkAutoPilot {
 
     /** Vista EFECTIVA del cliente (override de instrumento &gt; request). */
     private int effectiveView() {
-        return FORCE_VIEW > 0 ? Math.max(2, Math.min(32, FORCE_VIEW)) : pendingView;
+        return FORCE_VIEW > 0 ? Math.max(2, Math.min(team.visceral.organellium.render.DistanciaVista.MAX, FORCE_VIEW)) : pendingView;
     }
 
     /** FPS EFECTIVO del cliente (override de instrumento &gt; constante). */
@@ -355,6 +363,10 @@ public final class BenchmarkAutoPilot {
     private volatile boolean viewDriftWarned;
     /** true si el cliente se pauso (ESC) durante el run: la corrida queda invalida. */
     private volatile boolean pauseDetected;
+    // [DELTA] BANCO (2026-12-21): tamano de ventana esperado del run y aviso de drift. (o_-)
+    private int ventanaW = -1;
+    private int ventanaH = -1;
+    private volatile boolean ventanaDriftWarned;
     private volatile long startNanos;
     private volatile long timeoutSec = MIN_TIMEOUT_SEC;
 
@@ -593,7 +605,7 @@ public final class BenchmarkAutoPilot {
                 this.pendingSec = sec != null ? Math.max(5, Math.min(600, sec)) : 60;
                 this.pendingEdits = edits != null ? Math.max(1, Math.min(64, edits)) : 6;
                 if (view != null) {
-                    this.pendingView = Math.max(2, Math.min(32, view));
+                    this.pendingView = Math.max(2, Math.min(team.visceral.organellium.render.DistanciaVista.MAX, view));
                 }
                 this.timeoutSec = this.pendingSec + 180L;
                 LOGGER.info("Benchmark lightstress request loaded: sec={} edits={} view={} seed={} timeout={}s",
@@ -611,7 +623,7 @@ public final class BenchmarkAutoPilot {
                 this.pendingTicks = ticks != null ? Math.max(40, Math.min(6000, ticks)) : 400;
                 this.pendingStep = step != null ? Math.max(1, Math.min(200, step)) : 10;
                 if (view != null) {
-                    this.pendingView = Math.max(2, Math.min(32, view));
+                    this.pendingView = Math.max(2, Math.min(team.visceral.organellium.render.DistanciaVista.MAX, view));
                 }
                 this.timeoutSec = this.pendingTicks / 20L + 180L;
                 LOGGER.info("Benchmark live request loaded: ticks={} step={} view={} seed={} timeout={}s",
@@ -644,7 +656,7 @@ public final class BenchmarkAutoPilot {
                 // [DELTA] 2026-10-19: la secuencia de camaras (una por foto). Si viene, MANDA sobre
                 // `cam`: la foto i se toma desde la camara i de la lista.
                 this.pendingCamSeq = camseq != null ? camseq : new String[0];
-                this.pendingWait = wait != null ? Math.max(20, Math.min(1200, wait)) : 120;
+                this.pendingWait = wait != null ? Math.max(20, Math.min(3600, wait)) : 120;
                 this.pendingShots = shots != null ? Math.max(1, Math.min(24, shots)) : 3;
                 this.pendingShotStep = shotstep != null ? Math.max(1, Math.min(600, shotstep)) : 20;
                 this.pendingPerson = person != null ? (person == 3 ? 3 : 1) : 1;
@@ -652,10 +664,10 @@ public final class BenchmarkAutoPilot {
                 if (cmds != null) {
                     this.pendingCmds = cmds;
                 }
-                this.pendingSettle = settle != null ? Math.max(0, Math.min(1200, settle)) : 80;
+                this.pendingSettle = settle != null ? Math.max(0, Math.min(3600, settle)) : 80;
                 // Vista por defecto MAS GRANDE que en el pregen: aca la vista no es un confounder de
                 // tasa, es lo que se VE en la foto. 12 chunks dan paisaje sin matar el mesh.
-                this.pendingView = view != null ? Math.max(2, Math.min(32, view)) : 12;
+                this.pendingView = view != null ? Math.max(2, Math.min(team.visceral.organellium.render.DistanciaVista.MAX, view)) : 12;
                 this.timeoutSec = (this.pendingWait + this.pendingCmds.length + this.pendingSettle
                         + (long) this.pendingShots * this.pendingShotStep) / 20L + 180L;
                 LOGGER.info("Benchmark screenshot request loaded: name={} dir={} daytime={} cam={} "
@@ -689,12 +701,12 @@ public final class BenchmarkAutoPilot {
                 if (daytime != null) {
                     this.pendingDaytime = ((daytime % 24000L) + 24000L) % 24000L;
                 }
-                this.pendingWait = wait != null ? Math.max(20, Math.min(1200, wait)) : 120;
-                this.pendingSettle = settle != null ? Math.max(0, Math.min(1200, settle)) : 80;
+                this.pendingWait = wait != null ? Math.max(20, Math.min(3600, wait)) : 120;
+                this.pendingSettle = settle != null ? Math.max(0, Math.min(3600, settle)) : 80;
                 this.perfilSec = sec != null ? Math.max(10, Math.min(600, sec)) : 120;
                 // Vista de JUEGO, no de foto: 8 chunks es lo que se juega en esta maquina y lo que el
                 // mundo del banco ya tiene pregenerado.
-                this.pendingView = view != null ? Math.max(2, Math.min(32, view)) : 8;
+                this.pendingView = view != null ? Math.max(2, Math.min(team.visceral.organellium.render.DistanciaVista.MAX, view)) : 8;
                 this.timeoutSec = (this.pendingWait + this.pendingCmds.length + this.pendingSettle
                         + (long) this.perfilSec * 20L) / 20L + 180L;
                 LOGGER.info("Benchmark perfil request loaded: sec={} wait={} cmds={} settle={} view={} "
@@ -710,7 +722,7 @@ public final class BenchmarkAutoPilot {
                 this.pendingSeed = seed;
                 this.pendingRegen = regen;
                 if (view != null) {
-                    this.pendingView = Math.max(2, Math.min(32, view));
+                    this.pendingView = Math.max(2, Math.min(team.visceral.organellium.render.DistanciaVista.MAX, view));
                 }
                 this.timeoutSec = computeTimeout(radius);
                 LOGGER.info("Benchmark pregen request loaded: radius={} view={} seed={} regen={} timeout={}s",
@@ -877,9 +889,7 @@ public final class BenchmarkAutoPilot {
                 if (pendingShotDir != null) {
                     ScreenshotCapture.setParentDir(pendingShotDir);
                 }
-                if (mc.options.renderDistance().get() != effectiveView()) {
-                    mc.options.renderDistance().set(effectiveView());
-                }
+                team.visceral.organellium.render.DistanciaVista.forzar(mc, effectiveView());
                 if (mc.player != null && mc.player.connection != null && mc.level != null) {
                     // Persona: la tercera es lo que hace VISIBLE el sombreado de modelo (L1).
                     // [DELTA] (2026-10-30) NUBES FUERA EN LAS CAPTURAS DE DIAGNOSTICO. Pedido del
@@ -901,6 +911,11 @@ public final class BenchmarkAutoPilot {
                         mc.player.connection.sendCommand("gamemode " + pendingGamemode);
                     }
                     String cam = pendingCam;
+                    // [DELTA] MERMA (2026-12-22): con `camseq` la camara inicial es la primera
+                    // de la secuencia, no la default del spawn; si no, el auto-cam pisa la foto. (o_-)
+                    if (pendingCamSeq.length > 0 && (cam == null || cam.isBlank())) {
+                        cam = pendingCamSeq[0].trim();
+                    }
                     if (cam == null || cam.isBlank()) {
                         // Superficie REAL en la columna del spawn + 30: medido en la primera captura
                         // que +8 dejaba la camara DENTRO del bosque (no se veia ni el terreno ni el
@@ -1020,6 +1035,8 @@ public final class BenchmarkAutoPilot {
                     int ci = Math.min(shotIndex, pendingCamSeq.length - 1);
                     String c = pendingCamSeq[ci].trim();
                     if (!c.isEmpty()) {
+                        // [DELTA] MERMA (2026-12-22): validar y reintentar la camara DE ESTA foto. (o_-)
+                        camMandada = c;
                         // [DELTA] 2026-10-19: se RE-FIJA LA HORA en cada foto. Sin esto, el sol se mueve
                         // entre las fotos => la sombra del sol se desplaza => el diff entre dos fotos de
                         // la MISMA camara mide el movimiento del sol, no la fluctuacion de la luz.
@@ -1111,10 +1128,75 @@ public final class BenchmarkAutoPilot {
      * sin eso la sesion mide tambien la carga del mundo (479 ms medidos con {@code campo=151}) y el p50
      * de 3 minutos queda contaminado por los primeros 20 segundos.</p>
      */
+    /**
+     * [DELTA] BANCO (2026-12-21): mueve la camara en la MISMA orbita que el barrido. Se usa durante
+     * la carga/asentamiento: con la camara quieta el grafo no se actualiza y los chunks se construyen
+     * DENTRO del barrido (medido: vis/f 131 -> 1716 en vista 20), asi que un barrido de 10 s mediria
+     * sobre todo la carga. (o_-)
+     */
+    private void orbitarPerfil(Minecraft mc, int tick) {
+        double ang = Math.toRadians(tick * PERFIL_GIRO);
+        double x = perfilCx + PERFIL_RADIO * Math.cos(ang);
+        double z = perfilCz + PERFIL_RADIO * Math.sin(ang);
+        double y = perfilCy + 2.0 * Math.sin(ang * 0.5);
+        mc.player.setPos(x, y, z);
+        mc.player.setDeltaMovement(net.minecraft.world.phys.Vec3.ZERO);
+        float yaw = (float) Math.toDegrees(Math.atan2(-(perfilCx - x), perfilCz - z));
+        float pitch = (float) (-10.0 + 8.0 * Math.sin(ang * 0.7));
+        mc.player.setYRot(yaw);
+        mc.player.setXRot(pitch);
+        mc.player.yRotO = yaw;
+        mc.player.xRotO = pitch;
+    }
+
+    /** true si el mesher no tiene trabajo pendiente y el grafo no espera actualizacion. (o_-) */
+    private static boolean bancoOcioso() {
+        net.vulkanmod.render.chunk.WorldRenderer wr =
+                net.vulkanmod.render.chunk.WorldRenderer.getInstance();
+        if (wr == null) {
+            return false;
+        }
+        net.vulkanmod.render.chunk.build.TaskDispatcher td = wr.getTaskDispatcher();
+        return td != null && td.isIdle() && !wr.graphNeedsUpdate();
+    }
+
+    // [DELTA] BANCO (2026-12-21): LA VENTANA ES UN CONFOUNDER COMO LA VISTA. (o_-)
+    // MEDIDO el 21-12: la corrida `z-v24-esq2` salio 147 fps contra 224 del brazo gemelo porque
+    // alguien MAXIMIZO la ventana a mitad del barrido (`mcFramebuffer=2560x1377` en las lineas de
+    // `FrameTimer`; `preCampo/post/resto` x3.4 y `opaco` igual => no era nuestro codigo). Aqui se
+    // toma el tamano al armar y, si cambia, se grita y se re-fuerza; `sodium_ab.ps1` marca la
+    // corrida en la Nota de la tabla. (x_x)
+    private void guardarVentana(Minecraft mc) {
+        if (ventanaW < 0 && mc.getWindow() != null) {
+            ventanaW = mc.getWindow().getWidth();
+            ventanaH = mc.getWindow().getHeight();
+        }
+    }
+
+    private void vigilarVentana(Minecraft mc) {
+        if (ventanaW < 0 || mc.getWindow() == null) {
+            return;
+        }
+        int w = mc.getWindow().getWidth();
+        int h = mc.getWindow().getHeight();
+        if (w == ventanaW && h == ventanaH) {
+            return;
+        }
+        if (!ventanaDriftWarned) {
+            ventanaDriftWarned = true;
+            LOGGER.warn("[bench] VENTANA CAMBIADA a {}x{} (esperado {}x{}): se re-fuerza. "
+                            + "ESTA CORRIDA PUEDE ESTAR CONTAMINADA - no tocar la ventana durante el A/B.",
+                    w, h, ventanaW, ventanaH);
+        }
+        mc.getWindow().setWindowed(ventanaW, ventanaH);
+    }
+
     private void runPerfilMode(Minecraft mc) {
         if (exiting) {
             return;
         }
+        guardarVentana(mc);
+        vigilarVentana(mc);
         if ((System.nanoTime() - startNanos) / 1_000_000_000L > timeoutSec) {
             exiting = true;
             LOGGER.warn("Benchmark perfil TIMEOUT after {}s - exiting anyway.", timeoutSec);
@@ -1123,9 +1205,7 @@ public final class BenchmarkAutoPilot {
         }
         switch (perfilState) {
             case 0 -> {
-                if (mc.options.renderDistance().get() != effectiveView()) {
-                    mc.options.renderDistance().set(effectiveView());
-                }
+                team.visceral.organellium.render.DistanciaVista.forzar(mc, effectiveView());
                 // Una sesion larga sin foco se PAUSA al perder el foco y entonces no mide nada: en este
                 // modo la ventana puede quedarse atras mientras el que mira hace otra cosa. (o_-)
                 mc.options.pauseOnLostFocus = false;
@@ -1160,6 +1240,21 @@ public final class BenchmarkAutoPilot {
                     mc.player.connection.sendCommand("tp @s " + sp.getX() + " " + sp.getY() + " " + sp.getZ() + " 0 0");
                 }
                 mc.player.connection.sendCommand("tp @s " + cam);
+                // [DELTA] BANCO (2026-12-21): centro de la orbita del `cam` absoluto (para poder
+                // orbitar ya durante la carga). Si es relativo (`~`) se queda el camino de siempre. (o_-)
+                this.perfilCentroListo = false;
+                String[] camPartes = cam.trim().split("\\s+");
+                if (camPartes.length >= 3 && cam.indexOf('~') < 0) {
+                    try {
+                        this.perfilCx = Double.parseDouble(camPartes[0]);
+                        this.perfilCy = Double.parseDouble(camPartes[1]);
+                        this.perfilCz = Double.parseDouble(camPartes[2]);
+                        this.perfilCentroListo = true;
+                    } catch (NumberFormatException ignored) {
+                    }
+                }
+                this.perfilCarga = 0;
+                this.perfilIdle = 0;
                 // Fuente en la MANO: sin ella `dynSources` es 0 y el splat solo corre cuando cambia la
                 // firma => la pieza medida seria la mitad del trabajo real.
                 String hand = System.getProperty("organellium.shot.hand", "");
@@ -1174,7 +1269,23 @@ public final class BenchmarkAutoPilot {
                 perfilState = 1;
             }
             case 1 -> {
-                if (++shotTick >= pendingWait) {
+                // [DELTA] BANCO (2026-12-21): con `cmds` vacio la espera es CARGA: se orbita hasta
+                // que el mesher esta ocioso (minimo `wait` ticks, tope 60 s). El barrido de 10 s que
+                // viene despues ya mide regimen. Con escena (`cmds`) se respeta la espera fija. (o_-)
+                boolean sinEscena = this.pendingCmds.length == 0 && this.perfilCentroListo && mc.player != null;
+                if (sinEscena) {
+                    this.orbitarPerfil(mc, this.perfilCarga);
+                    this.perfilCarga++;
+                    this.perfilIdle = bancoOcioso() ? this.perfilIdle + 1 : 0;
+                    boolean minimo = this.perfilCarga >= this.pendingWait;
+                    boolean listo = this.perfilCarga >= PERFIL_CARGA_MIN && this.perfilIdle >= PERFIL_IDLE_TICKS;
+                    if ((minimo && listo) || this.perfilCarga >= PERFIL_CARGA_MAX) {
+                        LOGGER.info("[perfil] carga lista: ticks={} ociosos={} waitMin={}",
+                                this.perfilCarga, this.perfilIdle, this.pendingWait);
+                        shotTick = 0;
+                        perfilState = 2;
+                    }
+                } else if (++shotTick >= pendingWait) {
                     shotTick = 0;
                     perfilState = 2;
                 }
@@ -1205,12 +1316,25 @@ public final class BenchmarkAutoPilot {
             // ASENTAMIENTO: la recoleccion de emisores es AMORTIZADA (4 slots/frame de 256) y el rebote
             // del far tier tarda `BOUNCE_SETTLE` frames en asentarse. Medir antes es medir el arranque.
             case 3 -> {
+                // [DELTA] BANCO (2026-12-21): el asentamiento de una sesion sin escena sigue
+                // orbitando (misma fase que la carga): el campo y el mesher ya estan calientes al
+                // empezar el barrido. Con escena se queda quieto para que asiente lo construido. (o_-)
+                boolean sinEscena = this.pendingCmds.length == 0 && this.perfilCentroListo && mc.player != null;
+                if (sinEscena) {
+                    this.orbitarPerfil(mc, this.perfilCarga);
+                    this.perfilCarga++;
+                    this.perfilIdle = bancoOcioso() ? this.perfilIdle + 1 : 0;
+                }
                 if (++shotTick >= pendingSettle) {
                     shotTick = 0;
-                    perfilCx = mc.player != null ? mc.player.getX() : 0.0;
-                    perfilCy = mc.player != null ? mc.player.getY() : 100.0;
-                    perfilCz = mc.player != null ? mc.player.getZ() : 0.0;
+                    if (!this.perfilCentroListo) {
+                        perfilCx = mc.player != null ? mc.player.getX() : 0.0;
+                        perfilCy = mc.player != null ? mc.player.getY() : 100.0;
+                        perfilCz = mc.player != null ? mc.player.getZ() : 0.0;
+                    }
                     perfilTick = 0;
+                    perfilCarga = 0;
+                    perfilIdle = 0;
                     // [DELTA] (2026-11-14) LA VENTANA EMPIEZA AQUI: la sonda se reinicia cuando el
                     // mundo ya esta cargado y la escena asentada, asi que la linea `[perfil]` habla del
                     // barrido y de nada mas.
@@ -1229,24 +1353,8 @@ public final class BenchmarkAutoPilot {
                     return;
                 }
                 int total = perfilSec * 20;
-                double ang = Math.toRadians(perfilTick * PERFIL_GIRO);
-                double x = perfilCx + PERFIL_RADIO * Math.cos(ang);
-                double z = perfilCz + PERFIL_RADIO * Math.sin(ang);
-                // Sube y baja despacio (+-2 bloques): la caja del campo se mueve tambien en Y, que es
-                // donde vive la mayor parte del horneado.
-                double y = perfilCy + 2.0 * Math.sin(ang * 0.5);
-                mc.player.setPos(x, y, z);
-                mc.player.setDeltaMovement(net.minecraft.world.phys.Vec3.ZERO);
-                // Mirando al CENTRO de la escena (las luces): el frustum cambia frame a frame, que es
-                // lo que hace que el terreno, el culling y el muestreo del campo trabaje de verdad.
-                float yaw = (float) Math.toDegrees(Math.atan2(-(perfilCx - x), perfilCz - z));
-                float pitch = (float) (-10.0 + 8.0 * Math.sin(ang * 0.7));
-                mc.player.setYRot(yaw);
-                mc.player.setXRot(pitch);
-                // Los "old" al mismo valor: si no, el render interpola desde el tick anterior y la
-                // camara barre en diagonal entre dos puntos de la orbita.
-                mc.player.yRotO = yaw;
-                mc.player.xRotO = pitch;
+                // La misma orbita que la carga/asentamiento (un solo sitio para mover la camara). (o_-)
+                this.orbitarPerfil(mc, perfilTick);
                 if (++perfilTick >= total) {
                     LOGGER.info("[perfil] ==== BARRIDO FIN ==== ticks={} publicaciones={}",
                             perfilTick, team.visceral.organellium.render.sonda.Perfil.publicaciones());
@@ -1365,9 +1473,7 @@ public final class BenchmarkAutoPilot {
             }
             // Guard de confounders (mismo criterio que el pregen): la vista del cliente decide
             // cuantos chunks le manda el server, y su mesh compite por CPU en el mismo JVM.
-            if (mc.options.renderDistance().get() != effectiveView()) {
-                mc.options.renderDistance().set(effectiveView());
-            }
+            team.visceral.organellium.render.DistanciaVista.forzar(mc, effectiveView());
             if (mc.options.framerateLimit().get() != effectiveFps()) {
                 mc.options.framerateLimit().set(effectiveFps());
             }
@@ -1450,8 +1556,10 @@ public final class BenchmarkAutoPilot {
                                 + "(esperado {}). Se re-fuerza; si no, la medicion queda contaminada.",
                         mc.options.renderDistance().get(), effectiveView());
             }
-            mc.options.renderDistance().set(effectiveView());
+            team.visceral.organellium.render.DistanciaVista.forzar(mc, effectiveView());
         }
+        guardarVentana(mc);
+        vigilarVentana(mc);
         if (mc.options.framerateLimit().get() != effectiveFps()) {
             mc.options.framerateLimit().set(effectiveFps());
         }
@@ -1487,7 +1595,7 @@ public final class BenchmarkAutoPilot {
             LOGGER.error("Benchmark lightstress requires an integrated server; aborting.");
             return;
         }
-        mc.options.renderDistance().set(effectiveView());
+        team.visceral.organellium.render.DistanciaVista.forzar(mc, effectiveView());
         mc.options.simulationDistance().set(5);
         mc.options.framerateLimit().set(effectiveFps());
         this.startNanos = System.nanoTime();
@@ -1521,7 +1629,7 @@ public final class BenchmarkAutoPilot {
         }
         // Mismos guards que el pregen: la vista del cliente decide cuantos chunks le manda el
         // server y su mesh compite por CPU en el mismo JVM (ver javadoc de pendingView).
-        mc.options.renderDistance().set(effectiveView());
+        team.visceral.organellium.render.DistanciaVista.forzar(mc, effectiveView());
         mc.options.simulationDistance().set(5);
         mc.options.framerateLimit().set(effectiveFps());
         // Posicion inicial fija en el ORIGEN: ambos lados del A/B arrancan del mismo punto.
@@ -1562,7 +1670,7 @@ public final class BenchmarkAutoPilot {
         // cores fisicos y el worldgen se queda sin CPU (observado: la prueba se cuelga).
         // Default 8 = terreno hasta el horizonte con niebla (aspecto normal) y solo
         // ~289 chunks en el cliente. Override con `view=N` en el request.
-        mc.options.renderDistance().set(effectiveView());
+        team.visceral.organellium.render.DistanciaVista.forzar(mc, effectiveView());
         mc.options.simulationDistance().set(5);
         mc.options.framerateLimit().set(effectiveFps());
         LOGGER.info("Benchmark pregen: client view={} sim=5 fps={} (server-side throughput test)",
@@ -1667,6 +1775,14 @@ public final class BenchmarkAutoPilot {
                 team.visceral.organellium.worldgen.SurfaceParityDumper.getInstance().close();
             }
             LOGGER.info("Benchmark complete - exiting for harness.");
+            // [DELTA] MERMA (2026-12-23) item 1024: PARAR LOS HILOS DE MERMA ANTES de cerrar OpenCL.
+            // Medido a vista 256: `merma-gen` estaba dentro de una DFCL (clEnqueueReadBuffer) cuando
+            // se cerro el contexto => EXCEPTION_ACCESS_VIOLATION en la salida. (o_-)
+            try {
+                team.visceral.organellium.render.merma.MermaGestor.detenerParaSalida();
+            } catch (Throwable t) {
+                LOGGER.warn("detener MERMA en la salida fallo: {}", t.toString());
+            }
             // [DELTA] (2026-10-26) CERRAR LA GPU ANTES DEL HALT. `halt` acaba en `ExitProcess`, que
             // corre los DllMain(PROCESS_DETACH): con el contexto OpenCL vivo el detach del driver
             // mata el proceso con STATUS_STACK_BUFFER_OVERRUN (0xC0000409) DESPUES de este log, y

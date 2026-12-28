@@ -534,6 +534,100 @@ public final class OrganelliumField {
                     && !"false".equalsIgnoreCase(System.getProperty("organellium.light.field.sample", "true"));
 
     /**
+     * [DELTA] LUMINA PERF (2026-12-21) **LA PUERTA DE ENTRADA AL MUNDO: NO SE ENSENA UN CAMPO A
+     * MEDIAS.**
+     *
+     * <p>QUE ARREGLA (reporte del General, 21-12): al entrar al mundo hay 3-4 s en los que la luz de
+     * vanilla se va reemplazando seccion a seccion (el campo se publica por cobertura y el barrido va
+     * del centro hacia fuera) y el parcheado se ve mal. Ahora, durante el arranque de un mundo, el
+     * muestreo se queda en VANILLA (el horneado, la grilla y los emisores siguen corriendo) hasta que
+     * el 90 % de las secciones visibles esta LISTO (`EstadoSeccion.LISTO`: grilla + emisores +
+     * tile), y entonces se enciende de una vez. Si la escena no tiene secciones visibles en la caja
+     * (mirando al cielo) o pasan {@code ARRANQUE_MAX_MS}, se enciende igual: la puerta no puede
+     * dejar el campo apagado. Se REINICIA solo al cambiar de mundo (`ReseteoNivel` con cuenta), no
+     * al mover la caja ni al refrescar el tinte. (^o^)</p>
+     */
+    private static volatile boolean arranquePendiente = true;
+    private static long arranqueInicioMs;
+    private static final long ARRANQUE_MAX_MS =
+            Long.getLong("organellium.light.field.arranqueMaxMs", 2000L);
+
+    /** Marca el inicio de un mundo nuevo: el muestreo espera a que lo visible este horneado. (o_-) */
+    public static void marcarArranque() {
+        arranquePendiente = true;
+        arranqueInicioMs = 0L;
+    }
+
+    /**
+     * El muestreo EFECTIVO de este frame: el kill-switch {@link #SAMPLE} y la puerta de entrada.
+     * Lo Usa {@code VulkanDynLightFeed.setOrigin} (y sustituye al `SAMPLE` directo). (o_-)
+     */
+    private static boolean visiblesCargadasListas(int[] out) {
+        out[0] = 0;
+        out[1] = 0;
+        int ox = VoxelOccupancyBuffer.originSx();
+        if (ox == Integer.MIN_VALUE || !FrustumCampo.activo()) {
+            return false;
+        }
+        int oy = VoxelOccupancyBuffer.originSy();
+        int oz = VoxelOccupancyBuffer.originSz();
+        int listas = 0;
+        int total = 0;
+        // [DELTA] LUMINA PERF (2026-12-21): paso 31 (~258 muestras) y no 97 (~83): con 2 muestras
+        // visibles 1/2 no llega al 90 % y el conteo no decia nada. (o_-)
+        for (int s = 0; s < SLOTS; s += 31) {
+            int bx = s % BOX_X;
+            int rest = s / BOX_X;
+            int bz = rest % BOX_Z;
+            int by = rest / BOX_Z;
+            int wx = ox + bx;
+            int wy = oy + by;
+            int wz = oz + bz;
+            if (!FrustumCampo.visible(wx, wy, wz)) {
+                continue;
+            }
+            // [DELTA] LUMINA PERF (2026-12-21): una columna sin chunk no se dibuja: no puede ser
+            // "lo que se ve sin iluminar" (es el mar de chunks por llegar al entrar al mundo). Se
+            // espera solo por lo que existe, asi la luz entra en cuanto lo cargado esta listo. (o_-)
+            if (!VoxelOccupancyBuffer.columnaConMundoCaja(bx, bz)) {
+                continue;
+            }
+            total++;
+            if (EstadoSeccion.estado(VoxelOccupancyBuffer.ringSlot(wx, wy, wz), wx, wy, wz)
+                    == EstadoSeccion.LISTO) {
+                listas++;
+            }
+        }
+        out[0] = listas;
+        out[1] = total;
+        return total > 0 && listas * 10 >= total * 9;
+    }
+
+    public static boolean muestreoActivo() {
+        if (!SAMPLE) {
+            return false;
+        }
+        if (!arranquePendiente) {
+            return true;
+        }
+        long ahora = System.currentTimeMillis();
+        if (arranqueInicioMs == 0L) {
+            arranqueInicioMs = ahora;
+        }
+        int[] vis = new int[2];
+        boolean listo = visiblesCargadasListas(vis);
+        long ms = ahora - arranqueInicioMs;
+        if (listo || ms >= ARRANQUE_MAX_MS) {
+            arranquePendiente = false;
+            Initializer.LOGGER.info("[OrganelliumField] entrada: campo {} a los {} ms "
+                            + "(visibles cargadas listas {}/{}, horneadosDesdeMundo={})",
+                    listo ? "activo" : "activo por tiempo", ms, vis[0], vis[1], bakesDesdeMundo);
+            return true;
+        }
+        return false;
+    }
+
+    /**
      * MODO DEBUG (instrumento, default OFF): el fragment pinta la luz del campo CRUDA, sin composicion
      * ni lightmap. Existe para separar dos fallos que se ven IDENTICO (pantalla negra):
      * <b>"el campo no llega al shader"</b> y <b>"llega y la composicion lo tapa"</b>.
@@ -1488,7 +1582,7 @@ public static final int ATLAS_H_TOTAL = ATLAS_H;
     private static ComputePipeline readbackSeccionesPipeline;
     private static net.vulkanmod.vulkan.memory.StorageBuffer slotListBuffer;
     private static final int TILE_TEXELS = TILE_W * TILE_H;      // 4096
-    private static final int READBACK_MAX_TILES = 512;           // tope por readback (drena en tandas)
+    private static final int READBACK_MAX_TILES = 32;            // tope por readback (drena en tandas)
     private static final ByteBuffer READBACK_PUSH_SEC =
             ByteBuffer.allocateDirect(8 * Integer.BYTES).order(ByteOrder.nativeOrder());
 
@@ -1643,6 +1737,14 @@ public static final int ATLAS_H_TOTAL = ATLAS_H;
      * que falte sin esperar a que el anillo rote. (o_-)</p>
      */
     private static final long[] SLOT_SAVED_HASH = new long[SLOTS];
+    /**
+     * [DELTA] LUMINA PERF (2026-12-21): POOL DE `int[4096]` PARA EL READBACK DEL CACHE. Antes cada
+     * tile extraido hacia `new int[SAMPLES_PER_SECTION]` (16 KB) => ~115 MB/s de basura y pausas de
+     * GC de ~10 ms que caian dentro de `guardar`. El array vuelve al pool cuando el hilo de disco
+     * termina de guardarlo. (^o^)
+     */
+    private static final java.util.concurrent.ConcurrentLinkedQueue<int[]> MUESTRAS_POOL =
+            new java.util.concurrent.ConcurrentLinkedQueue<>();
 
     /**
      * Cada cuantos frames se barre la caja buscando tiles sin guardar.
@@ -1673,6 +1775,14 @@ public static final int ATLAS_H_TOTAL = ATLAS_H;
      * entera se guarda en 6 pasadas (30 s), que es de sobra para una sesion. (x_x)
      */
     private static final int BARRIDO_TOPE = 256;   // [DELTA] S5-A4: un readback cubre 1024 (o_-)
+
+    private static int barridoCursor;
+    /**
+     * [DELTA] LUMINA PERF (2026-12-21): cuantos slots mira cada frame el barrido del cache. 32 es
+     * 8000/32 = 250 frames por vuelta (~4 s a 60 fps) y ~0,03 ms/frame; antes era una pasada de las
+     * 8.000 de golpe cada 60 frames (el pico de 5-6 ms). (o_-)
+     */
+    private static final int BARRIDO_SLOTS = 32;
 
     private static long ultimoBarrido;
 
@@ -1705,6 +1815,10 @@ public static final int ATLAS_H_TOTAL = ATLAS_H;
         }
         return SLOT_SEC_X[slot] == wx && SLOT_SEC_Y[slot] == wy && SLOT_SEC_Z[slot] == wz;
     }
+
+    /** [DELTA] LUMINA PERF (2026-12-21): tareas de cache encoladas al hilo escritor (tope 256). (o_-) */
+    private static final java.util.concurrent.atomic.AtomicInteger CACHE_PENDIENTES =
+            new java.util.concurrent.atomic.AtomicInteger();
 
     /** El hilo que escribe el cache en disco (nunca el del render). */
     private static final java.util.concurrent.ExecutorService CACHE_WRITER =
@@ -2103,11 +2217,69 @@ public static final int ATLAS_H_TOTAL = ATLAS_H;
         // OJO: `putFloat(i, v)` toma `i` como OFFSET EN BYTES, no como indice de float (el bug que
         // dejo el vec4 con basura en `setOrigin`): 0, 4, 8, 12. (o_O)
         b.putFloat(0, (float) TAPS);
-        b.putFloat(4, 0.0f);
+        // [DELTA] LUMINA PERF (2026-12-21): y = 1 si el atlas de BRICKS esta activo. El vertex del
+        // terreno lo usa para no entrar en la rama del brick cuando esta apagado (default): se
+        // ahorra un hash FNV + un texelFetch + claves por vertice. (o_-)
+        b.putFloat(4, BrickAtlasGpu.activo() ? 1.0f : 0.0f);
         b.putFloat(8, 0.0f);
         b.putFloat(12, 0.0f);
         return b;
     }
+
+    /**
+     * [DELTA] LUMINA PERF (2026-12-21): **EL ATLAS DE ESQUINAS** (el promedio 2x2x2 del composito
+     * por ESQUINA de bloque, precalculado por `field_corner.csh`).
+     *
+     * <p><b>POR QUE</b>: MEDIDO en vista 24 (ablacion con una constante en lugar del muestreo) el
+     * muestreo del campo por vertice cuesta ~0,93 ms de GPU (opaco 2,23 -> 1,46 ms). Son 8
+     * `texelFetch` contra el atlas de 125 MB por vertice, y el vertice del terreno cae en una
+     * esquina con `fr = 0,5`: el resultado es el promedio de las 8 muestras alrededor de la esquina,
+     * el mismo numero que comparten las 24-48 caras de esa esquina. Aqui se guarda UNA vez y el
+     * vertex lee UN texel (`Sampler12`).</p>
+     *
+     * <p><b>CUANDO SE USA</b>: solo con TODOS los tiles frescos (`u_OrgTaps.z = 1`). Cualquier
+     * escritura del composito (horneado, splat, blur, suelta de pagina) marca sucias las esquinas
+     * dependientes; mientras quede alguna sucia (o haya habido cambio este frame) el vertex usa el
+     * camino de 8 taps de siempre: cero regresion. (o_-)</p>
+     *
+     * <p><b>MEDIDO Y APAGADO POR DEFECTO (21-12)</b>: A/B pareado limpio a vista 24 (1280x720,
+     * `z-v24-sin` con este flag OFF contra `z-v24-esquinas` con ON, misma GPU): ON 224 fps, GPU
+     * 3,758 ms, CPU-busy 2,082 contra OFF 244 fps, GPU 3,614 ms, CPU-busy 1,602. El `opaco` por
+     * ventana es IDENTICO (1,78/1,79/2,08/2,19 contra 1,78/1,79/1,92/2,11): los 8 `texelFetch` de
+     * una esquina caen en 2-4 lineas de cache del mismo tile, asi que 8 o 1 valen lo mismo; y la
+     * ablacion de 0,93 ms era la COMPOSICION que cuelga de `fld.a`, no el muestreo. Encima cuesta
+     * 126 MB y ~1 ms de GPU por frame mientras rellena la cola tras mover la caja. Se queda como
+     * experimento con flag (OFF), no como camino por defecto. (x_x)</p>
+     */
+    private static final boolean ESQUINAS = team.visceral.organellium.glue.config.OrganelliumFlags
+            .getBoolean("organellium.light.field.corner", false);
+    /** El slot del selector = binding del `@Sampler` en `TerrainPipelineBase`. (o_-) */
+    private static final int SLOT_ESQUINAS = 12;
+    private static VulkanImage esquinas;
+    private static ComputePipeline cornerPipeline;
+    /** Tiles de esquina filtrados por frame (tope); en regimen no se procesa ninguno. (o_-) */
+    private static final int CORNER_BUDGET = 512;
+    private static final int CORNER_GRUPO = 64;
+    private static final int CORNER_TROZOS_POR_TILE = (TILE_W / CORNER_GRUPO) * TILE_H;
+    private static final int CORNER_PUSH_SIZE = 4 * Integer.BYTES;
+    private static final ByteBuffer CORNER_PUSH =
+            ByteBuffer.allocateDirect(CORNER_PUSH_SIZE).order(ByteOrder.nativeOrder());
+    /** Un bit por slot del anillo: esquinas que no reflejan ya el composito. (o_-) */
+    private static final int[] ESQUINAS_SUCIAS = new int[MASK_INTS];
+    private static StorageBuffer cornerListBuffer;
+    private static final ByteBuffer CORNER_LIST_STAGING =
+            ByteBuffer.allocateDirect(CORNER_BUDGET * Integer.BYTES).order(ByteOrder.nativeOrder());
+    /**
+     * [DELTA] LUMINA PERF (2026-12-21): reloj del deferido. Una suelta de pagina (`soltar`) puede
+     * llegar de otro hilo y su bind a CERO se envia en el `flush` del final del tick: la esquina
+     * dependiente NO se puede recalcular hasta que el composito ya este a cero (2 frames). (o_-)
+     */
+    private static volatile long esquinasEpoch;
+    private static volatile long esquinasUltimoCambio = -10L;
+    private static boolean esquinasFrescas;
+    private static long esquinasTiles;
+    private static long esquinasFramesListos;
+    private static boolean esquinasTraza;
 
     /** Coseno del borde del cono trasero: -0,5 = 120 grados de apertura total. */
     private static final float COS_TRASERO = -0.5f;
@@ -2164,6 +2336,7 @@ public static final int ATLAS_H_TOTAL = ATLAS_H;
         if (SOLTAR_ATRAS && BAKED[slot] && ResidenciaAtlas.actual() != null) {
             BAKED[slot] = false;
             ResidenciaAtlas.actual().soltar(slot);
+            marcarEsquinasDeSlot(slot);
         }
     }
 
@@ -2390,10 +2563,12 @@ public static final int ATLAS_H_TOTAL = ATLAS_H;
         if (cb == null) {
             return;
         }
+        long tMarca = MedidorCampo.t();
         net.vulkanmod.vulkan.FrameTimer t = net.vulkanmod.vulkan.FrameTimer.instance();
         if (t != null) {
             t.cmdMarca(cb, net.vulkanmod.vulkan.Renderer.getCurrentFrame(), marca);
         }
+        MedidorCampo.suma(MedidorCampo.MARCAS_GPU, tMarca);
     }
 
     public static void tick(VkCommandBuffer cb, int dynSources, double camX, double camY, double camZ,
@@ -2401,6 +2576,13 @@ public static final int ATLAS_H_TOTAL = ATLAS_H;
         if (!ENABLED || cb == null) {
             return;
         }
+        // [DELTA] LUMINA PERF (2026-12-21): frame de las esquinas. (o_-)
+        esquinasEpoch++;
+        // [DELTA] DISECCION (2026-12-20): reloj del tick y lo acumulado antes de el, para cerrar el
+        // RESTO (trabajo no atribuido a ninguna pieza). Va al PRINCIPIO: incluye la camara/mirada. (o_-)
+        long tTodo = MedidorCampo.t();
+        long acumInicio = MedidorCampo.totalAcum();
+        long tMirada = MedidorCampo.t();
         // [DELTA] LUMINA PERF (2026-12-01): entrada del reparto de la TARJETA (ver `FrameTimer.MARCAS`). (o_-)
         marcaGpu(cb, net.vulkanmod.vulkan.FrameTimer.M_ENTRADA);
         // [DELTA] S5-D2 (2026-11-23): la camara y la mirada del frame. Se guardan aqui porque
@@ -2431,6 +2613,7 @@ public static final int ATLAS_H_TOTAL = ATLAS_H;
         } else {
             lookValida = false;
         }
+        MedidorCampo.suma(MedidorCampo.MIRADA, tMirada);
         // [DELTA] (2026-11-14) EL MEDIDOR: todo lo que cuesta el campo en este frame (ver `Perfil`).
         // Se cierra en el `finally`, asi que tambien cuenta si algo lanza.
         long tPerfil = team.visceral.organellium.render.sonda.Perfil.t();
@@ -2528,7 +2711,9 @@ public static final int ATLAS_H_TOTAL = ATLAS_H;
             team.visceral.organellium.render.sonda.Perfil.suma(
                     team.visceral.organellium.render.sonda.Perfil.CACHE, tCache);
         // [DELTA] F15 (2026-11-17, noche 9): EL ALBEDO (las secciones sucias, hasta 8 por frame).
+        long tAlbedo = MedidorCampo.t();
         uploadAlbedo(cb);
+        MedidorCampo.suma(MedidorCampo.ALBEDO, tAlbedo);
             // [DELTA] (2026-11-15) LA MASCARA DEL SPLAT: se limpia AQUI (antes de hornear) y la llenan
             // el horneado y la subida del cache; `splat` la usa para saltarse lo que no cambio.
             java.util.Arrays.fill(SPLAT_MASK, 0);
@@ -2569,7 +2754,9 @@ public static final int ATLAS_H_TOTAL = ATLAS_H;
             // [DELTA] P3-fix: la mascara de tiles validos se sube ANTES de que la lean el far tier y
             // el composito (los dos la necesitan). Va fuera del `if` del far tier porque el composito
             // la usa siempre.
+            long tMascara = MedidorCampo.t();
             uploadBakedMask(cb);
+            MedidorCampo.suma(MedidorCampo.MASCARA, tMascara);
 
             // [DELTA] S5-V39 (2026-11-24): EL FAR TIER, MEDIDO APARTE. Corre dentro del tick y su
             // gather son 8.192 celdas x 64 muestras: sin esta pieza, "el campo cuesta 75 ms" no
@@ -2681,6 +2868,9 @@ public static final int ATLAS_H_TOTAL = ATLAS_H;
             // [DELTA] P2 (2026-10-20): EL SPLAT DE LA LUZ DINAMICA (despues del horneado: lee el campo
             // horneado y escribe el composito). Las fuentes se suben por transferencia y el compute las
             // lee; la barrera de la subida la pone el propio splat.
+            // [DELTA] DISECCION (2026-12-20): los envios de CPU a GPU (fuentes dinamicas + sombras de
+            // entidad) y el pase de sombra, cada uno con su reloj. (o_-)
+            long tEnvios = MedidorCampo.t();
             if (dynSources > 0) {
                 DynLightSplatSources.upload(cb, camX, camY, camZ);
             }
@@ -2690,11 +2880,14 @@ public static final int ATLAS_H_TOTAL = ATLAS_H;
             if (EntityShadowSources.ENABLED) {
                 EntityShadowSources.upload(cb, camX, camY, camZ);
             }
+            MedidorCampo.suma(MedidorCampo.ENVIOS, tEnvios);
             // [DELTA] LUMINA PERF (2026-12-02): LAS SUBIDAS, CERRADAS AQUI. Este tramo es CPU->GPU
             // (mascara, fuentes dinamicas, sombras de entidad) y antes vivia dentro de `fuentes`
             // mezclado con el pase de sombra, que es trabajo de tarjeta de otra clase. (o_-)
             marcaGpu(cb, net.vulkanmod.vulkan.FrameTimer.M_SUBIDAS);
+            long tSombraCpu = MedidorCampo.t();
             shadowEntities(cb);
+            MedidorCampo.suma(MedidorCampo.SOMBRA, tSombraCpu);
             // [DELTA] LUMINA PERF (2026-12-02): y el pase de sombra, cerrado aparte.
             marcaGpu(cb, net.vulkanmod.vulkan.FrameTimer.M_SOMBRA);
             // [DELTA] (2026-11-14) EL COMPOSITO DUERME CUANDO NADA CAMBIA (ver `SLEEP_ENABLED`).
@@ -2719,6 +2912,7 @@ public static final int ATLAS_H_TOTAL = ATLAS_H;
             int sombraCount = EntityShadowSources.count();
             int sombraSlots = EntityShadowSources.slotCount();
             boolean sombrasCambiaron = sombraCount != lastSombraCount || sombraSlots != lastSombraSlots;
+            long tDecision = MedidorCampo.t();
             boolean dormir = SLEEP_ENABLED
                     && !giVivo
                     && !enCaliente
@@ -2727,7 +2921,14 @@ public static final int ATLAS_H_TOTAL = ATLAS_H;
                     && !sombrasCambiaron
                     && dynSources == lastSplatSources
                     && (dynSources == 0 || DynLightSplatSources.firma() == lastSplatFirma)
-                    && OrganelliumFarField.estable();
+                    // [DELTA] DISECCION (2026-12-20): CON LA COLA APAGADA SU ESTABILIDAD NO CUENTA.
+                    // MEDIDO en el banco (`reboteRestante=24` fijo, `dormidos=0` en 12 ventanas): el
+                    // rebote se arma al cargar el mundo y solo AVANZA cuando el far tier corre, asi
+                    // que con `K_FAR=0` y `BOUNCE_SCALE=0` (default) no llega a 0 NUNCA y el
+                    // composito no duerme jamas: splat+blur con GPU 0,01-0,34 ms por frame para
+                    // recomponer lo mismo. Si el far no aporta, su rebote no puede bloquear el sueno. (o_-)
+                    && (!FAR_APORTA || OrganelliumFarField.estable());
+            MedidorCampo.suma(MedidorCampo.DECISION, tDecision);
             if (dormir) {
                 splatsSaltados++;
                 // [DELTA] LUMINA PERF (2026-12-01): el pase no corrio, pero las TRES marcas se escriben
@@ -2762,6 +2963,7 @@ public static final int ATLAS_H_TOTAL = ATLAS_H;
                 // sombras y el difuminado iban a saltos (cada vez que otra puerta llenaba la mascara).
                 // La FIRMA si distingue el movimiento: se compara antes de decidir. (x_x)
                 int firmaActual = (dynSources == 0) ? lastSplatFirma : DynLightSplatSources.firma();
+                long tMascaraSplat = MedidorCampo.t();
                 int[] fuentesAhora = fuentesActuales();
                 if (dynSources != lastSplatSources) {
                     mascaraCompleta(0);
@@ -2803,6 +3005,7 @@ public static final int ATLAS_H_TOTAL = ATLAS_H;
                 fuentesUltimas = fuentesAhora;
                 lastSombraCount = sombraCount;
                 lastSombraSlots = sombraSlots;
+                MedidorCampo.suma(MedidorCampo.MASCARA, tMascaraSplat);
                 // [DELTA] LUMINA PERF (2026-12-01): la marca que separa el tramite del compute.
                 // [DELTA] LUMINA PERF (2026-12-02): el tramite ya no es un solo tramo: `lejos`,
                 // `subidas` y `sombra` se cierran cada uno en su sitio (ver `FrameTimer.MARCAS`).
@@ -2816,12 +3019,20 @@ public static final int ATLAS_H_TOTAL = ATLAS_H;
                 // [DELTA] (2026-11-14) EL DIFUMINADO DEL COMPOSITO: la sombra suave (y el borde del charco).
                 long tBlur = MedidorCampo.t();
                 blur(cb);
+                // [DELTA] LUMINA PERF (2026-12-21): el composito cambio (horneado, splat o blur):
+                // las esquinas de esos tiles y de sus vecinos +1 quedan sucias. (o_-)
+                if (splatBits > 0 || bakes != bakesBefore || cachedBefore > 0) {
+                    marcarEsquinasDeMascara();
+                }
                 // [DELTA] LUMINA PERF (2026-12-01): marca de TARJETA al cerrar el difuminado. (o_-)
                 marcaGpu(cb, net.vulkanmod.vulkan.FrameTimer.M_BLUR);
                 MedidorCampo.suma(MedidorCampo.BLUR, tBlur);
                 team.visceral.organellium.render.sonda.Perfil.suma(
                         team.visceral.organellium.render.sonda.Perfil.BLUR, tBlur);
             }
+            // [DELTA] LUMINA PERF (2026-12-21): el atlas de ESQUINAS, con presupuesto, y su tira
+            // `z` de `u_OrgTaps` (1 = el vertex lee 1 texel; 0 = camino de 8 taps de siempre). (o_-)
+            actualizarEsquinas(cb);
             // [DELTA] S3 (2026-11-20): AQUI ESTABA LA ESCALERA. `ladder(cb)` escribia en el COMPOSITO
             // la cola de la luz lejana (rejilla 2D de celdas de 4 bloques con su propio registro de
             // emisores y su arbol de clusters). Se ha borrado entera: con la caja a 16x4x16 (S4) el
@@ -2831,7 +3042,12 @@ public static final int ATLAS_H_TOTAL = ATLAS_H;
             // [DELTA] P4 (2026-10-20): GUARDAR EL CACHE. Solo con la cola de horneado VACIA (el juego
             // quieto): el readback del atlas es un STALL (la CPU espera a la GPU) y hacerlo mientras
             // se camina costaria FPS. La escritura al disco va en un hilo aparte.
+            // [DELTA] DISECCION (2026-12-20): el guardado del cache fuera de la sombra de las piezas
+            // (`barridoDeCaja` + readbacks): era la mitad del `campo` que no tenia dueno. (o_-)
+            long tGuardar = MedidorCampo.t();
             saveToCache(cb);
+            MedidorCampo.suma(MedidorCampo.GUARDAR, tGuardar);
+            long tAccesorios = MedidorCampo.t();
             probeAlbedo(cb);            // [DELTA] T3-l: la sonda del albedo, a peticion
             // El fragment lo lee como sampler: el binding tiene que estar puesto CADA frame (el
             // selector puede rebindearse, y `bindShaderTextures` corre antes de cada dibujo del
@@ -2891,6 +3107,7 @@ public static final int ATLAS_H_TOTAL = ATLAS_H;
             // con el encendido, esto no hace nada. La clase se traga sus propios fallos y se apaga
             // sola, para que un error del camino opt-in no tumbe el frame del terreno (landmine 119).
             BrickAtlasGpu.tick();
+            MedidorCampo.suma(MedidorCampo.ACCESORIOS, tAccesorios);
             // [DELTA] P6 (2026-10-20): LA TELEMETRIA PERIODICA.
             //
             // POR QUE UN LOG Y NO SOLO UN COMANDO: el General prueba en JUEGO NORMAL y no quiere
@@ -2904,6 +3121,7 @@ public static final int ATLAS_H_TOTAL = ATLAS_H;
             //                             horneada (el sintoma: "no hay luz en absoluto").
             long nowNs = System.nanoTime();
             if (nowNs - lastTelemetryNs > 3_000_000_000L) {
+                long tTelemetria = MedidorCampo.t();
                 lastTelemetryNs = nowNs;
                 // [DELTA] L2-P9: los numeros del presupuesto que se imprimen son los de ESTA ventana;
                 // la siguiente empieza a contar de cero.
@@ -3019,6 +3237,7 @@ public static final int ATLAS_H_TOTAL = ATLAS_H;
                 VoxelOccupancyBuffer.reiniciarVentana();
                 SectionEmitters.reiniciarCortes();
                 SectionEmitters.reiniciarAlbedoSaltado();
+                MedidorCampo.suma(MedidorCampo.TELEMETRIA, tTelemetria);
             }
         } catch (Throwable t) {
             pipelineFailed = true;
@@ -3032,12 +3251,21 @@ public static final int ATLAS_H_TOTAL = ATLAS_H;
             frame++;
             team.visceral.organellium.render.sonda.Perfil.suma(
                     team.visceral.organellium.render.sonda.Perfil.CAMPO, tPerfil);
+            // [DELTA] DISECCION (2026-12-20): cierra el RESTO del tick (ver `MedidorCampo.RESTO`). (o_-)
+            long ahoraTick = MedidorCampo.t();
+            long transcurrido = ahoraTick - tTodo;
+            long medido = MedidorCampo.totalAcum() - acumInicio;
+            if (transcurrido > medido) {
+                MedidorCampo.apuntaNs(MedidorCampo.RESTO, transcurrido - medido);
+            }
         }
         // [DELTA] S1 atlas disperso (2026-12-15): se cierra el frame AQUI - los binds que el frame
         // acumulo se envian a la MISMA cola ANTES de que el command buffer se someta (orden de cola
         // = correccion sin semaforos).
         if (ResidenciaAtlas.actual() != null) {
+            long tAtlas = MedidorCampo.t();
             ResidenciaAtlas.actual().flush();
+            MedidorCampo.suma(MedidorCampo.ATLAS, tAtlas);
         }
     }
 
@@ -3861,6 +4089,7 @@ public static final int ATLAS_H_TOTAL = ATLAS_H;
                 if (ResidenciaAtlas.actual() != null) {
                     ResidenciaAtlas.actual().soltar(slot);
                 }
+                marcarEsquinasDeSlot(slot);
                 // [DELTA] S5-V6 (2026-11-23) **AQUI NO SE DIFIERE, Y ERA EL BUG DE "LA LUZ NO
                 // VUELVE".**
                 //
@@ -4963,13 +5192,11 @@ public static final int ATLAS_H_TOTAL = ATLAS_H;
         if (!OrganelliumFieldCache.ENABLED || readbackSeccionesPipeline == null) {
             return;
         }
-        // [DELTA] S4-quaterdecies: EL BARRIDO DE LA CAJA. Sin el, lo que no drenaba el anillo antes
-        // de salir del mundo no se guardaba, y el acierto entre sesiones medido era 0 % aunque la
-        // clave fuese correcta (G12: `SIN-ENTRADA secY=15`, el fichero con 2 entradas). (x_x)
-        if (frame - ultimoBarrido >= BARRIDO_CADA) {
-            ultimoBarrido = frame;
-            barridoDeCaja();
-        }
+        // [DELTA] LUMINA PERF (2026-12-21): el barrido de la caja es INCREMENTAL (32 slots por
+        // frame, cursor persistente). Antes recorria las 8.000 posiciones cada 60 frames y llamaba
+        // a `OrganelliumFieldCache.hash` (27 vecinos x 2 mapas) en cada una: eso era el pico de
+        // `guardar` de 5-6 ms que se veia cada ~2 s en la diseccion del 20-12. (o_-)
+        barridoDeCaja();
         int ring = ringDeReadback();
         // (1) LEER lo que ya vencio. `frame - RB_FRAME[s] >= ring`: el fence de ese frame ya se
         // espero, asi que la GPU TERMINO de escribir el buffer. Nada de "2 frames y a ver". (o_-)
@@ -4980,6 +5207,14 @@ public static final int ATLAS_H_TOTAL = ATLAS_H;
         }
         // (2) DESPACHAR el siguiente, si hay algo que guardar y el slot esta LIBRE.
         if (saveCount == 0) {
+            return;
+        }
+        // [DELTA] LUMINA PERF (2026-12-21): NO ENCOLAR MAS ESCRITURAS QUE LAS QUE EL HILO DE DISCO
+        // PUEDE VACIAR. MEDIDO en `p0c`: el barrido re-encolaba las 8.000 secciones al entrar y los
+        // readbacks de 32 tiles salian a ~200/s; el StrictMachine quedaba cientos de `int[4096]`
+        // (16 KB cada uno) en cola => una pausa de GC de 12 ms dentro de `guardar`. Con tope 256
+        // tareas la cola de memoria esta acotada (~4 MB) y el cache va al ritmo del disco. (o_-)
+        if (CACHE_PENDIENTES.get() >= 256) {
             return;
         }
         // El readback es una copia del atlas ENTERO (512 KB): no hace falta uno por frame. Con uno
@@ -5070,6 +5305,34 @@ public static final int ATLAS_H_TOTAL = ATLAS_H;
         }
         RB_FRAME[slot] = frame;
         rbUltimoFrame = frame;
+    }
+
+    /**
+     * [DELTA] LUMINA PERF (2026-12-21): PREASIGNAR EL ANILLO DEL READBACK AL CREAR LOS PIPELINES
+     * (durante la entrada al mundo) en vez de que la primera lectura de cache pague ~6 ms de
+     * `new StorageBuffer` en mitad de la partida (medido: pico de `guardar` en dos ventanas de
+     * `p0b`). Son `ringDeReadback()` buffers pequenos (32 tiles). (o_-)
+     */
+    private static void prepararReadback() {
+        if (!OrganelliumFieldCache.ENABLED || readbackBuffers != null
+                || readbackSeccionesPipeline == null) {
+            return;
+        }
+        int ring = ringDeReadback();
+        readbackBuffers = new StorageBuffer[RING_MAX];
+        readbackStages = new ByteBuffer[RING_MAX];
+        int bytes = READBACK_MAX_TILES * TILE_TEXELS * Integer.BYTES;
+        for (int s = 0; s < ring; s++) {
+            readbackBuffers[s] = new StorageBuffer(bytes,
+                    net.vulkanmod.vulkan.memory.MemoryTypes.HOST_MEM);
+            readbackStages[s] = java.nio.ByteBuffer.allocateDirect(bytes)
+                    .order(java.nio.ByteOrder.LITTLE_ENDIAN);
+        }
+        if (slotListBuffer == null) {
+            slotListBuffer = new net.vulkanmod.vulkan.memory.StorageBuffer(
+                    READBACK_MAX_TILES * Integer.BYTES,
+                    net.vulkanmod.vulkan.memory.MemoryTypes.HOST_MEM);
+        }
     }
 
     /**
@@ -5167,21 +5430,26 @@ public static final int ATLAS_H_TOTAL = ATLAS_H;
         if (!OrganelliumFieldCache.ENABLED || VoxelOccupancyBuffer.originSx() == Integer.MIN_VALUE) {
             return;
         }
-        synchronized (DIRTY_LOCK) {
-            int puestos = 0;
-            for (int slot = 0; slot < SLOTS && saveCount < SLOTS && puestos < BARRIDO_TOPE; slot++) {
-                if (!BAKED[slot]) {
-                    continue;
-                }
-                int wx = SLOT_SEC_X[slot];
-                int wy = SLOT_SEC_Y[slot];
-                int wz = SLOT_SEC_Z[slot];
-                if (wx == Integer.MIN_VALUE || !sigueSiendoSuTile(wx, wy, wz)) {
-                    continue;                   // el slot no tiene el tile de esa seccion
-                }
-                long clave = OrganelliumFieldCache.hash(wx, wy, wz);
-                if (clave == OrganelliumFieldCache.HASH_INDECIDIBLE || clave == SLOT_SAVED_HASH[slot]) {
-                    continue;                   // sin dato, o ya guardada con esta misma clave
+        int puestos = 0;
+        for (int k = 0; k < BARRIDO_SLOTS && puestos < BARRIDO_TOPE; k++) {
+            int slot = barridoCursor;
+            barridoCursor = (barridoCursor + 1) % SLOTS;
+            if (!BAKED[slot]) {
+                continue;
+            }
+            int wx = SLOT_SEC_X[slot];
+            int wy = SLOT_SEC_Y[slot];
+            int wz = SLOT_SEC_Z[slot];
+            if (wx == Integer.MIN_VALUE || !sigueSiendoSuTile(wx, wy, wz)) {
+                continue;                   // el slot no tiene el tile de esa seccion
+            }
+            long clave = OrganelliumFieldCache.hash(wx, wy, wz);
+            if (clave == OrganelliumFieldCache.HASH_INDECIDIBLE || clave == SLOT_SAVED_HASH[slot]) {
+                continue;                   // sin dato, o ya guardada con esta misma clave
+            }
+            synchronized (DIRTY_LOCK) {
+                if (saveCount >= SLOTS) {
+                    break;
                 }
                 SAVE_QUEUE[saveCount * 3] = wx;
                 SAVE_QUEUE[saveCount * 3 + 1] = wy;
@@ -5207,8 +5475,12 @@ public static final int ATLAS_H_TOTAL = ATLAS_H;
                 int wx = RB_QUEUE[slot][i * 3];
                 int wy = RB_QUEUE[slot][i * 3 + 1];
                 int wz = RB_QUEUE[slot][i * 3 + 2];
-                int[] samples = extractTile(ints, i);
+                int[] samples = MUESTRAS_POOL.poll();
                 if (samples == null) {
+                    samples = new int[SAMPLES_PER_SECTION];
+                }
+                if (!extractTile(ints, i, samples)) {
+                    MUESTRAS_POOL.offer(samples);
                     continue;
                 }
                 cacheSaves++;
@@ -5225,7 +5497,16 @@ public static final int ATLAS_H_TOTAL = ATLAS_H;
                 final int fy = wy;
                 final int fz = wz;
                 final long fhash = hash;
-                CACHE_WRITER.execute(() -> OrganelliumFieldCache.save(fx, fy, fz, fhash, samples));
+                final int[] fsamples = samples;
+                CACHE_PENDIENTES.incrementAndGet();
+                CACHE_WRITER.execute(() -> {
+                    try {
+                        OrganelliumFieldCache.save(fx, fy, fz, fhash, fsamples);
+                    } finally {
+                        CACHE_PENDIENTES.decrementAndGet();
+                        MUESTRAS_POOL.offer(fsamples);
+                    }
+                });
             }
         } catch (Throwable t) {
             Initializer.LOGGER.error("[OrganelliumField] fallo la lectura del cache", t);
@@ -5239,19 +5520,18 @@ public static final int ATLAS_H_TOTAL = ATLAS_H;
      * [DELTA] P4: el tile de una seccion (sus 512 muestras) del atlas leido, en el orden
      * (lx, ly, lz) que espera el compute de subida.
      */
-    private static int[] extractTile(java.nio.IntBuffer ints, int i) {
+    private static boolean extractTile(java.nio.IntBuffer ints, int i, int[] out) {
         // [DELTA] S5-L128: el tile i del buffer COMPACTO (un tile tras otro), no del atlas entero.
         // Dentro del tile, el orden es el de siempre: (lz*TILE_W + ly*LATTICE + lx). ESPEJO del
         // shader `field_readback_secciones.csh` (id -> k, local -> y*TILE_W + x). (o_-)
         int base = i * TILE_TEXELS;
-        int[] out = new int[SAMPLES_PER_SECTION];
         for (int s = 0; s < SAMPLES_PER_SECTION; s++) {
             int lx = s & LATTICE_MASK;
             int lz = (s >> LATTICE_LOG) & LATTICE_MASK;
             int ly = (s >> (2 * LATTICE_LOG)) & LATTICE_MASK;
             out[s] = ints.get(base + lz * TILE_W + ly * LATTICE + lx);
         }
-        return out;
+        return true;
     }
 
     private static void pushDirty(int wx, int wy, int wz) {
@@ -5635,6 +5915,7 @@ public static final int ATLAS_H_TOTAL = ATLAS_H;
         if (ResidenciaAtlas.actual() != null) {
             ResidenciaAtlas.actual().soltar(slot);
         }
+        marcarEsquinasDeSlot(slot);
     }
 
     /**
@@ -5758,6 +6039,24 @@ public static final int ATLAS_H_TOTAL = ATLAS_H;
                 .setLinearFiltering(false)
                 .setClamp(false)
                 .createVulkanImage();
+        // [DELTA] LUMINA PERF (2026-12-21): EL ATLAS DE ESQUINAS (ver `ESQUINAS`). Mismo formato y
+        // tamano que el composito; imagen NORMAL (no dispersa): 125 MB residentes. (o_-)
+        if (ESQUINAS) {
+            esquinas = VulkanImage.builder(ATLAS_W, ATLAS_H_TOTAL)
+                    .setFormat(VK_FORMAT_R8G8B8A8_UINT)
+                    .setUsage(VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_STORAGE_BIT)
+                    .setLinearFiltering(false)
+                    .setClamp(false)
+                    .createVulkanImage();
+            synchronized (DIRTY_LOCK) {
+                java.util.Arrays.fill(ESQUINAS_SUCIAS, -1);
+                int resto = SLOTS & 31;
+                if (resto != 0) {
+                    ESQUINAS_SUCIAS[MASK_INTS - 1] = (1 << resto) - 1;
+                }
+            }
+            esquinasFrescas = false;
+        }
         // [DELTA] S1 (2026-12-15): el contrato y el pool de la residencia dispersa (null si el
         // atlas salio normal). Se crea UNA vez, con el atlas. Si falla, NO tumba el campo (el
         // arranque se rompia entero con una excepcion aqui: nunca mas). (x_x)
@@ -5910,11 +6209,11 @@ public static final int ATLAS_H_TOTAL = ATLAS_H;
         long gpuSombra = bytesGpuSombra();
         long heap = bytesHeap();
         Initializer.LOGGER.info("[memoria] LUMINA caja={} ({} secciones): campo={} MB "
-                        + "compuesto={} MB temporal={} MB albedo={} MB color={} MB gi={} MB "
+                        + "compuesto={} MB esquinas={} MB temporal={} MB albedo={} MB color={} MB gi={} MB "
                         + "(gi y rebote apagados por defecto: su atlas es de 1x1) "
                         + "sombra={} MB | GPU total={} MB | heap: albedoCP={} MB ({}) grilla={} MB "
                         + "emisores={} MB = {} MB",
-                BOX_X, SLOTS, MB(image), MB(composite), MB(blurImage), MB(albedoImage),
+                BOX_X, SLOTS, MB(image), MB(composite), MB(esquinas), MB(blurImage), MB(albedoImage),
                 MB(albedoColorImage), MB(giImage),
                 MB(shadowAtlas), MBf(gpuCampo + gpuSombra),
                 MBf(SectionAlbedo.residentes()),
@@ -5930,8 +6229,8 @@ public static final int ATLAS_H_TOTAL = ATLAS_H;
      * dos lectores (landmine de los espejos del mismo numero). (o_-)</p>
      */
     public static long bytesGpuCampo() {
-        return mb(image) + mb(composite) + mb(blurImage) + mb(albedoImage) + mb(albedoColorImage)
-                + mb(giImage);
+        return mb(image) + mb(composite) + mb(esquinas) + mb(blurImage) + mb(albedoImage)
+                + mb(albedoColorImage) + mb(giImage);
     }
 
     /** [DELTA] MEMORIA (2026-12-10) VRAM del atlas de sombra. (o_-) */
@@ -6324,6 +6623,18 @@ public static final int ATLAS_H_TOTAL = ATLAS_H;
                 new int[]{VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE,
                         VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER},
                 BLUR_PUSH_SIZE);
+        // [DELTA] LUMINA PERF (2026-12-21): EL ATLAS DE ESQUINAS: 1 imagen de lectura (el composito)
+        // + 1 de escritura (esquinas) + la lista de tiles a recalcular. (o_-)
+        if (ESQUINAS) {
+            cornerPipeline = new ComputePipeline("basic/field_corner/field_corner",
+                    new int[]{VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE,
+                            VK_DESCRIPTOR_TYPE_STORAGE_BUFFER},
+                    CORNER_PUSH_SIZE);
+            if (cornerListBuffer == null) {
+                cornerListBuffer = new StorageBuffer(CORNER_BUDGET * Integer.BYTES,
+                        net.vulkanmod.vulkan.memory.MemoryTypes.HOST_MEM);
+            }
+        }
         // [DELTA] P1 LUMINA-P (2026-11-17, noche 12): LA REDUCCION. Dos storage images (el nivel N y
         // el N+1) y 16 B de push. Sin SSBO: la reduccion no necesita ni mundo ni emisores, solo el
         // atlas que ya esta en GPU.
@@ -6378,6 +6689,9 @@ public static final int ATLAS_H_TOTAL = ATLAS_H;
         // el GLSL que se edito es el que corre (landmine de las 13:46: `compilados=0` con los
         // shaders editados). (o_-)
         net.vulkanmod.vulkan.shader.SPIRVUtils.logResumenEspirv();
+        // [DELTA] LUMINA PERF (2026-12-21): el anillo del readback se crea aqui, no en la primera
+        // lectura del cache (que es cuando llegaba el pico de ~6 ms en `guardar`). (o_-)
+        prepararReadback();
         return true;
     }
 
@@ -7586,6 +7900,10 @@ public static final int ATLAS_H_TOTAL = ATLAS_H;
     }
 
     private static void splat(VkCommandBuffer cb, int sourceCount) {
+        // [DELTA] LUMINA PERF (2026-12-21): las salidas tempranas dejan el contador a CERO: si no,
+        // un valor viejo > 0 se lee como "el composito cambio" (y el atlas de esquinas no se
+        // refresca nunca). (o_-)
+        splatBits = 0;
         if (composite == null) {
             return;
         }
@@ -7864,6 +8182,198 @@ public static final int ATLAS_H_TOTAL = ATLAS_H;
     }
 
     /**
+     * [DELTA] LUMINA PERF (2026-12-21): marca las ESQUINAS dependientes de un tile del composito.
+     *
+     * <p>El tile de esquinas C lee las muestras de los tiles {C-1, C} en cada eje (el promedio 2x2x2
+     * en la frontera de la caja clampa al propio tile). O sea que un tile que cambia ensucia C = S y
+     * C = S+1 en cada eje (8 tiles, los que existan dentro de la caja). (o_-)</p>
+     */
+    private static void marcarEsquinasDeSlot(int slot) {
+        if (!ESQUINAS || esquinas == null || slot < 0 || slot >= SLOTS) {
+            return;
+        }
+        int ox = VoxelOccupancyBuffer.originSx();
+        int oy = VoxelOccupancyBuffer.originSy();
+        int oz = VoxelOccupancyBuffer.originSz();
+        if (ox == Integer.MIN_VALUE) {
+            return;
+        }
+        int oxm = Math.floorMod(ox, BOX_X);
+        int oym = Math.floorMod(oy, BOX_Y);
+        int ozm = Math.floorMod(oz, BOX_Z);
+        int sx = slot % BOX_X;
+        int t = slot / BOX_X;
+        int sz = t % BOX_Z;
+        int sy = t / BOX_Z;
+        int bx = Math.floorMod(sx - oxm, BOX_X);
+        int by = Math.floorMod(sy - oym, BOX_Y);
+        int bz = Math.floorMod(sz - ozm, BOX_Z);
+        synchronized (DIRTY_LOCK) {
+            for (int ex = 0; ex <= 1; ex++) {
+                int nx = bx + ex;
+                if (nx >= BOX_X) {
+                    continue;
+                }
+                for (int ey = 0; ey <= 1; ey++) {
+                    int ny = by + ey;
+                    if (ny >= BOX_Y) {
+                        continue;
+                    }
+                    for (int ez = 0; ez <= 1; ez++) {
+                        int nz = bz + ez;
+                        if (nz >= BOX_Z) {
+                            continue;
+                        }
+                        int s2 = VoxelOccupancyBuffer.ringSlot(ox + nx, oy + ny, oz + nz);
+                        ESQUINAS_SUCIAS[s2 >>> 5] |= 1 << (s2 & 31);
+                    }
+                }
+            }
+        }
+        esquinasUltimoCambio = esquinasEpoch;
+        esquinasFrescas = false;
+        TAPS_BUF.putFloat(8, 0.0f);
+    }
+
+    /** Marca las esquinas de todos los tiles de la mascara del splat (densa => todas). (o_-) */
+    private static void marcarEsquinasDeMascara() {
+        if (!ESQUINAS || esquinas == null) {
+            return;
+        }
+        int bitsTot = 0;
+        for (int m : SPLAT_MASK) {
+            bitsTot += Integer.bitCount(m);
+        }
+        if (bitsTot * 8 >= SLOTS) {
+            synchronized (DIRTY_LOCK) {
+                java.util.Arrays.fill(ESQUINAS_SUCIAS, -1);
+                int resto = SLOTS & 31;
+                if (resto != 0) {
+                    ESQUINAS_SUCIAS[MASK_INTS - 1] = (1 << resto) - 1;
+                }
+            }
+            esquinasUltimoCambio = esquinasEpoch;
+            esquinasFrescas = false;
+            TAPS_BUF.putFloat(8, 0.0f);
+            return;
+        }
+        for (int w = 0; w < MASK_INTS; w++) {
+            int bits = SPLAT_MASK[w];
+            while (bits != 0) {
+                int b = Integer.numberOfTrailingZeros(bits);
+                bits &= bits - 1;
+                marcarEsquinasDeSlot((w << 5) + b);
+            }
+        }
+    }
+
+    private static boolean hayEsquinasSucias() {
+        for (int m : ESQUINAS_SUCIAS) {
+            if (m != 0) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /**
+     * [DELTA] LUMINA PERF (2026-12-21): recalcula hasta {@link #CORNER_BUDGET} tiles de esquinas.
+     * Corre en el command buffer del frame, DESPUES del splat/blur y ANTES de publicar. (o_-)
+     */
+    private static void procesarEsquinas(VkCommandBuffer cb) {
+        if (cornerPipeline == null || cornerListBuffer == null || composite == null || esquinas == null) {
+            return;
+        }
+        CORNER_LIST_STAGING.clear();
+        int n = 0;
+        synchronized (DIRTY_LOCK) {
+            for (int w = 0; w < MASK_INTS && n < CORNER_BUDGET; w++) {
+                int bits = ESQUINAS_SUCIAS[w];
+                while (bits != 0 && n < CORNER_BUDGET) {
+                    int b = Integer.numberOfTrailingZeros(bits);
+                    bits &= bits - 1;
+                    int slot = (w << 5) + b;
+                    if (slot >= SLOTS) {
+                        continue;
+                    }
+                    CORNER_LIST_STAGING.putInt(slot);
+                    ESQUINAS_SUCIAS[w] &= ~(1 << b);
+                    n++;
+                }
+            }
+        }
+        if (n == 0) {
+            return;
+        }
+        CORNER_LIST_STAGING.flip();
+        cornerListBuffer.reset();
+        cornerListBuffer.recordCopyCmd(CORNER_LIST_STAGING);
+        try (MemoryStack stack = stackPush()) {
+            VkBufferMemoryBarrier.Buffer inBarrier = VkBufferMemoryBarrier.calloc(1, stack);
+            fillBarrier(inBarrier.get(0), cornerListBuffer.getId(), 0L, VK_WHOLE_SIZE,
+                    VK_ACCESS_TRANSFER_WRITE_BIT, VK_ACCESS_SHADER_READ_BIT);
+            vkCmdPipelineBarrier(cb, VK_PIPELINE_STAGE_TRANSFER_BIT,
+                    VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, 0, null, inBarrier, null);
+            // El composito: lo lee este compute (y ya no lo escribe nadie este frame). (o_-)
+            VulkanImage.transitionLayout(stack, cb, composite, 0,
+                    composite.getCurrentLayout(), VK_IMAGE_LAYOUT_GENERAL,
+                    VK_PIPELINE_STAGE_ALL_COMMANDS_BIT,
+                    VK_ACCESS_MEMORY_READ_BIT | VK_ACCESS_MEMORY_WRITE_BIT,
+                    VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_ACCESS_SHADER_READ_BIT);
+            VulkanImage.transitionLayout(stack, cb, esquinas, 0,
+                    esquinas.getCurrentLayout(), VK_IMAGE_LAYOUT_GENERAL,
+                    VK_PIPELINE_STAGE_ALL_COMMANDS_BIT,
+                    VK_ACCESS_MEMORY_READ_BIT | VK_ACCESS_MEMORY_WRITE_BIT,
+                    VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_ACCESS_SHADER_WRITE_BIT);
+        }
+        CORNER_PUSH.clear();
+        CORNER_PUSH.putInt(VoxelOccupancyBuffer.originSx());
+        CORNER_PUSH.putInt(VoxelOccupancyBuffer.originSy());
+        CORNER_PUSH.putInt(VoxelOccupancyBuffer.originSz());
+        CORNER_PUSH.putInt(0);
+        CORNER_PUSH.flip();
+        cornerPipeline.bind(cb);
+        cornerPipeline.pushConstants(cb, CORNER_PUSH);
+        cornerPipeline.bindResources(cb,
+                new ComputePipeline.StorageImageResource(composite.getImageView()),
+                new ComputePipeline.StorageImageResource(esquinas.getImageView()),
+                new ComputePipeline.BufferResource(cornerListBuffer.getId(), 0, VK_WHOLE_SIZE));
+        cornerPipeline.dispatch(cb, CORNER_TROZOS_POR_TILE, n, 1);
+        esquinasTiles += n;
+    }
+
+    /**
+     * [DELTA] LUMINA PERF (2026-12-21): decide si se procesa el atlas de esquinas y publica su
+     * estado en `u_OrgTaps.z`. Solo se recalcula cuando no hubo cambios en este frame ni en el
+     * anterior (lo que marca `soltar` puede necesitar el bind a CERO del flush). (o_-)
+     */
+    private static void actualizarEsquinas(VkCommandBuffer cb) {
+        if (!ESQUINAS || esquinas == null || cornerPipeline == null) {
+            TAPS_BUF.putFloat(8, 0.0f);
+            return;
+        }
+        boolean reciente = (esquinasUltimoCambio == esquinasEpoch)
+                || (esquinasUltimoCambio == esquinasEpoch - 1);
+        if (!reciente && hayEsquinasSucias()) {
+            procesarEsquinas(cb);
+            reciente = (esquinasUltimoCambio == esquinasEpoch)
+                    || (esquinasUltimoCambio == esquinasEpoch - 1);
+        }
+        esquinasFrescas = !reciente && !hayEsquinasSucias();
+        TAPS_BUF.putFloat(8, esquinasFrescas ? 1.0f : 0.0f);
+        VTextureSelector.bindOwnedTexture(SLOT_ESQUINAS, esquinas);
+        if (esquinasFrescas) {
+            esquinasFramesListos++;
+            if (!esquinasTraza) {
+                esquinasTraza = true;
+                Initializer.LOGGER.info("[esquinas] atlas de ESQUINAS fresco: el vertex del terreno lee"
+                        + " 1 texel por vertice (tiles={} framesListos={})", esquinasTiles,
+                        esquinasFramesListos);
+            }
+        }
+    }
+
+    /**
      * Deja la imagen en el layout que el FRAGMENT espera ({@code SHADER_READ_ONLY_OPTIMAL}) y con la
      * escritura del horneado visible. La llama el feed por frame DESPUES de la sonda.
      *
@@ -7876,6 +8386,21 @@ public static final int ATLAS_H_TOTAL = ATLAS_H;
     public static void publishToShaders(VkCommandBuffer cb) {
         if (!ENABLED || cb == null || image == null || composite == null) {
             return;
+        }
+        // [DELTA] LUMINA PERF (2026-12-21): el atlas de ESQUINAS se publica como el composito (lo
+        // lee el VERTEX del terreno). Va ANTES del corte de "ya esta en solo lectura" del composito:
+        // el pase de esquinas lo dejo en GENERAL y la salida temprana se lo saltaria. (o_-)
+        if (esquinas != null
+                && esquinas.getCurrentLayout() != VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL) {
+            try (MemoryStack stack = stackPush()) {
+                VulkanImage.transitionLayout(stack, cb, esquinas, 0,
+                        esquinas.getCurrentLayout(), VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
+                        VK_PIPELINE_STAGE_ALL_COMMANDS_BIT,
+                        VK_ACCESS_MEMORY_READ_BIT | VK_ACCESS_MEMORY_WRITE_BIT,
+                        VK_PIPELINE_STAGE_VERTEX_SHADER_BIT | VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT
+                                | VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
+                        VK_ACCESS_SHADER_READ_BIT);
+            }
         }
         // [DELTA] LUMINA PERF (2026-12-01) **SI YA ESTA EN "SOLO LECTURA", NO SE TOCA.**
         //

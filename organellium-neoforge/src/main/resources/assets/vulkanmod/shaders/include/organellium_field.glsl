@@ -436,6 +436,50 @@ vec4 orgCampoGrad(vec3 blockWorld, out vec3 grad, bool conGradiente) {
     float wx0 = 1.0 - fr.x;
     float wy0 = 1.0 - fr.y;
     float wz0 = 1.0 - fr.z;
+    ivec3 tope = ivec3(ORG_BOX_X, ORG_BOX_Y, ORG_BOX_Z) * FIELD_LATTICE - 1;
+    ivec3 smp0 = clamp(s0, ivec3(0), tope);
+    ivec3 smp1 = clamp(s0 + 1, ivec3(0), tope);
+    ivec3 sec0 = smp0 >> FIELD_LATTICE_LOG;
+    ivec3 sec1 = smp1 >> FIELD_LATTICE_LOG;
+    // [DELTA] LUMINA PERF (2026-12-21): **CAMINO RAPIDO DE LA SECCION** (terreno y niebla: 82 % de
+    // los vertices no caen en un plano de frontera de seccion). Sus 8 corners viven en el MISMO tile
+    // del atlas: el slot/tile (que lleva 3 `% 20` no-potencia-de-dos por `orgRingSlot`) se calcula
+    // UNA vez y los 8 fetches solo cambian `ls`. El camino general (frontera o gradiente) queda
+    // exactamente igual: mismos clamps, mismo orden de suma, misma aritmetica. (o_-)
+    bool mismaSec = all(equal(sec0, sec1));
+
+    if (!conGradiente && mismaSec) {
+        ivec3 boxSec = sec0;
+        int slot = orgRingSlot(originSec + boxSec);
+        int tileX = orgTileX(slot, TILES_PER_ROW);
+        int tileY = orgTileY(slot, TILES_PER_ROW);
+        int baseX = tileX * TILE_W;
+        int baseY = tileY * TILE_H;
+        ivec3 ls0 = smp0 & FIELD_LATTICE_MASK;
+        ivec3 ls1 = smp1 & FIELD_LATTICE_MASK;
+        for (int dz = 0; dz <= 1; dz++) {
+            for (int dy = 0; dy <= 1; dy++) {
+                for (int dx = 0; dx <= 1; dx++) {
+                    float wx = (dx == 0) ? wx0 : fr.x;
+                    float wy = (dy == 0) ? wy0 : fr.y;
+                    float wz = (dz == 0) ? wz0 : fr.z;
+                    float w = wx * wy * wz;
+                    if (w <= 0.0) {
+                        continue;
+                    }
+                    ivec3 ls = ivec3(dx == 0 ? ls0.x : ls1.x,
+                            dy == 0 ? ls0.y : ls1.y,
+                            dz == 0 ? ls0.z : ls1.z);
+                    orgSeccionMuestra = originSec + boxSec;
+                    uvec4 t = texelFetch(Sampler6,
+                            ivec2(baseX + ls.y * FIELD_LATTICE + ls.x, baseY + ls.z), 0);
+                    vec4 m = vec4(vec3(t.rgb) / 255.0, float(t.a) / 255.0);
+                    light += w * m.rgb;
+                    cobertura += w * m.a;
+                }
+            }
+        }
+    } else {
     for (int dz = 0; dz <= 1; dz++) {
         for (int dy = 0; dy <= 1; dy++) {
             for (int dx = 0; dx <= 1; dx++) {
@@ -464,7 +508,6 @@ vec4 orgCampoGrad(vec3 blockWorld, out vec3 grad, bool conGradiente) {
                 // se leeria la seccion VECINA DEL ANILLO -que en el atlas es OTRA seccion del mundo-:
                 // luz ajena en el borde de la caja. Con el clamp, el borde EXTIENDE su propia muestra
                 // (el valor se mantiene) y el `fade` de 8 bloques lo entrega a vanilla de todos modos.
-                ivec3 tope = ivec3(ORG_BOX_X, ORG_BOX_Y, ORG_BOX_Z) * FIELD_LATTICE - 1;
                 ivec3 smp = clamp(s0 + ivec3(dx, dy, dz), ivec3(0), tope);
                 ivec3 boxSec = smp >> FIELD_LATTICE_LOG;   // la seccion dentro de la caja (0..BOX-1)
                 ivec3 ls = smp & FIELD_LATTICE_MASK;
@@ -495,6 +538,7 @@ vec4 orgCampoGrad(vec3 blockWorld, out vec3 grad, bool conGradiente) {
                 }
             }
         }
+    }
     }
     // [DELTA] (2026-11-16) AQUI ESTABA `max(caja, orgLadder(rel))` y ya no: la cola NO es "el suelo de la
     // luz" que tapa lo que la caja no llega. Ahora son dos piezas de la misma ley (nucleo + cola) y cada
@@ -694,3 +738,76 @@ vec3 orgPropio(vec3 nucleo) {
 bool orgPlenaLuz(vec3 full, vec3 sky) {
     return min(full.r, min(full.g, full.b)) >= 1.0 && min(sky.r, min(sky.g, sky.b)) >= 1.0;
 }
+
+/**
+ * [DELTA] LUMINA PERF (2026-12-21) **PLENA LUZ DE ENTIDAD Y PARTICULA: TAMBIEN EL NIVEL DE BLOQUE 15.**
+ *
+ * <p>Vanilla marca como FULLBRIGHT a una entidad ardiendo: `EntityRenderer.getBlockLightLevel`
+ * devuelve 15 cuando `isOnFire()`, y el sprite del fuego va con `setLight(240)` (= bloque 15,
+ * cielo 0). En el lightmap eso es blanco (1,1,1) y el mob y su llama se ven totalmente iluminados.
+ * Nosotros sustituiamos ese termino de bloque por el campo: el fuego daba luz naranja y el difuso
+ * por cara dejaba las caras laterales al 55 %, asi que el sprite y el cuerpo salian oscurecidos
+ * (reporte del General, 21-12). Aqui el nivel de bloque 15 se trata como el fullbright que ES en
+ * vanilla y se salta el campo (y los niveles de oscuridad), igual que la GUI. (^o^)</p>
+ */
+bool orgPlenaLuzEntidad(vec3 full, vec3 sky, ivec2 lightUV) {
+    if (orgPlenaLuz(full, sky)) {
+        return true;
+    }
+    return (lightUV.x >> 4) >= 15;
+}
+
+
+#ifdef ORG_ESQUINAS
+/**
+ * [DELTA] LUMINA PERF (2026-12-21) **EL TERRENO LEE UNA ESQUINA: 1 TEXEL EN VEZ DE 8.**
+ *
+ * <p><b>POR QUE</b>: MEDIDO en vista 24 (ablacion: constante en lugar de esta llamada) el muestreo
+ * por vertice cuesta ~0,93 ms de GPU (opaco 2,23 -> 1,46 ms; `sample=false` 1,32). Son 8
+ * `texelFetch` contra el atlas de 125 MB POR VERTICE, y todos los vertices del terreno caen en una
+ * ESQUINA de bloque con `fr = 0,5` en los tres ejes (los 8 corners pesan 0,125). O sea que el valor
+ * que entrega el vertex es el PROMEDIO 2x2x2 de las muestras del composito alrededor de la esquina:
+ * el mismo numero para las 24-48 caras que comparten esa esquina.</p>
+ *
+ * <p><b>COMO</b>: `field_corner.csh` precalcula ese promedio en `esquinas` (un atlas del mismo
+ * tamano, sampler `Sampler12`, tira `z` de `u_OrgTaps` = 1 solo cuando TODOS los tiles estan al
+ * dia). Aqui se lee UN texel. Si el atlas no esta fresco (`u_OrgTaps.z < 0,5`) o el vertice no cae
+ * en una esquina (plantas, antorchas, modelos a 1/16), se vuelve al camino de siempre
+ * (`orgFieldMaskTerreno`): identico a ayer. (o_-)</p>
+ */
+vec4 orgCampoTerreno(vec3 blockWorld) {
+    if (u_OrgTaps.z < 0.5) {
+        return orgFieldMaskTerreno(blockWorld);
+    }
+    if (u_OrgField.w <= 0.0) {
+        return vec4(0.0);
+    }
+    vec3 rel = blockWorld - u_OrgField.xyz;
+    vec3 ext = vec3(float(ORG_BOX_X * 16), float(ORG_BOX_Y * 16), float(ORG_BOX_Z * 16));
+    if (rel.x < 0.0 || rel.y < 0.0 || rel.z < 0.0
+            || rel.x >= ext.x || rel.y >= ext.y || rel.z >= ext.z) {
+        return vec4(0.0);
+    }
+    vec3 rc = floor(rel + 0.5);
+    // [DELTA] solo vertices en ESQUINA de bloque (cuantizados a 1/2048): el resto usa el camino de
+    // siempre, que interpola de verdad. (o_-)
+    if (abs(rel.x - rc.x) > 0.01 || abs(rel.y - rc.y) > 0.01 || abs(rel.z - rc.z) > 0.01) {
+        return orgFieldMaskTerreno(blockWorld);
+    }
+    ivec3 tope = ivec3(ORG_BOX_X, ORG_BOX_Y, ORG_BOX_Z) * FIELD_LATTICE - 1;
+    ivec3 corner = clamp(ivec3(rc), ivec3(0), tope);
+    ivec3 boxSec = corner >> FIELD_LATTICE_LOG;
+    ivec3 ls = corner & FIELD_LATTICE_MASK;
+    ivec3 originSec = ivec3(u_OrgFieldSec.xyz);
+    int slot = orgRingSlot(originSec + boxSec);
+    int tileX = orgTileX(slot, TILES_PER_ROW);
+    int tileY = orgTileY(slot, TILES_PER_ROW);
+    ivec2 texel = ivec2(tileX * TILE_W + ls.y * FIELD_LATTICE + ls.x,
+            tileY * TILE_H + ls.z);
+    uvec4 t = texelFetch(Sampler12, texel, 0);
+    vec4 m = vec4(vec3(t.rgb) / 255.0, float(t.a) / 255.0);
+    orgSeccionMuestra = originSec + boxSec;
+    m.a = clamp(m.a, 0.0, 1.0) * orgFieldFade(blockWorld);
+    return m;
+}
+#endif

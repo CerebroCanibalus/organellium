@@ -155,12 +155,18 @@ public final class OrganelliumVendorMenu {
             Options.shaderPageName = tr("vulkanmod.options.pages.shaders");
 
             final List<OptionPage> fallback = new ArrayList<>(Options.getOptionPages());
-            fallback.add(page("organellium.options.pages.worldgen", WorldgenVendorOptions.engineBlocks()));
+            fallback.add(page("organellium.options.pages.worldgen", concatAll(
+                    WorldgenVendorOptions.engineBlocks(), ModulosVendorOptions.brujulaBloques())));
             // LUMINA y la niebla juntas (las dos son "como se ve el mundo"), y el rendimiento aparte:
             // es el mismo reparto que el camino normal, solo que sin poder fundirlo con sus bloques.
-            fallback.add(page("organellium.options.pages.lumina", concat(
+            fallback.add(page("organellium.options.pages.lumina", concatAll(
+                    VanillaVendorOptions.visionBlocks(), ModulosVendorOptions.granoBloques(),
                     LuminaVendorOptions.luminaBlocks(), LuminaVendorOptions.nieblaBlocks())));
-            fallback.add(page("organellium.options.pages.performance", LuminaVendorOptions.performanceBlocks()));
+            fallback.add(page("organellium.options.pages.performance", concatAll(
+                    ModulosVendorOptions.vitrinaBloques(), ModulosVendorOptions.calmaBloques(),
+                    ModulosVendorOptions.ligeroBloques(), ModulosVendorOptions.ritmoBloques(),
+                    ModulosVendorOptions.pulsoBloques(), ModulosVendorOptions.mateBloques(),
+                    LuminaVendorOptions.performanceBlocks())));
             return fallback;
         }
     }
@@ -190,30 +196,42 @@ public final class OrganelliumVendorMenu {
         // sistemas era un interruptor que no cambiaba NADA. (x_x)
         final Option<?>[] ventana = Platform.isMacOS() ? window : slice(window, 0, 5);
 
+        // [DELTA] VANILLA EN EL MENU (2026-12-19): guiScale (tamano de HUD) sale de Pantalla y pasa
+        // a Interfaz, junto al chat; alli vive lo que se pinta encima del mundo. (o_-)
         final OptionPage display = new OptionPage(tr("organellium.options.pages.display"), new OptionBlock[] {
                 block("organellium.options.blocks.window", ventana),
-                block("organellium.options.blocks.interface", slice(hud, 0, 1)),
                 new OptionBlock(graphics[3].title(), graphics[3].options()), // Antialiasing (titulo del vendor)
                 new OptionBlock(other[0].title(), other[0].options())        // Escalado de resolucion (VSR)
         });
 
         // --- GRAFICOS (como se ve el mundo) ----------------------------------------------------
         // [DELTA] (2026-10-30) Y LA NIEBLA, por el mismo motivo que LUMINA: es como se ve el
-        // mundo (docs/plans/niebla-gpu.md). `concat` solo toma DOS bloques => se anida.
-        final OptionPage graphs = new OptionPage(tr("organellium.options.pages.graphics"), concat(
-                concat(
-                        new OptionBlock[] {
-                                block("organellium.options.blocks.distance", slice(world, 0, 2)),
-                                block("organellium.options.blocks.quality", look),
-                                block("organellium.options.blocks.detail", detail),
-                                block("organellium.options.blocks.brightness", slice(hud, 1, 1))
-                        },
-                        // LUMINA vive AQUI: la iluminacion es como se ve el mundo. (^-^)
-                        LuminaVendorOptions.luminaBlocks()),
+        // mundo (docs/plans/niebla-gpu.md). [DELTA 2026-12-19] Aqui viven tambien la vision/FOV
+        // de vanilla y el GRANO (dither): los dos son como se ve la imagen. (o_-)
+        final OptionPage graphs = new OptionPage(tr("organellium.options.pages.graphics"), concatAll(
+                new OptionBlock[] {
+                        // [DELTA] MERMA (2026-12-23) OPCIONES: la distancia de degradado va ARRIBA de
+                        // la de vision; la de vision es la renderDistance de vanilla extendida a 128
+                        // (por encima de 32 enciende MERMA) y debajo queda la de simulacion. (o_-)
+                        block(MermaVendorOptions.CLAVE_BLOQUE, new Option<?>[] {
+                                MermaVendorOptions.degradadoOpcion(),
+                                MermaVendorOptions.visionOpcion(),
+                                world[1]
+                        }),
+                        block("organellium.options.blocks.quality", look),
+                        block("organellium.options.blocks.detail", detail),
+                        block("organellium.options.blocks.brightness", slice(hud, 1, 1))
+                },
+                VanillaVendorOptions.visionBlocks(),
+                ModulosVendorOptions.granoBloques(),
+                // LUMINA vive AQUI: la iluminacion es como se ve el mundo. (^-^)
+                LuminaVendorOptions.luminaBlocks(),
                 LuminaVendorOptions.nieblaBlocks()));
 
         // --- RENDIMIENTO (como corre, sin cambiar la imagen) -----------------------------------
-        final OptionPage perf = new OptionPage(tr("organellium.options.pages.performance"), concat(
+        // [DELTA] MODULOS EN EL MENU (2026-12-19): aqui entran VITRINA, CALMA, LIGERO, RITMO,
+        // PUNTUAL y MATE (corren sin cambiar la imagen). (o_-)
+        final OptionPage perf = new OptionPage(tr("organellium.options.pages.performance"), concatAll(
                 new OptionBlock[] {
                         block("organellium.options.blocks.preset", preset),
                         block("organellium.options.blocks.renderer", slice(engine, 0, 3)),
@@ -224,21 +242,30 @@ public final class OrganelliumVendorMenu {
                         new OptionBlock(other[1].title(), other[1].options()),  // cola de frames
                         new OptionBlock(other[2].title(), other[2].options())   // animaciones de textura
                 },
+                ModulosVendorOptions.vitrinaBloques(),
+                ModulosVendorOptions.calmaBloques(),
+                ModulosVendorOptions.ligeroBloques(),
+                ModulosVendorOptions.ritmoBloques(),
+                ModulosVendorOptions.pulsoBloques(),
+                ModulosVendorOptions.mateBloques(),
                 LuminaVendorOptions.performanceBlocks()));
 
         // --- INTERFAZ (lo que se pinta encima del mundo) ---------------------------------------
-        final OptionPage ui = page("organellium.options.pages.interface", new OptionBlock[] {
-                block("organellium.options.blocks.overlay", overlay)
-        });
+        // [DELTA] VANILLA EN EL MENU (2026-12-19): HUD (guiScale) + chat + overlay. (o_-)
+        final OptionPage ui = page("organellium.options.pages.interface", concatAll(
+                VanillaVendorOptions.hudBlocks(hud[0]),
+                VanillaVendorOptions.chatBlocks(),
+                VanillaVendorOptions.chatExtraBlocks(),
+                new OptionBlock[] { block("organellium.options.blocks.overlay", overlay) }));
 
         // --- SHADERS (su navegacion propia: un solo bloque) ------------------------------------
         final OptionPage shaderPage = page("organellium.options.pages.shaders", shaders);
         // El refresco de la navegacion busca la pagina POR NOMBRE: le damos el que acabamos de usar.
         Options.shaderPageName = shaderPage.name;
 
-        // --- GENERACION DEL MUNDO (motor MARX/LENIN y sus perillas) ----------------------------
-        final OptionPage worldgenPage = page("organellium.options.pages.worldgen",
-                WorldgenVendorOptions.engineBlocks());
+        // --- GENERACION DEL MUNDO (motor propio + /locate de BRUJULA) --------------------------
+        final OptionPage worldgenPage = page("organellium.options.pages.worldgen", concatAll(
+                WorldgenVendorOptions.engineBlocks(), ModulosVendorOptions.brujulaBloques()));
 
         // --- AVANZADO (el dispositivo Vulkan: quien dibuja) ------------------------------------
         final OptionPage advanced = page("organellium.options.pages.advanced", new OptionBlock[] {
@@ -254,6 +281,30 @@ public final class OrganelliumVendorMenu {
      * (o_O)
      */
     private static void apply() {
+        // 0) [DELTA] VANILLA EN EL MENU (2026-12-19): las opciones de VANILLA (FOV, HUD, chat...)
+        // viven en Minecraft.options y esta pantalla no es una OptionsSubScreen: sin este save se
+        // aplicaban en memoria y se perdian al reiniciar. Va ANTES de las nuestras (cada archivo
+        // es suyo; aqui se persiste el options.txt). (o_-)
+        try {
+            net.minecraft.client.Minecraft mc = net.minecraft.client.Minecraft.getInstance();
+            // [DELTA] MERMA (2026-12-23) HOTFIX: con la vista >32 forzada, renderDistance vale
+            // 124 en memoria; el codec de vanilla solo admite [2:33] y `Options.save` registraba
+            // ERROR ("Value 124 outside of range") y tiraba la clave. Se guarda con 32 valido y
+            // se restaura el valor efectivo en memoria. (o_-)
+            net.minecraft.client.OptionInstance<Integer> rd = mc.options.renderDistance();
+            int pedido = rd.get();
+            boolean fuera = pedido > 32;
+            if (fuera) {
+                rd.value = 32;
+            }
+            mc.options.save();
+            if (fuera) {
+                rd.value = pedido;
+            }
+        } catch (Throwable t) {
+            Organellium.logger().warn("[Menu] no pude guardar options.txt: " + t);
+        }
+
         // 1) La config del motor Vulkan (la que el vendor escribia desde su propia entrada).
         if (Initializer.CONFIG != null) {
             Initializer.CONFIG.write();
@@ -305,6 +356,21 @@ public final class OrganelliumVendorMenu {
     private static OptionBlock[] concat(OptionBlock[] first, OptionBlock[] second) {
         final OptionBlock[] all = Arrays.copyOf(first, first.length + second.length);
         System.arraycopy(second, 0, all, first.length, second.length);
+        return all;
+    }
+
+    /** Concatena N grupos de bloques en orden (sin anidar concat 2 a 2). (o_-) */
+    private static OptionBlock[] concatAll(OptionBlock[]... groups) {
+        int total = 0;
+        for (OptionBlock[] g : groups) {
+            total += g.length;
+        }
+        final OptionBlock[] all = new OptionBlock[total];
+        int pos = 0;
+        for (OptionBlock[] g : groups) {
+            System.arraycopy(g, 0, all, pos, g.length);
+            pos += g.length;
+        }
         return all;
     }
 }

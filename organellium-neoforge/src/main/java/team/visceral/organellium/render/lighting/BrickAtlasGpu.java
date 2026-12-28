@@ -75,6 +75,17 @@ public final class BrickAtlasGpu {
     /** El interruptor. APAGADO por defecto. */
     public static final String FLAG = "organellium.light.brick.enabled";
 
+    /**
+     * [DELTA] DISECCION (2026-12-20): LA BANDERA SE LEE UNA VEZ, NO POR FRAME.
+     *
+     * <p>MEDIDO con el reparto nuevo (`[campo] media: accesorios=0.24-0.28 ms`): `activo()` se
+     * llamaba DOS veces por frame (la condicion de `repartirBricks` y `tick()`) y `OrganelliumFlags`
+     * relee `config/organellium-engine.properties` DEL DISCO en cada llamada (`Files.readAllLines`).
+     * O sea, 0,24 ms/frame de CPU para leer dos veces un fichero que no cambia. Es un flag de
+     * reinicio (como todos los de la pagina): `static final` y metodo que devuelve el campo. (x_x)</p>
+     */
+    private static final boolean ACTIVO = OrganelliumFlags.getBoolean(FLAG, false);
+
     private static VulkanImage atlas;
     private static boolean roto;
 
@@ -145,7 +156,7 @@ public final class BrickAtlasGpu {
         // cuesta 256 dispatches por frame en `repartirBricks`. Se deja escrito, apagado y declarado:
         // vuelve a encenderse cuando el reparto sea fresco por construccion (P2b: `.listo` por brick),
         // no por una condicion que se puede saltar. (x_x)
-        return OrganelliumFlags.getBoolean(FLAG, false);
+        return ACTIVO;
     }
 
     /**

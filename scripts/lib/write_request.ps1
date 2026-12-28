@@ -23,7 +23,7 @@ $OptionsSrc = Join-Path $ScriptRoot 'benchmark-options.txt'
 if ($Radius -lt 1) { $Radius = 1 }
 if ($Radius -gt 128) { $Radius = 128 }
 if ($View -lt 2) { $View = 2 }
-if ($View -gt 32) { $View = 32 }
+if ($View -gt 125) { $View = 125 }
 
 # Consume-on-delete: borrar request previo (leccion W2.5).
 $oldRequest = Join-Path $RunDir 'benchmark-request.txt'

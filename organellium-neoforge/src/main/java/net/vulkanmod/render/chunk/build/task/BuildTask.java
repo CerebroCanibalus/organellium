@@ -84,7 +84,10 @@ public class BuildTask extends ChunkTask {
             compiledSection.transparencyState = compileResult.transparencyState == null
                     ? null
                     : compileResult.transparencyState.compactForStorage();
-            compiledSection.isCompletelyEmpty = compileResult.renderedLayers.isEmpty();
+            // [DELTA] TAMIZ T5-MESHER-GPU (2026-12-25): un resultado de GPU no trae capas CPU; la
+            // vacuidad real la fija el contador de quads al aplicar (aqui queda provisional). (o_-)
+            compiledSection.isCompletelyEmpty = compileResult.renderedLayers.isEmpty()
+                    && (compileResult.extraccionGpu == null || compileResult.extraccionGpu.quads == 0);
             compileResult.compiledSection = compiledSection;
 
             if (this.cancelled.get()) {
@@ -129,12 +132,66 @@ public class BuildTask extends ChunkTask {
             return compileResult;
         }
 
+        this.region.loadBlockStates();
+        // [DELTA] TAMIZ T5 PLANTILLAS (2026-12-26): el cache de tinte TIENE que existir ANTES de
+        // la extraccion GPU: las plantillas con tinte (grass_block, hojas, plantas) llaman a
+        // `BlockColors.getColor(..., region, pos, 0)` y `region.getBlockTint` reventaba con NPE
+        // (`this.tintCache` nulo) matando al hilo Builder -> las secciones dejaban de construirse
+        // y el jugador veia las teselas degradadas de MERMA en vez de los chunks de calidad. (x_x)
+        this.region.initTintCache(builderResources.tintCache);
+
+        // [DELTA] TAMIZ T5-MESHER-GPU (2026-12-25): antes de montar modelos en CPU, intenta la
+        // extraccion para el mesher de GPU (secciones "solo cubos"). Si sale, el compile acaba
+        // aqui: modelos/AO/luz/UV/color los calcula `terrain_build.csh`. OJO: va ANTES de
+        // `setupBufferBuilders`, que deja los builders en `building=true`; salir despues mataba al
+        // worker con "Already building!" en la siguiente seccion CPU. (x_x)
+        team.visceral.organellium.render.tamiz.ExtraccionMalla.Datos datosGpu = null;
+        boolean gpuListo = team.visceral.organellium.render.tamiz.MesherGpu.puedeIntentar();
+        if (!gpuListo) {
+            // [DELTA] TAMIZ GPU-100 (2026-12-28): instrumento de la caida a CPU. (^o^)
+            team.visceral.organellium.render.tamiz.MesherGpu.notaSinGpu();
+        }
+        if (gpuListo) {
+            datosGpu = team.visceral.organellium.render.tamiz.ExtraccionMalla.intentar(this.region, this.section);
+            if (datosGpu != null && !team.visceral.organellium.render.tamiz.MesherGpu.VERIFICAR) {
+                // [DELTA] TAMIZ T7 BLOCK ENTITIES (2026-12-26): el modelo estatico lo hace el
+                // compute; los BLOCK ENTITIES de la seccion (cofre, spawner, colmena...) se
+                // recogen igual que en el camino CPU para que sus renderers sigan dibujandose.
+                // (o_-)
+                if (datosGpu.hayBe) {
+                    BlockPos.MutableBlockPos bpBe = new BlockPos.MutableBlockPos();
+                    for (int y = 0; y < 16; ++y) {
+                        for (int z = 0; z < 16; ++z) {
+                            for (int x = 0; x < 16; ++x) {
+                                int wx = section.xOffset() + x;
+                                int wy = section.yOffset() + y;
+                                int wz = section.zOffset() + z;
+                                if (!this.region.getBlockStateRaw(wx, wy, wz).hasBlockEntity()) {
+                                    continue;
+                                }
+                                bpBe.set(wx, wy, wz);
+                                BlockEntity be = this.region.getBlockEntity(bpBe);
+                                if (be != null) {
+                                    this.handleBlockEntity(compileResult, be);
+                                }
+                            }
+                        }
+                    }
+                }
+                compileResult.extraccionGpu = datosGpu;
+                compileResult.visibilitySet = datosGpu.visibilidad;
+                compileResult.hasReflective = datosGpu.reflectivo;
+                return compileResult;
+            }
+            if (datosGpu != null) {
+                team.visceral.organellium.render.tamiz.ExtraccionMalla.verificarCeldas(
+                        this.region, this.section, datosGpu);
+            }
+        }
+
         Vector3f pos = new Vector3f();
         ThreadBuilderPack bufferBuilders = builderResources.builderPack;
         setupBufferBuilders(bufferBuilders);
-
-        this.region.loadBlockStates();
-        this.region.initTintCache(builderResources.tintCache);
 
         builderResources.update(this.region, this.section);
 
@@ -221,7 +278,14 @@ public class BuildTask extends ChunkTask {
         }
 
         for (TerrainRenderType renderType : TerrainRenderType.VALUES) {
-            TerrainBufferBuilder.RenderedBuffer renderedBuffer = bufferBuilders.builder(renderType).end();
+            TerrainBufferBuilder builderCapa = bufferBuilders.builder(renderType);
+            // [DELTA] FASE A TAMIZ (2026-12-24): greedy de la capa opaca (flag OFF por defecto;
+            // el translucido va ordenado por el sorter y no se toca). (o_-)
+            if (renderType != TerrainRenderType.TRANSLUCENT
+                    && renderType != TerrainRenderType.TRIPWIRE) {
+                builderCapa.aplicarGreedy();
+            }
+            TerrainBufferBuilder.RenderedBuffer renderedBuffer = builderCapa.end();
             if (renderedBuffer != null) {
                 UploadBuffer uploadBuffer = new UploadBuffer(renderedBuffer);
                 compileResult.renderedLayers.put(renderType, uploadBuffer);
@@ -230,6 +294,49 @@ public class BuildTask extends ChunkTask {
         }
 
         compileResult.visibilitySet = visGraph.resolve();
+
+        // [DELTA] TAMIZ T5-MESHER-GPU (2026-12-25): modo VERIFICAR: se ha construido TAMBIEN la
+        // malla de CPU (misma seccion, mismos datos). Se guardan sus vertices y se sueltan las
+        // capas: la seccion sigue su camino GPU normal y al volver el readback se comparan los
+        // quads GPU contra los CPU. (o_-)
+        if (datosGpu != null) {
+            net.vulkanmod.render.vertex.TerrainRenderType tipo =
+                    net.vulkanmod.render.vertex.TerrainRenderType.VALUES[datosGpu.tipo];
+            if (compileResult.visibilitySet != null) {
+                datosGpu.cpuVis = ((net.vulkanmod.interfaces.VisibilitySetExtended) compileResult.visibilitySet)
+                        .getVisibility();
+            }
+            compileResult.hasReflective = datosGpu.reflectivo;
+            net.vulkanmod.render.chunk.build.UploadBuffer ub = compileResult.renderedLayers.get(tipo);
+            byte[] capturado = new byte[0];
+            if (ub != null && ub.getVertexBuffer() != null) {
+                java.nio.ByteBuffer vb = ub.getVertexBuffer().duplicate();
+                capturado = new byte[vb.remaining()];
+                vb.get(capturado);
+            }
+            datosGpu.cpuVerts = capturado;
+            datosGpu.cpuQuads = capturado.length / 64;
+            datosGpu.cpuTipo = tipo.ordinal();
+            // [DELTA] TAMIZ T6-B MULTI-CAPA (2026-12-26): segunda capa TRANSLUCENT del CPU. (o_-)
+            if (datosGpu.quadsB > 0 && datosGpu.tipoB >= 0) {
+                net.vulkanmod.render.vertex.TerrainRenderType tipoB =
+                        net.vulkanmod.render.vertex.TerrainRenderType.VALUES[datosGpu.tipoB];
+                net.vulkanmod.render.chunk.build.UploadBuffer ubB =
+                        compileResult.renderedLayers.get(tipoB);
+                byte[] capB = new byte[0];
+                if (ubB != null && ubB.getVertexBuffer() != null) {
+                    java.nio.ByteBuffer vbB = ubB.getVertexBuffer().duplicate();
+                    capB = new byte[vbB.remaining()];
+                    vbB.get(capB);
+                }
+                datosGpu.cpuVertsB = capB;
+                datosGpu.cpuQuadsB = capB.length / 64;
+                datosGpu.cpuTipoB = tipoB.ordinal();
+            }
+            compileResult.releaseBuffers();
+            compileResult.visibilitySet = datosGpu.visibilidad;
+            compileResult.extraccionGpu = datosGpu;
+        }
         return compileResult;
     }
 

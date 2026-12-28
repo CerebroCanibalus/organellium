@@ -684,6 +684,25 @@ public class VulkanImage {
                 // (la MARCA del tinte, 1 B por muestra en vez de 4). Sin esta linea el builder
                 // calcula 0 bytes y la imagen sale invalida (la misma landmine que R32_UINT).
                 case VK_FORMAT_R8_UINT -> 1;
+                // [DELTA] CULLING 2.0 F0 (2026-12-20): BGRA8 de la swapchain y RGBA16F del camino
+                // offscreen/HDR (Grano/DepthEdgeAA) no estaban: formatSize=0 hacia que el screenshot
+                // pidiera un staging buffer de 0 bytes y reventara (VK_ERROR_INITIALIZATION_FAILED). (x_x)
+                case VK_FORMAT_B8G8R8A8_UNORM, VK_FORMAT_B8G8R8A8_SRGB,
+                     VK_FORMAT_R8G8B8A8_SNORM, VK_FORMAT_B8G8R8A8_SNORM,
+                     VK_FORMAT_R32_SFLOAT, VK_FORMAT_R32_SINT,
+                     VK_FORMAT_R16G16_SFLOAT, VK_FORMAT_R16G16_UINT, VK_FORMAT_R16G16_UNORM,
+                     VK_FORMAT_A2B10G10R10_UNORM_PACK32, VK_FORMAT_A2R10G10B10_UNORM_PACK32,
+                     VK_FORMAT_B10G11R11_UFLOAT_PACK32 -> 4;
+                case VK_FORMAT_R16_SFLOAT, VK_FORMAT_R16_UNORM, VK_FORMAT_R16_UINT,
+                     VK_FORMAT_R16_SNORM, VK_FORMAT_R8G8_UNORM, VK_FORMAT_R8G8_SNORM,
+                     VK_FORMAT_R8G8_UINT, VK_FORMAT_R8G8_SRGB, VK_FORMAT_D16_UNORM -> 2;
+                case VK_FORMAT_R16G16B16A16_SFLOAT, VK_FORMAT_R16G16B16A16_UNORM,
+                     VK_FORMAT_R16G16B16A16_SNORM, VK_FORMAT_R16G16B16A16_UINT,
+                     VK_FORMAT_R16G16B16A16_SINT, VK_FORMAT_R32G32_SFLOAT,
+                     VK_FORMAT_R32G32_UINT, VK_FORMAT_R32G32_SINT,
+                     VK_FORMAT_D32_SFLOAT_S8_UINT -> 8;
+                case VK_FORMAT_R32G32B32A32_SFLOAT, VK_FORMAT_R32G32B32A32_UINT,
+                     VK_FORMAT_R32G32B32A32_SINT -> 16;
 
                 default -> 0;
             };

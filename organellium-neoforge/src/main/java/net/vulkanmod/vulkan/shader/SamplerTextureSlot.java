@@ -31,6 +31,10 @@ public final class SamplerTextureSlot {
             case "Sampler9" -> 9;
             case "Sampler10" -> 10;
             case "Sampler11" -> 11;
+            // [DELTA] LUMINA PERF (2026-12-21): atlas de ESQUINAS del campo. (o_-)
+            case "Sampler12" -> 12;
+            // [DELTA] MERMA (2026-12-23): atlas 1x1 promedio por sprite (lejano). (o_-)
+            case "uBlockAtlasProm" -> 13;
             case "uLightMap" -> 0;
             case "uBlockAtlas" -> 3;
             default -> null;

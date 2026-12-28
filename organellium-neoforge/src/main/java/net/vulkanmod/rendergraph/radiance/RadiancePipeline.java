@@ -24,7 +24,21 @@ public class RadiancePipeline extends PipelineManager {
 
     @Override
     public void init() {
-        setTerrainVertexFormat(CustomVertexFormat.COMPRESSED_TERRAIN);
+        // [DELTA] TAMIZ T3 VERTICE16 (2026-12-25): formato de 16 B por defecto; kill-switch
+        // `organellium.mesher.tamiz.v16=false` vuelve al de 20 B (debe coincidir con el define de
+        // shaders fijado antes de `new Initializer`). (o_-)
+        final boolean v16 = CustomVertexFormat.terrain16Activo();
+        // [DELTA] TAMIZ T3 VERTICE16 (2026-12-25): el `define` se fija AQUI y no solo en el
+        // setup del mod: `Renderer.init()` corre en el hilo de render ANTES de que llegue
+        // `FMLClientSetupEvent` (medido: v16 02:45:00, onModSetup 02:45:02, worker) y los
+        // pipelines ya compilan shaders en ese momento. (o_-)
+        net.vulkanmod.vulkan.shader.SPIRVUtils.setTerrain16(v16);
+        setTerrainVertexFormat(v16
+                ? CustomVertexFormat.COMPRESSED_TERRAIN16 : CustomVertexFormat.COMPRESSED_TERRAIN);
+        net.vulkanmod.Initializer.LOGGER.info(
+                "[tamiz] v16 formato={} stride={} define={}", v16 ? "16B" : "20B",
+                TERRAIN_VERTEX_FORMAT.getVertexSize(),
+                net.vulkanmod.vulkan.shader.SPIRVUtils.orgDefines().contains("ORG_TERRAIN16"));
         createBasicPipelines();
         setDefaultShader();
         ThreadBuilderPack.defaultTerrainBuilderConstructor();

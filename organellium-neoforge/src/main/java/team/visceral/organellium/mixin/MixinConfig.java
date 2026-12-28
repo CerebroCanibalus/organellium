@@ -76,6 +76,9 @@ public class MixinConfig {
             // regla => `getEffectiveOptionForMixin` devuelve null => `isMixinEnabled` lo DESCARTA con
             // "No rules matched ... treating as foreign and disabling". Se descubrio cableando L1.
             "lighting",
+            // [DELTA] MODULOS (2026-12-19): LIGERO (memo de recursos) y RITMO (lado cliente).
+            "ligero",
+            "ritmo",
             "model",
             "model.colors",
             "model.quad",
@@ -98,6 +101,12 @@ public class MixinConfig {
             "render.world",
             "render.world.sky",
             "shader",
+            // [DELTA] LUMINA PERF (2026-12-21): sonda `[fases]` (marcas por frontera del frame).
+            // No va bajo "render/..." porque el prefiltro GL apaga esa ruta con backend vulkan. (o_-)
+            "sonda",
+            // [DELTA] MERMA (2026-12-22): mixins del degradador geometrico (opciones, camara,
+            // servidor integrado). Fuera de "render/..." por el mismo prefiltro GL. (o_-)
+            "merma",
             "textures",
             "textures.animations.tracking",
             "textures.animations.upload",
@@ -126,6 +135,10 @@ public class MixinConfig {
             // [DELTA] Lenin F0.2: sonda de atascos del hilo server (glue/mixin/benchmark).
             // Sin esta regla el mixin NO se aplica, y el error dice "No rules matched mixin".
             "benchmark",
+            // [DELTA] MODULOS (2026-12-19): PUNTUAL (tracker), RITMO (lado comun) y MATE (Mth).
+            "pulso",
+            "ritmo",
+            "mate",
     };
 
     private void addRules(String[] rules) {

@@ -265,6 +265,109 @@ public class RenderRegion implements BlockAndTintGetter {
         return dataLayer == null ? 0 : dataLayer.get(x & 15, y & 15, z & 15);
     }
 
+    /**
+     * [DELTA] TAMIZ EXTRACCION (2026-12-27): vuelca la luz (cielo en bits 0..3, bloque en 4..7) de
+     * la rejilla de 18^3 bloques que empieza en (bx, by, bz) a `out` con el indice de
+     * `ExtraccionMalla.gridIdx` (gx + 18 * (gy + 18 * gz)). Lee los nibbles de
+     * `DataLayer.getData()` recorriendo las 3x3x3 secciones de la region: sustituye a
+     * 2 x 5832 `getBrightnessRaw` (cada uno recalculaba seccion e indices). (o_-)
+     */
+    public void volcarLuz(int bx, int by, int bz, int[] out) {
+        for (int scz = 0; scz < WIDTH; scz++) {
+            int zAbs = (minSecZ + scz) << 4;
+            int gz0 = zAbs - bz;
+            if (gz0 >= 18 || gz0 + 16 <= 0) {
+                continue;
+            }
+            int lz0 = Math.max(0, -gz0);
+            int lz1 = Math.min(16, 18 - gz0);
+            for (int scy = 0; scy < WIDTH; scy++) {
+                int yAbs = (minSecY + scy) << 4;
+                int gy0 = yAbs - by;
+                if (gy0 >= 18 || gy0 + 16 <= 0) {
+                    continue;
+                }
+                int ly0 = Math.max(0, -gy0);
+                int ly1 = Math.min(16, 18 - gy0);
+                for (int scx = 0; scx < WIDTH; scx++) {
+                    int xAbs = (minSecX + scx) << 4;
+                    int gx0 = xAbs - bx;
+                    if (gx0 >= 18 || gx0 + 16 <= 0) {
+                        continue;
+                    }
+                    int lx0 = Math.max(0, -gx0);
+                    int lx1 = Math.min(16, 18 - gx0);
+                    DataLayer[] capas = this.lightData[getSectionIdx(scx, scy, scz)];
+                    DataLayer cielo = capas[LightLayer.SKY.ordinal()];
+                    DataLayer bloque = capas[LightLayer.BLOCK.ordinal()];
+                    // Las capas homogeneas (data == null) NO se materializan (getData() las
+                    // alocaria y las dejaria escritas en el motor de luz): su valor es el
+                    // defaultValue y se lee con un get(). getData() solo si hay contenido
+                    // real. Contrato de `LightParityDumper`. (o_-)
+                    int fijo = 0;
+                    byte[] dc = null;
+                    byte[] db = null;
+                    if (cielo != null) {
+                        if (cielo.isDefinitelyHomogenous()) {
+                            fijo = cielo.get(0, 0, 0) & 0xF;
+                        } else {
+                            dc = cielo.getData();
+                        }
+                    }
+                    if (bloque != null) {
+                        if (bloque.isDefinitelyHomogenous()) {
+                            fijo |= (bloque.get(0, 0, 0) & 0xF) << 4;
+                        } else {
+                            db = bloque.getData();
+                        }
+                    }
+                    int baseGx = gx0 + lx0;
+                    for (int lz = lz0; lz < lz1; lz++) {
+                        int gz = gz0 + lz;
+                        int baseZ = lz << 4;
+                        for (int ly = ly0; ly < ly1; ly++) {
+                            int gy = gy0 + ly;
+                            int baseY = (ly << 8) | baseZ;
+                            int dest = baseGx + 18 * (gy + 18 * gz);
+                            for (int lx = lx0; lx < lx1; lx++) {
+                                int idx = baseY | lx;
+                                int nib = idx >> 1;
+                                int desf = (idx & 1) << 2;
+                                int v = fijo;
+                                if (dc != null) {
+                                    v = (v & 0xF0) | ((dc[nib] >> desf) & 0xF);
+                                }
+                                if (db != null) {
+                                    v = (v & 0x0F) | (((db[nib] >> desf) & 0xF) << 4);
+                                }
+                                out[dest + lx - lx0] = v;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    /**
+     * [DELTA] TAMIZ EXTRACCION (2026-12-27): copia los BlockState de la rejilla de 18^3 que empieza
+     * en (bx, by, bz) a `out` (indice gx + 18 * (gy + 18 * gz)) con un `arraycopy` por fila X (las
+     * 18 referencias son contiguas en `blockData`): sustituye a 5832 `getBlockStateRaw`. (o_-)
+     */
+    public void volcarEstados(int bx, int by, int bz, BlockState[] out) {
+        int rx0 = bx - this.minX;
+        int ry0 = by - this.minY;
+        int rz0 = bz - this.minZ;
+        for (int gz = 0; gz < 18; gz++) {
+            int rz = rz0 + gz;
+            for (int gy = 0; gy < 18; gy++) {
+                int ry = ry0 + gy;
+                int src = REGION_BLOCK_WIDTH * ((REGION_BLOCK_WIDTH * ry) + rz) + rx0;
+                System.arraycopy(blockData, src, out, 18 * (gy + 18 * gz), 18);
+            }
+        }
+    }
+
     public BlockState debugBlockState(BlockPos blockPos) {
         int x = blockPos.getX();
         int y = blockPos.getY();

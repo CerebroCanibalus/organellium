@@ -68,7 +68,7 @@ void main() {
     vec3 bloque = max(vec3(0.0), orgFull4.rgb - sky);
     // [DELTA] R3-particulas (2026-11-30) PLENA LUZ (lo full-bright): el campo se APAGA y manda el
     // lightmap de vanilla tal cual, igual que en las entidades. (o_-)
-    bool plena = orgPlenaLuz(orgFull4.rgb, sky);
+    bool plena = orgPlenaLuzEntidad(orgFull4.rgb, sky, UV2);
     vec4 fld = plena ? vec4(0.0) : orgFieldMaskCerca(Position.xyz);
     vec3 propio = orgPropio(fld.rgb);
     vec3 aporte = mix(bloque, propio, orgPesoDueno(fld.a));

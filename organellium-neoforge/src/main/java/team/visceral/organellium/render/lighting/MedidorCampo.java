@@ -73,10 +73,58 @@ public final class MedidorCampo {
     public static final int SUCIO_COLA = 10;
     /** Lo que se ESPERA el candado de la cola (lo tiene el hilo del servidor con los eventos de bloque). (x_x) */
     public static final int SUCIO_ESPERA = 11;
+    // [DELTA] DISECCION (2026-12-20): piezas que faltaban para cerrar el reparto de LUMINA en CPU.
+    // MEDIDO en el A/B contra Sodium: `[campo]` publicaba ~0,5 ms de piezas pero `Perfil.campo`
+    // (el tick entero) media ~0,34 ms y `resto` se comia el trabajo no cronometrado. Estas siete
+    // son los tramos que quedaban sin dueno: subidas de albedo, mascara, guardado del cache,
+    // envios de fuentes/sombras, pase de sombra CPU, cambios de bloque pendientes y publicar. (o_-)
+    /** La subida del albedo (`uploadAlbedo`). (o_-) */
+    public static final int ALBEDO = 12;
+    /** La mascara de tiles validos y la eleccion de mascara del splat. (o_-) */
+    public static final int MASCARA = 13;
+    /** El guardado del cache (`saveToCache`: barrido + readback). (o_-) */
+    public static final int GUARDAR = 14;
+    /** Los envios de fuentes dinamicas y de sombras de entidad. (o_-) */
+    public static final int ENVIOS = 15;
+    /** El pase de sombra de entidades en CPU (`shadowEntities`). (o_-) */
+    public static final int SOMBRA = 16;
+    /** Los cambios de bloque pendientes (`applyPendingBlockChanges`). (o_-) */
+    public static final int CAMBIOS = 17;
+    /** `OrganelliumField.publishToShaders` (transiciones + bind). (o_-) */
+    public static final int PUBLICAR = 18;
+    /** La telemetria periodica del campo (construye la linea de 30 numeros). (o_-) */
+    public static final int TELEMETRIA = 19;
+    /**
+     * [DELTA] DISECCION (2026-12-20): el trabajo del tick del campo que NO esta en ninguna pieza
+     * medida. Se calcula en `OrganelliumField.tick` como (tiempo del tick - suma de piezas que
+     * corrieron dentro). Si sale grande, hay codigo sin dueno; si sale ~0, el reparto esta cerrado. (o_-)
+     */
+    public static final int RESTO = 20;
+    /** [DELTA] DISECCION (2026-12-20): la camara/mirada del tick (incluye volcado de diferidas). (o_-) */
+    public static final int MIRADA = 21;
+    /** [DELTA] DISECCION (2026-12-20): la decision de dormir el composito. (o_-) */
+    public static final int DECISION = 22;
+    /** [DELTA] DISECCION (2026-12-20): probeAlbedo + binds + BrickAtlasGpu.tick. (o_-) */
+    public static final int ACCESORIOS = 23;
+    /** [DELTA] DISECCION (2026-12-20): las marcas de timestamp (`vkCmdWriteTimestamp`). (o_-) */
+    public static final int MARCAS_GPU = 24;
+    /** [DELTA] DISECCION (2026-12-20): DynLightSource.update + DynLightUniforms.update. (o_-) */
+    public static final int DYN = 25;
+    /** [DELTA] DISECCION (2026-12-20): FrustumCampo.actualizar (matrices del volumen de vision). (o_-) */
+    public static final int FRUSTUM = 26;
+    /** [DELTA] DISECCION (2026-12-20): SunShadow.bindCascades + captura de camara/sol. (o_-) */
+    public static final int SUN = 27;
+    /** [DELTA] DISECCION (2026-12-20): OrganelliumField.setOrigin. (o_-) */
+    public static final int ORIGEN = 28;
+    /** [DELTA] DISECCION (2026-12-20): ResidenciaAtlas.flush (fin del tick del campo). (o_-) */
+    public static final int ATLAS = 29;
     /** Cuantas piezas hay. (o_-) */
-    public static final int N = 12;
+    public static final int N = 30;
     private static final String[] NOMBRE = {"grilla", "emisores", "validez", "cache", "horneado",
-        "lejos", "splat", "blur", "sucioTodo", "sucioMueve", "sucioCola", "sucioEspera"};
+        "lejos", "splat", "blur", "sucioTodo", "sucioMueve", "sucioCola", "sucioEspera",
+        "albedo", "mascara", "guardar", "envios", "sombra", "cambios", "publicar", "telemetria",
+        "resto", "mirada", "decision", "accesorios", "marcasGpu", "dyn", "frustum", "sun",
+        "origen", "atlas"};
 
     /**
      * Histograma del TOTAL por frame: 0,25 ms por bin hasta 128 ms.
@@ -140,6 +188,15 @@ public final class MedidorCampo {
     /** `nanoTime`. SIEMPRE (no hay flag): el coste es el de una lectura de reloj. (o_-) */
     public static long t() {
         return System.nanoTime();
+    }
+
+    /** [DELTA] DISECCION (2026-12-20): suma de lo acumulado en el frame en curso (para el RESTO). (o_-) */
+    public static long totalAcum() {
+        long s = 0L;
+        for (int i = 0; i < N; i++) {
+            s += ACUM[i];
+        }
+        return s;
     }
 
     /** Cierra una pieza desde `t0`. (o_-) */

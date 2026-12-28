@@ -421,11 +421,27 @@ public final class VoxelOccupancy {
         }
         long[] out = new long[LONGS_PER_SECTION];
         boolean any = false;
+        // [DELTA] LUMINA PERF (2026-12-21): CACHE DEL ULTIMO ESTADO. En una seccion real hay rachas
+        // largas del mismo bloque (piedra, tierra, aire): comparar por IDENTIDAD y reusar el codigo
+        // evita `codigoDe` (instanceof, `is`, HashMap) en cada uno de los 4.096 bloques. Solo vale
+        // para estados sin dependencia de posicion: un `EntityBlock` se reclasifica siempre. (^o^)
+        BlockState ultimoEstado = null;
+        int ultimoCodigo = NADA;
+        boolean ultimoDependeDelMundo = true;
         for (int y = 0; y < SIDE; y++) {
             for (int z = 0; z < SIDE; z++) {
                 for (int x = 0; x < SIDE; x++) {
                     BlockState state = sec.getBlockState(x, y, z);
-                    int codigo = codigoDe(state, level, (sx << 4) + x, (sy << 4) + y, (sz << 4) + z);
+                    int codigo;
+                    if (state == ultimoEstado && !ultimoDependeDelMundo) {
+                        codigo = ultimoCodigo;
+                    } else {
+                        codigo = codigoDe(state, level, (sx << 4) + x, (sy << 4) + y, (sz << 4) + z);
+                        ultimoEstado = state;
+                        ultimoCodigo = codigo;
+                        ultimoDependeDelMundo =
+                                state.getBlock() instanceof net.minecraft.world.level.block.EntityBlock;
+                    }
                     if (codigo != NADA) {
                         int idx = (y << 8) | (z << 4) | x;
                         out[idx >>> 5] |= (long) codigo << ((idx & 31) * 2);

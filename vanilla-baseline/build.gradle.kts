@@ -10,30 +10,18 @@ base {
 }
 
 repositories {
-    // Modrinth Maven para Embeddium (baseline A/B: Organellium vs Embeddium).
-    // Coordenada: maven.modrinth:sk9rgfiA:J7b96IEd = Embeddium 1.0.15+mc1.21.1 (2026-08-12).
-    exclusiveContent {
-        forRepository {
-            maven {
-                name = "Modrinth"
-                url = uri("https://api.modrinth.com/maven")
-            }
-        }
-        filter {
-            includeGroup("maven.modrinth")
-        }
-    }
+    // Sin repositorio remoto: el renderer baseline para el A/B contra Sodium es un jar local,
+    // colocado en `vanilla-baseline/run/mods/sodium-neoforge-0.6.13+mc1.21.1.jar`.
 }
 
 dependencies {
-    // Embeddium 1.0.15 (upstream / "el papa") como renderer del baseline A/B.
-    // runtimeOnly: FML lo detecta como mod en el classpath del runClient y carga sus mixins.
-    // OJO: este subproyecto NO tiene Organellium - es el baseline con el renderer upstream.
-    runtimeOnly("maven.modrinth:sk9rgfiA:J7b96IEd")
+    // 2026-12-20: baseline = SODIUM (pedido del General para el A/B de rendimiento contra
+    // Organellium). Embeddium 1.0.15 queda fuera: Sodium declara `embeddium` incompatible.
+    // El jar se carga desde `vanilla-baseline/run/mods/` (FML lo detecta).
 }
 
 neoForge {
-    version = "21.1.61"
+    version = "21.1.264"
 
     // CRITICAL: sin este bloque, ModDevGradle no asocia el sourceSet al modId del
     // neoforge.mods.toml; el @Mod NUNCA se procesa (el agente benchmark nunca arranca).

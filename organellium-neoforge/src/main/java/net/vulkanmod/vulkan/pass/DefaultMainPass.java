@@ -53,6 +53,9 @@ public class DefaultMainPass implements MainPass {
     private final SwapChain swapChain;
     private Framebuffer mainFramebuffer;
     private Framebuffer scaledFramebuffer;
+    // [DELTA] GRANO (2026-12-19): el target escalado se construyo con el formato de 16F (clave
+    // de reconstruccion, como samples/scale). (o_-)
+    private boolean scaledFramebufferHdr;
 
     private VulkanImage capturedWorldDepth;
     private VulkanImage coloredShadowDepth;
@@ -304,20 +307,29 @@ public class DefaultMainPass implements MainPass {
         // [DELTA v13] Los SAMPLES MSAA entran en la clave del framebuffer: cambiar de modo
         // MSAA 2x <-> 4x (mismo scale) DEBE reconstruir el attachment multi-sampled.
         int msaaSamples = net.vulkanmod.render.aa.GaussianAASampleLocations.msaaSamples();
+        // [DELTA] GRANO (2026-12-19): con el grano encendido la escena se pinta en RGBA16F (el
+        // gradiente llega con precision al pase de dither y las bandas NO se han horneado ya en
+        // 8 bits). El formato entra en la clave: girar el flag reconstruye el target. (o_-)
+        boolean granoHdr = team.visceral.organellium.render.post.Grano.hdr();
         if (this.scaledFramebuffer == null
                 || this.scaledFramebufferWidth != scaledWidth
                 || this.scaledFramebufferHeight != scaledHeight
                 || this.scaledFramebufferScale != scale
-                || this.scaledFramebufferSamples != msaaSamples) {
+                || this.scaledFramebufferSamples != msaaSamples
+                || this.scaledFramebufferHdr != granoHdr) {
             disposeScaledFramebuffer();
 
-            this.scaledFramebuffer = Framebuffer.builder(scaledWidth, scaledHeight, 1, true)
+            Framebuffer.Builder scaledBuilder = Framebuffer.builder(scaledWidth, scaledHeight, 1, true)
                     .setLinearFiltering(true)
                     .setColorAttachment2Format(VK_FORMAT_R16G16B16A16_SFLOAT)
                     .setDepthFormat(org.lwjgl.vulkan.VK10.VK_FORMAT_D32_SFLOAT)
                     // [DELTA] U1 R4: MSAA en el target escalado (Gaussian AA; 1x = no-op).
-                    .setSamples(msaaSamples)
-                    .build();
+                    .setSamples(msaaSamples);
+            if (granoHdr) {
+                scaledBuilder.setFormat(VK_FORMAT_R16G16B16A16_SFLOAT);
+            }
+            this.scaledFramebuffer = scaledBuilder.build();
+            this.scaledFramebufferHdr = granoHdr;
             this.scaledColorAttachmentGlId = GlTexture.genTextureId();
             GlTexture.bindIdToImage(this.scaledColorAttachmentGlId, this.scaledFramebuffer.getColorAttachment());
             this.scaledDepthAttachmentGlId = GlTexture.genTextureId();
@@ -363,6 +375,13 @@ public class DefaultMainPass implements MainPass {
         // que lee la escena resuelta). Con renderScale==100 se fuerza el offscreen del MISMO
         // tamano para que el post corra. Con los flags OFF no se fuerza: camino intacto.
         if (net.vulkanmod.render.post.KawaseOptions.active()) {
+            return base;
+        }
+
+        // [DELTA] GRANO (2026-12-19): el pase de dither vive en el present (camino offscreen), igual
+        // que Kawase/DepthEdge: con renderScale=100 y AA apagado hay que forzar el offscreen del
+        // mismo tamano o el grano no correria nunca. (o_-)
+        if (team.visceral.organellium.render.post.Grano.activo()) {
             return base;
         }
 
@@ -471,6 +490,9 @@ public class DefaultMainPass implements MainPass {
         this.scaledFramebufferHeight = -1;
         this.scaledFramebufferScale = RenderScale.DEFAULT;
         this.scaledFramebufferSamples = 1;
+        this.scaledFramebufferHdr = false;
+        // [DELTA] GRANO (2026-12-19): el target del dither se recrea en el siguiente present. (o_-)
+        team.visceral.organellium.render.post.GranoChain.instance().liberar();
     }
 
     private boolean isUsingScaledFramebuffer() {
@@ -794,9 +816,13 @@ public class DefaultMainPass implements MainPass {
             return;
         }
 
-        if (!Initializer.CONFIG.lodDepthSnapshot || this.mainFramebuffer == null) return;
+        boolean perFrame = net.vulkanmod.render.culling.CullFlags.HIZ_PER_FRAME
+                && !net.vulkanmod.render.culling.CullFlags.conservadorPorShader(
+                        net.vulkanmod.render.sodium.SodiumShaderBridge.isActive(), postShaderActive(), true);
+        if (this.mainFramebuffer == null) return;
+        if (!Initializer.CONFIG.lodDepthSnapshot && !perFrame) return;
 
-        if (!CalderaBridge.isOcclusionRefreshFrame()) return;
+        if (!perFrame && !CalderaBridge.isOcclusionRefreshFrame()) return;
 
         this.capturedOpaqueDepth = snapshotDepth(this.capturedOpaqueDepth, this.mainFramebuffer);
     }
@@ -808,7 +834,10 @@ public class DefaultMainPass implements MainPass {
             return this.capturedOpaqueDepth;
         }
 
-        if (!Initializer.CONFIG.lodDepthSnapshot)
+        boolean perFrame = net.vulkanmod.render.culling.CullFlags.HIZ_PER_FRAME
+                && !net.vulkanmod.render.culling.CullFlags.conservadorPorShader(
+                        net.vulkanmod.render.sodium.SodiumShaderBridge.isActive(), postShaderActive(), true);
+        if (!Initializer.CONFIG.lodDepthSnapshot && !perFrame)
             return null;
 
         return this.capturedOpaqueDepth;
@@ -1035,12 +1064,12 @@ public class DefaultMainPass implements MainPass {
                 backend, Initializer.CONFIG.vsrSharpness);
     }
 
-    private void blitToSwapchain(VulkanImage depthEdgeDepth) {
+    private void blitToSwapchain(VulkanImage depthEdgeDepth, VulkanImage scene) {
         // [DELTA] L3-Vulkan: glow/bloom (post-proceso Dual-Kawase). Precedencia MAXIMA: es el
         // post mas EXTERNO (se aplica sobre la escena ya resuelta). Con los flags OFF
         // KawaseOptions.active() es false y este branch NO corre => present byte-identico.
         if (net.vulkanmod.render.post.KawaseOptions.active()) {
-            blitKawaseGlowBloom();
+            blitKawaseGlowBloom(scene);
             return;
         }
 
@@ -1049,7 +1078,9 @@ public class DefaultMainPass implements MainPass {
         // intermedios, y se REABRE para la mezcla final (mismo patron que resolveTaa).
         if (net.vulkanmod.render.aa.AaOptions.hqaa()) {
             net.vulkanmod.render.aa.HqaaChain chain = net.vulkanmod.render.aa.HqaaChain.instance();
-            VulkanImage worldColor = this.mainFramebuffer.getColorAttachment();
+            // [DELTA] GRANO (2026-12-19): la escena puede venir ya granada (GranoChain) en vez de
+            // ser el color crudo del framebuffer escalado. (o_-)
+            VulkanImage worldColor = scene;
             VkCommandBuffer cb = Renderer.getCommandBuffer();
 
             Renderer.getInstance().endRenderPass(cb);
@@ -1154,10 +1185,10 @@ public class DefaultMainPass implements MainPass {
      * escena tal cual (sin romper el frame). El render pass queda ABIERTO (el caller lo cierra
      * con keepRendering, igual que las otras ramas del present).
      */
-    private void blitKawaseGlowBloom() {
+    private void blitKawaseGlowBloom(VulkanImage scene) {
         net.vulkanmod.render.post.KawasePostChain chain =
                 net.vulkanmod.render.post.KawasePostChain.instance();
-        VulkanImage worldColor = this.mainFramebuffer.getColorAttachment();
+        VulkanImage worldColor = scene;
         VkCommandBuffer cb = Renderer.getCommandBuffer();
 
         Renderer.getInstance().endRenderPass(cb);
@@ -1328,12 +1359,22 @@ public class DefaultMainPass implements MainPass {
                                     System.getProperty(net.vulkanmod.render.aa.DepthEdgeAA.DEBUG_FLAG, "off")));
                 }
                 msaa.transitionImageLayout(stack, commandBuffer, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+                // [DELTA] GRANO (2026-12-19): el dither va antes del present (aqui, fuera del render
+                // pass del swapchain; el pase del grano abre y cierra el suyo). (o_-)
+                VulkanImage msaaEscena = msaa;
+                if (team.visceral.organellium.render.post.Grano.activo()) {
+                    VulkanImage granada = team.visceral.organellium.render.post.GranoChain
+                            .instance().correr(commandBuffer, msaa);
+                    if (granada != null) {
+                        msaaEscena = granada;
+                    }
+                }
                 this.swapChain.getColorAttachment().transitionImageLayout(stack, commandBuffer, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL);
                 this.swapChain.beginRenderPass(commandBuffer, this.presentRenderPass, stack);
                 Renderer.clearViewportScale();
                 Renderer.resetViewport();
                 Renderer.resetScissor();
-                VTextureSelector.bindTexture(0, msaa);
+                VTextureSelector.bindTexture(0, msaaEscena);
                 // [DELTA v13] slot 1 = MUESTRAS de depth del msaaDepth (sampler2DMS): el
                 // discriminador compara la profundidad de las N muestras.
                 VTextureSelector.bindTexture(1, msaaDepth != null
@@ -1373,6 +1414,18 @@ public class DefaultMainPass implements MainPass {
                 this.scaledFramebuffer.getColorAttachment2().transitionImageLayout(stack, commandBuffer, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
             }
 
+            // [DELTA] GRANO (2026-12-19): el dither de cuantizacion corre aqui, sobre la escena ya
+            // resuelta y ANTES lo que sea que presente (blit directo, AA, VSR o Kawase). Su resultado
+            // es la nueva "escena" del present; si falla (null) se presenta la original. (o_-)
+            VulkanImage escenaPresent = this.mainFramebuffer.getColorAttachment();
+            if (team.visceral.organellium.render.post.Grano.activo()) {
+                VulkanImage granada = team.visceral.organellium.render.post.GranoChain
+                        .instance().correr(commandBuffer, escenaPresent);
+                if (granada != null) {
+                    escenaPresent = granada;
+                }
+            }
+
             if (postShaderActive()) {
                 resolvePostShader(commandBuffer, stack, keepRendering);
                 return;
@@ -1391,8 +1444,8 @@ public class DefaultMainPass implements MainPass {
             Renderer.clearViewportScale();
             Renderer.resetViewport();
             Renderer.resetScissor();
-            VTextureSelector.bindTexture(0, this.mainFramebuffer.getColorAttachment());
-            blitToSwapchain(depthEdgeDepth);
+            VTextureSelector.bindTexture(0, escenaPresent);
+            blitToSwapchain(depthEdgeDepth, escenaPresent);
             if (!keepRendering) {
                 Renderer.getInstance().endRenderPass(commandBuffer);
             }
@@ -1407,6 +1460,12 @@ public class DefaultMainPass implements MainPass {
      * clear pre-GUI: el buffer de depth vivo ya esta a 1.0 en el momento del present.
      */
     private VulkanImage depthEdgePresentDepth() {
+        // [DELTA] CULLING 2.0 F6 (2026-12-20): fuente PROPIA declarada. DepthEdgeAA corre en el
+        // present post-GUI sobre el render target escalado; necesita la copia de depth de ESE
+        // target (misma resolucion que el color que va a suavizar) tomada antes del clear. (o_-)
+        net.vulkanmod.render.culling.FrameDepth.usar("depth_edge_aa",
+                net.vulkanmod.render.culling.FrameDepth.Fuente.COPIA_POST,
+                "present post-GUI lee la copia de depth del render target escalado tomada antes del clear");
         if (postShaderActive() || !net.vulkanmod.render.aa.DepthEdgeAA.active()
                 || net.vulkanmod.render.aa.GaussianAA.taaActive()) {
             return null;
@@ -1456,7 +1515,9 @@ public class DefaultMainPass implements MainPass {
         Renderer.resetScissor();
         VTextureSelector.bindTexture(0, this.mainFramebuffer.getColorAttachment());
         // [DELTA] DepthEdgeAA: el present de un post-shader es suyo; sin depth.
-        blitToSwapchain(null);
+        // [DELTA] GRANO (2026-12-19): con el shaderpack activo el grano NO corre (el pack posee el
+        // present), asi que aqui la escena es la del framebuffer. (o_-)
+        blitToSwapchain(null, this.mainFramebuffer.getColorAttachment());
         if (!keepRendering) {
             Renderer.getInstance().endRenderPass(commandBuffer);
         }
@@ -1809,6 +1870,11 @@ public class DefaultMainPass implements MainPass {
      * (ping-pong) => history_{N+1} = resultado_N (el lazo cerrado que faltaba).
      */
     private void resolveTaa() {
+        // [DELTA] CULLING 2.0 F6 (2026-12-20): fuente PROPIA declarada. El resolve temporal
+        // (pre-mano) lee color + depth del render target escalado del frame y su anillo de 4. (o_-)
+        net.vulkanmod.render.culling.FrameDepth.usar("taa",
+                net.vulkanmod.render.culling.FrameDepth.Fuente.COPIA_POST,
+                "resolve temporal pre-mano lee color+depth del render target escalado y su anillo de 4");
         VkCommandBuffer commandBuffer = Renderer.getCommandBuffer();
         Renderer.getInstance().endRenderPass(commandBuffer);
 
@@ -1865,6 +1931,12 @@ public class DefaultMainPass implements MainPass {
      */
     private void aplicarNiebla(Framebuffer framebuffer) {
         try {
+            // [DELTA] CULLING 2.0 F6 (2026-12-20): fuente PROPIA declarada. El pase de niebla
+            // (WORLD_POST) lee las copias de color y profundidad del framebuffer del mundo del
+            // mismo frame; necesita esa copia porque lee mientras escribe en el mundo. (o_-)
+            net.vulkanmod.render.culling.FrameDepth.usar("niebla",
+                    net.vulkanmod.render.culling.FrameDepth.Fuente.COPIA_POST,
+                    "pase fullscreen WORLD_POST lee copias de color y profundidad del framebuffer del mundo del mismo frame");
             this.nieblaDepth = snapshotDepth(this.nieblaDepth, framebuffer);
             this.nieblaColor = snapshotColor(this.nieblaColor, framebuffer);
 

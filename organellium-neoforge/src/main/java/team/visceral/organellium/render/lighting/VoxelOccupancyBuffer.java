@@ -265,7 +265,15 @@ public final class VoxelOccupancyBuffer {
      * (`refreshSection`) y en el reset del mundo. La caja (8192 entradas) es holgada: el halo util
      * son las secciones de la caja mas su borde. (⌒‿⌒)</p>
      */
-    private static final java.util.HashMap<Long, Long> HASH_SECCION = new java.util.HashMap<>();
+    // [DELTA] LUMINA PERF (2026-12-20): mapa PRIMITIVO (fastutil). Medido con JFR en el A/B vs Sodium:
+    // `HashMap<Long,Long>.getNode` + `Long.valueOf` + `Long.equals` eran ~23 % de las muestras del
+    // Render thread porque `sinDatoFresco()` hace 8.000 `get` por frame. Fin del boxing. (o_O)
+    private static final it.unimi.dsi.fastutil.longs.Long2LongOpenHashMap HASH_SECCION =
+            new it.unimi.dsi.fastutil.longs.Long2LongOpenHashMap();
+
+    static {
+        HASH_SECCION.defaultReturnValue(OrganelliumFieldCache.HASH_INDECIDIBLE);
+    }
 
     /**
      * [DELTA] S5-V4 (2026-11-23) **EL TOPE DEL MAPA NO PUEDE SER MENOR QUE LA CAJA.**
@@ -281,11 +289,18 @@ public final class VoxelOccupancyBuffer {
     /** [DELTA] S5-A3: apunta el hash de contenido de una seccion (o lo olvida si no hubo dato). (o_-) */
     private static void recordarHash(int sx, int sy, int sz, long h) {
         long k = net.minecraft.core.SectionPos.asLong(sx, sy, sz);
+        boolean dentro = enCaja(sx, sy, sz);
+        long old = HASH_SECCION.get(k);
         if (h == OrganelliumFieldCache.HASH_INDECIDIBLE) {
-            HASH_SECCION.remove(k);        // sin dato: esta seccion no se puede hashear (aun)
+            if (old != OrganelliumFieldCache.HASH_INDECIDIBLE) {
+                HASH_SECCION.remove(k);        // sin dato: esta seccion no se puede hashear (aun)
+                if (dentro) {
+                    sinDatoCache++;
+                }
+            }
             return;
         }
-        if (HASH_SECCION.size() >= HASH_SECCION_MAX && !HASH_SECCION.containsKey(k)) {
+        if (HASH_SECCION.size() >= HASH_SECCION_MAX && old == OrganelliumFieldCache.HASH_INDECIDIBLE) {
             // [DELTA] LUMINA (2026-12-01): PODAR LO QUE YA NO ESTA EN LA CAJA, no vaciar el mapa.
             // Un `clear()` tiraba las 16.000 claves (las 8.000 utiles incluidas) y el cache de disco
             // pasaba a "indecidible" para toda la caja en un frame. Lo que sobra son las secciones de
@@ -295,7 +310,12 @@ public final class VoxelOccupancyBuffer {
             if (HASH_SECCION.size() >= HASH_SECCION_MAX) {
                 podaEntradas = -1;
                 HASH_SECCION.clear();
+                sinDatoCache = SLOTS;
+                old = OrganelliumFieldCache.HASH_INDECIDIBLE;
             }
+        }
+        if (old == OrganelliumFieldCache.HASH_INDECIDIBLE && dentro && sinDatoCache > 0) {
+            sinDatoCache--;
         }
         HASH_SECCION.put(k, h);
     }
@@ -318,10 +338,9 @@ public final class VoxelOccupancyBuffer {
         int y1 = originSy + BOX_Y;
         int z1 = originSz + BOX_Z;
         int antes = HASH_SECCION.size();
-        java.util.Iterator<java.util.Map.Entry<Long, Long>> it =
-                HASH_SECCION.entrySet().iterator();
+        var it = HASH_SECCION.long2LongEntrySet().iterator();
         while (it.hasNext()) {
-            long k = it.next().getKey();
+            long k = it.next().getLongKey();
             int sx = net.minecraft.core.SectionPos.x(k);
             int sy = net.minecraft.core.SectionPos.y(k);
             int sz = net.minecraft.core.SectionPos.z(k);
@@ -346,13 +365,19 @@ public final class VoxelOccupancyBuffer {
 
     /** [DELTA] S5-A3: el hash apuntado para una seccion (INDECIDIBLE si no se leyo). (o_-) */
     private static long hashApuntado(int sx, int sy, int sz) {
-        Long v = HASH_SECCION.get(net.minecraft.core.SectionPos.asLong(sx, sy, sz));
-        return v == null ? OrganelliumFieldCache.HASH_INDECIDIBLE : v;
+        return HASH_SECCION.get(net.minecraft.core.SectionPos.asLong(sx, sy, sz));
     }
 
     /** [DELTA] S5-A3: un bloque de esta seccion cambio => su hash apuntado ya no vale. (o_-) */
     private static void olvidarHash(int sx, int sy, int sz) {
-        HASH_SECCION.remove(net.minecraft.core.SectionPos.asLong(sx, sy, sz));
+        long k = net.minecraft.core.SectionPos.asLong(sx, sy, sz);
+        long old = HASH_SECCION.get(k);
+        if (old != OrganelliumFieldCache.HASH_INDECIDIBLE) {
+            HASH_SECCION.remove(k);
+            if (enCaja(sx, sy, sz)) {
+                sinDatoCache++;
+            }
+        }
     }
     /** Cursor de la busqueda de secciones viejas (recorre las 256 posiciones de la caja). */
     private static int staleCursor;
@@ -372,7 +397,21 @@ public final class VoxelOccupancyBuffer {
      */
     private static final int RECUPERACION_POR_FRAME =
             Math.max(4, team.visceral.organellium.glue.config.OrganelliumFlags.getInt(
-                    "organellium.light.field.recoveryPerFrame", 16));
+                    "organellium.light.field.recoveryPerFrame", 512));
+
+    /**
+     * [DELTA] LUMINA PERF (2026-12-21) **EL TECHO DE TIEMPO DE LA RECUPERACION, CON SUELO.**
+     *
+     * <p>MEDIDO al entrar al mundo (21-12): con 16/frame fijas, las 6.400 secciones que estaban sin
+     * chunk cuando el rebuild paso a los 60 ms tardaban ~400 frames (3-4 s) en recuperarse cuando los
+     * chunks llegaban. Subir el tope a 512 sin reloj violaria el presupuesto en las secciones caras
+     * (0,5 ms), y poner un reloj sin suelo fue el experimento `t3-on` que dio 6 secciones/frame
+     * (peor que 16). Aqui las dos cosas: al menos 16 por frame (lo de siempre) y hasta 512 mientras
+     * quepan en `RECUPERACION_MS`. Las de aire/piedra uniforme cuestan O(1). (^o^)</p>
+     */
+    private static final float RECUPERACION_MS = Math.max(0.25f,
+            team.visceral.organellium.glue.config.OrganelliumFlags.getFloat(
+                    "organellium.light.field.recoveryMs", 3.0f));
 
     /**
      * [DELTA] LUMINA PERF (2026-12-03, corte 3) **EL ARRANQUE SE BARRE CON TECHO DE TIEMPO, NO DE
@@ -601,6 +640,11 @@ public final class VoxelOccupancyBuffer {
             originSy = oy;
             originSz = oz;
             dirty = true;
+            // [DELTA] LUMINA PERF (2026-12-21): LA RECUPERACION SI EMPIEZA POR EL CENTRO. Su orden es
+            // `SectionEmitters.ORDEN` y el cursor se reinicia al mover la caja: lo que rodea al
+            // jugador es lo primero que se rellena cuando llegan los chunks (la luz de lo visible
+            // deja de esperar a las 7.000 secciones de atras). (o_-)
+            staleCursor = 0;
             // [DELTA] LUMINA (2026-12-01) **EL BARRIDO DE SEGURIDAD NO SE REINICIA.**
             //
             // Aqui estaba `rebuildCursor = 0`, y era la mitad del defecto del fantasma y de la luz que
@@ -683,6 +727,7 @@ public final class VoxelOccupancyBuffer {
         long tBloque = System.nanoTime();
         int n = Math.max(1, Math.min(slotsPerFrame, SLOTS));
         int done = 0;
+        boolean rebuildEnCurso = false;
         if (rebuildCompleto) {
             // [DELTA] P10b-2 (2026-11-18): el mundo es otro.
             //
@@ -708,8 +753,15 @@ public final class VoxelOccupancyBuffer {
             if (rebuildCursorGran >= SLOTS) {
                 rebuildCompleto = false;
                 rebuildCursorGran = 0;
+            } else {
+                // [DELTA] LUMINA PERF (2026-12-21): mientras el rebuild recorre la caja ENTERA no se
+                // ejecutan la recuperacion ni el barrido de seguridad: esos dos volvian a escribir
+                // las mismas posiciones (el sello todavia no se ponia) y sumaban su costo al pico de
+                // entrada (medido: `rejilla pico=25,5 ms` en el arranque). (o_-)
+                rebuildEnCurso = true;
             }
         }
+        if (!rebuildEnCurso) {
         // [DELTA] P6 (2026-10-20): LAS SECCIONES VIEJAS PRIMERO (las que ENTRARON en la caja: su slot
         // del anillo tiene la grilla de la seccion que salio). Es lo que hace que la grilla (y por
         // tanto la SOMBRA de bloques) sea correcta en las secciones nuevas sin releer las 256.
@@ -726,34 +778,41 @@ public final class VoxelOccupancyBuffer {
         // regimen (nada viejo) esto sigue siendo n*2, exactamente como antes. (⌒‿⌒)
         int viejas = sinDatoFresco();
         int presupuestoViejas = Math.max(n * 2, Math.min(viejas, RECUPERACION_POR_FRAME));
-        // [DELTA] LUMINA PERF (2026-12-01) **AQUI NO VA TECHO DE TIEMPO. MEDIDO Y DESCARTADO.**
+        // [DELTA] LUMINA PERF (2026-12-01) **EL TECHO DE TIEMPO, CON SUELO DE 16.**
         //
-        // Se probo (t3-on) el mismo techo de 3 ms que si funciona en `SectionEmitters`, y el
-        // resultado fue el contrario: `horneado=46,44 ms` de media y frames de 128-566 ms (183
-        // frames en 9 s, contra 837 del brazo sin techo). El motivo es el ACOPLAMIENTO: el horneado
-        // saca de su cola toda seccion cuya grilla no esta lista (`sinGrillaHornado`) y la reencola;
-        // si la grilla avanza mas despacio, ese churn dura mas y el horneado se come el frame. Un
-        // techo en un productor del que depende otro consumidor no reparte trabajo: lo atasca.
-        //
-        // La grilla se queda como estaba (su pico normal es 1-2 ms; el grande es el `rebuildCompleto`
-        // del arranque, que es UNA vez por mundo). El techo se queda SOLO en los emisores. (x_x)
+        // Se probo (t3-on) un techo de 3 ms SIN suelo y el resultado fue 6 secciones/frame (peor que
+        // las 16 de antes) y el horneado se atascaba esperando la rejilla. Ahora el techo solo corta
+        // DESPUES de las 16 de siempre: las secciones de aire/piedra uniforme cuestan O(1) y el tope
+        // de 512 se alcanza en < 1,5 ms; las caras conservan el ritmo viejo. (^o^)
+        int minRec = Math.max(n * 2, 16);
+        int hechasRec = 0;
+        long tRec = System.nanoTime();
+        long capRec = (long) (RECUPERACION_MS * 1_000_000.0f);
         while (done < presupuestoViejas) {
+            if (hechasRec >= minRec && System.nanoTime() - tRec > capRec) {
+                break;
+            }
             int pos = nextStaleSlot();
             if (pos < 0) {
                 break;
             }
             writeSlot(level, pos);
             done++;
+            hechasRec++;
         }
-        // El barrido de seguridad (los cambios del mundo que no pasan por un evento).
-        while (done < n) {
+        // El barrido de seguridad (los cambios del mundo que no pasan por un evento). Contador
+        // propio: si la recuperacion llena su cupo, el cursor de seguridad tiene que seguir girando.
+        int hechasSeguridadGrid = 0;
+        while (hechasSeguridadGrid < n) {
             writeSlot(level, rebuildCursor);
             rebuildCursor = (rebuildCursor + 1) % SLOTS;
             done++;
+            hechasSeguridadGrid++;
         }
         // [DELTA] LUMINA PERF (2026-12-03): LA VERIFICACION DE LAS SEMILLAS, CON SU PROPIO
         // PRESUPUESTO. 4 por frame (~2 ms) => las 8.000 en ~2 s sin un solo frame caro.
         verificarSembradas(level, VERIF_POR_FRAME);
+        }   // fin de !rebuildEnCurso (o_-)
         // [DELTA] LUMINA PERF (2026-12-03): el disco va por detras, con tope propio (2 columnas de
         // 24 KB por frame). Se hace AQUI porque este es el tick que corre una vez por frame.
         GridCache.flush();
@@ -790,7 +849,11 @@ public final class VoxelOccupancyBuffer {
         // (un defecto de POLITICA). Son arreglos distintos y este numero los separa: cuantas de las
         // 400 columnas de la caja tienen chunk AHORA MISMO. (x_x)
         long ahoraCenso = System.nanoTime();
-        if (ahoraCenso - censoNs > 1_000_000_000L) {
+        // [DELTA] LUMINA PERF (2026-12-21): 500 ms en vez de 1 s. Al entrar al mundo los chunks
+        // llegan durante 2-3 s y el censo es lo que quita del barrido las columnas que aun no
+        // existen: con 1 s las columnas recien cargadas esperaban hasta medio segundo de mas.
+        // Son 400 `hasChunk` por refresco (nanosegundos, no un frame). (o_-)
+        if (ahoraCenso - censoNs > 100_000_000L) {
             censoNs = ahoraCenso;
             refrescarCenso(level);
         }
@@ -846,6 +909,11 @@ public final class VoxelOccupancyBuffer {
         censoCols = "columnas=" + hay + "/" + COLS + " saltados=" + saltadosSinMundo;
     }
 
+    /** [DELTA] LUMINA PERF (2026-12-21): el censo de columnas para `SectionEmitters.nextStaleSlot`. (o_-) */
+    static boolean columnaConMundoCaja(int x, int z) {
+        return columnaConMundo(x, z);
+    }
+
     /** La columna de esa posicion de caja tiene mundo (y si no lo sabemos, se deja pasar). (o_-) */
     private static boolean columnaConMundo(int x, int z) {
         if (!censoListo) {
@@ -879,26 +947,72 @@ public final class VoxelOccupancyBuffer {
         return hashApuntado(sx, sy, sz) != OrganelliumFieldCache.HASH_INDECIDIBLE;
     }
 
-    public static int sinDatoFresco() {
-        if (originSx == Integer.MIN_VALUE) {
-            return SLOTS;
+    /**
+     * [DELTA] LUMINA PERF (2026-12-20): MAPA posicion-de-caja -> slot/stamp/clave precalculado por
+     * origen. Medido con JFR en el A/B vs Sodium: `sinDatoFresco`/`nextStaleSlot`/`countStale`
+     * hacian `pos % BOX_X`, `ringSlot` (3 floorMod) y `sectionStamp` 8.000 veces por frame; eso
+     * era ~10 % de las muestras del Render thread. Se recalcula UNA vez por movimiento de caja. (o_-)
+     */
+    private static final long[] MAPA_KEY = new long[SLOTS];
+    private static final int[] MAPA_RSLOT = new int[SLOTS];
+    private static final long[] MAPA_STAMP = new long[SLOTS];
+    private static int mapaOx = Integer.MIN_VALUE;
+    private static int mapaOy;
+    private static int mapaOz;
+
+    static void asegurarMapaPos(int ox, int oy, int oz) {
+        if (mapaOx == ox && mapaOy == oy && mapaOz == oz) {
+            return;
         }
-        int n = 0;
         for (int pos = 0; pos < SLOTS; pos++) {
             int x = pos % BOX_X;
             int rest = pos / BOX_X;
             int z = rest % BOX_Z;
             int y = rest / BOX_Z;
-            int sx = originSx + x;
-            int sy = originSy + y;
-            int sz = originSz + z;
-            // [DELTA] S5-A3: cuenta las que NO tienen hash de contenido apuntado (no las que tienen
-            // el slot ocupado por otra: eso ya no impide hashear). (o_-)
-            if (hashApuntado(sx, sy, sz) == OrganelliumFieldCache.HASH_INDECIDIBLE) {
-                n++;
+            int sx = ox + x;
+            int sy = oy + y;
+            int sz = oz + z;
+            MAPA_RSLOT[pos] = ringSlot(sx, sy, sz);
+            MAPA_STAMP[pos] = SectionEmitters.sectionStamp(sx, sy, sz);
+            MAPA_KEY[pos] = net.minecraft.core.SectionPos.asLong(sx, sy, sz);
+        }
+        // [DELTA] LUMINA PERF (2026-12-20): el recuento de "sin hash" se mantiene INCREMENTAL
+        // (`recordarHash`/`olvidarHash`) y solo se rehace aqui, al mover la caja: antes se hacia un
+        // barrido de 8.000 consultas al mapa en CADA frame. (o_-)
+        int sin = 0;
+        for (int pos = 0; pos < SLOTS; pos++) {
+            if (HASH_SECCION.get(MAPA_KEY[pos]) == OrganelliumFieldCache.HASH_INDECIDIBLE) {
+                sin++;
             }
         }
-        return n;
+        sinDatoCache = sin;
+        mapaOx = ox;
+        mapaOy = oy;
+        mapaOz = oz;
+    }
+
+    private static int sinDatoCache = SLOTS;
+
+    static int mapaRslot(int pos) {
+        return MAPA_RSLOT[pos];
+    }
+
+    static long mapaStamp(int pos) {
+        return MAPA_STAMP[pos];
+    }
+
+    static long mapaKey(int pos) {
+        return MAPA_KEY[pos];
+    }
+
+    public static int sinDatoFresco() {
+        if (originSx == Integer.MIN_VALUE) {
+            return SLOTS;
+        }
+        asegurarMapaPos(originSx, originSy, originSz);
+        // [DELTA] LUMINA PERF (2026-12-20): incrementa en `recordarHash`/`olvidarHash` y se rehace
+        // solo al mover la caja (`asegurarMapaPos`). Antes: 8.000 `get` al mapa por frame. (o_-)
+        return sinDatoCache;
     }
 
     /**
@@ -937,17 +1051,26 @@ public final class VoxelOccupancyBuffer {
         // de recuperacion (64/frame) dejaba 13 frames de 30-43 ms, o sea el MISMO tiron de antes,
         // solo que con el trabajo aplazado un frame. La verificacion no corre prisa (el dato ya se
         // esta mostrando, viene del disco): se hace a 4 por frame y no se ve. (x_x)
+        asegurarMapaPos(originSx, originSy, originSz);
+        // [DELTA] LUMINA PERF (2026-12-21): EL CURSOR AVANZA EN CADA POSICION EXAMINADA.
+        //
+        // Antes solo avanzaba cuando devolvia una seccion vieja (`continue` dejo el cursor clavado
+        // en el primer hueco sin mundo): con 6.500 secciones fuera de las columnas cargadas, cada
+        // llamada volvia a recorrerlas todas desde el principio => O(8000) por seccion recuperada.
+        // Ahora es un barrido circular: cada posicion se mira UNA vez por vuelta y las columnas sin
+        // mundo no se reevaluan hasta la siguiente. (^o^)
         for (int i = 0; i < SLOTS; i++) {
-            int pos = (staleCursor + i) % SLOTS;
-            int x = pos % BOX_X;
-            int rest = pos / BOX_X;
-            int z = rest % BOX_Z;
-            int y = rest / BOX_Z;
-            int sx = originSx + x;
-            int sy = originSy + y;
-            int sz = originSz + z;
-            int rslot = ringSlot(sx, sy, sz);
-            if (slotStamp[rslot] != SectionEmitters.sectionStamp(sx, sy, sz)) {
+            // [DELTA] LUMINA PERF (2026-12-21): ORDEN CENTRO-AFUERA (el mismo de los emisores).
+            // Con el barrido en orden de indice, las secciones del jugador podian ser las ultimas en
+            // llegar cuando los chunks aparecen => el horneado las saltaba (`sinGrillaHornado`) y la
+            // luz de lo que se ve tardaba segundos. (^o^)
+            int pos = SectionEmitters.ORDEN[staleCursor];
+            staleCursor = staleCursor + 1;
+            if (staleCursor >= SLOTS) {
+                staleCursor = 0;
+            }
+            int rslot = MAPA_RSLOT[pos];
+            if (slotStamp[rslot] != MAPA_STAMP[pos]) {
                 // [DELTA] LUMINA PERF (2026-12-01): **SI LA COLUMNA NO TIENE MUNDO, NO SE GASTA UN
                 // INTENTO.** MEDIDO: las esquinas del cuadrado de la caja caen fuera del circulo de
                 // chunks cargados (303/400 columnas), y ahi el barrido gastaba el 71 % de sus 25.042
@@ -955,11 +1078,12 @@ public final class VoxelOccupancyBuffer {
                 // una y otra vez, porque su sello se queda invalido para siempre. Aqui se salta con
                 // una consulta al censo (un boolean, coste cero) y el presupuesto se queda para las
                 // secciones que SI pueden hornearse. (x_x)
+                int x = pos % BOX_X;
+                int z = (pos / BOX_X) % BOX_Z;
                 if (!columnaConMundo(x, z)) {
                     saltadosSinMundo++;
                     continue;
                 }
-                staleCursor = (pos + 1) % SLOTS;
                 return pos;
             }
         }
@@ -1400,6 +1524,8 @@ public final class VoxelOccupancyBuffer {
         java.util.Arrays.fill(slotDato, false);       // [DELTA] S4-terdecies: sin dato hasta que se lea (o_-)
         ValidezSlots.reiniciar();                     // [DELTA] S5-V: ningun slot vale hasta releerse (x_x)
         HASH_SECCION.clear();                         // [DELTA] S5-A3: otro mundo, otra memoria (o_-)
+        sinDatoCache = SLOTS;
+        mapaOx = Integer.MIN_VALUE;
         originSx = Integer.MIN_VALUE;
         originSy = 0;
         originSz = 0;

@@ -1,3 +1,4 @@
+// [DELTA] Organellium (2026-10-22): grafo de secciones + culling. CULLING 2.0 F1/F2 (2026-12-20).
 package net.vulkanmod.render.chunk.graph;
 
 import net.minecraft.client.Camera;
@@ -14,7 +15,11 @@ import net.vulkanmod.render.chunk.*;
 import net.vulkanmod.render.chunk.build.RenderRegionBuilder;
 import net.vulkanmod.render.chunk.build.TaskDispatcher;
 import net.vulkanmod.render.chunk.frustum.VFrustum;
+import net.vulkanmod.render.culling.CullFlags;
+import net.vulkanmod.render.culling.CullProbe;
 import net.vulkanmod.render.culling.DepthOcclusion;
+import net.vulkanmod.render.culling.FrustumPlanes;
+import net.vulkanmod.render.culling.VisibilityState;
 import net.vulkanmod.render.optimization.AdaptiveChunkUploadBudget;
 import net.vulkanmod.render.chunk.util.AreaSetQueue;
 import net.vulkanmod.render.chunk.util.ResettableQueue;
@@ -27,10 +32,7 @@ public class SectionGraph {
     Minecraft minecraft;
     private final Level level;
 
-    // [DELTA] (2026-10-29) H5-b: OCLUSION POR NIEBLA. Si la niebla termina antes que la vista
-    // (nether, celdas de 1 bloque, lluvia fuerte), las secciones de mas alla NO se ven: no hay
-    // razon para dibujarlas ni para meshearlas. Es la misma idea que `useFogOcclusion` del cerebro.
-    // Con la niebla alargada del overworld no cambia nada (el tope queda por encima de la vista).
+    // [DELTA] (2026-10-29) H5-b: OCLUSION POR NIEBLA.
     private static final boolean FOG_OCCLUSION =
             Boolean.parseBoolean(System.getProperty("organellium.render.fogocclusion", "true"));
     private static final int MIN_FOG_CHUNKS = 2;
@@ -38,8 +40,7 @@ public class SectionGraph {
     private int effectiveRenderDistance;
     private double effectiveLimitSq = Double.MAX_VALUE;
 
-    // [DELTA] (2026-10-29) Paso 6 (H3): las ediciones del jugador van primero, con techo propio
-    // para no comerse el presupuesto del frame y dejar el terreno sin meshear. (o_o)
+    // [DELTA] (2026-10-29) Paso 6 (H3): las ediciones del jugador van primero.
     private static final boolean PLAYER_FIRST =
             Boolean.parseBoolean(System.getProperty("organellium.render.playerfirst", "true"));
     private static final int MAX_PLAYER_REBUILDS_PER_FRAME = 8;
@@ -49,10 +50,27 @@ public class SectionGraph {
     private final TaskDispatcher taskDispatcher;
     private final ResettableQueue<RenderSection> sectionQueue = new ResettableQueue<>();
     private final AreaSetQueue chunkAreaQueue;
-    private short lastFrame = 0;
+    private int lastFrame = 0; // [DELTA] CULLING 2.0 F1: int, no short. (o_-)
 
     private final ResettableQueue<RenderSection> blockEntitiesSections = new ResettableQueue<>();
     private final ResettableQueue<RenderSection> rebuildQueue = new ResettableQueue<>();
+    // [DELTA] LUMINA PERF (2026-12-21): **COLA PLANA DE REBUILDS PENDIENTES (indices de seccion).**
+    //
+    // MEDIDO (p1-dis3/dis4): con la camara en orbita hay ~550 secciones sucias VISIBLES por frame
+    // y el viejo `pendingRebuilds` (LinkedHashSet<RenderSection>) llegaba a ~6.500 entradas.
+    // `scheduleRebuilds` recorria `rebuildQueue` TRES veces por frame y hacia ~550 `add` al
+    // HashSet: 0,06-0,09 ms/frame (todo `prog`). Ahora:
+    //   - el encolado recorre `result.dirty` (int[]) y `pendEnCola` (boolean[] plano): cero
+    //     accesos a objetos `RenderSection` y cero hashing;
+    //   - el despacho saca como mucho `budget` (<= 48) y para en seco si `canSchedule()` es false
+    //     (presion de vuelta = O(1) en vez de recorrer 550 secciones para nada);
+    //   - los que no se pueden despachar (chunk sin datos / rechazo) rotan al final con tope de
+    //     intentos, sin perderse. (^o^)
+    private final int[] pendCola;
+    private final boolean[] pendEnCola;
+    private int pendHead;
+    private int pendTail;
+    private int pendCount;
 
     private VFrustum frustum;
 
@@ -61,6 +79,40 @@ public class SectionGraph {
     public RenderRegionBuilder renderRegionCache;
     int nonEmptyChunks;
 
+    // [DELTA] CULLING 2.0 F2: worker + generacion. El render thread nunca espera. (o_-)
+    private SectionGraphWorker worker;
+    private int requestGeneration;
+    private int lastAppliedGeneration = -1;
+
+    /**
+     * [DELTA] LUMINA PERF (2026-12-20): POOL DE ARRAYS DEL SNAPSHOT. Medido con JFR en el A/B vs
+     * Sodium: `SectionGraph.launchAsync` gastaba ~1 ms/frame del Render thread construyendo arrays
+     * de ~10.000 secciones (477 KB) CADA frame mientras la camara se mueve. Ahora los arrays se
+     * reutilizan (el worker libera `Snapshot.inUse` al terminar) y la topologia (x,y,z,adj) solo se
+     * reescribe cuando `SectionGrid.topologyVersion()` cambia. (o_O)
+     */
+    private static final class SnapshotPool {
+        final int n;
+        final int[] xs;
+        final int[] ys;
+        final int[] zs;
+        final int[] adj;
+        final float[] planes = new float[24];
+        SectionGraphSolver.Snapshot last;
+        net.vulkanmod.render.chunk.RenderSection[] source;
+        int topoVersion = -1;
+
+        SnapshotPool(int n) {
+            this.n = n;
+            this.xs = new int[n];
+            this.ys = new int[n];
+            this.zs = new int[n];
+            this.adj = new int[n * 6];
+        }
+    }
+
+    private final List<SnapshotPool> snapshotPools = new ArrayList<>();
+
     public SectionGraph(Level level, SectionGrid sectionGrid, TaskDispatcher taskDispatcher) {
         this.level = level;
         this.sectionGrid = sectionGrid;
@@ -68,8 +120,25 @@ public class SectionGraph {
         this.taskDispatcher = taskDispatcher;
 
         this.chunkAreaQueue = new AreaSetQueue(sectionGrid.getChunkAreaManager().size);
+        int n = sectionGrid.sections != null ? sectionGrid.sections.length : 0;
+        this.pendCola = new int[n];
+        this.pendEnCola = new boolean[n];
         this.minecraft = Minecraft.getInstance();
         this.renderRegionCache = WorldRenderer.getInstance().renderRegionCache;
+        if (CullFlags.GRAPH_ASYNC && CullFlags.GRAPH_THREADS > 0) {
+            this.worker = new SectionGraphWorker();
+        }
+    }
+
+    /** Suelta el worker al recrear el renderer o salir del mundo. (o_-) */
+    public void shutdown() {
+        if (this.worker != null) {
+            this.worker.stop();
+            this.worker = null;
+        }
+        java.util.Arrays.fill(this.pendEnCola, false);
+        this.pendHead = this.pendTail = this.pendCount = 0;
+        this.snapshotPools.clear();
     }
 
     public void update(Camera camera, Frustum frustum, boolean spectator) {
@@ -80,12 +149,31 @@ public class SectionGraph {
         boolean spectatorInsideSolid = spectator && this.level.getBlockState(blockpos).isSolidRender(this.level, blockpos);
         boolean flag = SectionTraversalPolicy.shouldUseDirectionalCulling(this.minecraft.smartCull, spectatorInsideSolid, this.level.dimensionType().hasSkyLight());
 
+        long tGrafo = CullProbe.t();
         this.frustum = (((FrustumMixed) (frustum)).customFrustum()).offsetToFullyIncludeCameraCube(8);
-        this.sectionGrid.updateFrustumVisibility(this.frustum);
 
-        // [DELTA] (2026-10-29) H5-b: la distancia efectiva se recalcula por frame (la niebla cambia
-        // con el clima, la dimension y el estar bajo el agua) y se aplica como tope duro del BFS. (o_o)
         this.updateEffectiveDistance(camera.getPosition());
+
+        if (this.worker != null) {
+            long tLanzar = CullProbe.t();
+            boolean lanzado = this.launchAsync(camera, flag);
+            CullProbe.suma(CullProbe.LANZAR, tLanzar);
+            if (lanzado) {
+                CullProbe.suma(CullProbe.GRAFO, tGrafo);
+                this.minecraft.getProfiler().pop();
+                return;
+            }
+        }
+
+        // [DELTA] LUMINA PERF (2026-12-21): **EL OCTREE DEL FRUSTUM SOLO ES DEL CAMINO SINCRONO.**
+        //
+        // MEDIDO: `frustumBuffer` (FrustumOctree, 100 areas x hasta 72 tests) costaba 0,04-0,05
+        // ms/frame y su UNICO lector es `notInFrustum` (los BFS sincronos). El camino async (por
+        // defecto) prueba los 6 planos en el solver y no lo lee: se calculaba para nadie. Ahora se
+        // calcula justo antes de entrar al camino sincrono. (^o^)
+        long tFrustum = CullProbe.t();
+        this.sectionGrid.updateFrustumVisibility(this.frustum);
+        CullProbe.suma(CullProbe.FRUSTUM, tFrustum);
 
         this.minecraft.getProfiler().push("partial_update");
 
@@ -106,8 +194,206 @@ public class SectionGraph {
         // [DELTA] (2026-10-28) Cauce-V C3-lite: la pertenencia de secciones a la cola de cada area
         // acaba de cambiar; invalida las listas indirectas cacheadas. (o_o)
         WorldRenderer.bumpGraphVersion();
+        VisibilityState.setGraphFrame(this.lastFrame);
+        VisibilityState.setEffectiveBlocks(this.effectiveLimitSq == Double.MAX_VALUE
+                ? -1.0f : (float) Math.sqrt(this.effectiveLimitSq));
+        CullProbe.suma(CullProbe.GRAFO, tGrafo);
 
         this.minecraft.getProfiler().pop();
+    }
+
+    /**
+     * [DELTA] CULLING 2.0 F2 (2026-12-20): construye un snapshot inmutable y lo entrega al worker.
+     * El resultado se aplica en {@link #frameTick()} cuando termina. Si no hay snapshot posible
+     * (sin seccion inicial) devuelve false y el llamante usa el camino sincrono. (o_-)
+     */
+    private boolean launchAsync(Camera camera, boolean directional) {
+        Vec3 camPos = camera.getPosition();
+        BlockPos blockpos = camera.getBlockPosition();
+        RenderSection start = this.sectionGrid.getSectionAtBlockPos(blockpos);
+        if (start == null) {
+            return false;
+        }
+        RenderSection[] sections = this.sectionGrid.sections;
+        int n = sections.length;
+        SnapshotPool pool = null;
+        for (int i = 0, m = this.snapshotPools.size(); i < m; i++) {
+            SnapshotPool p = this.snapshotPools.get(i);
+            if (p.n == n && (p.last == null || !p.last.inUse)) {
+                pool = p;
+                break;
+            }
+        }
+        if (pool == null) {
+            pool = new SnapshotPool(n);
+            this.snapshotPools.add(pool);
+        }
+        int topo = this.sectionGrid.topologyVersion();
+        if (pool.source != sections || pool.topoVersion != topo) {
+            for (int i = 0; i < n; i++) {
+                RenderSection s = sections[i];
+                if (s == null) {
+                    pool.adj[i * 6] = pool.adj[i * 6 + 1] = pool.adj[i * 6 + 2] = -1;
+                    pool.adj[i * 6 + 3] = pool.adj[i * 6 + 4] = pool.adj[i * 6 + 5] = -1;
+                    continue;
+                }
+                pool.xs[i] = s.xOffset;
+                pool.ys[i] = s.yOffset;
+                pool.zs[i] = s.zOffset;
+                int base = i * 6;
+                pool.adj[base] = idx(s.adjDown);
+                pool.adj[base + 1] = idx(s.adjUp);
+                pool.adj[base + 2] = idx(s.adjNorth);
+                pool.adj[base + 3] = idx(s.adjSouth);
+                pool.adj[base + 4] = idx(s.adjWest);
+                pool.adj[base + 5] = idx(s.adjEast);
+            }
+            pool.source = sections;
+            pool.topoVersion = topo;
+        }
+        // [DELTA] LUMINA PERF (2026-12-21): EL ESTADO VOLATIL YA NO SE COPIA AQUI.
+        //
+        // MEDIDO: este bucle (10.584 secciones, 5 accesores + el VisGraph) costaba 0,20 ms/frame
+        // (55 % del grafo). Ahora `SectionGrid` mantiene el espejo plano (`graphVis`/`graphFlags`) y
+        // cada `RenderSection` escribe su celda en sus setters; el worker lee el espejo directo.
+        // El snapshot sigue siendo inmutable en lo que importa (posiciones/adyacencia/planos por
+        // pool), y una mutacion concurrente de una seccion es la misma carrera benigna de 1 frame
+        // que ya existia entre `submit` y `applyAsyncResult`. (^o^)
+        long[] vis = this.sectionGrid.graphVis;
+        byte[] flags = this.sectionGrid.graphFlags;
+        if (vis == null || flags == null || vis.length != n) {
+            // Rejilla sin espejo (camino de tests/constructor raro): se arma local, como antes. (o_-)
+            vis = new long[n];
+            flags = new byte[n];
+            for (int i = 0; i < n; i++) {
+                RenderSection s = sections[i];
+                if (s == null) {
+                    continue;
+                }
+                vis[i] = s.visibility;
+                byte f = 0;
+                if (s.isCompiled()) f |= SectionGraphSolver.FLAG_COMPILED;
+                if (s.isCompletelyEmpty()) f |= SectionGraphSolver.FLAG_EMPTY;
+                if (s.containsBlockEntities()) f |= SectionGraphSolver.FLAG_HAS_BE;
+                if (s.isDirty()) f |= SectionGraphSolver.FLAG_DIRTY;
+                if (s.isDirtyFromPlayer()) f |= SectionGraphSolver.FLAG_DIRTY_PLAYER;
+                flags[i] = f;
+            }
+        }
+
+        boolean hasPlanes = this.frustum != null;
+        double pcx = 0, pcy = 0, pcz = 0;
+        if (hasPlanes) {
+            FrustumPlanes.extract(this.frustum.getMatrix(), pool.planes);
+            pcx = this.frustum.getCamX();
+            pcy = this.frustum.getCamY();
+            pcz = this.frustum.getCamZ();
+        }
+        boolean fogActive = this.effectiveLimitSq != Double.MAX_VALUE && this.cameraPos != null;
+        double fx = this.cameraPos != null ? this.cameraPos.x : 0.0;
+        double fy = this.cameraPos != null ? this.cameraPos.y : 0.0;
+        double fz = this.cameraPos != null ? this.cameraPos.z : 0.0;
+
+        SectionGraphSolver.Snapshot snapshot = new SectionGraphSolver.Snapshot(
+                n, start.gridIndex, pool.xs, pool.ys, pool.zs, pool.adj, vis, flags,
+                directional, CullFlags.DIRECTION_LIMIT, CullFlags.UNKNOWN_OPEN,
+                fogActive, this.effectiveLimitSq, fx, fy, fz,
+                hasPlanes, pool.planes, pcx, pcy, pcz, ++this.requestGeneration);
+        pool.last = snapshot;
+        this.worker.submit(snapshot);
+        return true;
+    }
+
+    private static int idx(RenderSection s) {
+        return s == null ? -1 : s.gridIndex;
+    }
+
+    /** [DELTA] CULLING 2.0 F2: una vez por frame del render thread: aplica grafo y reintenta. (o_-) */
+    public void frameTick() {
+        if (this.worker != null) {
+            SectionGraphSolver.Result result = this.worker.poll();
+            if (result != null) {
+                long t = CullProbe.t();
+                this.applyAsyncResult(result);
+                CullProbe.suma(CullProbe.APLICA, t);
+                CullProbe.suma(CullProbe.GRAFO, t);
+            }
+        }
+        long tProg = CullProbe.t();
+        this.retryPendingRebuilds();
+        CullProbe.suma(CullProbe.PROG, tProg);
+    }
+
+    private void applyAsyncResult(SectionGraphSolver.Result result) {
+        if (result.generation <= this.lastAppliedGeneration) {
+            return;
+        }
+        this.lastAppliedGeneration = result.generation;
+
+        this.chunkAreaQueue.clear();
+        this.chunkAreaManager.resetQueues();
+        this.sectionQueue.clear();
+        this.blockEntitiesSections.clear();
+        this.rebuildQueue.clear();
+
+        this.lastFrame++;
+        RenderSection[] sections = this.sectionGrid.sections;
+        long tLoops = CullProbe.t();
+        // [DELTA] LUMINA PERF (2026-12-21): recorrido por los VISITADOS en orden BFS (ver
+        // `Result.order`), no barrido de las 10.584 banderas. Una `ensureCapacity` fuera del bucle.
+        // `lastFrame` va al espejo plano (`SectionGrid.graphFrame`): escribir el campo de ~3.500
+        // objetos dispersos costaba 0,06 ms de fallos de cache. (o_-)
+        int[] order = result.order;
+        int[] frames = this.sectionGrid.graphFrame;
+        this.sectionQueue.ensureCapacity(order.length);
+        long tVisit = CullProbe.t();
+        for (int i = 0; i < order.length; i++) {
+            int idx = order[i];
+            if (idx < sections.length) {
+                RenderSection s = sections[idx];
+                if (s != null) {
+                    if (frames != null) {
+                        frames[idx] = this.lastFrame;
+                    } else {
+                        s.setLastFrame(this.lastFrame);
+                    }
+                    this.sectionQueue.add(s);
+                }
+            }
+        }
+        CullProbe.suma(CullProbe.APLICA_VISIT, tVisit);
+
+        for (int idx : result.visible) {
+            RenderSection s = sections[idx];
+            if (s == null) continue;
+            ChunkArea area = s.getChunkArea();
+            if (area != null) {
+                area.sectionQueue.add(s);
+                this.chunkAreaQueue.add(area);
+            }
+            CullProbe.grafoVisible();
+        }
+        this.nonEmptyChunks = result.nonEmpty;
+
+        for (int idx : result.blockEntities) {
+            RenderSection s = sections[idx];
+            if (s == null) continue;
+            this.blockEntitiesSections.ensureCapacity(1);
+            this.blockEntitiesSections.add(s);
+        }
+        CullProbe.suma(CullProbe.APLICA_LOOPS, tLoops);
+
+        CullProbe.grafoResumen(result.visitadas, result.frustum, result.niebla, result.direccion,
+                result.desconocidas, result.bloqueadas);
+
+        long tProg = CullProbe.t();
+        this.scheduleRebuilds(result.dirty, result.dirtyPlayer);
+        CullProbe.suma(CullProbe.PROG_SCHED, tProg);
+        CullProbe.suma(CullProbe.PROG, tProg);
+        WorldRenderer.bumpGraphVersion();
+        VisibilityState.setGraphFrame(this.lastFrame);
+        VisibilityState.setEffectiveBlocks(this.effectiveLimitSq == Double.MAX_VALUE
+                ? -1.0f : (float) Math.sqrt(this.effectiveLimitSq));
     }
 
     private void retryWithoutDirectionalCulling(Camera camera) {
@@ -134,7 +420,6 @@ public class SectionGraph {
 
             for (int x1 = -renderDistance; x1 <= renderDistance; ++x1) {
                 for (int z1 = -renderDistance; z1 <= renderDistance; ++z1) {
-
                     RenderSection renderSection1 = this.sectionGrid.getSectionAtBlockPos(
                             x + SectionPos.sectionToBlockCoord(x1, 8), y, z + SectionPos.sectionToBlockCoord(z1, 8));
                     if (renderSection1 != null) {
@@ -143,35 +428,22 @@ public class SectionGraph {
                     }
                 }
             }
-
         } else {
             initFirstNode(renderSection, this.lastFrame);
-
             this.sectionQueue.add(renderSection);
         }
-
     }
 
-    private static void initFirstNode(RenderSection renderSection, short frame) {
+    private static void initFirstNode(RenderSection renderSection, int frame) {
         renderSection.mainDir = 7;
         renderSection.sourceDirs = (byte) (1 << 7);
         renderSection.directions = (byte) 0xFF;
         renderSection.setLastFrame(frame);
-        renderSection.visibility |= INIT_VISIBILITY;
+        // [DELTA] CULLING 2.0 F1 (2026-12-20): YA NO se muta `visibility` (el viejo
+        // INIT_VISIBILITY ensuciaba filas 6/7 para siempre). getVisibilityDirs resuelve el nodo
+        // inicial por sourceDirs bit 7. (o_-)
         renderSection.directionChanges = 0;
         renderSection.steps = 0;
-    }
-
-    private static final long INIT_VISIBILITY = computeInitVisibility();
-
-    private static long computeInitVisibility() {
-        long vis = 0;
-        for (int dir = 0; dir < 6; dir++) {
-            vis |= 1L << ((6 << 3) + dir);
-            vis |= 1L << ((7 << 3) + dir);
-        }
-
-        return vis;
     }
 
     private void initUpdate() {
@@ -190,21 +462,26 @@ public class SectionGraph {
     }
 
     private void updateRenderChunks() {
-        int maxDirectionsChanges = Initializer.CONFIG.advCulling - 1;
+        int maxDirectionsChanges = CullFlags.DIRECTION_LIMIT <= 0
+                ? Integer.MAX_VALUE : CullFlags.DIRECTION_LIMIT - 1;
 
         while (this.sectionQueue.hasNext()) {
             RenderSection renderSection = this.sectionQueue.poll();
+            CullProbe.grafoVisitada();
 
             if (notInFrustum(renderSection))
                 continue;
 
-            if (renderSection.directionChanges > maxDirectionsChanges)
+            if (renderSection.directionChanges > maxDirectionsChanges) {
+                CullProbe.grafoDireccion();
                 continue;
+            }
 
             if (!renderSection.isCompletelyEmpty()) {
                 renderSection.getChunkArea().sectionQueue.add(renderSection);
                 this.chunkAreaQueue.add(renderSection.getChunkArea());
                 this.nonEmptyChunks++;
+                CullProbe.grafoVisible();
             }
 
             if (renderSection.containsBlockEntities()) {
@@ -217,67 +494,171 @@ public class SectionGraph {
                 this.rebuildQueue.add(renderSection);
             }
 
+            if (!renderSection.isCompiled()) {
+                if (CullFlags.UNKNOWN_OPEN) {
+                    CullProbe.grafoDesconocida();
+                } else {
+                    CullProbe.grafoBloqueada();
+                }
+            }
             byte dirs = (byte) (renderSection.getVisibilityDirs() & renderSection.getDirections());
 
             visitAdjacentNodes(renderSection, dirs);
         }
     }
 
-    private void scheduleRebuilds() {
-        int maxScheduledRebuilds = AdaptiveChunkUploadBudget.chooseRebuildScheduleBudget(this.rebuildQueue.size());
-        int scheduledRebuilds = 0;
+    // [DELTA] LUMINA PERF (2026-12-21): encola los indices sucios en la cola plana sin tocar los
+    // objetos `RenderSection` (solo el array `dirty` y el boolean[] `pendEnCola`). (o_-)
+    private void encolarDirty(int[] dirty) {
+        if (dirty == null) {
+            return;
+        }
+        final int n = this.pendCola.length;
+        for (int i = 0; i < dirty.length; i++) {
+            int idx = dirty[i];
+            if (idx < 0 || idx >= n || this.pendEnCola[idx]) {
+                continue;
+            }
+            this.pendEnCola[idx] = true;
+            this.pendCola[this.pendTail] = idx;
+            this.pendTail = this.pendTail + 1 == n ? 0 : this.pendTail + 1;
+            this.pendCount++;
+        }
+    }
 
-        // [DELTA] (2026-10-29) Paso 6 (H3): PRIMERO lo que toco el jugador. El sintoma que arregla es
-        // el unico que el jugador nota ("puse un bloque y tarda en verse"): sin esto, una edicion
-        // entrada detras de 200 secciones de carga esperaba su turno. Con techo propio para que
-        // colocar bloques a toda velocidad no se coma el presupuesto del frame. (^-^)
-        if (PLAYER_FIRST) {
-            int playerBudget = Math.min(maxScheduledRebuilds, MAX_PLAYER_REBUILDS_PER_FRAME);
+    private void reencolar(int idx) {
+        if (this.pendEnCola[idx]) {
+            return;
+        }
+        this.pendEnCola[idx] = true;
+        this.pendCola[this.pendTail] = idx;
+        this.pendTail = this.pendTail + 1 == this.pendCola.length ? 0 : this.pendTail + 1;
+        this.pendCount++;
+    }
 
-            for (int i = 0; i < this.rebuildQueue.size() && scheduledRebuilds < playerBudget; i++) {
-                RenderSection section = this.rebuildQueue.get(i);
+    /**
+     * Despacha hasta `budget` rebuilds de la cola plana. Para en seco si el despachador no acepta
+     * (presion de vuelta): la cola se conserva tal cual para el frame siguiente. (o_-)
+     */
+    private int procesarRebuilds(int budget) {
+        if (budget <= 0 || this.taskDispatcher == null || this.pendCount == 0) {
+            return 0;
+        }
+        final int n = this.pendCola.length;
+        final RenderSection[] sections = this.sectionGrid.sections;
+        int hechos = 0;
+        int intentos = 0;
+        int maxIntentos = Math.max(1, Math.min(this.pendCount, budget * 2 + 8));
+        while (this.pendCount > 0 && hechos < budget && intentos < maxIntentos) {
+            if (!this.taskDispatcher.canSchedule()) {
+                break;
+            }
+            int idx = this.pendCola[this.pendHead];
+            this.pendHead = this.pendHead + 1 == n ? 0 : this.pendHead + 1;
+            this.pendCount--;
+            this.pendEnCola[idx] = false;
+            intentos++;
+            RenderSection section = idx < sections.length ? sections[idx] : null;
+            if (section == null || !section.isDirty()) {
+                continue;
+            }
+            if (section.rebuildChunkAsync(this.taskDispatcher, this.renderRegionCache)) {
+                section.setNotDirty();
+                hechos++;
+                CullProbe.rebuildEncolado();
+            } else {
+                reencolar(idx);         // chunk sin datos o rechazo: al final, sin perderse (o_-)
+            }
+        }
+        return hechos;
+    }
 
-                if (!section.isDirty() || !section.isDirtyFromPlayer())
+    /** [DELTA] CULLING 2.0 F2: aplica una lista de sucios (async: indices del solver). (o_-) */
+    private void scheduleRebuilds(int[] dirty, int[] dirtyPlayer) {
+        if (this.taskDispatcher == null) {
+            return;
+        }
+        int hechos = 0;
+        if (PLAYER_FIRST && dirtyPlayer != null && dirtyPlayer.length > 0) {
+            RenderSection[] sections = this.sectionGrid.sections;
+            for (int i = 0; i < dirtyPlayer.length && hechos < MAX_PLAYER_REBUILDS_PER_FRAME; i++) {
+                int idx = dirtyPlayer[i];
+                if (idx < 0 || idx >= sections.length) {
                     continue;
-
+                }
+                RenderSection section = sections[idx];
+                if (section == null || !section.isDirty() || !section.isDirtyFromPlayer()) {
+                    continue;
+                }
+                if (!this.taskDispatcher.canSchedule()) {
+                    break;
+                }
                 if (section.rebuildChunkAsync(this.taskDispatcher, this.renderRegionCache)) {
                     section.setNotDirty();
-                    scheduledRebuilds++;
+                    hechos++;
+                    CullProbe.rebuildEncolado();
                 }
             }
         }
+        this.encolarDirty(dirty);
+        CullProbe.colas(dirty == null ? 0 : dirty.length, this.pendCount);
+        int budget = AdaptiveChunkUploadBudget.chooseRebuildScheduleBudget(this.pendCount);
+        this.procesarRebuilds(Math.max(0, budget - hechos));
+    }
 
-        for (int i = 0; i < this.rebuildQueue.size() && scheduledRebuilds < maxScheduledRebuilds; i++) {
-            RenderSection section = this.rebuildQueue.get(i);
-
-            if (!section.isDirty())
+    /** [DELTA] LUMINA PERF (2026-12-21): camino sincrono (BFS viejo) -> misma cola plana. (o_-) */
+    private void scheduleRebuilds() {
+        if (this.taskDispatcher == null) {
+            return;
+        }
+        for (int i = 0; i < this.rebuildQueue.size(); i++) {
+            RenderSection s = this.rebuildQueue.get(i);
+            if (s == null || !s.isDirty()) {
                 continue;
-
-            if (section.rebuildChunkAsync(this.taskDispatcher, this.renderRegionCache)) {
-                section.setNotDirty();
-                scheduledRebuilds++;
+            }
+            int idx = s.gridIndex;
+            if (idx >= 0 && idx < this.pendCola.length && !this.pendEnCola[idx]) {
+                this.pendEnCola[idx] = true;
+                this.pendCola[this.pendTail] = idx;
+                this.pendTail = this.pendTail + 1 == this.pendCola.length ? 0 : this.pendTail + 1;
+                this.pendCount++;
             }
         }
-
-        if (scheduledRebuilds < this.rebuildQueue.size()) {
-            WorldRenderer.getInstance().scheduleGraphUpdate();
-        }
-
+        CullProbe.colas(this.rebuildQueue.size(), this.pendCount);
         this.rebuildQueue.clear();
+        int budget = AdaptiveChunkUploadBudget.chooseRebuildScheduleBudget(this.pendCount);
+        this.procesarRebuilds(budget);
+    }
+
+    /** [DELTA] CULLING 2.0 F2: reintenta los rebuilds pendientes con el presupuesto del frame. (o_-) */
+    private void retryPendingRebuilds() {
+        if (this.pendCount == 0 || this.taskDispatcher == null) {
+            return;
+        }
+        if (!this.taskDispatcher.canSchedule()) {
+            return;         // presion de vuelta: O(1), la cola espera al siguiente frame (o_-)
+        }
+        int budget = AdaptiveChunkUploadBudget.chooseRebuildScheduleBudget(this.pendCount);
+        this.procesarRebuilds(budget);
     }
 
     private boolean notInFrustum(RenderSection renderSection) {
-        // [DELTA] (2026-10-29) H5-b: tope por niebla ANTES del frustum (es mas barato y descarta
-        // justo lo que la niebla ya tapa). (o_o)
-        if (this.beyondFog(renderSection))
+        if (this.beyondFog(renderSection)) {
+            CullProbe.grafoNiebla();
             return true;
+        }
 
         byte frustumRes = renderSection.getChunkArea().inFrustum(renderSection.frustumIndex);
         if (frustumRes > FrustumIntersection.INTERSECT) {
+            CullProbe.grafoFrustum();
             return true;
         } else if (frustumRes == FrustumIntersection.INTERSECT) {
-            return !frustum.testFrustum(renderSection.xOffset, renderSection.yOffset, renderSection.zOffset,
+            boolean fuera = !frustum.testFrustum(renderSection.xOffset, renderSection.yOffset, renderSection.zOffset,
                     renderSection.xOffset + 16, renderSection.yOffset + 16, renderSection.zOffset + 16);
+            if (fuera) {
+                CullProbe.grafoFrustum();
+            }
+            return fuera;
         }
         return false;
     }
@@ -309,7 +690,7 @@ public class SectionGraph {
     }
 
     private void checkToAdd(RenderSection renderSection, RenderSection relativeSection, byte dir, byte opposite, byte dirs) {
-        if ((dirs & (1 << dir)) != 0) {
+        if (relativeSection != null && (dirs & (1 << dir)) != 0) {
             addNode(renderSection, relativeSection, dir, opposite);
         }
     }
@@ -317,6 +698,7 @@ public class SectionGraph {
     private void updateRenderChunksSpectator() {
         while (this.sectionQueue.hasNext()) {
             RenderSection renderSection = this.sectionQueue.poll();
+            CullProbe.grafoVisitada();
 
             if (notInFrustum(renderSection))
                 continue;
@@ -325,6 +707,7 @@ public class SectionGraph {
                 renderSection.getChunkArea().sectionQueue.add(renderSection);
                 this.chunkAreaQueue.add(renderSection.getChunkArea());
                 this.nonEmptyChunks++;
+                CullProbe.grafoVisible();
             }
 
             if (renderSection.isDirty()) {
@@ -366,9 +749,7 @@ public class SectionGraph {
     }
 
     /**
-     * [DELTA] (2026-10-29) H5-b: distancia efectiva = min(vista, lo que la niebla deja ver). Se
-     * recalcula una vez por frame y solo muerde cuando la niebla es CORTA (nether, agua, tormenta);
-     * en el overworld despejado el fin de niebla esta por encima de la vista y no cambia nada. (⌒‿⌒)
+     * [DELTA] (2026-10-29) H5-b: distancia efectiva = min(vista, lo que la niebla deja ver).
      */
     private void updateEffectiveDistance(net.minecraft.world.phys.Vec3 cameraPos) {
         int renderDistance = WorldRenderer.getInstance().getRenderDistance();
@@ -414,8 +795,8 @@ public class SectionGraph {
         return this.blockEntitiesSections;
     }
 
-    public short getLastFrame() {
-        return lastFrame;
+    public int getLastFrame() {
+        return this.lastFrame;
     }
 
     public String getStatistics() {
@@ -442,13 +823,13 @@ public class SectionGraph {
         int renderDistance = WorldRenderer.getInstance().getRenderDistance();
         String tasksStats = (this.taskDispatcher != null) ? this.taskDispatcher.getStats() : "N/A";
 
-        stats.add("§7Rendered:§r §a" + this.nonEmptyChunks + "§r §7(Queue: §e" + queuedSections + "§7 / Total: §f" + totalGridSections + "§7)");
-        stats.add("§7Distance:§r §a" + renderDistance + " chunks§r | §7Tasks:§r §f" + tasksStats);
+        stats.add("\u00a77Rendered:\u00a7r \u00a7a" + this.nonEmptyChunks + "\u00a7r \u00a77(Queue: \u00a7e" + queuedSections + "\u00a77 / Total: \u00a7f" + totalGridSections + "\u00a77)");
+        stats.add("\u00a77Distance:\u00a7r \u00a7a" + renderDistance + " chunks\u00a7r | \u00a77Tasks:\u00a7r \u00a7f" + tasksStats);
 
         if (Initializer.CONFIG.lodDepthSnapshot) {
             int tested = DepthOcclusion.getTestedCount();
             int culled = DepthOcclusion.getCulledCount();
-            stats.add("§7Occlusion:§r §c" + culled + "§7/§f" + tested + " §7culled");
+            stats.add("\u00a77Occlusion:\u00a7r \u00a7c" + culled + "\u00a77/\u00a7f" + tested + " \u00a77culled");
         }
 
         return stats;
@@ -458,4 +839,3 @@ public class SectionGraph {
         return this.frustum;
     }
 }
-

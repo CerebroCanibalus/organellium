@@ -93,6 +93,7 @@ public class SmoothLightPipeline implements LightPipeline {
         }
 
         this.applySidedBrightness(out, lightFaceO, shade);
+
     }
 
     /**

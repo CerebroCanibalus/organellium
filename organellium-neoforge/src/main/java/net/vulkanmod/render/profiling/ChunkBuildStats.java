@@ -283,6 +283,13 @@ public final class ChunkBuildStats {
                     (total / (double) builds) / 1_000_000.0d));
         }
 
+        // [DELTA] FASE A TAMIZ (2026-12-24): sonda del mesher greedy de secciones (OFF por defecto;
+        // solo sale si hubo fusion en la ventana). (o_-)
+        String greedy = net.vulkanmod.render.chunk.build.GreedySeccion.consumirResumen();
+        if (greedy != null) {
+            Initializer.LOGGER.info("[greedy] " + greedy);
+        }
+
         if (passes > 0) {
             Initializer.LOGGER.info(String.format(
                     "[sort] pasadas=%d aceptadas=%d inspeccionadas=%d por_pasada=%.1f",
@@ -373,6 +380,12 @@ public final class ChunkBuildStats {
             Initializer.LOGGER.info(String.format(
                     "[arena] realloc=%d copiado_mb=%.2f peor_mb=%.2f",
                     reallocations, reallocBytes / 1_048_576.0d, AreaBuffer.peakReallocBytes() / 1_048_576.0d));
+        }
+
+        // [DELTA] TAMIZ T3 (2026-12-25): la arena dispersa no copia; su sonda va en la misma linea. (o_-)
+        String sparse = net.vulkanmod.vulkan.memory.SparseBuffer.consumirResumen();
+        if (sparse != null) {
+            Initializer.LOGGER.info("[arena] " + sparse);
         }
     }
 

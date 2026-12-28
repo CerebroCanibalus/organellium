@@ -1,0 +1,24 @@
+modLoader="javafml"
+loaderVersion="[1,)"
+license="MIT"
+
+[[mods]]
+modId="vectorsbaseline"
+version="${version}"
+displayName="Vectors Baseline"
+description="NeoForge client launcher for Vectors A/B (runs Vectors mod from run/mods)."
+side="CLIENT"
+
+[[dependencies.vectorsbaseline]]
+modId = "neoforge"
+type = "required"
+versionRange = "[21.1.15,)"
+ordering = "NONE"
+side = "CLIENT"
+
+[[dependencies.vectorsbaseline]]
+modId = "vectors"
+type = "required"
+versionRange = "[1.6.9,)"
+ordering = "AFTER"
+side = "CLIENT"

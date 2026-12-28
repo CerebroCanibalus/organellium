@@ -36,7 +36,12 @@ import net.vulkanmod.render.chunk.build.task.ChunkTask;
 import net.vulkanmod.render.chunk.graph.SectionGraph;
 import net.vulkanmod.render.vertex.TerrainRenderType;
 import net.vulkanmod.vulkan.Renderer;
+import net.vulkanmod.vulkan.FrameTimer;
 import net.vulkanmod.vulkan.VRenderSystem;
+import net.vulkanmod.vulkan.texture.VTextureSelector;
+import net.vulkanmod.vulkan.texture.VulkanImage;
+import team.visceral.organellium.render.chunk.TableDraw;
+import team.visceral.organellium.render.sonda.FasesFrame;
 import org.lwjgl.vulkan.VkCommandBuffer;
 import net.vulkanmod.vulkan.device.DeviceManager;
 import net.vulkanmod.vulkan.memory.Buffer;
@@ -95,6 +100,8 @@ public class WorldRenderer {
 
     private SectionGraph sectionGraph;
     private boolean graphNeedsUpdate;
+    private float lastFogEnd = Float.NaN; // [DELTA] CULLING 2.0 F1: cambio de niebla fuerza update. (o_-)
+    private long lastShadowListNanos; // [DELTA] CULLING 2.0 F4: throttle del barrido de sombras. (o_-)
 
     private final Set<BlockEntity> globalBlockEntities = Sets.newHashSet();
 
@@ -193,7 +200,18 @@ public class WorldRenderer {
     }
 
     public void setupRenderer(Camera camera, Frustum frustum, boolean isCapturedFrustum, boolean spectator) {
+        net.vulkanmod.render.culling.CullFlags.logEffective();
+        if (this.sectionGraph != null) {
+            this.sectionGraph.frameTick();
+        }
         this.cameraPos = camera.getPosition();
+        // [DELTA] CULLING 2.0 F1 (2026-12-20): la niebla puede cambiar con la camara QUIETA
+        // (clima, agua, dimension). Antes la distancia efectiva se quedaba vieja (T8). (o_-)
+        float fogAhora = RenderSystem.getShaderFogEnd();
+        if (Float.compare(fogAhora, this.lastFogEnd) != 0) {
+            this.lastFogEnd = fogAhora;
+            this.graphNeedsUpdate = true;
+        }
         if (this.minecraft.options.getEffectiveRenderDistance() != this.renderDistance) {
             this.allChanged();
         }
@@ -246,6 +264,31 @@ public class WorldRenderer {
             }
         }
 
+        // [DELTA] CULLING 2.0 F0/F6 (2026-12-20): una vez por frame se publica el contrato de
+        // visibilidad (camara, vista, niebla, planos, modo conservador) y se cierra la ventana de
+        // la sonda [cull]. (o_-)
+        boolean shaderpack = false;
+        boolean post = false;
+        boolean escalada = false;
+        try {
+            shaderpack = net.vulkanmod.render.sodium.SodiumShaderBridge.isActive();
+            post = net.vulkanmod.vulkan.pass.DefaultMainPass.postShaderActive();
+            escalada = post && "radiance".equals(Initializer.CONFIG.selectedShader);
+        } catch (Throwable ignored) {
+            // sin fabrica de shaders todavia: camino gpu. (o_-)
+        }
+        boolean conservador = net.vulkanmod.render.culling.CullFlags.conservadorPorShader(
+                shaderpack, post, escalada);
+        String motivo = conservador ? (shaderpack ? "shaderpack" : "radiance/escala") : "";
+        VFrustum vivo = frustum instanceof net.vulkanmod.interfaces.FrustumMixed mixed
+                ? mixed.customFrustum() : null;
+        net.vulkanmod.render.culling.VisibilityState.beginFrame(
+                cameraPos.x(), cameraPos.y(), cameraPos.z(), this.renderDistance,
+                RenderSystem.getShaderFogEnd(), vivo, conservador, motivo);
+        net.vulkanmod.render.culling.CullProbe.contexto(conservador ? "conservador" : "gpu",
+                this.renderDistance, 0);
+        net.vulkanmod.render.culling.CullProbe.frame();
+
         this.indirectBuffers[Renderer.getCurrentFrame()].reset();
 
         this.minecraft.getProfiler().pop();
@@ -295,9 +338,17 @@ public class WorldRenderer {
             bumpGeometryVersion();
 
             this.taskDispatcher.clearBatchQueue();
+            // [DELTA] TAMIZ T5-MESHER-GPU (2026-12-25): al cambiar de mundo se tiran los jobs de
+            // cubos encolados/en vuelo (sus secciones ya no existen). (o_-)
+            team.visceral.organellium.render.tamiz.MesherGpu.limpiar();
             synchronized (this.globalBlockEntities) {
                 this.globalBlockEntities.clear();
             }
+            if (this.sectionGraph != null) {
+                this.sectionGraph.shutdown(); // [DELTA] CULLING 2.0 F2: suelta el worker. (o_-)
+            }
+            net.vulkanmod.render.culling.VisibilityState.reset();
+            net.vulkanmod.render.culling.FrameDepth.reset();
 
             this.sectionGrid = new SectionGrid(this.level, this.renderDistance);
             this.sectionGraph = new SectionGraph(this.level, this.sectionGrid, this.taskDispatcher);
@@ -327,6 +378,15 @@ public class WorldRenderer {
         if (level != null)
             this.allChanged();
         else {
+            // [DELTA] CULLING 2.0 F2 (2026-12-20): suelta el worker y el contrato de visibilidad. (o_-)
+            if (this.sectionGraph != null) {
+                this.sectionGraph.shutdown();
+            }
+            net.vulkanmod.render.culling.VisibilityState.reset();
+            net.vulkanmod.render.culling.FrameDepth.reset();
+            // [DELTA] VITRINA CACHE (2026-12-19): al salir del mundo se sueltan los VertexBuffer
+            // persistentes del cache de cofres. (o_-)
+            team.visceral.organellium.render.be.VitrinaAlmacen.limpiar();
             if (this.sectionGrid != null) {
                 this.sectionGrid.releaseAllBuffers();
                 this.sectionGrid = null;
@@ -350,12 +410,218 @@ public class WorldRenderer {
         this.onAllChangedCallbacks.clear();
     }
 
+    // [DELTA] LUMINA PERF (2026-12-21): el lote de tabla se graba entero desde
+    // `renderLoteTabla` (WorldRenderer); si falla se cae al camino CPU de abajo sin dibujos a
+    // medias. (o_-)
+    private boolean renderLoteTabla(Renderer renderer, RenderPipeline pipeline, TerrainRenderType terrainRenderType,
+                                    double camX, double camY, double camZ, long fadeNowParam, boolean fadeSplit,
+                                    VulkanImage normalAtlas, boolean marcaOpaco) {
+        VkCommandBuffer cb = Renderer.getCommandBuffer();
+        long tableStart = net.vulkanmod.render.profiling.DrawStats.beginTable();
+        final long tTabla = FasesFrame.tDet();
+
+        final net.vulkanmod.render.chunk.ChunkAreaManager areas = this.sectionGrid.getChunkAreaManager();
+        TableDraw.iniciarLote(cb, areas.size, areas.getChunkArea(0).sectionTable().slots(),
+                this.sectionGrid.sections.length);
+
+        // Fase 1: reservar huecos (sube las tablas sucias y pone contadores a cero). Sin comandos.
+        for (Iterator<ChunkArea> iterator = this.sectionGraph.getChunkAreaQueue().iterator(false); iterator.hasNext(); ) {
+            ChunkArea chunkArea = iterator.next();
+            DrawBuffers drawBuffers = chunkArea.drawBuffers;
+
+            if (drawBuffers.getAreaBuffer(terrainRenderType) == null || chunkArea.sectionQueue.size() <= 0) {
+                continue;
+            }
+
+            // [DELTA] LUMINA PERF (2026-12-21): el bitmap de visibilidad de esta area sale de su
+            // cola visible del grafo; el kernel lo usa para no dibujar lo que la CPU ya descarto. (o_-)
+            int visibles = TableDraw.marcarVisibles(chunkArea);
+
+            if (visibles <= 0) {
+                chunkArea.fadePending = false;
+                continue;
+            }
+
+            // [DELTA] LUMINA PERF (2026-12-21): UN item por area: el kernel reparte el pase
+            // principal y el de fade en un solo dispatch (listas contiguas y dos contadores). (o_-)
+            if (TableDraw.reservar(chunkArea, terrainRenderType, fadeNowParam, visibles) < 0) {
+                FasesFrame.sumaDet(FasesFrame.D_TABLA, tTabla);
+                net.vulkanmod.render.profiling.DrawStats.endTable(tableStart, false);
+                return false;
+            }
+
+            FasesFrame.cuentaDet(FasesFrame.C_TABLAS);
+            FasesFrame.cuentaDet(FasesFrame.C_AREAS);
+            chunkArea.fadePending = fadeSplit && chunkArea.tieneFade(fadeNowParam);
+        }
+
+        // Fase 2: UNA barrera host->compute, todos los dispatches y UNA barrera compute->indirect.
+        if (!TableDraw.despacharLote(cb)) {
+            FasesFrame.sumaDet(FasesFrame.D_TABLA, tTabla);
+            net.vulkanmod.render.profiling.DrawStats.endTable(tableStart, false);
+            return false;
+        }
+
+        FasesFrame.sumaDet(FasesFrame.D_TABLA, tTabla);
+
+        if (marcaOpaco) {
+            marcaTiempoGpu(FrameTimer.M_TERRENO_COMPUTE_FIN);
+        }
+
+        // [DELTA] TAMIZ T3 (2026-12-21): Fase 3 = UN draw para TODO el pase principal. El vertex
+        // buffer es compartido por tipo y la camara modulo 4096 va en un solo push: se ata una vez
+        // y el draw indirecto recorre la lista global que acaba de emitir el kernel. (o_-)
+        if (TableDraw.loteTotalVisible() > 0) {
+            final long tBind = FasesFrame.tDet();
+
+            if (DrawBuffers.bindSharedVertex(cb, pipeline, terrainRenderType, camX, camY, camZ)) {
+                renderer.uploadAndBindUBOs(pipeline);
+                FasesFrame.sumaDet(FasesFrame.D_BIND, tBind);
+                final long tDraw = FasesFrame.tDet();
+                TableDraw.dibujar(cb);
+                FasesFrame.sumaDet(FasesFrame.D_TABLA, tDraw);
+            } else {
+                FasesFrame.sumaDet(FasesFrame.D_BIND, tBind);
+            }
+        }
+
+        if (marcaOpaco) {
+            marcaTiempoGpu(FrameTimer.M_TERRENO_MAIN_FIN);
+        }
+
+        // Fase 4: pase de fade (UN draw; pipeline de fade, alfa en el byte alto).
+        if (fadeSplit && TableDraw.loteHayFade()) {
+            final long tFade = FasesFrame.tDet();
+            RenderPipeline fadePipeline = pipelineManager.getPipeline(pipelineManager.ROLE_TERRAIN_FADE, terrainRenderType);
+            renderer.bindGraphicsPipeline(fadePipeline);
+            VTextureSelector.bindShaderTextures(fadePipeline);
+
+            if (normalAtlas != null) {
+                VTextureSelector.bindTexture(4, normalAtlas);
+            }
+
+            if (TableDraw.loteTotalVisible() > 0
+                    && DrawBuffers.bindSharedVertex(cb, fadePipeline, terrainRenderType, camX, camY, camZ)) {
+                renderer.uploadAndBindUBOs(fadePipeline);
+                final long tDraw = FasesFrame.tDet();
+                TableDraw.dibujarFade(cb);
+                FasesFrame.sumaDet(FasesFrame.D_TABLA, tDraw);
+            }
+
+            FasesFrame.sumaDet(FasesFrame.D_FADE, tFade);
+        }
+
+        net.vulkanmod.render.profiling.DrawStats.endTable(tableStart, true);
+        return true;
+    }
+
+    /** [DELTA] TAMIZ TRANSLUCIDO (2026-12-25): lista reutilizada con el orden de dibujo del translucido. (o_-) */
+    private final ArrayList<RenderSection> translucentScratch = new ArrayList<>(1024);
+
+    /**
+     * [DELTA] TAMIZ TRANSLUCIDO (2026-12-25): dibuja TODA la capa TRANSLUCENT con UN dispatch de
+     * emision ordenada + UN `vkCmdDrawIndexedIndirect`, sin construir listas indirectas ni binds ni
+     * draws por area en CPU. La lista de visibles se escribe en el MISMO orden en que la recorria
+     * la CPU (areas y secciones en orden inverso de sus colas), y el kernel copia los registros de
+     * la tabla a comandos en ese orden (las entradas sin geometria llevan indexCount=0). (o_-)
+     */
+    private boolean renderLoteTablaTranslucido(Renderer renderer, RenderPipeline pipeline,
+                                               TerrainRenderType terrainRenderType, double camX,
+                                               double camY, double camZ) {
+        final net.vulkanmod.render.chunk.ChunkAreaManager areas = this.sectionGrid.getChunkAreaManager();
+
+        if (areas == null || areas.size == 0) {
+            return false;
+        }
+
+        VkCommandBuffer cb = Renderer.getCommandBuffer();
+        TableDraw.iniciarLoteTranslucido(cb, areas.size, areas.getChunkArea(0).sectionTable().slots(),
+                this.sectionGrid.sections.length);
+
+        ArrayList<RenderSection> orden = this.translucentScratch;
+        orden.clear();
+        boolean ok = true;
+
+        for (Iterator<ChunkArea> iterator = this.sectionGraph.getChunkAreaQueue().iterator(true);
+             iterator.hasNext(); ) {
+            ChunkArea area = iterator.next();
+            var queue = area.sectionQueue;
+            int n = queue.size();
+            int cuenta = 0;
+
+            for (int i = n - 1; i >= 0; i--) {
+                RenderSection s = queue.get(i);
+
+                if (s == null || s.tableSlot() < 0) {
+                    continue;
+                }
+
+                if (s.getDrawParameters(terrainRenderType).indexCount() <= 0) {
+                    continue;
+                }
+
+                orden.add(s);
+                cuenta++;
+            }
+
+            if (cuenta > 0 && TableDraw.reservar(area, terrainRenderType, 0L, cuenta) < 0) {
+                ok = false;
+                break;
+            }
+        }
+
+        if (!ok) {
+            return false;
+        }
+
+        if (orden.isEmpty()) {
+            return true;
+        }
+
+        int visibles = TableDraw.marcarVisiblesSecciones(orden);
+
+        if (visibles != orden.size()) {
+            return false;
+        }
+
+        if (!TableDraw.despacharLote(cb)) {
+            return false;
+        }
+
+        if (TableDraw.loteTotalVisible() > 0
+                && DrawBuffers.bindSharedVertex(cb, pipeline, terrainRenderType, camX, camY, camZ)) {
+            renderer.uploadAndBindUBOs(pipeline);
+            TableDraw.dibujarOrdenado(cb);
+
+            if (!this.loggedTranslucentLote) {
+                this.loggedTranslucentLote = true;
+                net.vulkanmod.Initializer.LOGGER.info(
+                        "[tamiz] translucido tabla: primer lote listo visibles={} (emision ordenada en GPU, 1 draw indirecto)",
+                        TableDraw.loteTotalVisible()); // (o_-)
+            }
+        }
+
+        return true; // (^-^)
+    }
+
+    /** [DELTA] TAMIZ TRANSLUCIDO (2026-12-25): traza one-shot del primer lote de translucido. (o_-) */
+    private boolean loggedTranslucentLote;
+
     public void renderSectionLayer(RenderType renderType, double camX, double camY, double camZ, Matrix4f modelView, Matrix4f projection) {
         // [DELTA] (2026-11-14) EL MEDIDOR: el submit del TERRENO en el backend VULKAN. Es el camino que
         // se usa de verdad (el `DefaultChunkRenderer` es el del GL) y por eso sin esto la pieza mas
         // grande caia en `resto`. Un solo `nanoTime` por capa de RenderType; suma en el mismo bucket.
         final long tPerfil = team.visceral.organellium.render.sonda.Perfil.t();
+        final long tCmdCull = net.vulkanmod.render.culling.CullProbe.t();
         TerrainRenderType terrainRenderType = TerrainRenderType.get(renderType);
+        // [DELTA] LUMINA PERF (2026-12-21): split de `terreno` (detalle de `[fases]`, solo con
+        // `organellium.fases.detalle`) y marcas GPU del opaco real (`M_TERRENO_INICIO/FIN`). Las
+        // marcas se escriben SIEMPRE que el nivel se dibuja, como manda `FrameTimer.MARCAS`. (o_-)
+        final boolean marcaOpaco = terrainRenderType == TerrainRenderType.CUTOUT_MIPPED;
+        final long tDet = FasesFrame.tDet();
+        if (marcaOpaco) {
+            marcaTiempoGpu(FrameTimer.M_TERRENO_INICIO);
+        }
         TerrainRenderState.prepareWorldTerrainState();
         renderType.setupRenderState();
 
@@ -392,63 +658,84 @@ public class WorldRenderer {
         if (allowedRenderTypes.contains(terrainRenderType)) {
             terrainRenderType.setCutoutUniform();
 
-            boolean ubosBound = false;
-            for (Iterator<ChunkArea> iterator = this.sectionGraph.getChunkAreaQueue().iterator(isTranslucent); iterator.hasNext(); ) {
-                ChunkArea chunkArea = iterator.next();
-                var queue = chunkArea.sectionQueue;
-                DrawBuffers drawBuffers = chunkArea.drawBuffers;
-
-                if (drawBuffers.getAreaBuffer(terrainRenderType) != null && queue.size() > 0) {
-
-                    // [DELTA] (2026-10-29) F4: si la tabla de esta area va a VRAM, se mantiene al dia
-                    // AQUI, justo antes de construir los comandos. La asignacion es perezosa y va
-                    // detras de la bandera, asi que con la bandera apagada esto es un no-op de una
-                    // comparacion y el camino es el de siempre, byte a byte. (o_o)
-                    if (team.visceral.organellium.render.chunk.TableSsb.ENABLED) {
-                        chunkArea.sectionTableGpu();
-                    }
-
-                    drawBuffers.bindBuffers(Renderer.getCommandBuffer(), pipeline, terrainRenderType, camX, camY, camZ);
-                    if (!ubosBound) {
-                        renderer.uploadAndBindUBOs(pipeline);
-                        ubosBound = true;
-                    }
-
-                    if (indirectDraw)
-                        chunkArea.fadePending = drawBuffers.buildDrawBatchesIndirect(indirectBuffers[currentFrame], queue, terrainRenderType, fadeSplit ? fadeNow : 0L, false);
-                    else
-                        chunkArea.fadePending = drawBuffers.buildDrawBatchesDirect(queue, terrainRenderType, fadeSplit ? fadeNow : 0L, false);
-                }
+            // [DELTA] LUMINA PERF (2026-12-21): LOTE DE TABLA (G1-bis). Si se puede, el pase entero
+            // (opaco + fade) va por el lote: UNA barrera host->compute, todos los dispatches, UNA
+            // barrera compute->indirect y los draws por area. Si no se puede o falla, se cae al
+            // camino de CPU de siempre con la tabla desactivada (no se repite el fallo por area). (o_-)
+            boolean loteHecho = false;
+            if (indirectDraw && TableDraw.puedeLote(terrainRenderType)) {
+                loteHecho = renderLoteTabla(renderer, pipeline, terrainRenderType, camX, camY, camZ,
+                        fadeSplit ? fadeNow : 0L, fadeSplit, normalAtlas, marcaOpaco);
+            } else if (indirectDraw && terrainRenderType == TerrainRenderType.TRANSLUCENT
+                    && TableDraw.TRANSLUCIDO && TableDraw.puedeLoteTranslucido()) {
+                // [DELTA] TAMIZ TRANSLUCIDO (2026-12-25): un dispatch + un draw, orden conservado. (o_-)
+                loteHecho = renderLoteTablaTranslucido(renderer, pipeline, terrainRenderType,
+                        camX, camY, camZ);
             }
 
-            if (fadeSplit) {
-                RenderPipeline fadePipeline = pipelineManager.getPipeline(pipelineManager.ROLE_TERRAIN_FADE, terrainRenderType);
-                renderer.bindGraphicsPipeline(fadePipeline);
-                VTextureSelector.bindShaderTextures(fadePipeline);
-
-                if (normalAtlas != null)
-                    VTextureSelector.bindTexture(4, normalAtlas);
-
-                boolean fadeUbosBound = false;
-
+            if (!loteHecho) {
+                if (marcaOpaco) {
+                    marcaTiempoGpu(FrameTimer.M_TERRENO_COMPUTE_FIN);
+                }
+                boolean ubosBound = false;
                 for (Iterator<ChunkArea> iterator = this.sectionGraph.getChunkAreaQueue().iterator(isTranslucent); iterator.hasNext(); ) {
                     ChunkArea chunkArea = iterator.next();
                     var queue = chunkArea.sectionQueue;
                     DrawBuffers drawBuffers = chunkArea.drawBuffers;
 
-                    if (drawBuffers.getAreaBuffer(terrainRenderType) != null && queue.size() > 0 && chunkArea.fadePending) {
+                    if (drawBuffers.getAreaBuffer(terrainRenderType) != null && queue.size() > 0) {
 
-                        drawBuffers.bindBuffers(Renderer.getCommandBuffer(), fadePipeline, terrainRenderType, camX, camY, camZ);
-                        if (!fadeUbosBound) {
-                            renderer.uploadAndBindUBOs(fadePipeline);
-                            fadeUbosBound = true;
+                        final long tBind = FasesFrame.tDet();
+                        drawBuffers.bindBuffers(Renderer.getCommandBuffer(), pipeline, terrainRenderType, camX, camY, camZ);
+                        if (!ubosBound) {
+                            renderer.uploadAndBindUBOs(pipeline);
+                            ubosBound = true;
                         }
+                        FasesFrame.sumaDet(FasesFrame.D_BIND, tBind);
+                        FasesFrame.cuentaDet(FasesFrame.C_AREAS);
 
                         if (indirectDraw)
-                            drawBuffers.buildDrawBatchesIndirect(indirectBuffers[currentFrame], queue, terrainRenderType, fadeNow, true);
+                            chunkArea.fadePending = drawBuffers.buildDrawBatchesIndirect(indirectBuffers[currentFrame], queue, terrainRenderType, fadeSplit ? fadeNow : 0L, false, true, true);
                         else
-                            drawBuffers.buildDrawBatchesDirect(queue, terrainRenderType, fadeNow, true);
+                            chunkArea.fadePending = drawBuffers.buildDrawBatchesDirect(queue, terrainRenderType, fadeSplit ? fadeNow : 0L, false);
                     }
+                }
+
+                if (marcaOpaco) {
+                    marcaTiempoGpu(FrameTimer.M_TERRENO_MAIN_FIN);
+                }
+
+                if (fadeSplit) {
+                    final long tFade = FasesFrame.tDet();
+                    RenderPipeline fadePipeline = pipelineManager.getPipeline(pipelineManager.ROLE_TERRAIN_FADE, terrainRenderType);
+                    renderer.bindGraphicsPipeline(fadePipeline);
+                    VTextureSelector.bindShaderTextures(fadePipeline);
+
+                    if (normalAtlas != null)
+                        VTextureSelector.bindTexture(4, normalAtlas);
+
+                    boolean fadeUbosBound = false;
+
+                    for (Iterator<ChunkArea> iterator = this.sectionGraph.getChunkAreaQueue().iterator(isTranslucent); iterator.hasNext(); ) {
+                        ChunkArea chunkArea = iterator.next();
+                        var queue = chunkArea.sectionQueue;
+                        DrawBuffers drawBuffers = chunkArea.drawBuffers;
+
+                        if (drawBuffers.getAreaBuffer(terrainRenderType) != null && queue.size() > 0 && chunkArea.fadePending) {
+
+                            drawBuffers.bindBuffers(Renderer.getCommandBuffer(), fadePipeline, terrainRenderType, camX, camY, camZ);
+                            if (!fadeUbosBound) {
+                                renderer.uploadAndBindUBOs(fadePipeline);
+                                fadeUbosBound = true;
+                            }
+
+                            if (indirectDraw)
+                                drawBuffers.buildDrawBatchesIndirect(indirectBuffers[currentFrame], queue, terrainRenderType, fadeNow, true, true, true);
+                            else
+                                drawBuffers.buildDrawBatchesDirect(queue, terrainRenderType, fadeNow, true);
+                        }
+                    }
+                    FasesFrame.sumaDet(FasesFrame.D_FADE, tFade);
                 }
             }
         }
@@ -470,8 +757,37 @@ public class WorldRenderer {
         renderType.clearRenderState();
 
         VRenderSystem.applyMVP(RenderSystem.getModelViewMatrix(), RenderSystem.getProjectionMatrix());
+        // [DELTA] LUMINA PERF (2026-12-21): reparto de `terreno` por tipo de capa (detalle de `[fases]`). (o_-)
+        FasesFrame.cuentaDet(FasesFrame.C_CAPAS);
+        if (!allowedRenderTypes.contains(terrainRenderType)) {
+            FasesFrame.sumaDet(FasesFrame.D_MUERTA, tDet);
+            FasesFrame.cuentaDet(FasesFrame.C_MUERTAS);
+        } else if (terrainRenderType == TerrainRenderType.TRANSLUCENT) {
+            FasesFrame.sumaDet(FasesFrame.D_TRANSLUCIDA, tDet);
+            FasesFrame.cuentaDet(FasesFrame.C_TRANSLUCIDAS);
+        } else {
+            FasesFrame.sumaDet(FasesFrame.D_OPACA, tDet);
+            FasesFrame.cuentaDet(FasesFrame.C_OPACAS);
+        }
+        if (marcaOpaco) {
+            marcaTiempoGpu(FrameTimer.M_TERRENO_FIN);
+        }
         team.visceral.organellium.render.sonda.Perfil.suma(
                 team.visceral.organellium.render.sonda.Perfil.TERRENO, tPerfil);
+        net.vulkanmod.render.culling.CullProbe.suma(net.vulkanmod.render.culling.CullProbe.CMD, tCmdCull);
+    }
+
+    /** [DELTA] LUMINA PERF (2026-12-21): marca de tiempo GPU del frame actual (misma fuente que `FasesGpu`). (o_-) */
+    private static void marcaTiempoGpu(int marca) {
+        FrameTimer ft = FrameTimer.instance();
+        if (ft == null) {
+            return;
+        }
+        VkCommandBuffer cb = Renderer.getCommandBuffer();
+        if (cb == null || !Renderer.isRecording()) {
+            return;
+        }
+        ft.cmdMarca(cb, Renderer.getCurrentFrame(), marca);
     }
 
     public void renderMaterialTerrain(double camX, double camY, double camZ) {
@@ -610,27 +926,253 @@ public class WorldRenderer {
     private final StaticQueue<RenderSection> shadowScratchQueue =
             new StaticQueue<>(4096);
 
+    /** [DELTA] TAMIZ SOMBRAS (2026-12-25): lotes preparados por cascada y tipo (compute fuera del render pass). (o_-) */
+    private final TableDraw.LoteSnap[][] shadowLotes =
+            new TableDraw.LoteSnap[ShadowMap.CASCADES][TerrainRenderType.VALUES.length];
+    /** [DELTA] TAMIZ SOMBRAS TINTE (2026-12-25): lote ordenado del translucido de sombras por cascada. (o_-) */
+    private final TableDraw.LoteSnap[] shadowTintLotes = new TableDraw.LoteSnap[ShadowMap.CASCADES];
+    private final int[] shadowTintFrame = {-1, -1, -1};
+    private boolean loggedShadowTintLote;
+    private boolean loggedShadowTintDraw;
+
+    /**
+     * [DELTA] TAMIZ SOMBRAS (2026-12-25): PREPARA (fuera del render pass) los lotes GPU de sombra
+     * de UNA cascada: baja la lista de secciones candidatas, escribe visibles/metadata, y despacha
+     * el cull compute con la MISMA tabla global de `TableDraw`. El draw se graba luego dentro del
+     * render pass via `TableDraw.dibujarLote`. Si el lote no se puede preparar, el render pass cae
+     * al camino CPU de siempre. (o_-)
+     */
+    public void prepararShadowLotes(VkCommandBuffer commandBuffer, double camX, double camY,
+                                    double camZ, int cascade, float cascadeRadius) {
+        if (this.sectionGrid == null || this.sectionGrid.sections == null
+                || cascade < 0 || cascade >= ShadowMap.CASCADES) {
+            return;
+        }
+
+        for (int t = 0; t < this.shadowLotes[cascade].length; t++) {
+            this.shadowLotes[cascade][t] = null;
+        }
+        this.shadowTintLotes[cascade] = null;
+        this.shadowTintFrame[cascade] = -1;
+
+        if (!TableDraw.ENABLED) {
+            return;
+        }
+
+        final net.vulkanmod.render.chunk.ChunkAreaManager areas = this.sectionGrid.getChunkAreaManager();
+
+        if (areas == null || areas.size == 0) {
+            return;
+        }
+
+        // La lista de sombras se refresca aqui (antes del render pass) con la misma cadencia que
+        // usaba `renderShadowTerrain`; el metodo `renderShadowTerrain` la vuelve a pedir y no
+        // reconstruye si no toca. (o_-)
+        this.asegurarListaSombra(camX, camY, camZ);
+        final java.util.List<RenderSection> cascadeSections = shadowSectionsForCascade(cascade, cascadeRadius);
+
+        if (cascadeSections.isEmpty()) {
+            return;
+        }
+
+        final TerrainRenderType[] types = {
+                TerrainRenderType.SOLID, TerrainRenderType.CUTOUT_MIPPED, TerrainRenderType.CUTOUT };
+
+        for (TerrainRenderType terrainRenderType : types) {
+            if (!TableDraw.SOMBRAS) {
+                break;
+            }
+            if (!TableDraw.puedeLote(terrainRenderType)) {
+                continue;
+            }
+
+            TableDraw.iniciarLoteSombra(commandBuffer, areas.size,
+                    areas.getChunkArea(0).sectionTable().slots(), this.sectionGrid.sections.length);
+
+            int visibles = TableDraw.marcarVisiblesSecciones(cascadeSections);
+
+            if (visibles <= 0) {
+                continue;
+            }
+
+            // Una reserva por area distinta (la lista de candidatas viene ordenada por area.index):
+            // sube la tabla sucia a su slice y escribe la metadata (origen relativo a camara).
+            ChunkArea actual = null;
+            int grupo = 0;
+            boolean ok = true;
+
+            for (int i = 0; i < cascadeSections.size(); i++) {
+                RenderSection s = cascadeSections.get(i);
+                ChunkArea area = s == null ? null : s.getChunkArea();
+
+                if (area != actual) {
+                    if (actual != null && grupo > 0
+                            && TableDraw.reservar(actual, terrainRenderType, 0L, grupo) < 0) {
+                        ok = false;
+                        break;
+                    }
+                    actual = area;
+                    grupo = 0;
+                }
+
+                if (area != null) {
+                    grupo++;
+                }
+            }
+
+            if (ok && actual != null && grupo > 0
+                    && TableDraw.reservar(actual, terrainRenderType, 0L, grupo) < 0) {
+                ok = false;
+            }
+
+            if (!ok || !TableDraw.despacharLote(commandBuffer)) {
+                continue;
+            }
+
+            TableDraw.LoteSnap lote = TableDraw.capturarLote();
+            this.shadowLotes[cascade][terrainRenderType.ordinal()] = lote;
+
+            if (lote != null && !this.loggedShadowLote) {
+                this.loggedShadowLote = true;
+                net.vulkanmod.Initializer.LOGGER.info(
+                        "[tamiz] sombras tabla: primer lote listo cascada={} tipo={} visibles={} (compute fuera del pass, 1 draw indirecto)",
+                        cascade, terrainRenderType, visibles); // (o_-)
+            }
+        }
+
+        // [DELTA] TAMIZ SOMBRAS TINTE (2026-12-25): el translucido de sombras (renderShadowTint)
+        // se prepara tambien aqui, fuera del render pass del tinte, con el kernel de emision
+        // ordenada; el draw se graba dentro via `dibujarOrdenadoLote`. (o_-)
+        this.prepararShadowTintLote(commandBuffer, camX, camY, camZ, cascade, cascadeRadius,
+                cascadeSections, areas);
+    }
+
+    /**
+     * [DELTA] TAMIZ SOMBRAS TINTE (2026-12-25): prepara el lote GPU del translucido de sombras de
+     * UNA cascada (candidatas de `cascadeSections` dentro del radio de la cascada, con geometria
+     * TRANSLUCENT). Mismo kernel ordenado que la capa translucida normal; el blend multiplicativo
+     * de las sombras coloreadas conmuta, asi que el orden por area no cambia el resultado. (o_-)
+     */
+    private void prepararShadowTintLote(VkCommandBuffer commandBuffer, double camX, double camY,
+                                        double camZ, int cascade, float cascadeRadius,
+                                        java.util.List<RenderSection> cascadeSections,
+                                        net.vulkanmod.render.chunk.ChunkAreaManager areas) {
+        if (!TableDraw.TRANSLUCIDO || !TableDraw.puedeLoteTranslucidoSombra()) {
+            return;
+        }
+
+        final TerrainRenderType type = TerrainRenderType.TRANSLUCENT;
+        TableDraw.iniciarLoteTranslucido(commandBuffer, areas.size,
+                areas.getChunkArea(0).sectionTable().slots(), this.sectionGrid.sections.length);
+
+        ArrayList<RenderSection> orden = this.translucentScratch;
+        orden.clear();
+
+        final double cullRangeSq = (cascadeRadius + 16.0) * (cascadeRadius + 16.0);
+        ChunkArea actual = null;
+        int grupo = 0;
+        boolean ok = true;
+
+        for (int i = 0; i < cascadeSections.size(); i++) {
+            RenderSection s = cascadeSections.get(i);
+            ChunkArea area = s == null ? null : s.getChunkArea();
+            boolean valida = false;
+
+            if (s != null && area != null && s.tableSlot() >= 0
+                    && s.getDrawParameters(type).indexCount() > 0) {
+                double dx = (s.xOffset() + 8) - camX;
+                double dz = (s.zOffset() + 8) - camZ;
+                valida = dx * dx + dz * dz <= cullRangeSq;
+            }
+
+            if (area != actual) {
+                if (actual != null && grupo > 0
+                        && TableDraw.reservar(actual, type, 0L, grupo) < 0) {
+                    ok = false;
+                    break;
+                }
+                actual = area;
+                grupo = 0;
+            }
+
+            if (valida) {
+                orden.add(s);
+                grupo++;
+            }
+        }
+
+        if (ok && actual != null && grupo > 0
+                && TableDraw.reservar(actual, type, 0L, grupo) < 0) {
+            ok = false;
+        }
+
+        if (!ok || orden.isEmpty()) {
+            return;
+        }
+
+        int visibles = TableDraw.marcarVisiblesSecciones(orden);
+
+        if (visibles != orden.size() || !TableDraw.despacharLote(commandBuffer)) {
+            return;
+        }
+
+        TableDraw.LoteSnap lote = TableDraw.capturarLote();
+
+        if (lote != null) {
+            this.shadowTintLotes[cascade] = lote;
+            this.shadowTintFrame[cascade] = Renderer.getCurrentFrame();
+
+            if (!this.loggedShadowTintLote) {
+                this.loggedShadowTintLote = true;
+                net.vulkanmod.Initializer.LOGGER.info(
+                        "[tamiz] sombras tinte tabla: primer lote listo cascada={} visibles={} (emision ordenada en GPU, 1 draw indirecto)",
+                        cascade, visibles); // (o_-)
+            }
+        }
+    }
+
+    /** [DELTA] TAMIZ SOMBRAS (2026-12-25): traza one-shot del primer lote de sombra en tabla. (o_-) */
+    private boolean loggedShadowLote;
+
+    /** [DELTA] TAMIZ SOMBRAS (2026-12-25): refresca la lista de secciones de sombra si toca. (o_-) */
+    private void asegurarListaSombra(double camX, double camY, double camZ) {
+        int csx = (int) Math.floor(camX) >> 4;
+        int csy = (int) Math.floor(camY) >> 4;
+        int csz = (int) Math.floor(camZ) >> 4;
+
+        // [DELTA] CULLING 2.0 F4 (2026-12-20): el barrido de la lista de sombras ya no se
+        // rehace en CADA bump de geometryVersion (churn de T4/T10): si solo cambio la geometria,
+        // se refresca como mucho cada 200 ms; si la camara cambio de seccion, inmediato. (o_-)
+        boolean shadowCamMoved = csx != lastShadowSecX || csy != lastShadowSecY || csz != lastShadowSecZ;
+        boolean shadowGeomChanged = this.lastShadowGeometryVersion != geometryVersion;
+        long shadowNow = System.nanoTime();
+        if (shadowCamMoved || (shadowGeomChanged
+                && shadowNow - this.lastShadowListNanos >= 200_000_000L)) {
+            this.lastShadowSecX = csx;
+            this.lastShadowSecY = csy;
+            this.lastShadowSecZ = csz;
+            this.lastShadowGeometryVersion = geometryVersion;
+            this.lastShadowListNanos = shadowNow;
+            rebuildShadowSectionList(camX, camY, camZ);
+            net.vulkanmod.render.culling.CullProbe.sombras(this.shadowSections.size(), 0, true);
+        }
+    }
+
     public void renderShadowTerrain(double camX, double camY, double camZ, int cascade, float cascadeRadius) {
         if (this.sectionGrid == null || this.sectionGrid.sections == null)
             return;
 
         final double cullRangeSq = (cascadeRadius + 16.0) * (cascadeRadius + 16.0);
 
-        int csx = (int) Math.floor(camX) >> 4;
-        int csy = (int) Math.floor(camY) >> 4;
-        int csz = (int) Math.floor(camZ) >> 4;
-
-        if (csx != lastShadowSecX || csy != lastShadowSecY || csz != lastShadowSecZ
-                || this.lastShadowGeometryVersion != geometryVersion) {
-            this.lastShadowSecX = csx;
-            this.lastShadowSecY = csy;
-            this.lastShadowSecZ = csz;
-            this.lastShadowGeometryVersion = geometryVersion;
-            rebuildShadowSectionList(camX, camY, camZ);
-        }
+        this.asegurarListaSombra(camX, camY, camZ);
 
         if (this.shadowSections.isEmpty())
             return;
+        net.vulkanmod.render.culling.CullProbe.sombras(this.shadowSections.size(), 0, false);
+
+        // [DELTA] CULLING 2.0 F4 (2026-12-20): frustum de ESTA cascada (capturedShadowMVP) en
+        // coordenadas relativas a la camara; antes solo recortaba por radio. (o_-)
+        float[] shadowPlanes = shadowCascadePlanes(cascade);
 
         Renderer renderer = Renderer.getInstance();
         IndexBuffer indexBuffer = Renderer.getDrawer().getQuadsIndexBuffer().getIndexBuffer();
@@ -661,6 +1203,20 @@ public class WorldRenderer {
                 VTextureSelector.bindShaderTextures(pipeline);
                 terrainRenderType.setCutoutUniform();
 
+                // [DELTA] TAMIZ SOMBRAS (2026-12-25): el opaco de sombras usa el lote ya preparado
+                // fuera del render pass (compute de cull + tabla global) y graba UN draw indirecto;
+                // si no hay lote, cae al camino CPU de debajo. (o_-)
+                final TableDraw.LoteSnap loteSombra = this.shadowLotes[cascade][terrainRenderType.ordinal()];
+
+                if (loteSombra != null
+                        && DrawBuffers.bindSharedVertex(Renderer.getCommandBuffer(), pipeline,
+                        terrainRenderType, camX, camY, camZ)) {
+                    renderer.uploadAndBindUBOs(pipeline);
+                    TableDraw.dibujarLote(Renderer.getCommandBuffer(), loteSombra);
+                    renderType.clearRenderState();
+                    continue;
+                }
+
                 if (indirectDraw) {
                     ChunkArea curArea = null;
 
@@ -671,6 +1227,12 @@ public class WorldRenderer {
                         double dz = (s.zOffset() + 8) - camZ;
 
                         if (dx * dx + dz * dz > cullRangeSq) continue;
+                        if (shadowPlanes != null && !net.vulkanmod.render.culling.FrustumPlanes.visible(
+                                shadowPlanes,
+                                (float) (s.xOffset() - camX), (float) (s.yOffset() - camY), (float) (s.zOffset() - camZ),
+                                (float) (s.xOffset() + 16 - camX), (float) (s.yOffset() + 16 - camY), (float) (s.zOffset() + 16 - camZ))) {
+                            continue;
+                        }
 
                         ChunkArea area = s.getChunkArea();
 
@@ -691,6 +1253,12 @@ public class WorldRenderer {
                         double dz = (s.zOffset() + 8) - camZ;
 
                         if (dx * dx + dz * dz > cullRangeSq) continue;
+                        if (shadowPlanes != null && !net.vulkanmod.render.culling.FrustumPlanes.visible(
+                                shadowPlanes,
+                                (float) (s.xOffset() - camX), (float) (s.yOffset() - camY), (float) (s.zOffset() - camZ),
+                                (float) (s.xOffset() + 16 - camX), (float) (s.yOffset() + 16 - camY), (float) (s.zOffset() + 16 - camZ))) {
+                            continue;
+                        }
 
                         ChunkArea area = s.getChunkArea();
                         DrawBuffers drawBuffers = area.drawBuffers;
@@ -751,7 +1319,26 @@ public class WorldRenderer {
             IndirectBuffer shadowIndirect = indirectDraw ? this.shadowTintIndirectBuffers[cascade][Renderer.getCurrentFrame()] : null;
             final List<RenderSection> cascadeSections = shadowSectionsForCascade(cascade, radius);
 
-            if (indirectDraw) {
+            // [DELTA] TAMIZ SOMBRAS TINTE (2026-12-25): si el lote GPU de esta cascada se preparo
+            // en este mismo frame (fuera del render pass del tinte), se dibuja con UN indirecto y
+            // se salta el bucle CPU por area. Si no, camino CPU de siempre. (o_-)
+            final TableDraw.LoteSnap loteTinte = this.shadowTintLotes[cascade];
+            final boolean usarTabla = loteTinte != null
+                    && this.shadowTintFrame[cascade] == Renderer.getCurrentFrame()
+                    && DrawBuffers.bindSharedVertex(Renderer.getCommandBuffer(), pipeline, type,
+                    camX, camY, camZ);
+
+            if (usarTabla) {
+                renderer.uploadAndBindUBOs(pipeline);
+                TableDraw.dibujarOrdenadoLote(Renderer.getCommandBuffer(), loteTinte);
+
+                if (!this.loggedShadowTintDraw) {
+                    this.loggedShadowTintDraw = true;
+                    net.vulkanmod.Initializer.LOGGER.info(
+                            "[tamiz] sombras tinte tabla: primer draw por tabla cascada={} comandos={}",
+                            cascade, loteTinte.maxCommands); // (o_-)
+                }
+            } else if (indirectDraw) {
                 shadowIndirect.reset();
                 ChunkArea curArea = null;
 
@@ -988,31 +1575,107 @@ public class WorldRenderer {
     public void renderBlockEntities(PoseStack poseStack, double camX, double camY, double camZ,
                                     Long2ObjectMap<SortedSet<BlockDestructionProgress>> destructionProgress, float gameTime) {
         MultiBufferSource bufferSource = this.renderBuffers.bufferSource();
-        VFrustum frustum = this.sectionGraph.getFrustum();
+        // [DELTA] CULLING 2.0 F4 (2026-12-20): frustum VIVO del frame, no el congelado del ultimo
+        // update del grafo (B2). (o_-)
+        VFrustum frustum = net.vulkanmod.render.culling.VisibilityState.liveFrustum();
+        if (frustum == null) {
+            frustum = this.sectionGraph.getFrustum();
+        }
+        // [DELTA] VITRINA (2026-12-19): la politica de culling de BE (distancia propia, caja real
+        // del renderer y sin duplicar los globales). Ver `team.visceral.organellium.render.be.Vitrina`. (o_-)
+        // [DELTA] CULLING 2.0 F4 (2026-12-20): tope derivado de la vista (suelo 96, techo 512). (o_-)
+        final double distanciaSq = team.visceral.organellium.render.be.Vitrina.distanciaCuadrada();
+        final boolean cajaFina = team.visceral.organellium.render.be.Vitrina.cajaFina();
+        final boolean saltarGlobales = team.visceral.organellium.render.be.Vitrina.saltarGlobales();
+        final net.minecraft.client.renderer.blockentity.BlockEntityRenderDispatcher beDispatcher =
+                this.minecraft.getBlockEntityRenderDispatcher();
+        // [DELTA] VITRINA CACHE (2026-12-19): los cofres cerrados se dibujan desde su malla
+        // persistente (una por seccion); el resto de BE sigue el camino vivo de siempre. (o_-)
+        team.visceral.organellium.render.be.VitrinaAlmacen.iniciarFrame(this.level, camX, camY, camZ,
+                beDispatcher);
+        final boolean cullingActivo = Initializer.CONFIG.blockEntityCulling;
 
         for (RenderSection renderSection : this.sectionGraph.getBlockEntitiesSections()) {
             List<BlockEntity> list = renderSection.getCompiledSection().getBlockEntities();
 
             if (!list.isEmpty()) {
+                team.visceral.organellium.render.be.VitrinaAlmacen.CacheSeccion cacheVitrina =
+                        team.visceral.organellium.render.be.VitrinaAlmacen.preparar(
+                                renderSection, list, this.level, beDispatcher, destructionProgress);
+                boolean cacheVisible = false;
                 for (BlockEntity blockEntity : list) {
+                    if (cacheVitrina != null) {
+                        team.visceral.organellium.render.be.VitrinaAlmacen.Entrada entradaVitrina =
+                                cacheVitrina.entrada(blockEntity);
+                        if (entradaVitrina != null) {
+                            // [DELTA] VITRINA CACHE (2026-12-19): cofre cerrado cacheado; solo se
+                            // evalua visibilidad (y shouldRender del renderer real) y no se emite
+                            // geometria en CPU. (o_-)
+                            if (cacheVitrina.visible(entradaVitrina, cullingActivo, frustum, cajaFina)) {
+                                cacheVisible = true;
+                            }
+                            continue;
+                        }
+                    }
                     BlockPos blockPos = blockEntity.getBlockPos();
                     if (Initializer.CONFIG.blockEntityCulling) {
+                        // [DELTA] VITRINA (2026-12-19): los BE de render off-screen (baliza, portal
+                        // del End...) los dibuja el bucle global de vanilla; aqui se saltan para no
+                        // pintarlos DOS veces. (o_-)
+                        net.minecraft.client.renderer.blockentity.BlockEntityRenderer<BlockEntity> rendererBe = null;
+                        if (saltarGlobales || cajaFina) {
+                            rendererBe = beDispatcher.getRenderer(blockEntity);
+                        }
+                        if (saltarGlobales && (rendererBe == null || rendererBe.shouldRenderOffScreen(blockEntity))) {
+                            continue;
+                        }
+
                         double dx = (double) blockPos.getX() + 0.5 - camX;
                         double dy = (double) blockPos.getY() + 0.5 - camY;
                         double dz = (double) blockPos.getZ() + 0.5 - camZ;
 
-                        if (dx * dx + dy * dy + dz * dz > 9216.0)
+                        // [DELTA] VITRINA (2026-12-19): el tope sale de la perilla (default 96 =
+                        // 9216, el mismo de antes). (o_-)
+                        if (dx * dx + dy * dy + dz * dz > distanciaSq) {
+                            net.vulkanmod.render.culling.CullProbe.blockEntity(false, true, false);
                             continue;
+                        }
+                        // [DELTA] CULLING 2.0 F4 (2026-12-20): Hi-Z del frame como veto adicional
+                        // (solo fresco; desconocido = visible). (o_-)
+                        if (net.vulkanmod.render.culling.CullFlags.BE
+                                && net.vulkanmod.render.culling.VisibilityState.hizFresh(1)
+                                && net.vulkanmod.render.culling.DepthOcclusion.hidden(
+                                        blockPos.getX() - 1.0, blockPos.getY() - 1.0, blockPos.getZ() - 1.0,
+                                        blockPos.getX() + 2.0, blockPos.getY() + 2.0, blockPos.getZ() + 2.0, 1.0)) {
+                            net.vulkanmod.render.culling.CullProbe.blockEntity(false, false, true);
+                            continue;
+                        }
 
                         if (frustum != null) {
-                            float x1 = (float) (blockPos.getX() - 1);
-                            float y1 = (float) (blockPos.getY() - 1);
-                            float z1 = (float) (blockPos.getZ() - 1);
-                            float x2 = (float) (blockPos.getX() + 2);
-                            float y2 = (float) (blockPos.getY() + 2);
-                            float z2 = (float) (blockPos.getZ() + 2);
-                            if (!frustum.testFrustum(x1, y1, z1, x2, y2, z2))
-                                continue;
+                            if (cajaFina) {
+                                // [DELTA] VITRINA (2026-12-19): la caja REAL del renderer (respeta
+                                // getRenderBoundingBox de cada BE y de los mods) en vez del cubo +-1.
+                                // Una caja INFINITA es siempre visible (mismo contrato que Frustum). (o_-)
+                                if (rendererBe == null) {
+                                    continue;
+                                }
+                                net.minecraft.world.phys.AABB caja = rendererBe.getRenderBoundingBox(blockEntity);
+                                if (!caja.isInfinite() && !frustum.isVisible(caja)) {
+                                    net.vulkanmod.render.culling.CullProbe.blockEntity(true, false, false);
+                                    continue;
+                                }
+                            } else {
+                                float x1 = (float) (blockPos.getX() - 1);
+                                float y1 = (float) (blockPos.getY() - 1);
+                                float z1 = (float) (blockPos.getZ() - 1);
+                                float x2 = (float) (blockPos.getX() + 2);
+                                float y2 = (float) (blockPos.getY() + 2);
+                                float z2 = (float) (blockPos.getZ() + 2);
+                                if (!frustum.testFrustum(x1, y1, z1, x2, y2, z2)) {
+                                    net.vulkanmod.render.culling.CullProbe.blockEntity(true, false, false);
+                                    continue;
+                                }
+                            }
                         }
                     }
 
@@ -1041,8 +1704,17 @@ public class WorldRenderer {
                     this.minecraft.getBlockEntityRenderDispatcher().render(blockEntity, gameTime, poseStack, bufferSource1);
                     poseStack.popPose();
                 }
+                if (cacheVisible) {
+                    // [DELTA] VITRINA CACHE (2026-12-19): la seccion se anota una vez y sus lotes
+                    // se dibujan agrupados por RenderType al final del bucle. (o_-)
+                    team.visceral.organellium.render.be.VitrinaAlmacen.anotarVisible(renderSection,
+                            cacheVitrina);
+                }
             }
         }
+        // [DELTA] VITRINA CACHE (2026-12-19): dibuja los lotes cacheados (cero generacion de
+        // vertices; un pipeline por RenderType y una traslacion de ModelView por seccion). (o_-)
+        team.visceral.organellium.render.be.VitrinaAlmacen.dibujar();
     }
 
     private MultiBufferSource.BufferSource shadowBufferSource;
@@ -1060,6 +1732,45 @@ public class WorldRenderer {
         renderShadowBlockEntities(poseStack, camX, camY, camZ, partialTick);
     }
 
+    /** [DELTA] CULLING 2.0 F4: planos Gribb-Hartmann de la cascada de luz (relativos a camara). (o_-) */
+    private static float[] shadowCascadePlanes(int cascade) {
+        // [DELTA] CULLING 2.0 F6 (2026-12-20): fuente PROPIA declarada: las sombras trabajan en el
+        // espacio de LUZ de SU cascada (capturedShadowMVP), no en la profundidad de camara. (o_-)
+        net.vulkanmod.render.culling.FrameDepth.usar("sombras",
+                net.vulkanmod.render.culling.FrameDepth.Fuente.CASCADA_SOMBRA,
+                "casters y terreno de sombra usan capturedShadowMVP (depth de cascada) en espacio de luz, no la camara");
+        if (!net.vulkanmod.render.culling.CullFlags.SHADOWS) {
+            return null;
+        }
+        try {
+            net.vulkanmod.vulkan.util.MappedBuffer mvp =
+                    VRenderSystem.capturedShadowMVP[Math.max(0, Math.min(2, cascade))];
+            float[] m = new float[16];
+            for (int i = 0; i < 16; i++) {
+                m[i] = mvp.getFloat(i * 4);
+            }
+            // [DELTA] CULLING 2.0 F4: sin matriz valida (identidad/NaN/zeros) no se recorta. (o_-)
+            float suma = 0.0f;
+            for (int i = 0; i < 16; i++) {
+                if (Float.isNaN(m[i]) || Float.isInfinite(m[i])) {
+                    return null;
+                }
+                suma += Math.abs(m[i]);
+            }
+            boolean identidad = m[0] == 1.0f && m[5] == 1.0f && m[10] == 1.0f && m[15] == 1.0f
+                    && m[1] == 0.0f && m[2] == 0.0f && m[4] == 0.0f && m[8] == 0.0f
+                    && m[12] == 0.0f && m[13] == 0.0f && m[14] == 0.0f;
+            if (suma <= 1.0e-6f || identidad) {
+                return null;
+            }
+            float[] planes = new float[24];
+            net.vulkanmod.render.culling.FrustumPlanes.extract(m, planes);
+            return planes;
+        } catch (Throwable ignored) {
+            return null;
+        }
+    }
+
     private void renderShadowEntities(PoseStack poseStack, double camX, double camY, double camZ, float partialTick) {
         if (this.level == null) {
             return;
@@ -1070,6 +1781,9 @@ public class WorldRenderer {
 
         final float range = ShadowMap.shadowRange();
         final float rangeSq = range * range;
+        // [DELTA] CULLING 2.0 F4 (2026-12-20): las entidades solo entran a la cascada 0; se
+        // filtran por SU frustum (matriz de luz) y no solo por radio de camara. (o_-)
+        float[] shadowPlanes = shadowCascadePlanes(0);
 
         for (Entity entity : this.level.entitiesForRendering()) {
             if (entity.isInvisible() || entity.isSpectator()) {
@@ -1090,11 +1804,22 @@ public class WorldRenderer {
             if (dy < -80.0 || dy > 80.0)
                 continue;
 
+            if (shadowPlanes != null) {
+                net.minecraft.world.phys.AABB caja = entity.getBoundingBox().inflate(1.0);
+                if (!net.vulkanmod.render.culling.FrustumPlanes.visible(shadowPlanes,
+                        (float) (caja.minX - camX), (float) (caja.minY - camY), (float) (caja.minZ - camZ),
+                        (float) (caja.maxX - camX), (float) (caja.maxY - camY), (float) (caja.maxZ - camZ))) {
+                    net.vulkanmod.render.culling.CullProbe.sombrasFuera();
+                    continue;
+                }
+            }
+
             float yRot = Mth.lerp(partialTick, entity.yRotO, entity.getYRot());
             int packedLight = dispatcher.getPackedLightCoords(entity, partialTick);
 
             try {
                 dispatcher.render(entity, ex - camX, ey - camY, ez - camZ, yRot, partialTick, poseStack, filtered, packedLight);
+                net.vulkanmod.render.culling.CullProbe.sombras(0, 1, false);
             } catch (Throwable ignored) {}
         }
         src.endBatch();
@@ -1106,6 +1831,7 @@ public class WorldRenderer {
 
         final float range = net.vulkanmod.vulkan.pass.ShadowMap.shadowRange();
         final float rangeSq = range * range;
+        float[] shadowPlanes = shadowCascadePlanes(0);
 
         for (RenderSection renderSection : this.sectionGraph.getBlockEntitiesSections()) {
             List<BlockEntity> list = renderSection.getCompiledSection().getBlockEntities();
@@ -1124,11 +1850,19 @@ public class WorldRenderer {
 
                 if (dy < -80.0 || dy > 80.0) continue;
 
+                if (shadowPlanes != null && !net.vulkanmod.render.culling.FrustumPlanes.visible(shadowPlanes,
+                        (float) (blockPos.getX() - 1 - camX), (float) (blockPos.getY() - 1 - camY), (float) (blockPos.getZ() - 1 - camZ),
+                        (float) (blockPos.getX() + 2 - camX), (float) (blockPos.getY() + 2 - camY), (float) (blockPos.getZ() + 2 - camZ))) {
+                    net.vulkanmod.render.culling.CullProbe.sombrasFuera();
+                    continue;
+                }
+
                 poseStack.pushPose();
                 poseStack.translate((double) blockPos.getX() - camX, (double) blockPos.getY() - camY, (double) blockPos.getZ() - camZ);
 
                 try {
                     this.minecraft.getBlockEntityRenderDispatcher().render(blockEntity, partialTick, poseStack, filtered);
+                    net.vulkanmod.render.culling.CullProbe.sombras(0, 1, false);
                 } catch (Throwable ignored) {}
 
                 poseStack.popPose();
@@ -1212,7 +1946,7 @@ public class WorldRenderer {
         return taskDispatcher;
     }
 
-    public short getLastFrame() {
+    public int getLastFrame() {
         return this.sectionGraph.getLastFrame();
     }
 

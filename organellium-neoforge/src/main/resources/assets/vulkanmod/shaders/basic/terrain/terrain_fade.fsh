@@ -143,6 +143,8 @@ layout(location = 5) flat in float fadeAlpha;
 // [DELTA] F-SUN (2026-10-19): la parte de CIELO de la luz. OJO: aqui va en el location 6 (el 5 es
 // `fadeAlpha`) => tiene que coincidir con el `out` del vertex (terrain_fade.vsh).
 layout(location = 6) in vec3 vSkyPart;
+// [DELTA] FASE A TAMIZ (2026-12-24): repeticion de los quads greedy de seccion (ver terrain.fsh). (o_-)
+layout(location = 7) flat in vec2 vTileRepeat;
 // [DELTA] LUMINA 2.0 (2026-11-19, T7): cola lejana como vector de irradiancia + su color.
 
 layout(location = 0) out vec4 fragColor;
@@ -167,6 +169,18 @@ float bayer4x4(vec2 st) {
 
 vec2 tileWrap(vec2 inTile) {
     return fract(inTile) * tileAM.zw + tileAM.xy;
+}
+
+// [DELTA] FASE A TAMIZ (2026-12-24): UV de un quad greedy (identico a terrain.fsh). (o_-)
+vec2 orgUvGreedy(vec2 uv) {
+    if (vTileRepeat.x + vTileRepeat.y <= 2.5) {
+        return uv;
+    }
+    vec2 inTile = (uv - tileAM.xy) / max(tileAM.zw, vec2(1e-6));
+    vec2 t = inTile * vTileRepeat;
+    vec2 w = mix(inTile, t - floor(t), step(1.5, vTileRepeat));
+    // sin clamp extra: en el borde del sprite el uv es EXACTAMENTE el del quad original. (o_-)
+    return tileAM.xy + w * tileAM.zw;
 }
 
 vec3 slopeNormal(vec2 inTile, float traceZ, vec3 viewDir, vec2 dcdx, vec2 dcdy) {
@@ -211,13 +225,15 @@ void main() {
     if (fadeAlpha <= fadeNoise) {
         discard;
     }
+    // [DELTA] FASE A TAMIZ (2026-12-24): UV con repeticion si el quad es greedy. (o_-)
+    vec2 uvG = orgUvGreedy(texCoord0);
 
     // [DELTA] C2-fix (2026-10-19): MODO DEBUG del campo -- ver el comentario largo en terrain.fsh.
     if (u_OrgField.w > 1.5) {
         // [DELTA] 2026-10-19 (noche): el valor del campo YA VINO DEL VERTEX (el camino que
         // aplica la luz) => se pinta tal cual. Antes el fragment volvia a leer el campo por su
         // cuenta y instrumentaba otro camino. Ver el comentario largo en terrain.fsh.
-        if (texture(Sampler0, texCoord0).a < AlphaCutout) {
+        if (texture(Sampler0, uvG).a < AlphaCutout) {
             discard;
         }
         fragColor = vec4(vertexColor.rgb, 1.0);
@@ -225,7 +241,13 @@ void main() {
     }
 
     if (CamilleActive < 0.5) {
-        vec4 texelColor = texture(Sampler0, texCoord0);
+        // [DELTA] FASE A TAMIZ (2026-12-24): fract() en uvG rompe las derivadas implicitas
+        // en cada costura de tile; el gradiente real del muestreo es el del tile x rep.
+        // MEDIDO: textura normal 4,4% px distintos vs textureGrad 0,7%. (o_-)
+        vec4 texelColor = (vTileRepeat.x + vTileRepeat.y <= 2.5)
+                ? texture(Sampler0, uvG)
+                : textureGrad(Sampler0, uvG, dFdx(texCoord0) * vTileRepeat,
+                        dFdy(texCoord0) * vTileRepeat);
         vec4 vanillaColor = texelColor * vertexColor;
         if (vanillaColor.a < AlphaCutout) {
             discard;
@@ -301,8 +323,10 @@ void main() {
     if (dot(geoN, worldPos) > 0.0) {
         geoN = -geoN;
     }
-    vec2 duv1 = dFdx(texCoord0);
-    vec2 duv2 = dFdy(texCoord0);
+    // [DELTA] FASE A TAMIZ (2026-12-24): duv1/duv2 son del tile unico que estira
+    // texCoord0 sobre el quad; el gradiente real por tile lleva la repeticion. (o_-)
+    vec2 duv1 = dFdx(texCoord0) * vTileRepeat;
+    vec2 duv2 = dFdy(texCoord0) * vTileRepeat;
     vec3 dp2perp = cross(dp2, geoN);
     vec3 dp1perp = cross(geoN, dp1);
     vec3 T = dp2perp * duv1.x + dp1perp * duv2.x;
@@ -313,12 +337,16 @@ void main() {
     vec3 eyeDir = normalize(-worldPos);
     vec3 tV = vec3(dot(eyeDir, Tn), dot(eyeDir, Bn), dot(eyeDir, geoN));
 
-    vec2 uv = texCoord0;
+    vec2 uv = uvG;
     float pomDepth = 0.0;
     float traceZ = 1.0;
     bool axisAligned = max(max(abs(geoN.x), abs(geoN.y)), abs(geoN.z)) > 0.95;
     float pomActive = axisAligned ? (1.0 - smoothstep(24.0, 44.0, vertexDistance)) * u_OrgPom : 0.0;
-    float heightStart = texture(Sampler4, texCoord0).a;
+    // [DELTA] FASE A TAMIZ (2026-12-24): mismo motor de gradientes para el mapa de altura. (o_-)
+    float heightStart = (vTileRepeat.x + vTileRepeat.y <= 2.5)
+            ? texture(Sampler4, uvG).a
+            : textureGrad(Sampler4, uvG, dFdx(texCoord0) * vTileRepeat,
+                    dFdy(texCoord0) * vTileRepeat).a;
     float pomStrength = pomActive * (1.0 - pow(heightStart, 32.0));
 
     if (pomStrength > 0.01) {
@@ -331,7 +359,7 @@ void main() {
         vec2 deltaUV = P * layerDepth;
 
         float rayHeight = 1.0;
-        vec2 curTile = (texCoord0 - tileAM.xy) / max(tileAM.zw, vec2(1e-6));
+        vec2 curTile = (uvG - tileAM.xy) / max(tileAM.zw, vec2(1e-6));
         float surfH = textureGrad(Sampler4, tileWrap(curTile), duv1, duv2).a;
         for (int i = 0; i < LAYERS; i++) {
             if (surfH >= rayHeight) break;

@@ -16,6 +16,16 @@ public class StorageBuffer extends Buffer {
         this.createBuffer(size);
     }
 
+    /**
+     * [DELTA] TAMIZ T5-MESHER-GPU (2026-12-25): un storage que tambien se copia por la GPU
+     * (`vkCmdCopyBuffer` exige TRANSFER_SRC/TRANSFER_DST y `vkCmdFillBuffer` exige TRANSFER_DST).
+     * Sin esas banderas las copias son uso invalido del buffer. (x_x)
+     */
+    public StorageBuffer(int size, MemoryType type, int extraUsage) {
+        super(VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | extraUsage, type);
+        this.createBuffer(size);
+    }
+
     public void recordCopyCmd(ByteBuffer byteBuffer) {
         int size = byteBuffer.remaining();
 

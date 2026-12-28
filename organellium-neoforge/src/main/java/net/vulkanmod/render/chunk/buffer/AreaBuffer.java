@@ -47,6 +47,9 @@ public class AreaBuffer {
 
     private Buffer buffer;
 
+    // [DELTA] TAMIZ T3 (2026-12-25): arena de paginas dispersas (null = VkBuffer normal). (o_-)
+    private final SparseBuffer sparseBuffer;
+
     int size, used = 0;
     int segments = 0;
 
@@ -61,12 +64,28 @@ public class AreaBuffer {
      * tambien tiene que llegar a la REALLOCACION, que crea un buffer nuevo (allocateBuffer). (x_x)
      */
     public AreaBuffer(Usage usage, int elementCount, int elementSize, int extraUsage) {
+        this(usage, elementCount, elementSize, extraUsage, 0);
+    }
+
+    /**
+     * [DELTA] TAMIZ ARENA (2026-12-26): `virtualMinMb` fija un minimo de capacidad virtual del
+     * buffer disperso (0 = el tope de siempre). (o_-)
+     */
+    public AreaBuffer(Usage usage, int elementCount, int elementSize, int extraUsage,
+            int virtualMinMb) {
         this.usage = usage.usage;
         this.elementSize = elementSize;
         this.extraUsage = extraUsage;
 
         this.size = elementCount * elementSize;
-        this.buffer = this.allocateBuffer();
+        // [DELTA] TAMIZ T3 (2026-12-25): si el driver y el flag lo permiten, el espacio virtual
+        // es un VkBuffer disperso y crecer sera atar paginas de 1 MB sin copiar. (o_-)
+        final int usageFlags = this.usage == Usage.VERTEX.usage
+                ? org.lwjgl.vulkan.VK10.VK_BUFFER_USAGE_VERTEX_BUFFER_BIT | this.extraUsage
+                : org.lwjgl.vulkan.VK10.VK_BUFFER_USAGE_INDEX_BUFFER_BIT | this.extraUsage;
+        this.sparseBuffer = SparseBuffer.crear(this.size, usageFlags, this.extraUsage,
+                (long) virtualMinMb * 1024L * 1024L);
+        this.buffer = this.sparseBuffer != null ? this.sparseBuffer : this.allocateBuffer();
 
         Segment s = new Segment(0, this.size);
 
@@ -132,6 +151,35 @@ public class AreaBuffer {
         return segment;
     }
 
+    /**
+     * [DELTA] TAMIZ T5-MESHER-GPU (2026-12-25): aparta un segmento del arena SIN subir nada (la
+     * geometria la escribe la GPU y se copia con `vkCmdCopyBuffer` desde el buffer de salida del
+     * mesher). Mismo contrato de free-list/best-fit que `upload`; el llamante fija los campos de
+     * su `DrawParameters`. (o_-)
+     */
+    public Segment reservarSinSubir(int size, DrawBuffers.DrawParameters drawParameters) {
+        if (DEBUG && size % elementSize != 0) {
+            throw new RuntimeException("Unaligned buffer");
+        }
+        Segment segment = findSegment(size);
+        if (segment.size - size > 0) {
+            Segment s1 = new Segment(segment.offset + size, segment.size - size);
+            segments++;
+            if (segment.next != null) {
+                s1.bindNext(segment.next);
+            } else {
+                this.last = s1;
+            }
+            segment.bindNext(s1);
+            segment.size = size;
+        }
+        segment.free = false;
+        this.usedSegments.put(segment.offset, segment);
+        segment.drawParameters = drawParameters;
+        this.used += size;
+        return segment;
+    }
+
     public Segment findSegment(int size) {
         Segment segment = null;
 
@@ -154,6 +202,10 @@ public class AreaBuffer {
 
     public Segment reallocate(int uploadSize) {
         int oldSize = this.size;
+
+        if (this.sparseBuffer != null) {
+            return this.reallocateSparse(uploadSize, oldSize);
+        }
 
         // [DELTA] (2026-10-29) Sonda de C: cada reallocacion COPIA el buffer entero (copyBuffer mas
         // abajo), asi que su coste escala con la CAPACIDAD y no con lo editado. Antes de reescribir
@@ -216,6 +268,49 @@ public class AreaBuffer {
         if (DEBUG)
             checkSegments();
 
+        return last;
+    }
+
+    /**
+     * [DELTA] TAMIZ T3 (2026-12-25): crecer en la arena dispersa = atar paginas nuevas y ampliar el
+     * ultimo segmento libre; NO se crea otro VkBuffer ni se copia nada (`[arena] realloc` = 0). (o_-)
+     */
+    private Segment reallocateSparse(int uploadSize, int oldSize) {
+        int minIncrement;
+        if (this.usage == Usage.INDEX.usage) {
+            minIncrement = Math.min(this.size, 2097152);
+        } else {
+            minIncrement = Math.min(this.size >> 2, 4194304);
+        }
+        minIncrement = Math.max(minIncrement, 65536);
+        minIncrement = Util.align(minIncrement, this.elementSize);
+
+        int increment = Math.max(minIncrement, uploadSize << 1);
+        increment = Math.max(increment, this.size >> 2);
+        increment = Util.align(increment, SparseBuffer.PAGE_BYTES);
+        increment = Util.align(increment, this.elementSize);
+        if (increment < uploadSize) {
+            throw new RuntimeException(String.format("Size increment %d < %d (Upload size)",
+                    increment, uploadSize));
+        }
+        int newSize = oldSize + increment;
+        if (newSize < oldSize) {
+            throw new IllegalStateException("arena sparse: desbordo el tamano logico");
+        }
+        this.sparseBuffer.asegurarBytes(newSize, true);
+        this.size = newSize;
+        if (last.isFree()) {
+            last.size += increment;
+        } else {
+            int offset = last.offset + last.size;
+            Segment segment = new Segment(offset, newSize - offset);
+            segments++;
+            last.bindNext(segment);
+            last = segment;
+        }
+        if (DEBUG) {
+            checkSegments();
+        }
         return last;
     }
 

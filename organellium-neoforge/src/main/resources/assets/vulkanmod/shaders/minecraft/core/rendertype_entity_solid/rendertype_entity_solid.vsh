@@ -31,6 +31,11 @@ layout(binding = 0) uniform UniformBufferObject {
    float u_OrgCuevas;
    float u_OrgGamma;
    float u_OrgOscuridad;
+   // [DELTA] VITRINA (2026-12-20): ORIGEN DE LA SECCION CACHEADA, relativo a la camara (xyz); w = 0.
+   // La malla del cache vive en coordenadas de SECCION y la traslacion va en ModelViewMat; el shader
+   // necesita la posicion relativa a la camara para el campo, la niebla y la luz dinamica. En el
+   // camino vivo vale 0 y `orgPos == Position` bit a bit. std140: offset 144, bloque 160 B. (o_-)
+   vec4 u_OrgEntityOffset;
 };
 
 layout(binding = 3) uniform sampler2D Sampler1;
@@ -57,8 +62,11 @@ layout(location = 5) out vec3 v_FragViewPos;
 
 void main() {
     gl_Position = MVP * vec4(Position, 1.0);
+    // [DELTA] VITRINA (2026-12-20): posicion relativa a la camara para campo, niebla y luz dinamica;
+    // la geometria sigue en `Position` (ModelViewMat ya la traslada). En vivo el offset es 0. (o_-)
+    vec3 orgPos = Position + u_OrgEntityOffset.xyz;
 
-    vertexDistance = fog_distance(Position.xyz, 0);
+    vertexDistance = fog_distance(orgPos, 0);
     vertexColor = minecraft_mix_light(Light0_Direction, Light1_Direction, Normal, Color);
     // [DELTA] (2026-11-14) LA LUZ DE LAS ENTIDADES, POR EL MISMO CAMINO QUE EL TERRENO.
     //
@@ -79,8 +87,8 @@ void main() {
     vec3 orgBlock = max(vec3(0.0), orgFull - orgSky);
     // [DELTA] (2026-11-17) PLENA LUZ (la GUI y lo que se dibuja full-bright): el campo se APAGA
     // aqui; manda el lightmap de vanilla tal cual (ver `orgPlenaLuz`). (o_-)
-    bool orgPlena = orgPlenaLuz(orgFull, orgSky);
-    vec4 orgFld = orgPlena ? vec4(0.0) : orgFieldMaskCerca(Position.xyz);
+    bool orgPlena = orgPlenaLuzEntidad(orgFull, orgSky, UV2);
+    vec4 orgFld = orgPlena ? vec4(0.0) : orgFieldMaskCerca(orgPos);
     // [DELTA] R3 (2026-11-24) LA BANDA DEL DUENO: el MISMO contrato que `terrain.vsh`
     // desde R2. Donde la cobertura manda (`orgPesoDueno(fld.a)`; el corte seco de nivel 7,5 paso a una banda convexa de 3 bloques el 2026-12-01) la entidad entrega NUESTRO campo (color,
     // alcance, oclusion y SU sombra); donde no, la luz de bloque de vanilla TAL CUAL: sin `tono` y sin
@@ -100,7 +108,7 @@ void main() {
     // sombreado ya lo hace `minecraft_mix_light`, y multiplicarlo dos veces fue el bug de "las
     // entidades estan bugeadas de luz"). Y solo puede REDUCIR: el sesgo es 0,55 de ambiente, asi que
     // la cara que no ve la fuente se queda al 10 % y ninguna cara supera el 100 % (G8 intacta).
-    vec3 orgOwn = orgPropio(orgFld.rgb) * orgDifusoEntidad(Position.xyz, Normal);
+    vec3 orgOwn = orgPropio(orgFld.rgb) * orgDifusoEntidad(orgPos, Normal);
     // [DELTA] (2026-11-14) EL FADE va a su propio varying: el alfa de este vec4 vuelve a
     // 1.0 (es el del modelo). Lo usa el fragment para el GATE del sombreado por cara.
     v_OrgFade = orgFld.a;
@@ -134,5 +142,5 @@ void main() {
     }
     overlayColor = texelFetch(Sampler1, UV1, 0);
     texCoord0 = UV0;
-    v_FragViewPos = Position;
+    v_FragViewPos = orgPos;
 }

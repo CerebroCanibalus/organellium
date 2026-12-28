@@ -3,6 +3,7 @@ package net.vulkanmod.config;
 import net.minecraft.client.Minecraft;
 import net.vulkanmod.render.chunk.build.light.LightMode;
 import net.vulkanmod.vulkan.device.DeviceManager;
+import team.visceral.organellium.render.DistanciaVista;
 
 public final class PerformancePresetApplier {
     private PerformancePresetApplier() {
@@ -29,6 +30,9 @@ public final class PerformancePresetApplier {
         if (minecraft != null && minecraft.options != null) {
             var options = minecraft.options;
             options.renderDistance().set(preset.renderDistance);
+            // [DELTA] MERMA (2026-12-23) OPCIONES: el preset manda: olvida el horizonte guardado
+            // (>32) para que no vuelva a forzarse por encima de la vista del preset. (o_-)
+            DistanciaVista.olvidarGuardado();
             options.simulationDistance().set(preset.simulationDistance);
             options.graphicsMode().set(preset.graphicsStatus);
             options.particles().set(preset.particleStatus);

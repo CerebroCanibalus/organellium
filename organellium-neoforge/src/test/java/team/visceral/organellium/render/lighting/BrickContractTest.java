@@ -252,6 +252,14 @@ class BrickContractTest {
                 "src/main/java/team/visceral/organellium/render/lighting/OrganelliumField.java"));
         assertTrue(campo.contains("&& BrickAtlasGpu.activo()"),
                 "`repartirBricks` tiene que estar condicionado a `BrickAtlasGpu.activo()`");
+        // [DELTA] DISECCION (2026-12-20): `activo()` es static final; si vuelve a leer el fichero por
+        // frame son 0,24 ms de CPU medidos (dos Files.readAllLines por frame). (^_^)
+        assertTrue(atlas.contains("private static final boolean ACTIVO"),
+                "`activo()` tiene que salir de una constante leida una vez, no del archivo por frame");
+        int iniActivo = atlas.indexOf("public static boolean activo()");
+        int finActivo = atlas.indexOf("}", iniActivo);
+        assertTrue(iniActivo >= 0 && !atlas.substring(iniActivo, finActivo).contains("OrganelliumFlags.get"),
+                "`activo()` no puede llamar a `OrganelliumFlags` (releeria el archivo cada frame)");
     }
 
     private static int hex(String src, String regex) {

@@ -72,12 +72,24 @@ $ErrorActionPreference = 'Stop'
 # que el arnes se negara a arrancar ("CLIENTE VIVO: PID N") con CERO clientes vivos. Medido tres veces
 # en la misma sesion. Los marcadores del cliente son los de AGENTS: `fml.modFolders` o
 # `organellium.abrun`. (x_x)
+# [DELTA] (2026-12-16, pedido del General) **EL CENSO ES POR DIRECTORIO DE JUEGO, NO GLOBAL.**
+# El banco corre en el WORKTREE (`$Wt`), con su propio `run/` y su propio `build/`: un cliente
+# abierto en el repo principal no comparte mundos, ni log, ni clases con el, y bloquearlo obligaba
+# a cerrar la partida para medir. Ahora solo bloquea un cliente sobre el MISMO directorio (el del
+# worktree); los de fuera se listan como aviso y se dejan VIVOS (jamas se matan).
+$raizBanco = if ([string]::IsNullOrWhiteSpace($Wt)) { '' } else { [System.IO.Path]::GetFullPath($Wt).TrimEnd('\') }
 $vivos = Get-CimInstance Win32_Process -Filter "Name='java.exe'" |
     Where-Object { $_.CommandLine -match 'fml\.modFolders|organellium\.abrun' }
-if ($vivos) {
-    Write-Host "CLIENTE VIVO:" -ForegroundColor Red
-    $vivos | ForEach-Object { Write-Host ("  PID " + $_.ProcessId) }
-    throw 'hay un java de organellium corriendo: cierralo antes de capturar'
+$mios = @(if ($raizBanco) { $vivos | Where-Object { $_.CommandLine -like ('*' + $raizBanco + '*') } } else { $vivos })
+$ajenos = @(if ($raizBanco) { $vivos | Where-Object { $_.CommandLine -notlike ('*' + $raizBanco + '*') } } else { @() })
+if ($ajenos.Count -gt 0) {
+    Write-Host "clientes vivos en OTRO directorio (se dejan):" -ForegroundColor Yellow
+    $ajenos | ForEach-Object { Write-Host ("  PID " + $_.ProcessId) }
+}
+if ($mios.Count -gt 0) {
+    Write-Host "CLIENTE VIVO en el directorio del banco:" -ForegroundColor Red
+    $mios | ForEach-Object { Write-Host ("  PID " + $_.ProcessId) }
+    throw 'hay un java de organellium corriendo sobre el directorio del banco: cierralo antes de capturar'
 }
 
 # 2) EL SHA: el del repo principal si no se pasa. Se ABREVIA (el worktree resuelve el prefijo).

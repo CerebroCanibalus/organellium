@@ -50,6 +50,13 @@ public final class SectionTable {
     public static final int OFF_FLAGS = 20;
     public static final int OFF_LOD = 24;
     public static final int OFF_DIST_SQ = 28;
+    /**
+     * Hueco de metadatos donde el cull de tabla ({@code terrain_cull.csh}) lee el instante de inicio
+     * del fade en milisegundos (uint, word 6 del registro = byte 24). Comparte sitio con {@link #OFF_LOD}
+     * porque el LOD de distancia no esta encendido; el kernel lo lee como uint y los metadatos
+     * sobreviven a {@link #clearGeometry}. (o_-)
+     */
+    public static final int OFF_FADE_MS = OFF_LOD;
     /** Bytes del comando; el resto del registro es metadato del cull y del LOD. (o_o) */
     public static final int COMMAND_BYTES = 20;
 
@@ -199,6 +206,20 @@ public final class SectionTable {
     public void clearFlags(int slot, int type, int value) {
         long address = addressOf(slot, type) + OFF_FLAGS;
         MemoryUtil.memPutInt(address, MemoryUtil.memGetInt(address) & ~value);
+        this.dirty = true;
+    }
+
+    /**
+     * [DELTA] LUMINA PERF (2026-12-21): instante de inicio del fade (ms del reloj, uint). Lo escribe
+     * la CPU al compilar y al arrancar el fade; el kernel calcula el alfa con tiempo, asi que no
+     * hace falta reescribir la tabla cada frame. (o_-)
+     */
+    public int getFadeStartMs(int slot, int type) {
+        return MemoryUtil.memGetInt(addressOf(slot, type) + OFF_FADE_MS);
+    }
+
+    public void setFadeStartMs(int slot, int type, int value) {
+        MemoryUtil.memPutInt(addressOf(slot, type) + OFF_FADE_MS, value);
         this.dirty = true;
     }
 

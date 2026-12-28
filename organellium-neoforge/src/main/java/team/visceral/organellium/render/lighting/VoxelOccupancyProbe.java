@@ -336,7 +336,10 @@ public final class VoxelOccupancyProbe {
         // POR QUE NO SE PISA CON EL BARRIDO: el barrido (4 secciones por frame) sigue siendo la red
         // de seguridad para lo que NO pasa por un evento (explosiones, pistones, fluidos) y ahora
         // DETECTA los cambios de verdad (antes comparaba contra una cache que nunca se invalidaba).
+        // [DELTA] DISECCION (2026-12-20): el reloj abraza la llamada (no lo que va despues). (o_-)
+        long tCambios = MedidorCampo.t();
         OrganelliumField.applyPendingBlockChanges(mc.level);
+        MedidorCampo.suma(MedidorCampo.CAMBIOS, tCambios);
         VoxelOccupancy.setViewer(mc.player.getX(), mc.player.getY(), mc.player.getZ());
         Renderer renderer = Renderer.getInstance();
         if (renderer == null || !Renderer.isRecording()) {

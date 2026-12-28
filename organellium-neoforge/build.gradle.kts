@@ -600,6 +600,28 @@ neoForge {
         providers.systemProperty("organellium.perfil.cadaMs").orNull?.let {
             systemProperty("organellium.perfil.cadaMs", it)
         }
+        // [DELTA] LUMINA PERF (2026-12-21): detalle del pase de terreno (split de `terreno`, F1/G0). (o_-)
+        providers.systemProperty("organellium.fases.detalle").orNull?.let {
+            systemProperty("organellium.fases.detalle", it)
+        }
+            // [DELTA] CULLING 2.0 (2026-12-20): flags del subsistema de visibilidad (L9). (o_-)
+            providers.systemProperty("organellium.cull.log").orNull?.let { systemProperty("organellium.cull.log", it) }
+            providers.systemProperty("organellium.cull.cadaMs").orNull?.let { systemProperty("organellium.cull.cadaMs", it) }
+            providers.systemProperty("organellium.cull.unknownOpen").orNull?.let { systemProperty("organellium.cull.unknownOpen", it) }
+            providers.systemProperty("organellium.cull.directions.limit").orNull?.let { systemProperty("organellium.cull.directions.limit", it) }
+            providers.systemProperty("organellium.cull.graph.async").orNull?.let { systemProperty("organellium.cull.graph.async", it) }
+            providers.systemProperty("organellium.cull.graph.threads").orNull?.let { systemProperty("organellium.cull.graph.threads", it) }
+            providers.systemProperty("organellium.cull.gpu").orNull?.let { systemProperty("organellium.cull.gpu", it) }
+            providers.systemProperty("organellium.cull.hiz.perFrame").orNull?.let { systemProperty("organellium.cull.hiz.perFrame", it) }
+            providers.systemProperty("organellium.cull.entities").orNull?.let { systemProperty("organellium.cull.entities", it) }
+            providers.systemProperty("organellium.cull.be").orNull?.let { systemProperty("organellium.cull.be", it) }
+            providers.systemProperty("organellium.cull.be.factor").orNull?.let { systemProperty("organellium.cull.be.factor", it) }
+            providers.systemProperty("organellium.cull.shadows").orNull?.let { systemProperty("organellium.cull.shadows", it) }
+            providers.systemProperty("organellium.cull.particles").orNull?.let { systemProperty("organellium.cull.particles", it) }
+            providers.systemProperty("organellium.cull.particles.budget").orNull?.let { systemProperty("organellium.cull.particles.budget", it) }
+            providers.systemProperty("organellium.cull.particles.simCap").orNull?.let { systemProperty("organellium.cull.particles.simCap", it) }
+            providers.systemProperty("organellium.cull.shaderpack").orNull?.let { systemProperty("organellium.cull.shaderpack", it) }
+        providers.systemProperty("organellium.cull.cpuOcclusion").orNull?.let { systemProperty("organellium.cull.cpuOcclusion", it) }
 
         // [DELTA] (2026-10-31) EL TAMANO DE LA ARENA DEL LOD, en MB. MEDIDO 31-10: con 16 MB el
         // anillo entero costaba el 172 % de la arena y el 75 % del LOD se quedaba SIN DIBUJAR (los
@@ -1268,6 +1290,119 @@ neoForge {
     // default vive en el CODIGO).
     providers.systemProperty("organellium.light.field.ring.trailing").orNull?.let {
         systemProperty("organellium.light.field.ring.trailing", it)
+    }
+    // [DELTA] LUMINA PERF (2026-12-21): el atlas de ESQUINAS (default OFF; un -D fuera de esta
+    // lista blanca muere en el daemon de Gradle y el A/B corre dos veces el mismo brazo - L9).
+    providers.systemProperty("organellium.light.field.corner").orNull?.let {
+        systemProperty("organellium.light.field.corner", it)
+    }
+    // [DELTA] LUMINA PERF (2026-12-21): distancia de vista > 32 (ver DistanciaVista/VistaServidor).
+    providers.systemProperty("organellium.render.distancia").orNull?.let {
+        systemProperty("organellium.render.distancia", it)
+    }
+    // [DELTA] MERMA (2026-12-22): degradador geometrico dinamico (misma lista blanca, L9). (o_-)
+    providers.systemProperty("organellium.merma").orNull?.let {
+        systemProperty("organellium.merma", it)
+    }
+    providers.systemProperty("organellium.merma.cerca").orNull?.let {
+        systemProperty("organellium.merma.cerca", it)
+    }
+    // [DELTA] MERMA (2026-12-22): F3 lee chunks guardados de disco (default ON; OFF para foto natural). (o_-)
+    providers.systemProperty("organellium.merma.guardado").orNull?.let {
+        systemProperty("organellium.merma.guardado", it)
+    }
+    // [DELTA] MERMA (2026-12-22): interruptor de instrumento para la meta 2 (dibujo ON/OFF). (o_-)
+    providers.systemProperty("organellium.merma.dibujar").orNull?.let {
+        systemProperty("organellium.merma.dibujar", it)
+    }
+    // [DELTA] MERMA (2026-12-22): emisores de los chunks cargados (luz en la costura). (o_-)
+    providers.systemProperty("organellium.merma.luzCerca").orNull?.let {
+        systemProperty("organellium.merma.luzCerca", it)
+    }
+    // [DELTA] MERMA (2026-12-22): crossfade entre bandas (control ON/OFF). (o_-)
+    providers.systemProperty("organellium.merma.fade").orNull?.let {
+        systemProperty("organellium.merma.fade", it)
+    }
+    // [DELTA] MERMA (2026-12-23): atlas 1x1 promedio por sprite del lejano (control ON/OFF). (o_-)
+    providers.systemProperty("organellium.merma.atlasProm").orNull?.let {
+        systemProperty("organellium.merma.atlasProm", it)
+    }
+    // [DELTA] MERMA (2026-12-23): fundido radial del anillo cercano sobre terreno real. (o_-)
+    providers.systemProperty("organellium.merma.fundidoCerca").orNull?.let {
+        systemProperty("organellium.merma.fundidoCerca", it)
+    }
+    // [DELTA] MERMA (2026-12-23): fundido de altura en el borde de la foto del anillo (marco). (o_-)
+    providers.systemProperty("organellium.merma.fundidoFoto").orNull?.let {
+        systemProperty("organellium.merma.fundidoFoto", it)
+    }
+    // [DELTA] MERMA (2026-12-23): costura exacta con finalDensity cacheado (control ON/OFF). (o_-)
+    providers.systemProperty("organellium.merma.costuraExacta").orNull?.let {
+        systemProperty("organellium.merma.costuraExacta", it)
+    }
+    // [DELTA] MERMA (2026-12-23): emisores del anillo desde LUMINA (`SectionEmitters`). (o_-)
+    providers.systemProperty("organellium.merma.luzLumina").orNull?.let {
+        systemProperty("organellium.merma.luzLumina", it)
+    }
+    // [DELTA] MERMA (2026-12-24): aparicion con dither de teselas nuevas (control ON/OFF). (o_-)
+    providers.systemProperty("organellium.merma.aparicion").orNull?.let {
+        systemProperty("organellium.merma.aparicion", it)
+    }
+    // [DELTA] MERMA (2026-12-24): lupa del catalejo (control ON/OFF). (o_-)
+    providers.systemProperty("organellium.merma.zoom").orNull?.let {
+        systemProperty("organellium.merma.zoom", it)
+    }
+    // [DELTA] MERMA (2026-12-24): hilos de tejido de MERMA (1..4, def 2). (o_-)
+    providers.systemProperty("organellium.merma.hilos").orNull?.let {
+        systemProperty("organellium.merma.hilos", it)
+    }
+    // [DELTA] FASE A-BIS (2026-12-24): cache de bioma por voxel de cuarto (control ON/OFF). (o_-)
+    providers.systemProperty("organellium.merma.biomaCache").orNull?.let {
+        systemProperty("organellium.merma.biomaCache", it)
+    }
+    // [DELTA] FASE A TAMIZ (2026-12-24): mesher greedy de secciones (OFF por defecto). (o_-)
+    providers.systemProperty("organellium.mesher.tamiz.greedy").orNull?.let {
+        systemProperty("organellium.mesher.tamiz.greedy", it)
+    }
+    // [DELTA] TAMIZ T2 (2026-12-25): pide VK_EXT_mesh_shader si el device lo soporta (OFF por defecto). (o_-)
+    providers.systemProperty("organellium.mesher.tamiz.mesh").orNull?.let {
+        systemProperty("organellium.mesher.tamiz.mesh", it)
+    }
+    // [DELTA] TAMIZ SOMBRAS (2026-12-25): sombras opacas por tabla + cull compute (kill-switch). (o_-)
+    providers.systemProperty("organellium.render.table.shadows").orNull?.let {
+        systemProperty("organellium.render.table.shadows", it)
+    }
+    // [DELTA] TAMIZ TRANSLUCIDO (2026-12-25): translucido por tabla + emision ordenada GPU (kill-switch). (o_-)
+    providers.systemProperty("organellium.render.table.translucent").orNull?.let {
+        systemProperty("organellium.render.table.translucent", it)
+    }
+    // [DELTA] TAMIZ T3 VERTICE16 (2026-12-25): formato de vertice de 16 B (kill-switch). (o_-)
+    providers.systemProperty("organellium.mesher.tamiz.v16").orNull?.let {
+        systemProperty("organellium.mesher.tamiz.v16", it)
+    }
+    // [DELTA] TAMIZ T3 ARENA SPARSE (2026-12-25): paginas dispersas de 1 MB en AreaBuffer. (o_-)
+    providers.systemProperty("organellium.mesher.tamiz.arena.sparse").orNull?.let {
+        systemProperty("organellium.mesher.tamiz.arena.sparse", it)
+    }
+    // [DELTA] TAMIZ T5-MESHER-GPU (2026-12-25): mesher de cubos por compute (kill-switch). (o_-)
+    providers.systemProperty("organellium.mesher.gpu").orNull?.let {
+        systemProperty("organellium.mesher.gpu", it)
+    }
+    // [DELTA] TAMIZ T5-MESHER-GPU (2026-12-25): modo VERIFICAR (malla CPU y GPU a la vez, comparar). (o_-)
+    providers.systemProperty("organellium.mesher.gpu.verificar").orNull?.let {
+        systemProperty("organellium.mesher.gpu.verificar", it)
+    }
+    // [DELTA] TAMIZ GPU-100 (2026-12-28): tope de quads por parte para forzar/validar el reparto
+    // de secciones (default MAX_QUADS = 8192; valor menor solo para pruebas). (^o^)
+    providers.systemProperty("organellium.mesher.gpu.corte").orNull?.let {
+        systemProperty("organellium.mesher.gpu.corte", it)
+    }
+    // [DELTA] TAMIZ T6 FLUIDOS (2026-12-26): liquido puro por compute (kill-switch false). (o_-)
+    providers.systemProperty("organellium.mesher.gpu.fluidos").orNull?.let {
+        systemProperty("organellium.mesher.gpu.fluidos", it)
+    }
+    // [DELTA] TAMIZ EXTRACCION (2026-12-27): sonda de reparto del coste de ExtraccionMalla (OFF). (o_-)
+    providers.systemProperty("organellium.mesher.gpu.sondaExtraccion").orNull?.let {
+        systemProperty("organellium.mesher.gpu.sondaExtraccion", it)
     }
     // [DELTA] P7/P8 (2026-10-20/21): el far tier (la luz transportada). Mismo patron orNull: los
     // defaults viven en el codigo (OrganelliumFarField) y forzarlos desde Gradle seria el bug sistemico.
@@ -2099,6 +2234,24 @@ systemProperty("organellium.vertigo.minQueue", providers.systemProperty("organel
         "organellium.perfil",
         "organellium.perfil.tironMs",
         "organellium.perfil.cadaMs",
+        "organellium.fases.detalle",
+        "organellium.cull.log",
+        "organellium.cull.cadaMs",
+        "organellium.cull.unknownOpen",
+        "organellium.cull.directions.limit",
+        "organellium.cull.graph.async",
+        "organellium.cull.graph.threads",
+        "organellium.cull.gpu",
+        "organellium.cull.hiz.perFrame",
+        "organellium.cull.entities",
+        "organellium.cull.be",
+        "organellium.cull.be.factor",
+        "organellium.cull.shadows",
+        "organellium.cull.particles",
+        "organellium.cull.particles.budget",
+        "organellium.cull.particles.simCap",
+        "organellium.cull.shaderpack",
+        "organellium.cull.cpuOcclusion",
     "organellium.lod.arena.mb",
                 // [DELTA] (2026-10-31) La cobertura MEDIDA (el cull) y los arboles del almacen, en las tres zonas. (o_-)
                 "organellium.lod.cull",
@@ -2235,6 +2388,24 @@ systemProperty("organellium.vertigo.minQueue", providers.systemProperty("organel
         "organellium.perfil",
         "organellium.perfil.tironMs",
         "organellium.perfil.cadaMs",
+        "organellium.fases.detalle",
+        "organellium.cull.log",
+        "organellium.cull.cadaMs",
+        "organellium.cull.unknownOpen",
+        "organellium.cull.directions.limit",
+        "organellium.cull.graph.async",
+        "organellium.cull.graph.threads",
+        "organellium.cull.gpu",
+        "organellium.cull.hiz.perFrame",
+        "organellium.cull.entities",
+        "organellium.cull.be",
+        "organellium.cull.be.factor",
+        "organellium.cull.shadows",
+        "organellium.cull.particles",
+        "organellium.cull.particles.budget",
+        "organellium.cull.particles.simCap",
+        "organellium.cull.shaderpack",
+        "organellium.cull.cpuOcclusion",
     "organellium.lod.arena.mb",
                 // [DELTA] (2026-10-31) La cobertura MEDIDA (el cull) y los arboles del almacen, en las tres zonas. (o_-)
                 "organellium.lod.cull",
@@ -2433,6 +2604,24 @@ systemProperty("organellium.vertigo.minQueue", providers.systemProperty("organel
         "organellium.perfil",
         "organellium.perfil.tironMs",
         "organellium.perfil.cadaMs",
+        "organellium.fases.detalle",
+        "organellium.cull.log",
+        "organellium.cull.cadaMs",
+        "organellium.cull.unknownOpen",
+        "organellium.cull.directions.limit",
+        "organellium.cull.graph.async",
+        "organellium.cull.graph.threads",
+        "organellium.cull.gpu",
+        "organellium.cull.hiz.perFrame",
+        "organellium.cull.entities",
+        "organellium.cull.be",
+        "organellium.cull.be.factor",
+        "organellium.cull.shadows",
+        "organellium.cull.particles",
+        "organellium.cull.particles.budget",
+        "organellium.cull.particles.simCap",
+        "organellium.cull.shaderpack",
+        "organellium.cull.cpuOcclusion",
     "organellium.lod.arena.mb",
                 // [DELTA] (2026-10-31) La cobertura MEDIDA (el cull) y los arboles del almacen, en las tres zonas. (o_-)
                 "organellium.lod.cull",

@@ -457,6 +457,13 @@ public class GraphicsPipeline extends Pipeline {
 
                             offset += 4;
                         }
+                        // [DELTA] TAMIZ T3 VERTICE16 (2026-12-25): atributo unico uvec4 (4 uints). (o_-)
+                        case UINT -> {
+                            posDescription.format(VK_FORMAT_R32G32B32A32_UINT);
+                            posDescription.offset(offset);
+
+                            offset += 16;
+                        }
                         default -> throw new RuntimeException(String.format("Unknown type %s for POSITION", type));
                     }
 

@@ -39,6 +39,11 @@ public final class EntitySolidPipeline implements PipelineDefinition {
         float u_OrgCuevas;
         float u_OrgGamma;
         float u_OrgOscuridad;
+        // [DELTA] VITRINA (2026-12-20): origen de la seccion cacheada relativo a la camara (xyz).
+        // Va AL FINAL: offset 144, bloque 160 B (mismo idioma que la oscuridad). El valor entra por
+        // NOMBRE desde `Uniforms.vec4f_uniformMap`; lo escribe `VitrinaAlmacen` solo mientras dibuja
+        // la malla cacheada y lo deja en 0 el resto del tiempo. (o_-)
+        Vector4f u_OrgEntityOffset;
     }
 
     @Ubo(stage = Stage.FRAGMENT, binding = 1)

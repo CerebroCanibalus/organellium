@@ -3,6 +3,7 @@
 package net.vulkanmod.mixin;
 
 import net.vulkanmod.compat.RuntimeOptions;
+import team.visceral.organellium.common.util.Backend;
 import org.objectweb.asm.tree.ClassNode;
 import org.spongepowered.asm.mixin.extensibility.IMixinConfigPlugin;
 import org.spongepowered.asm.mixin.extensibility.IMixinInfo;
@@ -23,6 +24,10 @@ public class MixinPlugin implements IMixinConfigPlugin {
 
     @Override
     public void onLoad(String mixinPackage) {
+        // [DELTA] (2026-12-16): asegurar el backend ANTES de leer la propiedad (probe Vulkan).
+        // Si el equipo no soporta el backend Vulkan, se cae a GL o se apaga el rendering dinamico
+        // aqui, cuando aun se puede decidir que mixins aplican. (^o^)
+        Backend.asegurar();
         // [DELTA] M2 (2026-10-12): trazabilidad one-shot del backend efectivo. Si el flag
         // nunca llega, se ve "vulkan" aca Y en el MixinPlugin de organellium.
         //

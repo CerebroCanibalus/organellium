@@ -125,7 +125,13 @@ public class TaskDispatcher {
                 continue;
 
             task.markStarted();
-            task.runTask(builderResources);
+            try {
+                task.runTask(builderResources);
+            } catch (Throwable t) {
+                // [DELTA] TAMIZ T5 PLANTILLAS (2026-12-26): una tarea que lanza mataba al hilo
+                // Builder sin rastro (las mallas dejaban de construirse). Se registra y sigue. (x_x)
+                Initializer.LOGGER.error("[build] fallo la tarea de seccion; el hilo sigue", t);
+            }
         }
     }
 
@@ -223,6 +229,10 @@ public class TaskDispatcher {
         // [DELTA] (2026-10-29) El tick de frame de la sonda [draw]: UNA vez por frame. (o_o)
         net.vulkanmod.render.profiling.DrawStats.frame();
 
+        // [DELTA] TAMIZ T5-MESHER-GPU (2026-12-25): la subida del catalogo de cubos usa la cola de
+        // transferencia de este frame; tiene que encolarse ANTES de `UploadManager.submitUploads`.
+        team.visceral.organellium.render.tamiz.MesherGpu.sincronizarTabla();
+
         // [DELTA] (2026-10-28) Puerta 1 del track de render: la ventana de [build]/[sort] se cierra
         // aqui porque este es el unico sitio que corre una vez por frame en el hilo de render. (o_o)
         ChunkBuildStats.maybeLog();
@@ -246,8 +256,11 @@ public class TaskDispatcher {
                 AdaptiveChunkUploadBudget.lastRebuildBudget(), AdaptiveChunkUploadBudget.lastFrameMs());
 
         while(uploadsThisFrame < maxUploadsPerFrame && (result = this.pollResult()) != null) {
-            flag = true;
-            doSectionUpdate(result);
+            // [DELTA] TAMIZ T5-MESHER-GPU (2026-12-25): un resultado GPU encolado no cambia el mundo
+            // todavia; solo marca el flag cuando la seccion queda aplicada. (o_-)
+            if (doSectionUpdate(result)) {
+                flag = true;
+            }
             uploadsThisFrame++;
 
             if (uploadsThisFrame > 0 && System.nanoTime() - uploadStartNanos >= uploadTimeBudgetNanos) {
@@ -300,13 +313,21 @@ public class TaskDispatcher {
         this.compileResults.add(compileResult);
     }
 
-    private void doSectionUpdate(CompileResult compileResult) {
+    private boolean doSectionUpdate(CompileResult compileResult) {
         if (!compileResult.matchesCurrentSection()) {
             compileResult.releaseBuffers();
-            return;
+            return false;
         }
 
         RenderSection section = compileResult.renderSection;
+
+        // [DELTA] TAMIZ T5-MESHER-GPU (2026-12-25): un resultado con extraccion GPU no sube
+        // vertices (no los tiene): va a `MesherGpu` y se aplica cuando el compute devuelve el
+        // contador. Solo las secciones vacias (0 quads) se aplican aqui mismo. (o_-)
+        if (compileResult.extraccionGpu != null) {
+            return team.visceral.organellium.render.tamiz.MesherGpu.recibir(compileResult);
+        }
+        team.visceral.organellium.render.tamiz.MesherGpu.olvidar(section);
         ChunkArea renderArea = section.getChunkArea();
         DrawBuffers drawBuffers = renderArea.getDrawBuffers();
 
@@ -358,6 +379,7 @@ public class TaskDispatcher {
             UploadBuffer uploadBuffer = compileResult.renderedLayers.get(TerrainRenderType.TRANSLUCENT);
             drawBuffers.upload(section, uploadBuffer, TerrainRenderType.TRANSLUCENT);
         }
+        return true;
     }
 
     /**

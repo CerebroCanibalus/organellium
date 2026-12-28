@@ -4,6 +4,7 @@ package team.visceral.organellium.render.chunk;
 import net.vulkanmod.Initializer;
 import net.vulkanmod.render.HiZPyramid;
 import net.vulkanmod.render.chunk.ChunkArea;
+import net.vulkanmod.render.chunk.RenderSection;
 import net.vulkanmod.render.vertex.TerrainRenderType;
 import net.vulkanmod.vulkan.Renderer;
 import net.vulkanmod.vulkan.VRenderSystem;
@@ -15,6 +16,7 @@ import net.vulkanmod.vulkan.texture.VulkanImage;
 import org.joml.Matrix4f;
 import org.lwjgl.BufferUtils;
 import org.lwjgl.system.MemoryStack;
+import org.lwjgl.system.MemoryUtil;
 import org.lwjgl.vulkan.VkBufferMemoryBarrier;
 import org.lwjgl.vulkan.VkCommandBuffer;
 
@@ -57,7 +59,28 @@ public final class TableDraw {
      * Hasta que se mida CUANTOS comandos emite el kernel en estado asentado, el camino bueno es el
      * de la CPU. (x_x)</p>
      */
-    public static final boolean ENABLED = bool("organellium.render.table.draw", false);
+    // [DELTA] CULLING 2.0 F3 (2026-12-20): la bandera por tipo esta arreglada en
+    // RenderSection.publishGeometry (antes borraba el opaco) => camino de tabla encendido por
+    // defecto; kill-switch `organellium.render.table.draw=false` o `organellium.cull.gpu=false`. (o_-)
+    public static final boolean ENABLED = net.vulkanmod.render.culling.CullFlags.GPU_CULL
+            && team.visceral.organellium.glue.config.OrganelliumFlags.getBoolean(
+                    "organellium.render.table.draw", true);
+
+    /**
+     * [DELTA] TAMIZ SOMBRAS (2026-12-25): sombras opacas por la tabla global + cull compute + un
+     * draw indirecto por (cascada, tipo). Kill-switch `-Dorganellium.render.table.shadows=false`
+     * deja el camino CPU de siempre (listas por area). (o_-)
+     */
+    public static final boolean SOMBRAS = team.visceral.organellium.glue.config.OrganelliumFlags
+            .getBoolean("organellium.render.table.shadows", true);
+
+    /**
+     * [DELTA] TAMIZ TRANSLUCIDO (2026-12-25): capa TRANSLUCENT por tabla global + emision
+     * ordenada en GPU + un draw indirecto. Kill-switch `-Dorganellium.render.table.translucent=false`
+     * deja el camino CPU de siempre. (o_-)
+     */
+    public static final boolean TRANSLUCIDO = team.visceral.organellium.glue.config.OrganelliumFlags
+            .getBoolean("organellium.render.table.translucent", true);
 
     // [DELTA] (2026-10-29) F5: LAS TRES PUERTAS DEL CULL. Las tres van APAGADAS por defecto y las
     // tres se encienden por separado, porque cada una puede QUITAR geometria y cada una se juzga con
@@ -73,7 +96,10 @@ public final class TableDraw {
     //    escrito en el plan y en el tooltip del menu.
     //  - CULL_STATS: la sonda. La GPU cuenta lo que tiro cada puerta y el host lo publica 1 vez por
     //    segundo. Una capa sin numero es SIN MEDIR, no "funciona".
-    public static final boolean OCCLUSION = bool("organellium.render.table.occlusion", false);
+    // [DELTA] CULLING 2.0 F3 (2026-12-20): la piramide es por frame y el kernel conserva la
+    // regla "desconocido = visible" (sin piramide lista no activa la oclusion). (o_-)
+    public static final boolean OCCLUSION = team.visceral.organellium.glue.config.OrganelliumFlags.getBoolean(
+            "organellium.render.table.occlusion", net.vulkanmod.render.culling.CullFlags.GPU_CULL);
     public static final boolean LOD_DISTANCE = bool("organellium.render.table.lod", false);
     public static final boolean CULL_STATS = bool("organellium.render.table.cullstats", false);
 
@@ -81,6 +107,12 @@ public final class TableDraw {
     private static final int CULL_OCCLUSION = 1;
     private static final int CULL_DISTANCE = 2;
     private static final int CULL_STATS_FLAG = 4;
+    // [DELTA] LUMINA PERF (2026-12-21): fade en la tabla (G1-bis). Con CULL_FADE el kernel calcula
+    // el alfa con `fadeNowMs - records[recBase+6]` y REPARTE en un solo dispatch: las asentadas a
+    // la lista principal y las que se desvanecen a la lista de fade (offset + visibleCount, contador
+    // countIndex+1) con el alfa en el byte alto de firstInstance. Antes eran dos dispatches por
+    // area; MEDIDO el compute fijo costaba ~8 us por dispatch (0.17 ms en vista 16). (o_-)
+    private static final int CULL_FADE = 8;
 
     /**
      * [DELTA] (2026-10-29) F5: MARGEN DE SOLAPE del traspaso fino/grueso, en bloques.
@@ -95,7 +127,10 @@ public final class TableDraw {
     /** Sesgo de profundidad del Hi-Z: el MISMO que usa {@code LodCulling}, para que no discrepen. */
     private static final float DEPTH_BIAS = 1.0e-4f;
 
-    private static final int OUT_BYTES_PER_FRAME = 4 * 1024 * 1024;
+    // [DELTA] TAMIZ T3 (2026-12-21): la salida vive en VRAM (GPU_MEM) y es UNA lista por pasada
+    // (hasta ~100k secciones visibles * 20 B * 2 por el fade = ~4 MB en el peor caso de vista 32).
+    // 16 MB por frame deja margen; antes era HOST_MEM (la GPU escribia la lista por PCIe). (o_-)
+    private static final int OUT_BYTES_PER_FRAME = 16 * 1024 * 1024;
     private static final int COUNT_BYTES_PER_FRAME = 64 * 1024;
     private static final int COUNT_STRIDE = 4;
     private static final int WORKGROUP = 64;
@@ -125,6 +160,10 @@ public final class TableDraw {
 
     private static ComputePipeline pipeline;
     private static boolean pipelineFailed;
+    // [DELTA] TAMIZ TRANSLUCIDO (2026-12-25): kernel que emite los comandos ordenados (sin atomico). (o_-)
+    private static ComputePipeline pipelineTranslucido;
+    private static boolean pipelineTranslucidoFailed;
+    private static final int PUSH_TRANSLUCIDO_BYTES = 32;
 
     private static StorageBuffer[] outBuffers;
     private static StorageBuffer[] countBuffers;
@@ -150,41 +189,396 @@ public final class TableDraw {
         return ENABLED && DeviceManager.supportsCoreDrawIndirectCount() && ensurePipeline();
     }
 
+    // [DELTA] LUMINA PERF (2026-12-21): TABLA GLOBAL + 1 DISPATCH (G1-bis paso 1). Las SectionTable
+    // de todas las areas viven como slices de UN SSBO (offset = area.index * stride, alineado a
+    // 256 B) y la metadata de area (origen relativo a camara, out/count, visibles) en otro SSBO
+    // por frame. La lista de visibles es global y cada entrada empaqueta (area<<16 | slot). El
+    // kernel hace UN dispatch para todas las areas (grupos = ceil(totalVisibles/64)) con reparto
+    // main/fade: se van los ~9 us/dispatch fijos (15-18 por frame) y los vkUpdateDescriptorSets /
+    // push constants por area. (o_-)
+    private static final int LOTE_MAX = 1024;
+    private static final int META_UINTS = 8;
+    // [DELTA] TAMIZ SOMBRAS (2026-12-25): un frame puede grabar varios lotes (hasta 3 cascadas x
+    // 3 tipos de sombra + capas opacas del pase principal). Cada lote usa su propia capa de
+    // metadata y su propio tramo de la lista de visibles para que la GPU no lea datos pisados
+    // mientras ejecuta lotes anteriores del mismo frame. Antes 2 alcanzaba solo para el pase
+    // principal; con las sombras en tabla se sube a 16. (o_-)
+    private static final int META_LAYERS = 24;
+    private static final int META_ORIGEN_X = 0;
+    private static final int META_ORIGEN_Y = 1;
+    private static final int META_ORIGEN_Z = 2;
+    private static final ChunkArea[] LOTE_AREA = new ChunkArea[LOTE_MAX];
+    private static final TerrainRenderType[] LOTE_TIPO = new TerrainRenderType[LOTE_MAX];
+    private static final boolean[] LOTE_FADE = new boolean[LOTE_MAX];
+    private static final boolean[] LOTE_FADE_PEND = new boolean[LOTE_MAX];
+
+    private static int loteN;
+    private static int loteFadeMs;
+    private static long loteMinOut;
+    private static long loteMaxOut;
+    private static int loteCountMax;
+    // [DELTA] TAMIZ T3 (2026-12-21): UNA salida global y DOS contadores (principal y fade) por
+    // pasada; el draw indirecto se graba UNA vez por pase con `loteTotalVisible` como maximo. (o_-)
+    private static long loteOutOffset = -1L;
+    private static int loteMainCount = -1;
+    private static int loteFadeCount = -1;
+    private static int loteTotalVisible;
+    private static int loteVisBase;
+    private static int loteVisCursor;
+    private static int loteMetaBase;
+    private static int loteAreaCount;
+    private static int loteAreaStrideUints;
+    private static boolean loteForzarTabla;
+    private static float loteCamX, loteCamY, loteCamZ;
+    private static StorageBuffer loteOut;
+    private static StorageBuffer loteCounts;
+    private static StorageBuffer loteStats;
+    private static StorageBuffer loteVis;
+    private static StorageBuffer loteMeta;
+    private static ByteBuffer loteVisVista;
+    private static ByteBuffer loteMetaVista;
+    private static long loteVisAddr;
+    private static long loteMetaAddr;
+
+    // Tabla global persistente (estado de mundo, no por frame) y buffers por frame.
+    private static StorageBuffer tablaGlobal;
+    private static ByteBuffer tablaVista;
+    private static long tablaBaseAddr;
+    private static int tablaAreaCount = -1;
+    private static int tablaSlots = -1;
+    private static int tablaStrideBytes;
+    private static int tablaStrideUints;
+    private static boolean forzarTabla;
+    private static StorageBuffer[] visBuffers;
+    private static StorageBuffer[] metaBuffers;
+    private static int[] visUsed;
+    private static int[] metaLayerUsed;
+    private static int visCapEntries = -1;
+    private static int metaCapAreas = -1;
+
+    /** true si esta capa puede ir por el lote de tabla (opaco y con GPU indirect). (o_-) */
+    public static boolean puedeLote(TerrainRenderType renderType) {
+        if (renderType == TerrainRenderType.TRANSLUCENT || !isUsable()) {
+            return false;
+        }
+        // [DELTA] CULLING 2.0 F6 (2026-12-20): con shaderpack/radiance manda el camino CPU. (o_-)
+        return !net.vulkanmod.render.culling.VisibilityState.conservative();
+    }
+
     /**
-     * Intenta dibujar esta (area, tipo) desde la tabla. Devuelve true si YA dejo el draw grabado y el
-     * llamante no debe hacer nada mas; false si hay que seguir por el camino de CPU. (o_o)
+     * [DELTA] TAMIZ TRANSLUCIDO (2026-12-25): el TRANSLUCENT tambien puede ir por la tabla global,
+     * con su kernel de emision ordenada (sin atomico) y UN `vkCmdDrawIndexedIndirect`. (o_-)
      */
-    public static boolean draw(VkCommandBuffer commandBuffer, ChunkArea area, TerrainRenderType renderType) {
-        if (!isUsable() || commandBuffer == null || area == null) {
-            return false;
-        }
+    public static boolean puedeLoteTranslucido() {
+        return ENABLED && DeviceManager.supportsCoreDrawIndirectCount() && ensurePipelineTranslucido()
+                && !net.vulkanmod.render.culling.VisibilityState.conservative();
+    }
 
-        // El translucido NO entra: su orden es atras->delante y aqui la lista queda por slot. (x_x)
-        if (renderType == TerrainRenderType.TRANSLUCENT) {
-            return false;
-        }
+    /**
+     * [DELTA] TAMIZ SOMBRAS TINTE (2026-12-25): el translucido de sombras (camino vendor/radiance)
+     * usa el modo conservador de visibilidad por diseno, pero su lote NO lee visibilidad de
+     * camara (lista de sombra + copia de registros de la tabla), asi que si puede ir por la
+     * tabla. (o_-)
+     */
+    public static boolean puedeLoteTranslucidoSombra() {
+        return ENABLED && DeviceManager.supportsCoreDrawIndirectCount() && ensurePipelineTranslucido();
+    }
 
-        try {
-            return drawInternal(commandBuffer, area, renderType);
-        } catch (Throwable t) {
-            failures++;
-            Initializer.LOGGER.error("[table-draw] fallo el dibujo desde la tabla; se sigue por CPU", t);
+    /** [DELTA] TAMIZ SOMBRAS (2026-12-25): true si el lote actual es del pase de sombras. (o_-) */
+    private static boolean loteSombra;
+    /** [DELTA] TAMIZ TRANSLUCIDO (2026-12-25): true si el lote actual es el translucido ordenado. (o_-) */
+    private static boolean loteTranslucido;
 
-            return false;
+    /** Abre el lote de la capa y prepara los buffers del frame. (o_-) */
+    public static void iniciarLote(VkCommandBuffer commandBuffer, int areaCount, int slots, int maxVisibles) {
+        iniciarLoteInterno(commandBuffer, areaCount, slots, maxVisibles, false, false);
+    }
+
+    /**
+     * [DELTA] TAMIZ SOMBRAS (2026-12-25): abre un lote para el pase de sombras. Usa el MISMO MVP
+     * que `VRenderSystem` tiene cargado en ese momento (el de la cascada de luz, ver
+     * `ShadowMap.render`), pero con las puertas de cull de camara APAGADAS (sin Hi-Z, sin LOD, sin
+     * fade, sin stats): el kernel solo hace frustum contra la matriz de luz. (o_-)
+     */
+    public static void iniciarLoteSombra(VkCommandBuffer commandBuffer, int areaCount, int slots,
+                                         int maxVisibles) {
+        iniciarLoteInterno(commandBuffer, areaCount, slots, maxVisibles, true, false);
+    }
+
+    /** [DELTA] TAMIZ TRANSLUCIDO (2026-12-25): abre el lote ordenado del translucido. (o_-) */
+    public static void iniciarLoteTranslucido(VkCommandBuffer commandBuffer, int areaCount, int slots,
+                                              int maxVisibles) {
+        iniciarLoteInterno(commandBuffer, areaCount, slots, maxVisibles, false, true);
+    }
+
+    private static void iniciarLoteInterno(VkCommandBuffer commandBuffer, int areaCount, int slots,
+                                           int maxVisibles, boolean sombra, boolean translucido) {
+        prepareFrame();
+        loteSombra = sombra;
+        loteTranslucido = translucido;
+        loteN = 0;
+        loteOut = outForFrame();
+        loteCounts = countsForFrame();
+        loteStats = statsForFrame();
+        loteMinOut = Long.MAX_VALUE;
+        loteMaxOut = 0L;
+        loteCountMax = 0;
+        loteFadeMs = 0;
+        loteOutOffset = -1L;
+        loteMainCount = -1;
+        loteFadeCount = -1;
+        loteTotalVisible = 0;
+        prepararGlobal(Renderer.getFramesNum(), areaCount, slots, maxVisibles);
+
+        int frame = Renderer.getCurrentFrame();
+        loteVis = visBuffers[frame];
+        loteMeta = metaBuffers[frame];
+        loteVisVista = loteVis.view();
+        loteMetaVista = loteMeta.view();
+        loteVisAddr = MemoryUtil.memAddress(loteVisVista);
+        loteMetaAddr = MemoryUtil.memAddress(loteMetaVista);
+        loteVisBase = visUsed[frame];
+        loteVisCursor = 0;
+        loteAreaCount = areaCount;
+        int capa = metaLayerUsed[frame]++;
+        loteMetaBase = (capa < META_LAYERS ? capa : 0) * areaCount * META_UINTS;
+        loteAreaStrideUints = tablaStrideUints;
+        loteForzarTabla = forzarTabla;
+        loteCamX = TableCull.cameraX();
+        loteCamY = TableCull.cameraY();
+        loteCamZ = TableCull.cameraZ();
+
+        FloatBuffer mvp = VRenderSystem.getMVP().buffer.asFloatBuffer();
+        mvp.position(0);
+        VIEW_PROJ.set(mvp);
+
+        // [DELTA] CULLING 2.0 F6 (2026-12-20): declara que lee el Hi-Z del FrameDepth. (o_-)
+        if (!sombra) {
+            net.vulkanmod.render.culling.FrameDepth.usar("table_draw",
+                    net.vulkanmod.render.culling.FrameDepth.Fuente.FRAME_DEPTH,
+                    "cull GPU lee HiZPyramid construida en el frame publicado por CalderaBridge");
         }
     }
 
-    private static boolean drawInternal(VkCommandBuffer commandBuffer, ChunkArea area,
-                                        TerrainRenderType renderType) {
-        int slots = area.sectionTable().slots();
-        int types = area.sectionTable().types();
-
-        if (slots <= 0) {
-            return false;
+    /**
+     * [DELTA] TAMIZ SOMBRAS (2026-12-25): lista de visibles para el pase de sombras. A diferencia
+     * de `marcarVisibles(ChunkArea)` no sale de la cola visible del grafo (que es la del frustum
+     * de la camara y tira secciones que pueden proyectar sombra), sino de la lista de secciones
+     * candidatas de la cascada; el kernel descarta las que caen fuera del frustum de LUZ. (o_-)
+     */
+    public static int marcarVisiblesSecciones(java.util.List<RenderSection> secciones) {
+        if (loteVis == null || secciones == null) {
+            return 0;
         }
 
-        StorageBuffer out = outForFrame();
-        long outOffset = out.reserve(slots * COMMAND_BYTES);
+        int base = loteVisBase + loteVisCursor;
+        int cap = visCapEntries;
+        int count = 0;
+
+        for (int i = 0; i < secciones.size() && base + count < cap; i++) {
+            RenderSection s = secciones.get(i);
+
+            if (s == null) {
+                continue;
+            }
+
+            int slot = s.tableSlot();
+
+            if (slot < 0) {
+                continue;
+            }
+
+            ChunkArea area = s.getChunkArea();
+
+            if (area == null) {
+                continue;
+            }
+
+            MemoryUtil.memPutInt(loteVisAddr + ((long) (base + count) << 2),
+                    (area.index << 16) | (slot & 0xFFFF));
+            count++; // (o_-)
+        }
+
+        loteVisCursor += count;
+
+        return count;
+    }
+
+    /**
+     * [DELTA] LUMINA PERF (2026-12-21): escribe en la lista GLOBAL de visibles las secciones de la
+     * cola del area (empaquetadas area<<16 | slot) y devuelve cuantas son. (o_-)
+     */
+    public static int marcarVisibles(ChunkArea area) {
+        if (loteVis == null || area == null) {
+            return 0;
+        }
+
+        int base = loteVisBase + loteVisCursor;
+        int cap = visCapEntries;
+        var queue = area.sectionQueue;
+        int n = queue.size();
+        int count = 0;
+
+        for (int i = 0; i < n && base + count < cap; i++) {
+            int slot = queue.get(i).tableSlot();
+
+            if (slot >= 0) {
+                MemoryUtil.memPutInt(loteVisAddr + ((long) (base + count) << 2),
+                        (area.index << 16) | (slot & 0xFFFF));
+                count++;
+            }
+        }
+
+        loteVisCursor += count;
+        return count;
+    }
+
+    /** Crea/redimensiona la tabla global, la lista de visibles y la metadata de areas. (o_-) */
+    private static void prepararGlobal(int frames, int areaCount, int slots, int maxVisibles) {
+        int types = TerrainRenderType.VALUES.length;
+        int bytesTabla = slots * types * net.vulkanmod.render.chunk.buffer.SectionTable.STRIDE;
+        int stride = Math.max(256, ((bytesTabla + 255) / 256) * 256);
+
+        if (tablaGlobal == null || tablaAreaCount != areaCount || tablaSlots != slots) {
+            if (tablaGlobal != null) {
+                tablaGlobal.freeBuffer();
+            }
+
+            tablaGlobal = new StorageBuffer(areaCount * stride, MemoryTypes.HOST_MEM);
+            tablaVista = tablaGlobal.view();
+            tablaBaseAddr = MemoryUtil.memAddress(tablaVista);
+            tablaAreaCount = areaCount;
+            tablaSlots = slots;
+            tablaStrideBytes = stride;
+            tablaStrideUints = stride / 4;
+            forzarTabla = true;
+        }
+
+        // [DELTA] TAMIZ T3 (2026-12-21): la condicion comparaba contra `maxVisibles` crudo mientras
+        // el valor guardado llevaba `* META_LAYERS`: recreaba los buffers en CADA frame. (x_x)
+        int visCap = Math.max(1, maxVisibles) * META_LAYERS;
+        int visBytes = Math.max(256, ((visCap * 4 + 255) / 256) * 256);
+
+        if (visBuffers == null || visBuffers.length != frames || visCapEntries != visCap) {
+            if (visBuffers != null) {
+                for (StorageBuffer buffer : visBuffers) {
+                    buffer.freeBuffer();
+                }
+            }
+
+            visBuffers = new StorageBuffer[frames];
+            visUsed = new int[frames];
+            visCapEntries = visCap;
+
+            for (int i = 0; i < frames; i++) {
+                visBuffers[i] = new StorageBuffer(visBytes, MemoryTypes.HOST_MEM);
+            }
+        }
+
+        int metaBytes = Math.max(256, areaCount * META_LAYERS * META_UINTS * 4);
+
+        if (metaBuffers == null || metaBuffers.length != frames || metaCapAreas != areaCount) {
+            if (metaBuffers != null) {
+                for (StorageBuffer buffer : metaBuffers) {
+                    buffer.freeBuffer();
+                }
+            }
+
+            metaBuffers = new StorageBuffer[frames];
+            metaLayerUsed = new int[frames];
+            metaCapAreas = areaCount;
+
+            for (int i = 0; i < frames; i++) {
+                metaBuffers[i] = new StorageBuffer(metaBytes, MemoryTypes.HOST_MEM);
+            }
+        }
+    }
+
+    private static void verificarTabla(ChunkArea area, net.vulkanmod.render.chunk.buffer.SectionTable table, int bytes) {
+        int off = area.index * tablaStrideBytes;
+        ByteBuffer cpu = MemoryUtil.memByteBuffer(table.pointer(), bytes);
+
+        for (int i = 0; i < bytes; i++) {
+            if (tablaVista.get(off + i) != cpu.get(i)) {
+                TableSsb.recordMismatch(i, bytes);
+
+                return;
+            }
+        }
+
+        TableSsb.recordVerified(bytes);
+    }
+
+    /**
+     * Reserva el hueco de una (area, tipo) en el lote: offset de salida, contador a cero y la
+     * tabla subida a VRAM si estaba sucia. NO graba comandos: si algo falla el llamante cae al
+     * camino de CPU sin dibujos a medias. Devuelve el indice del item o -1. (o_-)
+     */
+    public static int reservar(ChunkArea area, TerrainRenderType renderType, long fadeNow, int visibleCount) {
+        if (loteN >= LOTE_MAX || area == null || visibleCount <= 0) {
+            return -1;
+        }
+
+        // [DELTA] TAMIZ T3 (2026-12-21): el hueco de salida y los contadores son GLOBALES del pase
+        // (se reservan en `despacharLote` con el total de visibles). Aqui solo se sube la tabla
+        // sucia a su slice y se deja la metadata de ESTA area (origen relativo). (o_-)
+        var table = area.sectionTable();
+
+        if (loteForzarTabla || table.isDirty()) {
+            int bytesT = table.bytes();
+            long dst = tablaBaseAddr + (long) area.index * tablaStrideBytes;
+            MemoryUtil.memCopy(table.pointer(), dst, bytesT);
+            table.clearDirty();
+            TableSsb.recordUpload(bytesT);
+
+            if (TableSsb.shouldVerify()) {
+                verificarTabla(area, table, bytesT);
+            }
+        }
+
+        int mb = loteMetaBase + area.index * META_UINTS;
+        var origin = area.getPosition();
+        MemoryUtil.memPutInt(loteMetaAddr + ((long) (mb + META_ORIGEN_X) << 2),
+                Float.floatToRawIntBits(origin.x - loteCamX));
+        MemoryUtil.memPutInt(loteMetaAddr + ((long) (mb + META_ORIGEN_Y) << 2),
+                Float.floatToRawIntBits(origin.y - loteCamY));
+        MemoryUtil.memPutInt(loteMetaAddr + ((long) (mb + META_ORIGEN_Z) << 2),
+                Float.floatToRawIntBits(origin.z - loteCamZ));
+
+        boolean split = fadeNow != 0L;
+        int i = loteN++;
+        LOTE_AREA[i] = area;
+        LOTE_TIPO[i] = renderType;
+        LOTE_FADE[i] = split;
+        LOTE_FADE_PEND[i] = split && area.tieneFade(fadeNow);
+
+        if (split) {
+            loteFadeMs = RenderSection.aMs(fadeNow);
+        }
+
+        return i;
+    }
+
+    /**
+     * [DELTA] TAMIZ TRANSLUCIDO (2026-12-25): UN dispatch que copia los registros de la tabla a
+     * la lista de comandos EN EL ORDEN de la lista de visibles (sin atomico), y el draw lee esa
+     * lista directa con `vkCmdDrawIndexedIndirect` (drawCount = entradas). Sin contador GPU y sin
+     * bucle de CPU por area. (o_-)
+     */
+    private static boolean despacharLoteTranslucido(VkCommandBuffer commandBuffer, MemoryStack stack) {
+        int totalVisible = loteVisCursor;
+
+        loteOutOffset = -1L;
+        loteMainCount = -1;
+        loteFadeCount = -1;
+        loteTotalVisible = totalVisible;
+
+        if (totalVisible <= 0) {
+            return true;
+        }
+
+        long bytes = (long) totalVisible * COMMAND_BYTES;
+        long outOffset = loteOut.reserve((int) bytes);
 
         if (outOffset < 0) {
             overflows++;
@@ -192,143 +586,373 @@ public final class TableDraw {
             return false;
         }
 
-        // [DELTA] (2026-10-29) YA NO se pone a cero la region de salida. Fue la red de seguridad del
-        // primer encendido (un contador que dijera de mas dibujaria un comando viejo con indexCount
-        // basura), pero MEDIDO costaba 30 KB de memset POR LLAMADA, y con el camino ya probado
-        // (suite 34/34, 176k cajas, paisaje completo) su precio era la mitad del ahorro que venia a
-        // buscar. El limite real es maxDrawCount, que se pasa al draw. (o_o)
+        // Contador de relleno: el kernel ordenado no lo usa, pero las barreras del lote y el
+        // `computeToIndirectBarrier` esperan un slot valido; se reserva y se deja a cero.
+        int mainCount = reserveCount();
 
-        StorageBuffer counts = countsForFrame();
-        int countIndex = reserveCount();
-
-        if (countIndex < 0) {
+        if (mainCount < 0) {
             overflows++;
 
             return false;
         }
 
-        // [DELTA] (2026-10-29) F5: los contadores del cull viven por frame y se ponen a cero al
-        // entrar en el slot (prepareFrame), o sea UNA vez por frame, no por dispatch: lo que publica
-        // la sonda es el total del frame sumando areas y capas. (o_o)
-        StorageBuffer stats = statsForFrame();
+        vkCmdFillBuffer(commandBuffer, loteCounts.getId(), (long) mainCount * COUNT_STRIDE,
+                COUNT_STRIDE, 0);
 
-        // La tabla, en VRAM (la sube si esta sucia). (o_o)
-        StorageBuffer tableBuffer = area.sectionTableGpu();
-        long countOffset = (long) countIndex * COUNT_STRIDE;
+        loteOutOffset = outOffset;
+        loteMainCount = mainCount;
+        loteMinOut = outOffset;
+        loteMaxOut = outOffset + bytes;
+        loteCountMax = mainCount + 1;
 
-        // Se pone a cero DESDE LA CPU: el buffer es host-visible, asi que no hace falta un
-        // vkCmdFillBuffer ni pedir TRANSFER_DST (que un StorageBuffer de HOST_MEM podria no tener). (o_o)
-        counts.putInt(countIndex * COUNT_STRIDE, 0);
+        hostToComputeBarrierLote(commandBuffer, stack);
 
-        FloatBuffer mvp = VRenderSystem.getMVP().buffer.asFloatBuffer();
-        mvp.position(0);
-        VIEW_PROJ.set(mvp);
+        pipelineTranslucido.bind(commandBuffer);
+        pipelineTranslucido.bindResourcesCached(commandBuffer,
+                new ComputePipeline.BufferResource(tablaGlobal.getId(), 0, VK_WHOLE_SIZE),
+                new ComputePipeline.BufferResource(loteOut.getId(), 0, VK_WHOLE_SIZE),
+                new ComputePipeline.BufferResource(loteVis.getId(), 0, VK_WHOLE_SIZE));
+
+        ByteBuffer push = stack.malloc(PUSH_TRANSLUCIDO_BYTES);
+        push.putInt(0, totalVisible);
+        push.putInt(4, loteVisBase);
+        push.putInt(8, (int) (outOffset >> 2));
+        push.putInt(12, loteAreaStrideUints);
+        push.putInt(16, TerrainRenderType.VALUES.length);
+        push.putInt(20, TerrainRenderType.TRANSLUCENT.ordinal());
+        push.putInt(24, 0);
+        push.putInt(28, 0);
+
+        pipelineTranslucido.pushConstants(commandBuffer, push);
+        pipelineTranslucido.dispatch(commandBuffer, (totalVisible + WORKGROUP - 1) / WORKGROUP, 1, 1);
+
+        computeToIndirectBarrier(commandBuffer, stack, loteOut.getId(), loteMinOut,
+                loteMaxOut - loteMinOut, loteCounts.getId(), 0L, (long) loteCountMax * COUNT_STRIDE);
+
+        int frame = Renderer.getCurrentFrame();
+        visUsed[frame] = loteVisBase + loteVisCursor;
+
+        if (loteForzarTabla) {
+            forzarTabla = false;
+            loteForzarTabla = false;
+        }
+
+        return true; // (^-^)
+    }
+
+    /**
+     * [DELTA] LUMINA PERF (2026-12-21): UN dispatch para TODAS las areas (tabla global). Fases:
+     * barrera host->compute, UNA bind de recursos, push global, UN dispatch, barrera
+     * compute->indirect. La lista de visibles global trae (area, slot) por invocacion. (o_-)
+     */
+    public static boolean despacharLote(VkCommandBuffer commandBuffer) {
+        if (loteN == 0) {
+            return true;
+        }
 
         try (MemoryStack stack = MemoryStack.stackPush()) {
-            // [DELTA] (2026-10-29) F5: la imagen de la piramide se resuelve ANTES del bind porque el
-            // descriptor 4 no admite un view nulo. Si no hay imagen (driver raro, piramide no
-            // construida todavia) se sigue por el camino de CPU: esta clase promete que un fallo suyo
-            // no deja el terreno sin dibujar, y esa promesa se cumple en el codigo. (x_x)
+            // [DELTA] TAMIZ TRANSLUCIDO (2026-12-25): el translucido tiene su propio kernel sin
+            // cull ni Hi-Z (lista ya ordenada); no necesita piramide de profundidad. (o_-)
+            if (loteTranslucido) {
+                return despacharLoteTranslucido(commandBuffer, stack);
+            }
+
             VulkanImage pyramid = pyramidFor(commandBuffer, stack);
 
             if (pyramid == null) {
                 return false;
             }
 
-            int gateFlags = cullFlags(pyramid);
+            boolean algunFade = false;
 
-            // [DELTA] (2026-10-29) UNA barrera para los TRES rangos de CPU->compute. Lo que la CPU
-            // acaba de escribir (contador, sonda y, si hubo, la tabla) tiene que ser visible para el
-            // compute; sin esto la GPU puede leer memoria vieja y salen comandos de otro frame. Tres
-            // barreras seguidas serian tres viajes al driver para el mismo trabajo. (o_o)
-            hostToComputeBarrier(commandBuffer, stack, tableBuffer.getId(), 0, area.sectionTable().bytes(),
-                    counts.getId(), countOffset, COUNT_STRIDE,
-                    stats.getId(), 0, STAT_COUNT * 4);
+            for (int i = 0; i < loteN; i++) {
+                if (LOTE_FADE[i]) {
+                    algunFade = true;
+                    break;
+                }
+            }
+
+            // [DELTA] TAMIZ T3 (2026-12-21): TODAS las areas escriben a UNA lista de salida con UN
+            // contador global por pase (principal y fade) => el pase graba UN solo draw indirecto.
+            // El fade ocupa la segunda mitad del hueco (offset + totalVisible comandos). (o_-)
+            int totalVisible = loteVisCursor;
+
+            loteOutOffset = -1L;
+            loteMainCount = -1;
+            loteFadeCount = -1;
+            loteTotalVisible = totalVisible;
+
+            if (totalVisible <= 0) {
+                return true;
+            }
+
+            long bytes = (long) totalVisible * COMMAND_BYTES * (algunFade ? 2L : 1L);
+            long outOffset = loteOut.reserve((int) bytes);
+
+            if (outOffset < 0) {
+                overflows++;
+
+                return false;
+            }
+
+            int mainCount = reserveCount();
+
+            if (mainCount < 0) {
+                overflows++;
+
+                return false;
+            }
+
+            int fadeCount = mainCount;
+
+            if (algunFade) {
+                fadeCount = reserveCount();
+
+                if (fadeCount < 0) {
+                    overflows++;
+
+                    return false;
+                }
+            }
+
+            // [DELTA] TAMIZ T3 (2026-12-21): contadores en VRAM (GPU_MEM). La CPU no puede tocarlos:
+            // se ponen a cero con `vkCmdFillBuffer` (los buffers de GPU llevan TRANSFER_DST) y la
+            // barrera del lote cambia TRANSFER_WRITE -> SHADER. Atomicar sobre HOST_MEM costaba
+            // ~0.27 ms en vista 20: 1800 atomicAdd serializados por PCIe. (o_-)
+            vkCmdFillBuffer(commandBuffer, loteCounts.getId(), (long) mainCount * COUNT_STRIDE,
+                    COUNT_STRIDE, 0);
+
+            if (algunFade) {
+                vkCmdFillBuffer(commandBuffer, loteCounts.getId(), (long) fadeCount * COUNT_STRIDE,
+                        COUNT_STRIDE, 0);
+            }
+
+            loteOutOffset = outOffset;
+            loteMainCount = mainCount;
+            loteFadeCount = fadeCount;
+            loteMinOut = outOffset;
+            loteMaxOut = outOffset + bytes;
+            loteCountMax = Math.max(mainCount, fadeCount) + 1;
+
+            hostToComputeBarrierLote(commandBuffer, stack);
+
+            // [DELTA] TAMIZ SOMBRAS (2026-12-25): en sombras no se activa ninguna puerta de camara
+            // (ni Hi-Z, ni LOD, ni fade, ni stats); el kernel solo hace frustum contra el MVP de
+            // luz que ya venia en el push. (o_-)
+            int flags = loteSombra ? 0 : cullFlags(pyramid);
+
+            if (algunFade && !loteSombra) {
+                flags |= CULL_FADE;
+            }
+
+            int renderType = LOTE_TIPO[0].ordinal();
 
             pipeline.bind(commandBuffer);
             pipeline.bindResourcesCached(commandBuffer,
-                    new ComputePipeline.BufferResource(tableBuffer.getId(), 0, VK_WHOLE_SIZE),
-                    new ComputePipeline.BufferResource(out.getId(), 0, VK_WHOLE_SIZE),
-                    new ComputePipeline.BufferResource(counts.getId(), 0, VK_WHOLE_SIZE),
-                    new ComputePipeline.BufferResource(stats.getId(), 0, VK_WHOLE_SIZE),
+                    new ComputePipeline.BufferResource(tablaGlobal.getId(), 0, VK_WHOLE_SIZE),
+                    new ComputePipeline.BufferResource(loteOut.getId(), 0, VK_WHOLE_SIZE),
+                    new ComputePipeline.BufferResource(loteCounts.getId(), 0, VK_WHOLE_SIZE),
+                    new ComputePipeline.BufferResource(loteStats.getId(), 0, VK_WHOLE_SIZE),
                     new ComputePipeline.SamplerResource(pyramid.getImageView(), pyramid.getSampler(),
-                            VK_IMAGE_LAYOUT_GENERAL));
+                            VK_IMAGE_LAYOUT_GENERAL),
+                    new ComputePipeline.BufferResource(loteVis.getId(), 0, VK_WHOLE_SIZE),
+                    new ComputePipeline.BufferResource(loteMeta.getId(), 0, VK_WHOLE_SIZE));
 
-            pushCullData(commandBuffer, stack, area, types, renderType, slots,
-                    (int) (outOffset >> 2), countIndex, gateFlags);
+            pushLote(commandBuffer, stack, TerrainRenderType.VALUES.length, renderType, flags,
+                    algunFade ? loteFadeMs : 0, totalVisible, loteVisBase, loteMetaBase, loteAreaStrideUints,
+                    (int) (outOffset >> 2), mainCount, fadeCount);
 
-            pipeline.dispatch(commandBuffer, (slots + WORKGROUP - 1) / WORKGROUP, 1, 1);
+            pipeline.dispatch(commandBuffer, (totalVisible + WORKGROUP - 1) / WORKGROUP, 1, 1);
 
-            // El draw lee las dos cosas que acaba de escribir el compute: tambien en UNA barrera. (o_o)
-            computeToIndirectBarrier(commandBuffer, stack, out.getId(), outOffset,
-                    (long) slots * COMMAND_BYTES, counts.getId(), countOffset, COUNT_STRIDE);
+            computeToIndirectBarrier(commandBuffer, stack, loteOut.getId(), loteMinOut,
+                    loteMaxOut - loteMinOut, loteCounts.getId(), 0L, (long) loteCountMax * COUNT_STRIDE);
 
-            vkCmdDrawIndexedIndirectCount(commandBuffer, out.getId(), outOffset,
-                    counts.getId(), countOffset, slots, COMMAND_BYTES);
+            int frame = Renderer.getCurrentFrame();
+            visUsed[frame] = loteVisBase + loteVisCursor;
+
+            if (loteForzarTabla) {
+                forzarTabla = false;
+                loteForzarTabla = false;
+            }
+
+            if (!loggedFirst) {
+                loggedFirst = true;
+                Initializer.LOGGER.info(
+                        "[table-draw] primer draw desde la tabla: global areaStride={}B visibles={} tipo={} (1 draw/pase)",
+                        tablaStrideBytes, totalVisible, LOTE_TIPO[0]);
+                Initializer.LOGGER.info(
+                        "[table-cull] puertas: occlusion={} lod={} stats={} radioFino={}m radioGrueso={}m solape={}m",
+                        OCCLUSION, LOD_DISTANCE, CULL_STATS,
+                        Math.sqrt(NEAR_SQ), Math.sqrt(FAR_SQ), LOD_SOLAPE);
+            }
+
+            return true;
+        } catch (Throwable t) {
+            failures++;
+            Initializer.LOGGER.error("[table-draw] fallo el lote de la tabla; se sigue por CPU", t);
+
+            return false;
+        }
+    }
+
+    /**
+     * [DELTA] TAMIZ SOMBRAS (2026-12-25): fotografia de un lote ya despachado para grabarlo mas
+     * tarde SIN volver a tocar el estado estatico de `TableDraw`. Necesario en sombras: el compute
+     * de cull NO puede grabarse dentro del render pass de la cascada (Vulkan prohibe `vkCmdDispatch`
+     * dentro de un render pass), asi que se prepara fuera y el draw se graba dentro. (o_-)
+     */
+    public static final class LoteSnap {
+        public final long outBuffer;
+        public final long countBuffer;
+        public final long outOffset;
+        public final int countIndex;
+        public final int maxCommands;
+
+        LoteSnap(long outBuffer, long countBuffer, long outOffset, int countIndex, int maxCommands) {
+            this.outBuffer = outBuffer;
+            this.countBuffer = countBuffer;
+            this.outOffset = outOffset;
+            this.countIndex = countIndex;
+            this.maxCommands = maxCommands; // (o_-)
+        }
+    }
+
+    /** Captura el lote actual ya despachado, o null si no hay comandos que dibujar. (o_-) */
+    public static LoteSnap capturarLote() {
+        if (loteOut == null || loteOutOffset < 0 || loteTotalVisible <= 0 || loteMainCount < 0) {
+            return null;
         }
 
+        return new LoteSnap(loteOut.getId(), loteCounts.getId(), loteOutOffset, loteMainCount,
+                loteTotalVisible); // (o_-)
+    }
+
+    /** Graba el draw indirecto de un lote capturado (mismo contrato que `dibujar`). (o_-) */
+    public static void dibujarLote(VkCommandBuffer commandBuffer, LoteSnap lote) {
+        if (lote == null) {
+            return;
+        }
+
+        vkCmdDrawIndexedIndirectCount(commandBuffer, lote.outBuffer, lote.outOffset,
+                lote.countBuffer, (long) lote.countIndex * COUNT_STRIDE, lote.maxCommands,
+                COMMAND_BYTES);
+        llamada();
+    }
+
+    /**
+     * [DELTA] TAMIZ SOMBRAS TINTE (2026-12-25): graba el draw de un lote capturado del kernel
+     * ordenado (`translucent_cull`): sin contador GPU, drawCount = entradas (las vacias llevan
+     * indexCount=0). (o_-)
+     */
+    public static void dibujarOrdenadoLote(VkCommandBuffer commandBuffer, LoteSnap lote) {
+        if (lote == null) {
+            return;
+        }
+
+        vkCmdDrawIndexedIndirect(commandBuffer, lote.outBuffer, lote.outOffset, lote.maxCommands,
+                COMMAND_BYTES);
+        llamada();
+    }
+
+    /**
+     * [DELTA] TAMIZ TRANSLUCIDO (2026-12-25): UN draw indirecto que lee la lista ordenada que
+     * acaba de escribir el kernel; drawCount es el numero de entradas (conocido por la CPU) y las
+     * entradas vacias llevan indexCount=0. (o_-)
+     */
+    public static void dibujarOrdenado(VkCommandBuffer commandBuffer) {
+        if (loteOut == null || loteOutOffset < 0 || loteTotalVisible <= 0) {
+            return;
+        }
+
+        vkCmdDrawIndexedIndirect(commandBuffer, loteOut.getId(), loteOutOffset, loteTotalVisible,
+                COMMAND_BYTES);
+        llamada();
+    }
+
+    /** Graba UN draw indirecto del pase principal (todas las areas juntas). (o_-) */
+    public static void dibujar(VkCommandBuffer commandBuffer) {
+        if (loteOut == null || loteOutOffset < 0 || loteTotalVisible <= 0 || loteMainCount < 0) {
+            return;
+        }
+
+        vkCmdDrawIndexedIndirectCount(commandBuffer, loteOut.getId(), loteOutOffset,
+                loteCounts.getId(), (long) loteMainCount * COUNT_STRIDE, loteTotalVisible, COMMAND_BYTES);
+        llamada();
+    }
+
+    /** Graba UN draw indirecto del pase de fade (segunda mitad del hueco global). (o_-) */
+    public static void dibujarFade(VkCommandBuffer commandBuffer) {
+        if (loteOut == null || loteOutOffset < 0 || loteTotalVisible <= 0 || loteFadeCount < 0) {
+            return;
+        }
+
+        long baseFade = loteOutOffset + (long) loteTotalVisible * COMMAND_BYTES;
+        vkCmdDrawIndexedIndirectCount(commandBuffer, loteOut.getId(), baseFade,
+                loteCounts.getId(), (long) loteFadeCount * COUNT_STRIDE, loteTotalVisible, COMMAND_BYTES);
+        llamada();
+    }
+
+    private static void llamada() {
         calls++;
 
-        // [DELTA] (2026-10-29) Linea periodica: cuantos draws van por el camino nuevo tiene que estar
-        // EN EL LOG del brazo. Si no aparece, "F4-B corre" es una suposicion y no un dato. (o_o)
+        // [DELTA] (2026-10-29) Linea periodica: cuantos draws van por el camino nuevo tiene que
+        // estar EN EL LOG del brazo. Ahora un draw = un pase entero (main o fade). (o_-)
         if (calls % 4096 == 0) {
             Initializer.LOGGER.info("[table-draw] {}", describe());
         }
-
-        if (!loggedFirst) {
-            loggedFirst = true;
-            Initializer.LOGGER.info("[table-draw] primer draw desde la tabla: slots={} tipos={} tipo={}",
-                    slots, types, renderType);
-
-            // [DELTA] (2026-10-29) F5: L9 en acto. Un brazo de A/B se distingue por lo que DICE su
-            // log, no por lo que uno recuerda haber puesto en la linea de comandos. Si esta linea no
-            // aparece en el log del brazo, el cull de verdad no corrio y no hay nada que comparar.
-            Initializer.LOGGER.info(
-                    "[table-cull] puertas: occlusion={} lod={} stats={} radioFino={}m radioGrueso={}m solape={}m",
-                    OCCLUSION, LOD_DISTANCE, CULL_STATS,
-                    Math.sqrt(NEAR_SQ), Math.sqrt(FAR_SQ), LOD_SOLAPE);
-        }
-
-        return true;
     }
 
-    private static void pushCullData(VkCommandBuffer commandBuffer, MemoryStack stack, ChunkArea area,
-                                     int types, TerrainRenderType renderType, int slots,
-                                     int outBaseUint, int countIndex, int cullFlags) {
-        ByteBuffer push = stack.malloc(PUSH_BYTES);
+    public static int loteSize() {
+        return loteN;
+    }
 
-        // 32 B fijos del formato del comando + 4 de banderas se copian VERBATIM en el kernel. (o_o)
+    public static int loteTotalVisible() {
+        return loteTotalVisible;
+    }
+
+    public static boolean loteHayFade() {
+        for (int i = 0; i < loteN; i++) {
+            if (LOTE_FADE_PEND[i]) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /**
+     * Push GLOBAL del lote (128 B). Mismo layout que el struct `CullData` del kernel:
+     *   0..64 viewProj | 64..80 lod | 80..96 cull (flags, mips, fadeNowMs, bias)
+     *   96..112 lote (totalVisible, visBase, metaBase, areaStrideUints) | 112..128 bases
+     * (types, outBaseUint, mainCount | fadeCount<<16, renderType). (o_-)
+     */
+    private static void pushLote(VkCommandBuffer commandBuffer, MemoryStack stack, int types, int renderType,
+                                 int cullFlags, int fadeNowMs, int totalVisible, int visBase, int metaBase,
+                                 int areaStrideUints, int outBaseUint, int mainCount, int fadeCount) {
+        ByteBuffer push = stack.malloc(PUSH_BYTES);
         VIEW_PROJ.get(0, push);
 
-        // Origen del area RELATIVO A LA CAMARA, igual que el terreno se dibuja (terrain.vsh). (x_x)
-        float camX = TableCull.cameraX();
-        float camY = TableCull.cameraY();
-        float camZ = TableCull.cameraZ();
-        var origin = area.getPosition();
+        push.putFloat(64, NEAR_SQ);
+        push.putFloat(68, FAR_SQ);
+        push.putFloat(72, HiZPyramid.getWidth());
+        push.putFloat(76, HiZPyramid.getHeight());
 
-        push.putFloat(64, origin.x - camX);
-        push.putFloat(68, origin.y - camY);
-        push.putFloat(72, origin.z - camZ);
-        push.putFloat(76, slots);
+        push.putInt(80, cullFlags);
+        push.putInt(84, HiZPyramid.getMipCount());
+        push.putInt(88, fadeNowMs);
+        push.putInt(92, Float.floatToRawIntBits(DEPTH_BIAS));
 
-        push.putInt(80, types);
-        push.putInt(84, outBaseUint);
-        push.putInt(88, countIndex);
-        push.putInt(92, renderType.ordinal());
+        push.putInt(96, totalVisible);
+        push.putInt(100, visBase);
+        push.putInt(104, metaBase);
+        push.putInt(108, areaStrideUints);
 
-        // [DELTA] (2026-10-29) F5: el bloque nuevo. Mismo ORDEN y mismo tamano que el .csh; si se
-        // desalinea, OpenCL/Vulkan no se queja y el kernel lee un umbral que es un ancho de piramide.
-        // Ese es el modo de fallo silencioso de un push constant y por eso el layout se copia a mano
-        // en los dos lados con el comentario de los offsets en ambos. (x_x)
-        push.putFloat(96, NEAR_SQ);
-        push.putFloat(100, FAR_SQ);
-        push.putFloat(104, HiZPyramid.getWidth());
-        push.putFloat(108, HiZPyramid.getHeight());
-
-        push.putInt(112, cullFlags);
-        push.putInt(116, HiZPyramid.getMipCount());
-        push.putInt(120, 0);
-        push.putInt(124, Float.floatToRawIntBits(DEPTH_BIAS));
+        // [DELTA] TAMIZ T3 (2026-12-21): bases = (types, outBaseUint, mainCount | fadeCount<<16,
+        // renderType). Un push para todo el pase: un solo draw lee la lista global. (o_-)
+        push.putInt(112, types);
+        push.putInt(116, outBaseUint);
+        push.putInt(120, (mainCount & 0xFFFF) | ((fadeCount & 0xFFFF) << 16));
+        push.putInt(124, renderType);
 
         pipeline.pushConstants(commandBuffer, push);
     }
@@ -352,7 +976,9 @@ public final class TableDraw {
         }
 
         if (OCCLUSION) {
-            if (pyramid != null && HiZPyramid.isReady() && HiZPyramid.getMipCount() > 0) {
+            // [DELTA] CULLING 2.0 F6: la piramide solo decide si el FrameDepth es del frame actual. (o_-)
+            boolean delFrame = net.vulkanmod.render.culling.FrameDepth.esDelFrame(Renderer.getCurrentFrame());
+            if (delFrame && pyramid != null && HiZPyramid.isReady() && HiZPyramid.getMipCount() > 0) {
                 flags |= CULL_OCCLUSION;
             } else if (!loggedNoPyramid) {
                 loggedNoPyramid = true;
@@ -402,28 +1028,42 @@ public final class TableDraw {
         }
     }
 
-    /** Una barrera con TRES rangos: mismo viaje al driver para el triple de trabajo. (o_o) */
-    private static void hostToComputeBarrier(VkCommandBuffer commandBuffer, MemoryStack stack,
-                                             long bufferA, long offsetA, long sizeA,
-                                             long bufferB, long offsetB, long sizeB,
-                                             long bufferC, long offsetC, long sizeC) {
-        VkBufferMemoryBarrier.Buffer barrier = VkBufferMemoryBarrier.calloc(3, stack);
+    /**
+     * [DELTA] LUMINA PERF (2026-12-21): UNA barrera host->compute para todo el lote: contadores,
+     * sonda, lista de visibles, metadata de areas y la tabla global. (o_-)
+     */
+    private static void hostToComputeBarrierLote(VkCommandBuffer commandBuffer, MemoryStack stack) {
+        VkBufferMemoryBarrier.Buffer barrier = VkBufferMemoryBarrier.calloc(5, stack);
+        int n = 0;
 
-        for (int i = 0; i < 3; i++) {
-            VkBufferMemoryBarrier entry = barrier.get(i);
-            entry.sType$Default();
-            entry.srcQueueFamilyIndex(VK_QUEUE_FAMILY_IGNORED);
-            entry.dstQueueFamilyIndex(VK_QUEUE_FAMILY_IGNORED);
-            entry.srcAccessMask(VK_ACCESS_HOST_WRITE_BIT);
-            entry.dstAccessMask(VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT);
-        }
+        // [DELTA] TAMIZ T3 (2026-12-21): contadores = fill en TRANSFER; el resto = escritura CPU. (o_-)
+        n = addBarrier(barrier, n, loteCounts.getId(), 0L, (long) loteCountMax * COUNT_STRIDE,
+                VK_ACCESS_TRANSFER_WRITE_BIT);
+        n = addBarrier(barrier, n, loteStats.getId(), 0L, STAT_COUNT * 4L, VK_ACCESS_HOST_WRITE_BIT);
+        n = addBarrier(barrier, n, loteVis.getId(), 0L, (long) visCapEntries * 4L, VK_ACCESS_HOST_WRITE_BIT);
+        n = addBarrier(barrier, n, loteMeta.getId(), 0L,
+                (long) loteAreaCount * META_UINTS * META_LAYERS * 4L, VK_ACCESS_HOST_WRITE_BIT);
+        n = addBarrier(barrier, n, tablaGlobal.getId(), 0L, (long) tablaAreaCount * tablaStrideBytes,
+                VK_ACCESS_HOST_WRITE_BIT);
 
-        barrier.get(0).buffer(bufferA).offset(offsetA).size(sizeA);
-        barrier.get(1).buffer(bufferB).offset(offsetB).size(sizeB);
-        barrier.get(2).buffer(bufferC).offset(offsetC).size(sizeC);
-
-        vkCmdPipelineBarrier(commandBuffer, VK_PIPELINE_STAGE_HOST_BIT,
+        barrier.limit(n);
+        vkCmdPipelineBarrier(commandBuffer, VK_PIPELINE_STAGE_HOST_BIT | VK_PIPELINE_STAGE_TRANSFER_BIT,
                 VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, 0, null, barrier, null);
+    }
+
+    private static int addBarrier(VkBufferMemoryBarrier.Buffer barrier, int index, long buffer,
+                                  long offset, long size, int srcAccess) {
+        VkBufferMemoryBarrier entry = barrier.get(index);
+        entry.sType$Default();
+        entry.srcQueueFamilyIndex(VK_QUEUE_FAMILY_IGNORED);
+        entry.dstQueueFamilyIndex(VK_QUEUE_FAMILY_IGNORED);
+        entry.srcAccessMask(srcAccess);
+        entry.dstAccessMask(VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT);
+        entry.buffer(buffer);
+        entry.offset(offset);
+        entry.size(size);
+
+        return index + 1;
     }
 
     private static void computeToIndirectBarrier(VkCommandBuffer commandBuffer, MemoryStack stack,
@@ -492,9 +1132,17 @@ public final class TableDraw {
             statBuffers = new StorageBuffer[frames];
             countUsed = new int[frames];
 
+            // [DELTA] TAMIZ T5-FIX (2026-12-25): la salida la lee el DRAW INDIRECTO y los contadores
+            // se rellenan con `vkCmdFillBuffer` + se leen como contador indirecto. Sin
+            // INDIRECT_BUFFER/TRANSFER_DST en el buffer eso es uso invalido: el driver podia no
+            // rellenar los contadores o no ver los comandos (areas enteras sin dibujar / basura,
+            // fluctuando). (x_x)
+            final int usoIndirecto = VK_BUFFER_USAGE_INDIRECT_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT;
             for (int i = 0; i < frames; i++) {
-                outBuffers[i] = new StorageBuffer(OUT_BYTES_PER_FRAME, MemoryTypes.HOST_MEM);
-                countBuffers[i] = new StorageBuffer(COUNT_BYTES_PER_FRAME, MemoryTypes.HOST_MEM);
+                // [DELTA] TAMIZ T3 (2026-12-21): salida y contadores en VRAM (GPU escribe, GPU lee);
+                // solo la sonda (stat) la lee la CPU y sigue en HOST_MEM. (o_-)
+                outBuffers[i] = new StorageBuffer(OUT_BYTES_PER_FRAME, MemoryTypes.GPU_MEM, usoIndirecto);
+                countBuffers[i] = new StorageBuffer(COUNT_BYTES_PER_FRAME, MemoryTypes.GPU_MEM, usoIndirecto);
                 statBuffers[i] = new StorageBuffer(STAT_BYTES, MemoryTypes.HOST_MEM);
             }
 
@@ -507,6 +1155,15 @@ public final class TableDraw {
             outBuffers[frame].reset();
             countBuffers[frame].reset();
             countUsed[frame] = 0;
+
+            if (visUsed != null && frame < visUsed.length) {
+                visUsed[frame] = 0;
+            }
+
+            if (metaLayerUsed != null && frame < metaLayerUsed.length) {
+                metaLayerUsed[frame] = 0;
+            }
+
             lastFrame = frame;
 
             // [DELTA] (2026-10-29) F5: los contadores arrancan en CERO en cada frame, incluso con la
@@ -547,7 +1204,12 @@ public final class TableDraw {
                             // la imagen donde va el buffer y el error que sale es del driver, no
                             // nuestro, que es la peor clase de error para depurar. (x_x)
                             VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,
-                            VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER
+                            VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER,
+                            // [DELTA] LUMINA PERF (2026-12-21): binding 5 = lista global de visibles
+                            // (area<<16 | slot) y binding 6 = metadata de areas (origen, out/count,
+                            // visibles). (o_-)
+                            VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,
+                            VK_DESCRIPTOR_TYPE_STORAGE_BUFFER
                     },
                     PUSH_BYTES);
 
@@ -555,6 +1217,33 @@ public final class TableDraw {
         } catch (Throwable t) {
             pipelineFailed = true;
             Initializer.LOGGER.error("[table-draw] no se pudo crear el pipeline de cull", t);
+
+            return false;
+        }
+    }
+
+    private static boolean ensurePipelineTranslucido() {
+        if (pipelineTranslucido != null) {
+            return true;
+        }
+
+        if (pipelineTranslucidoFailed) {
+            return false;
+        }
+
+        try {
+            pipelineTranslucido = new ComputePipeline("basic/translucent_cull/translucent_cull",
+                    new int[]{
+                            VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,
+                            VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,
+                            VK_DESCRIPTOR_TYPE_STORAGE_BUFFER
+                    },
+                    PUSH_TRANSLUCIDO_BYTES);
+
+            return true;
+        } catch (Throwable t) {
+            pipelineTranslucidoFailed = true;
+            Initializer.LOGGER.error("[table-draw] no se pudo crear el pipeline del translucido", t);
 
             return false;
         }
@@ -607,7 +1296,13 @@ public final class TableDraw {
         statReadback.clear();
 
         try {
-            statBuffers[prev].readInto(statReadback, STAT_COUNT * 4);
+            // [DELTA] CULLING 2.0 F3 (2026-12-20): `readInto` copia del ByteBuffer AL buffer (lo dice
+            // su propio javadoc); para leer lo que escribio la GPU se usa la VISTA mapeada. (o_-)
+            java.nio.ByteBuffer vista = statBuffers[prev].view();
+            vista.position(0);
+            vista.limit(STAT_COUNT * 4);
+            statReadback.put(vista);
+            statReadback.flip();
         } catch (Throwable t) {
             return " stats=ilegible";
         }

@@ -111,7 +111,12 @@ public final class SodiumTerrainCompiler {
         String fragmentSource = translateFragment(packFragment, macros, resourceProvider);
 
         String name = "sodium_block_" + renderType.name().toLowerCase();
-        return PipelineFactory.buildFromSources(TerrainPipeline.class, CustomVertexFormat.COMPRESSED_TERRAIN, name, vertexSource, fragmentSource);
+        // [DELTA] TAMIZ T3 VERTICE16 (2026-12-25): mismo formato activo que el terreno (16 B). (o_-)
+        return PipelineFactory.buildFromSources(TerrainPipeline.class,
+                CustomVertexFormat.terrain16Activo()
+                        ? CustomVertexFormat.COMPRESSED_TERRAIN16
+                        : CustomVertexFormat.COMPRESSED_TERRAIN,
+                name, vertexSource, fragmentSource);
     }
 
     private static List<String> macrosFor(TerrainRenderType renderType) {

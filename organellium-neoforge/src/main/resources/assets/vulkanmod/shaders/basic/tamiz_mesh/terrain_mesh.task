@@ -1,0 +1,78 @@
+#version 460
+#extension GL_EXT_mesh_shader : require
+
+// [DELTA] TAMIZ T2 MESH (2026-12-25): TASK SHADER DEL TERRENO (contrato de tamiz.md 4.3).
+//
+// Un workgroup de task por ENTRADA de la lista global de visibles (la misma que el kernel de
+// cull de opacos). Lee el registro de la tabla global (area * stride + (slot * tipos + tipo) * 8
+// uints), saca indexCount/vertexOffset/baseInstance y emite gl_TaskCountEXT = ceil(quads/32)
+// para que el mesh shader genere 32 quads (128 vertices, 64 triangulos) por workgroup.
+//
+// El payload lleva lo necesario para que el mesh haga VERTEX FETCH por SSBO (el pipeline grafico
+// del vendor no tiene vertex input en mesh stage): quadBase, quads, vertexOffset y baseInstance.
+// El formato de vertice es el comprimido de 20 B (5 uints): posicion 4 shorts (8), color 4 bytes
+// (4), UV0 2 ushorts (4), UV2 2 shorts (4). Gateado detras de `DeviceManager.supportsMeshShader()`
+// (en GTX 1060 el probe da ext=false; aqui solo se valida que compila a SPIR-V). (o_-)
+
+layout (local_size_x = 1) in;
+
+layout (std430, binding = 0) readonly buffer TableData {
+    uint records[];
+};
+
+layout (std430, binding = 1) readonly buffer VisData {
+    uint vis[];
+};
+
+layout (push_constant) uniform TamizData {
+    mat4 viewProj;      // MVP de la camara (relativo a camara, como terrain.vsh)
+    vec4 chunkOffset;   // xyz = camara modulo 4096
+    uvec4 lote;         // x = totalVisible, y = visBase, z = areaStrideUints, w = types
+    uvec4 bases;        // x = renderType ordinal
+} push;
+
+struct Payload {
+    uint quadBase;
+    uint quads;
+    uint vertexOffset;
+    uint baseInstance;
+};
+
+taskPayloadSharedEXT Payload payload;
+
+const uint RECORD_UINTS = 8u;
+const uint FLAG_HAS_GEOMETRY = 1u;
+const uint QUADS_PER_MESH = 32u;
+
+void main() {
+    uint inv = gl_GlobalInvocationID.x;
+    uint meshCount = 0u;
+    uint quads = 0u;
+    uint vertexOffset = 0u;
+    uint baseInstance = 0u;
+
+    if (inv < push.lote.x) {
+        uint entry = vis[push.lote.y + inv];
+        uint area = entry >> 16u;
+        uint slot = entry & 0xFFFFu;
+        uint recBase = area * push.lote.z + (slot * push.lote.w + push.bases.x) * RECORD_UINTS;
+        uint indexCount = records[recBase];
+        uint flags = records[recBase + 5u];
+
+        if (indexCount > 0u && (flags & FLAG_HAS_GEOMETRY) != 0u) {
+            quads = indexCount / 6u;
+            vertexOffset = records[recBase + 3u];
+            baseInstance = records[recBase + 4u];
+            meshCount = max(1u, (quads + QUADS_PER_MESH - 1u) / QUADS_PER_MESH);
+        }
+    }
+
+    payload.quadBase = 0u;
+    payload.quads = quads;
+    payload.vertexOffset = vertexOffset;
+    payload.baseInstance = baseInstance;
+
+    // GL_EXT_mesh_shader: la cuenta se emite con EmitMeshTasksEXT en flujo uniforme (con 0 el
+    // task workgroup no lanza ningun mesh workgroup). (o_-)
+    EmitMeshTasksEXT(meshCount, 0u, 0u);
+}

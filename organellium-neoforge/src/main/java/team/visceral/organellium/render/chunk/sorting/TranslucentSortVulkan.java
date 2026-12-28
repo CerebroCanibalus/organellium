@@ -131,6 +131,9 @@ public final class TranslucentSortVulkan {
         final long quadStride = (long) vertexSize << 2;
 
         final boolean compressed = format == CustomVertexFormat.COMPRESSED_TERRAIN;
+        // [DELTA] TAMIZ T3 VERTICE16 (2026-12-25): posicion 12 bits c/u (1/128 de bloque). (o_-)
+        final boolean v16 = format == CustomVertexFormat.COMPRESSED_TERRAIN16;
+        final float inv16 = 1.0f / 128.0f;
         final float invConv = 1.0f / VertexBuilder.CompressedVertexBuilder.POS_CONV_MUL;
         final float convOffset = -VertexBuilder.CompressedVertexBuilder.POS_OFFSET;
 
@@ -150,7 +153,13 @@ public final class TranslucentSortVulkan {
                 final float y;
                 final float z;
 
-                if (compressed) {
+                if (v16) {
+                    final int w0 = MemoryUtil.memGetInt(ptr + 0);
+                    final int w1 = MemoryUtil.memGetInt(ptr + 4);
+                    x = (w0 & 0xFFF) * inv16;
+                    y = ((w0 >>> 12) & 0xFFF) * inv16;
+                    z = (((w0 >>> 24) & 0xFF) | ((w1 & 0xF) << 8)) * inv16;
+                } else if (compressed) {
                     x = MemoryUtil.memGetShort(ptr + 0) * invConv + convOffset;
                     y = MemoryUtil.memGetShort(ptr + 2) * invConv + convOffset;
                     z = MemoryUtil.memGetShort(ptr + 4) * invConv + convOffset;

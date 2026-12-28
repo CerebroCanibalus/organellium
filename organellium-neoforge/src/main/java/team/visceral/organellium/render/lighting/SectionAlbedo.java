@@ -76,6 +76,18 @@ public final class SectionAlbedo {
     private static byte[][] ALFA = CON_COLOR ? null : new byte[SECTIONS][];
 
     private static final boolean[] SUCIA = new boolean[SECTIONS];
+    /**
+     * [DELTA] LUMINA PERF (2026-12-21): que alfa UNIFORME tiene ya la seccion (0 = 255 neutro,
+     * tinte+1 = tinte, -1 = desconocido o con celdas distintas). Con esto el barrido de seguridad
+     * de 4 secciones/frame no vuelve a llenar ni a marcar sucia una seccion que ya esta igual
+     * (`albedo` subia 0,05 ms/frame de subidas repetidas). (o_-)
+     */
+    private static final int[] UNIFORME = new int[SECTIONS];
+
+    static {
+        java.util.Arrays.fill(UNIFORME, -1);
+    }
+
     private static final int[] QUEUE = new int[SECTIONS];
     private static int colaHead;
     private static int colaCount;
@@ -164,6 +176,9 @@ public final class SectionAlbedo {
      */
     public static void pon(int rslot, int s, int argb, int tinte) {
         int alfa = tinte < 0 ? 0xFF : ALFA_TINTE_BASE + (tinte & 15);
+        if (rslot >= 0 && rslot < SECTIONS) {
+            UNIFORME[rslot] = -1;              // [DELTA] LUMINA PERF (2026-12-21): deja de ser uniforme (o_-)
+        }
         int idx = rslot * SAMPLES + s;
         int ahora = (argb & 0x00FFFFFF) | (alfa << 24);
         // [DELTA] (2026-11-19, T3-e) LA PISADA, quedandose con el ULTIMO contexto: si el alfa se borra
@@ -197,8 +212,88 @@ public final class SectionAlbedo {
         escrituras++;
     }
 
+    /**
+     * [DELTA] LUMINA PERF (2026-12-21) **LLENAR LA SECCION ENTERA SIN 4.096 LLAMADAS A `pon`.**
+     *
+     * <p>Cuando una seccion no tiene emisores, ni tinte, ni color (el caso comun: aire, piedra,
+     * tierra), `SectionEmitters` no necesita escribir bloque a bloque: todas las celdas llevan el
+     * MISMO alfa (255 = subido y neutro, o 224+color si toda la seccion tine). Un `Arrays.fill` de
+     * 4 KB sustituye a 4.096 llamadas con `alfaDe` + `ajustarTenidos`. El contador `tenidos` se
+     * mantiene exacto descontando las celdas tintadas que habia en el tramo. (^o^)</p>
+     */
+    public static void llenar(int rslot, int argb, int tinte) {
+        if (rslot < 0 || rslot >= SECTIONS) {
+            return;
+        }
+        int alfa = tinte < 0 ? 0xFF : ALFA_TINTE_BASE + (tinte & 15);
+        boolean nuevoTinte = tinte >= 0;
+        // [DELTA] LUMINA PERF (2026-12-21): ya esta exactamente asi (mismo alfa uniforme y mismo
+        // rgb neutro) => no se toca ni se marca sucia. (o_-)
+        int cod = nuevoTinte ? (tinte + 1) : 0;
+        if (UNIFORME[rslot] == cod && argb == NEUTRO) {
+            return;
+        }
+        UNIFORME[rslot] = (argb == NEUTRO) ? cod : -1;
+        int idx0 = rslot * SAMPLES;
+        int previosTinte = 0;
+        if (tenidos > 0 || nuevoTinte) {
+            if (DATA != null) {
+                for (int i = idx0; i < idx0 + SAMPLES; i++) {
+                    int a = (DATA[i] >>> 24) & 0xFF;
+                    if (a >= ALFA_TINTE_BASE && a <= ALFA_TINTE_TOPE) {
+                        previosTinte++;
+                    }
+                }
+            } else {
+                byte[] sec = ALFA[rslot];
+                if (sec != null) {
+                    for (int i = 0; i < SAMPLES; i++) {
+                        int a = sec[i] & 0xFF;
+                        if (a >= ALFA_TINTE_BASE && a <= ALFA_TINTE_TOPE) {
+                            previosTinte++;
+                        }
+                    }
+                }
+            }
+        }
+        if (previosTinte > 0 && !nuevoTinte && !testigoPisada) {
+            testigoPisada = true;
+            net.vulkanmod.Initializer.LOGGER.warn("[SectionAlbedo] PISADA: {} celdas tintadas "
+                    + "borradas por un llenado neutro en rslot={} | contexto: {}", previosTinte, rslot,
+                    SectionEmitters.ctx());
+        }
+        if (nuevoTinte) {
+            tenidos += SAMPLES - previosTinte;
+        } else {
+            tenidos -= previosTinte;
+            if (tenidos < 0) {
+                tenidos = 0;
+            }
+        }
+        if (DATA != null) {
+            int ahora = (argb & 0x00FFFFFF) | (alfa << 24);
+            java.util.Arrays.fill(DATA, idx0, idx0 + SAMPLES, ahora);
+        } else {
+            byte[] sec = ALFA[rslot];
+            if (sec == null) {
+                sec = new byte[SAMPLES];
+                ALFA[rslot] = sec;
+            }
+            java.util.Arrays.fill(sec, (byte) alfa);
+        }
+        if (!SUCIA[rslot]) {
+            SUCIA[rslot] = true;
+            QUEUE[(colaHead + colaCount) % SECTIONS] = rslot;
+            colaCount++;
+        }
+        escrituras += SAMPLES;
+    }
+
     /** Limpia el albedo de una seccion (la que no tiene chunk: sin datos => sin rebote, no el de otra). */
     public static void limpiar(int rslot) {
+        if (rslot >= 0 && rslot < SECTIONS) {
+            UNIFORME[rslot] = -1;              // [DELTA] LUMINA PERF (2026-12-21): limpia => ya no uniforme (o_-)
+        }
         int enTramo = 0;
         for (int i = rslot * SAMPLES; i < (rslot + 1) * SAMPLES; i++) {
             int al = alfaDe(i);
@@ -286,6 +381,7 @@ public final class SectionAlbedo {
         }
         DATA = nuevo;
         ALFA = null;
+        java.util.Arrays.fill(UNIFORME, -1);
         net.vulkanmod.Initializer.LOGGER.info("[SectionAlbedo] color ACTIVADO en caliente: {} MB de "
                 + "heap (el modo barato eran {} MB). El rgb de las celdas ya sembradas es el NEUTRO; "
                 + "las secciones que se rebarrran traen su color real.", MBf(BYTES), MBf((long) SECTIONS * SAMPLES));

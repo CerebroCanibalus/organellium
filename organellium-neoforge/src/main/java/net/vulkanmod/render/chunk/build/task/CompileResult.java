@@ -36,6 +36,20 @@ public class CompileResult {
     public boolean fromPlayer;
     public long scheduledNanos;
 
+    // [DELTA] TAMIZ T5-MESHER-GPU (2026-12-25): extraccion para el mesher de GPU (null = camino
+    // CPU de siempre). La llena `BuildTask` y la consume `MesherGpu`/`TaskDispatcher`. (o_-)
+    public team.visceral.organellium.render.tamiz.ExtraccionMalla.Datos extraccionGpu;
+
+    /**
+     * [DELTA] TAMIZ T5-MESHER-GPU (2026-12-25): fija si la seccion resultado queda vacia. El worker
+     * no sabe aun cuantos quads emitira la GPU; lo sabe al aplicar el contador. (o_-)
+     */
+    public void marcarVacia(boolean vacia) {
+        if (this.compiledSection != null) {
+            this.compiledSection.isCompletelyEmpty = vacia;
+        }
+    }
+
     CompileResult(RenderSection renderSection, boolean fullUpdate) {
         this.renderSection = renderSection;
         this.fullUpdate = fullUpdate;
@@ -59,8 +73,14 @@ public class CompileResult {
 
     public void updateSection() {
         this.renderSection.updateGlobalBlockEntities(globalBlockEntities);
-        this.renderSection.setCompiledSection(compiledSection);
+        // [DELTA] LUMINA PERF (2026-12-21): LA VISIBILIDAD VA ANTES QUE LA BANDERA `COMPILED`.
+        // El snapshot del grafo lee el espejo plano (`graphVis`/`graphFlags`) mientras el worker
+        // resuelve; con la bandera puesta antes, una lectura cruzada veria `compiled` con la
+        // visibilidad VIEJA (0 tras un reset) y cerraria los vecinos un frame. En este orden, el
+        // estado intermedio siempre es "sin compilar" = desconocido = abierto (CullFlags.UNKNOWN_OPEN).
+        // (o_-)
         this.renderSection.setVisibility(((VisibilitySetExtended)visibilitySet).getVisibility());
+        this.renderSection.setCompiledSection(compiledSection);
         this.renderSection.setCompletelyEmpty(compiledSection.isCompletelyEmpty);
         this.renderSection.setContainsBlockEntities(!blockEntities.isEmpty());
         this.renderSection.setReflective(hasReflective);

@@ -437,6 +437,20 @@ public class LiquidRenderer {
 
         bufferBuilder.ensureCapacity();
 
+        // [DELTA] TAMIZ T6 FLUIDOS (2026-12-26): antes no se fijaba el midUV y los vertices de
+        // fluido heredaban el del ultimo quad cubo del hilo (terrain.vsh lo usa para los limites de
+        // tile/mip): salida no determinista y no reproducible en GPU. Se fija como
+        // `BlockRenderer.putQuadData`. (o_-)
+        float minU = quad.getU(0), maxU = minU, minV = quad.getV(0), maxV = minV;
+        for (int j = 1; j < 4; j++) {
+            float ju = quad.getU(j), jv = quad.getV(j);
+            minU = Math.min(minU, ju);
+            maxU = Math.max(maxU, ju);
+            minV = Math.min(minV, jv);
+            maxV = Math.max(maxV, jv);
+        }
+        bufferBuilder.setQuadMidUV((minU + maxU) * 0.5f, (minV + maxV) * 0.5f);
+
         int i;
         for (int j = 0; j < 4; j++) {
             i = k;
@@ -479,5 +493,166 @@ public class LiquidRenderer {
 
             this.quadColors[i] = ColorUtil.RGBA.pack(r1, g1, b1, 1.0f);
         }
+    }
+
+    /**
+     * [DELTA] TAMIZ T7 FORMAS (2026-12-26): replica exacta de las decisiones de visibilidad de
+     * `tessellate` (incluida `isFaceOccludedByState` con formas de oclusion PARCIALES: losa top
+     * bajo agua, etc.) como mascara de bits por bloque de liquido:
+     * bit d (0..5) = se emite la cara de `Direction` d; bit 6 = cara UP trasera (flip).
+     * (o_-)
+     */
+    public static int mascaraCarasFluido(BlockAndTintGetter region, BlockPos blockPos,
+                                         BlockState blockState) {
+        FluidState fluidState = blockState.getFluidState();
+        if (fluidState.isEmpty()) {
+            return 0;
+        }
+        Fluid fluid = fluidState.getType();
+        BlockPos.MutableBlockPos mp = new BlockPos.MutableBlockPos();
+        BlockPos.MutableBlockPos mp2 = new BlockPos.MutableBlockPos();
+        int x = blockPos.getX();
+        int y = blockPos.getY();
+        int z = blockPos.getZ();
+        BlockState upState = estadoEn(region, mp, x, y + 1, z);
+        BlockState downState = estadoEn(region, mp, x, y - 1, z);
+        BlockState northState = estadoEn(region, mp, x, y, z - 1);
+        BlockState southState = estadoEn(region, mp, x, y, z + 1);
+        BlockState westState = estadoEn(region, mp, x - 1, y, z);
+        BlockState eastState = estadoEn(region, mp, x + 1, y, z);
+        boolean rUf = shouldRenderFace(region, blockPos, fluidState, blockState, Direction.UP, upState);
+        boolean rDf = shouldRenderFace(region, blockPos, fluidState, blockState, Direction.DOWN, downState)
+                && !ocluido(region, MAX_FLUID_HEIGHT, Direction.DOWN, blockPos, downState);
+        boolean rNf = shouldRenderFace(region, blockPos, fluidState, blockState, Direction.NORTH, northState);
+        boolean rSf = shouldRenderFace(region, blockPos, fluidState, blockState, Direction.SOUTH, southState);
+        boolean rWf = shouldRenderFace(region, blockPos, fluidState, blockState, Direction.WEST, westState);
+        boolean rEf = shouldRenderFace(region, blockPos, fluidState, blockState, Direction.EAST, eastState);
+        if (!(rUf || rDf || rEf || rWf || rNf || rSf)) {
+            return 0;
+        }
+        float height = alturaFluido(region, fluid, x, y, z, mp, mp2);
+        float neHeight;
+        float nwHeight;
+        float seHeight;
+        float swHeight;
+        if (height >= 1.0F) {
+            neHeight = 1.0F;
+            nwHeight = 1.0F;
+            seHeight = 1.0F;
+            swHeight = 1.0F;
+        } else {
+            float s = alturaFluido(region, fluid, x, y, z - 1, mp, mp2);
+            float t = alturaFluido(region, fluid, x, y, z + 1, mp, mp2);
+            float u = alturaFluido(region, fluid, x + 1, y, z, mp, mp2);
+            float v = alturaFluido(region, fluid, x - 1, y, z, mp, mp2);
+            neHeight = promedioAltura(region, fluid, height, s, u, x + 1, y, z - 1, mp, mp2);
+            nwHeight = promedioAltura(region, fluid, height, s, v, x - 1, y, z - 1, mp, mp2);
+            seHeight = promedioAltura(region, fluid, height, t, u, x + 1, y, z + 1, mp, mp2);
+            swHeight = promedioAltura(region, fluid, height, t, v, x - 1, y, z + 1, mp, mp2);
+        }
+        int m = 0;
+        if (rDf) {
+            m |= 1 << Direction.DOWN.ordinal();
+        }
+        float minH = Math.min(Math.min(nwHeight, swHeight), Math.min(seHeight, neHeight));
+        if (rUf && !ocluido(region, minH, Direction.UP, blockPos, upState)) {
+            m |= 1 << Direction.UP.ordinal();
+            mp.set(x, y + 1, z);
+            if (fluidState.shouldRenderBackwardUpFace(region, mp)) {
+                m |= 1 << 6;
+            }
+        }
+        if (rNf && !ocluido(region, Math.max(nwHeight, neHeight), Direction.NORTH, blockPos, northState)) {
+            m |= 1 << Direction.NORTH.ordinal();
+        }
+        if (rSf && !ocluido(region, Math.max(seHeight, swHeight), Direction.SOUTH, blockPos, southState)) {
+            m |= 1 << Direction.SOUTH.ordinal();
+        }
+        if (rWf && !ocluido(region, Math.max(swHeight, nwHeight), Direction.WEST, blockPos, westState)) {
+            m |= 1 << Direction.WEST.ordinal();
+        }
+        if (rEf && !ocluido(region, Math.max(neHeight, seHeight), Direction.EAST, blockPos, eastState)) {
+            m |= 1 << Direction.EAST.ordinal();
+        }
+        return m;
+    }
+
+    private static BlockState estadoEn(BlockAndTintGetter region, BlockPos.MutableBlockPos mp,
+                                       int x, int y, int z) {
+        mp.set(x, y, z);
+        return region.getBlockState(mp);
+    }
+
+    private static float alturaFluido(BlockAndTintGetter region, Fluid fluid, int x, int y, int z,
+                                      BlockPos.MutableBlockPos mp, BlockPos.MutableBlockPos mp2) {
+        BlockState st = estadoEn(region, mp, x, y, z);
+        FluidState fs = st.getFluidState();
+        if (fluid.isSame(fs.getType())) {
+            BlockState arriba = estadoEn(region, mp2, x, y + 1, z);
+            return fluid.isSame(arriba.getFluidState().getType()) ? 1.0F : fs.getOwnHeight();
+        }
+        return !st.isSolid() ? 0.0F : -1.0F;
+    }
+
+    private static float promedioAltura(BlockAndTintGetter region, Fluid fluid, float f, float g,
+                                        float h, int x, int y, int z, BlockPos.MutableBlockPos mp,
+                                        BlockPos.MutableBlockPos mp2) {
+        if (!(h >= 1.0F) && !(g >= 1.0F)) {
+            float weightedHeight = 0.0F;
+            float weight = 0.0F;
+            if (h > 0.0F || g > 0.0F) {
+                float i = alturaFluido(region, fluid, x, y, z, mp, mp2);
+                if (i >= 1.0F) {
+                    return 1.0F;
+                }
+                if (i >= 0.8F) {
+                    weightedHeight += i * 10.0F;
+                    weight += 10.0F;
+                } else if (i >= 0.0F) {
+                    weightedHeight += i;
+                    weight++;
+                }
+            }
+            if (f >= 0.8F) {
+                weightedHeight += f * 10.0F;
+                weight += 10.0F;
+            } else if (f >= 0.0F) {
+                weightedHeight += f;
+                weight++;
+            }
+            if (h >= 0.8F) {
+                weightedHeight += h * 10.0F;
+                weight += 10.0F;
+            } else if (h >= 0.0F) {
+                weightedHeight += h;
+                weight++;
+            }
+            if (g >= 0.8F) {
+                weightedHeight += g * 10.0F;
+                weight += 10.0F;
+            } else if (g >= 0.0F) {
+                weightedHeight += g;
+                weight++;
+            }
+            return weightedHeight / weight;
+        }
+        return 1.0F;
+    }
+
+    private static boolean ocluido(BlockAndTintGetter region, float h, Direction direction,
+                                   BlockPos blockPos, BlockState blockState) {
+        if (!blockState.canOcclude()) {
+            return false;
+        }
+        BlockPos.MutableBlockPos mp = new BlockPos.MutableBlockPos(
+                blockPos.getX(), blockPos.getY() - 1, blockPos.getZ());
+        VoxelShape occlusionShape = blockState.getOcclusionShape(region, mp);
+        if (occlusionShape == Shapes.block()) {
+            return direction != Direction.UP;
+        } else if (occlusionShape.isEmpty()) {
+            return false;
+        }
+        VoxelShape voxelShape = Shapes.box(0.0, 0.0, 0.0, 1.0, h, 1.0);
+        return Shapes.blockOccudes(voxelShape, occlusionShape, direction);
     }
 }

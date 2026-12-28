@@ -10,44 +10,55 @@ layout (binding = 0) uniform ExternalLodUniforms {
 };
 
 layout (binding = 2) uniform sampler2D uBlockAtlas;
+// [DELTA] MERMA (2026-12-23): atlas 1x1 promedio por sprite (F4). (o_-)
+layout (binding = 3) uniform sampler2D uBlockAtlasProm;
 
 layout (location = 0) in vec4 vertexColor;
 layout (location = 1) in float vViewDist;
 layout (location = 2) flat in vec4 vSpriteRect;
 layout (location = 3) smooth in vec2 vTileUV;
+// [DELTA] MERMA (2026-12-24) APARICION: alpha de aparicion por celda (0 = opaca).
+layout (location = 5) flat in float vFadeIn;
 
 layout (location = 0) out vec4 fragColor;
-
-float bayer8x8(vec2 st) {
-    int x = int(mod(st.x, 8.0));
-    int y = int(mod(st.y, 8.0));
-    int index = y * 8 + x;
-    float values[64] = float[64](
-        0.0, 32.0, 8.0, 40.0, 2.0, 34.0, 10.0, 42.0,
-        48.0, 16.0, 56.0, 24.0, 50.0, 18.0, 58.0, 26.0,
-        12.0, 44.0, 4.0, 36.0, 14.0, 46.0, 6.0, 38.0,
-        60.0, 28.0, 52.0, 20.0, 62.0, 30.0, 54.0, 22.0,
-        3.0, 35.0, 11.0, 43.0, 1.0, 33.0, 9.0, 41.0,
-        51.0, 19.0, 59.0, 27.0, 49.0, 17.0, 57.0, 25.0,
-        15.0, 47.0, 7.0, 39.0, 13.0, 45.0, 5.0, 37.0,
-        63.0, 31.0, 55.0, 23.0, 61.0, 29.0, 53.0, 21.0
-    );
-    return values[index] / 64.0;
-}
 
 void main() {
     float clipDistance = ExternalLodRenderParams.y;
     bool dither = ExternalLodRenderParams.w != 0.0;
     float viewDistance = vViewDist;
 
+    // [DELTA] MERMA (2026-12-24) APARICION: mismo dither Bayer 4x4 (sin fase) que el fade de
+    // chunks de vanilla (`terrain_fade.fsh`). (o_-)
+    if (vFadeIn > 0.0) {
+        float fadeNoise = lod_bayer4_fijo(gl_FragCoord.xy) + 0.001;
+        if (vFadeIn <= fadeNoise) {
+            discard;
+        }
+    }
+
     if (clipDistance > 0.0) {
         if (dither) {
-            float noise = bayer8x8(gl_FragCoord.xy) + 0.001;
             float bandStart = ExternalLodFogParams.z > 0.0 ? ExternalLodFogParams.z : clipDistance * 0.85;
-            float bandEnd = ExternalLodFogParams.w > bandStart ? ExternalLodFogParams.w : clipDistance * 1.7;
-            float fadeStep = smoothstep(bandStart, bandEnd, viewDistance);
-            if (fadeStep <= noise) {
-                discard;
+            float bandRawEnd = ExternalLodFogParams.w;
+            // [DELTA] MERMA (2026-12-24): dither ordenado 4x4 con fase temporal (lod_common.glsl)
+            // en vez del ruido IGN de 1 bit: trama estable y disuelta en el tiempo. (o_-)
+            float orgUmbral = lod_dither(gl_FragCoord.xy, ExternalLodFogColor.w);
+            if (bandRawEnd > 0.0 && bandRawEnd < bandStart) {
+                // [DELTA] MERMA (2026-12-22): banda INVERTIDA = fade-out dither por distancia
+                // (malla fina de transicion: se ve de cerca y se desvanece al alejarse). (o_-)
+                float orgFadeOut = smoothstep(bandRawEnd, bandStart, viewDistance);
+                if (orgFadeOut >= orgUmbral) {
+                    discard;
+                }
+            } else {
+                // [DELTA] MERMA (2026-12-23): fade-in dither: tambien lo usa el fundido del
+                // anillo cercano sobre terreno real. A fadeStep=1 conserva el 100 % y a 0
+                // descarta todo. (o_-)
+                float bandEnd = bandRawEnd > bandStart ? bandRawEnd : clipDistance * 1.7;
+                float fadeStep = smoothstep(bandStart, bandEnd, viewDistance);
+                if (orgUmbral >= fadeStep) {
+                    discard;
+                }
             }
         } else if (viewDistance < clipDistance) {
             discard;
@@ -57,12 +68,38 @@ void main() {
     vec2 duv = vSpriteRect.zw - vSpriteRect.xy;
     vec2 dX = dFdx(vTileUV) * duv;
     vec2 dY = dFdy(vTileUV) * duv;
+    // [DELTA] MERMA (2026-12-22): F4 sesgo de mip a distancia tambien en el agua. (o_-)
+    float orgLod = clamp((viewDistance - 192.0) / 1100.0, 0.0, 1.0);
+    float orgMip = mix(1.0, 0.30, orgLod);
+    float orgLejos = smoothstep(160.0, 900.0, viewDistance);
     if (duv.x <= 0.0) {
-        fragColor = vec4(vertexColor.rgb, 0.7);
+        fragColor = vec4(vertexColor.rgb, 0.78);
     } else {
         vec2 atlasUV = vSpriteRect.xy + fract(vTileUV) * duv;
-        vec4 texel = textureGrad(uBlockAtlas, atlasUV, dX, dY);
-        fragColor = vec4((texel * vertexColor).rgb, 0.7);
+        vec4 texel = textureGrad(uBlockAtlas, atlasUV, dX * orgMip, dY * orgMip);
+        // [DELTA] MERMA (2026-12-23): F4 color promedio REAL del sprite a distancia: 1 texel del
+        // atlas 1x1 por sprite (ExternalLodRenderParams.x = 1); si no, 4 tomas. (o_-)
+        if (orgLejos > 0.01) {
+            vec3 orgProm;
+            if (ExternalLodRenderParams.x > 0.5) {
+                vec2 orgCen = vSpriteRect.xy + duv * 0.5;
+                orgProm = textureLod(uBlockAtlasProm, orgCen, 0.0).rgb;
+            } else {
+                vec4 prom = textureGrad(uBlockAtlas, vSpriteRect.xy + duv * vec2(0.25, 0.25),
+                        dX * orgMip, dY * orgMip);
+                prom += textureGrad(uBlockAtlas, vSpriteRect.xy + duv * vec2(0.75, 0.25),
+                        dX * orgMip, dY * orgMip);
+                prom += textureGrad(uBlockAtlas, vSpriteRect.xy + duv * vec2(0.25, 0.75),
+                        dX * orgMip, dY * orgMip);
+                prom += textureGrad(uBlockAtlas, vSpriteRect.xy + duv * vec2(0.75, 0.75),
+                        dX * orgMip, dY * orgMip);
+                orgProm = prom.rgb * 0.25;
+            }
+            texel.rgb = mix(texel.rgb, orgProm, orgLejos);
+        }
+        // [DELTA] MERMA (2026-12-22): agua un poco mas opaca (antes 0.7) para que el fondo del
+        // lejano no se lave con el terreno. (o_-)
+        fragColor = vec4((texel * vertexColor).rgb, 0.78);
     }
 
     fragColor.rgb = lod_atmosphere(fragColor.rgb, viewDistance, ExternalLodFogColor.rgb, ExternalLodFogParams.x, ExternalLodFogParams.y);

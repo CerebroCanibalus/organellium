@@ -72,45 +72,13 @@ public abstract class DebugScreenOverlayM {
         if (volcanic$cpuInfoCache != null)
             return volcanic$cpuInfoCache;
 
-        String cpu = "Unknown CPU";
-
-        try {
-            String os = System.getProperty("os.name", "").toLowerCase();
-
-            if (os.contains("win")) {
-                Process process = Runtime.getRuntime().exec(
-                        new String[]{"wmic", "cpu", "get", "name"}
-                );
-
-                try (var reader = new BufferedReader(
-                        new InputStreamReader(process.getInputStream()))) {
-                    cpu = reader.lines()
-                            .map(String::trim)
-                            .filter(trim -> !trim.equalsIgnoreCase("Name"))
-                            .filter(line -> !line.isEmpty())
-                            .findFirst()
-                            .orElse(cpu);
-                }
-            } else if (os.contains("linux")) {
-                try (var reader = new BufferedReader(
-                        new FileReader("/proc/cpuinfo"))) {
-                    cpu = reader.lines()
-                            .filter(line -> line.startsWith("model name"))
-                            .map(line -> line.split(":", 2)[1].trim())
-                            .findFirst()
-                            .orElse(cpu);
-                }
-            } else if (os.contains("mac")) {
-                Process process = Runtime.getRuntime().exec(
-                        new String[]{"sysctl", "-n", "machdep.cpu.brand_string"}
-                );
-
-                try (var reader = new BufferedReader(
-                        new InputStreamReader(process.getInputStream()))) {
-                    cpu = reader.readLine();
-                }
-            }
-        } catch (Exception ignored) {
+        // [DELTA] Use OSHI (same source as net.vulkanmod.vulkan.SystemInfo) instead of
+        // wmic/sysctl/procfs, which are missing or report stale CPUID names on recent
+        // Windows 11 builds (e.g. Ryzen refresh parts). OSHI reads the OS processor
+        // name string, so refresh SKUs such as the Ryzen 9 5900XT are reported correctly.
+        String cpu = net.vulkanmod.vulkan.SystemInfo.cpuInfo;
+        if (cpu == null || cpu.isBlank() || cpu.equalsIgnoreCase("unknown")) {
+            cpu = "Unknown CPU";
         }
 
         volcanic$cpuInfoCache = "%s x %d".formatted(

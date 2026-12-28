@@ -204,4 +204,8 @@ abstract class TerrainPipelineBase {
     // necesita corrida (landmine 119). La puerta `BrickContractTest` vigila que Java, el selector y el
     // shader digan lo mismo desde ya.
     @Sampler(binding = 11) int Sampler11;
+    // [DELTA] LUMINA PERF (2026-12-21): EL ATLAS DE ESQUINAS en el binding 12 (nombre `Sampler12`
+    // => indice 12 del selector, `VTextureSelector.SIZE` = 13). Lo bindea Organellium cada frame en
+    // `actualizarEsquinas`; con el atlas sin fresco el shader ni lo lee (tira z de `u_OrgTaps`). (o_-)
+    @Sampler(binding = 12) int Sampler12;
 }

@@ -22,6 +22,33 @@ public class SectionGrid {
 
     private int prevSecX;
     private int prevSecZ;
+    /** [DELTA] LUMINA PERF (2026-12-20): sube cuando cambia la topologia (reposicion de la rejilla). (o_-) */
+    private int topologyVersion = 1;
+
+    /**
+     * [DELTA] LUMINA PERF (2026-12-21): **ESPEJO PLANO DEL ESTADO VOLATIL DE LAS SECCIONES.**
+     *
+     * <p>MEDIDO: `launchAsync` gastaba 0,20 ms/frame (55 % del grafo, ~45 % de `setup`) recorriendo
+     * las 10.584 secciones para copiar `visibility` y las 5 banderas a un snapshot. Ahora cada
+     * `RenderSection` escribe su celda en estos dos arrays al mutar su estado (setters), y el
+     * snapshot los usa DIRECTAMENTE: el render thread deja de recorrer la rejilla cada frame.
+     * `graphVis`/`graphFlags` tienen `sections.length` entradas y se reparten entre las secciones en
+     * `createChunks`. (o_-)</p>
+     */
+    public long[] graphVis;
+    public byte[] graphFlags;
+    /**
+     * [DELTA] LUMINA PERF (2026-12-21): `lastFrame` de las secciones tambien en espejo plano. El
+     * bucle de visitados del `apply` escribia `s.lastFrame` en ~3.500 objetos `RenderSection`
+     * dispersos (0,06 ms de fallos de cache); aqui es una escritura en `int[]` de 42 KB. Los
+     * `setLastFrame`/`getLastFrame` de `RenderSection` leen/escriben esta celda cuando estan atados.
+     * (o_-)
+     */
+    public int[] graphFrame;
+
+    public int topologyVersion() {
+        return this.topologyVersion;
+    }
 
     public SectionGrid(Level level, int viewDistance) {
         this.level = level;
@@ -39,12 +66,18 @@ public class SectionGrid {
         } else {
             int size = this.gridWidth * this.gridHeight * this.gridWidth;
             this.sections = new RenderSection[size];
+            this.graphVis = new long[size];
+            this.graphFlags = new byte[size];
+            this.graphFrame = new int[size];
+            java.util.Arrays.fill(this.graphFrame, -1);
 
             for (int j = 0; j < this.gridWidth; ++j) {
                 for (int k = 0; k < this.gridHeight; ++k) {
                     for (int l = 0; l < this.gridWidth; ++l) {
                         int i1 = this.getChunkIndex(j, k, l);
                         RenderSection renderSection = new RenderSection(i1, j * 16, k * 16, l * 16);
+                        renderSection.gridIndex = i1; // [DELTA] CULLING 2.0 F2: indice para el snapshot. (o_-)
+                        renderSection.bindGraphMirror(this.graphVis, this.graphFlags, this.graphFrame, i1); // (o_-)
                         this.sections[i1] = renderSection;
                     }
                 }
@@ -80,6 +113,9 @@ public class SectionGrid {
 
         int dx = Mth.clamp(secX - this.prevSecX, -this.gridWidth, this.gridWidth);
         int dz = Mth.clamp(secZ - this.prevSecZ, -this.gridWidth, this.gridWidth);
+        if (dx != 0 || dz != 0) {
+            this.topologyVersion++;
+        }
 
         int xAbsChunkIndex = secX - this.gridWidth / 2;
         int xStart = Math.floorMod(xAbsChunkIndex, this.gridWidth); // needs positive modulo

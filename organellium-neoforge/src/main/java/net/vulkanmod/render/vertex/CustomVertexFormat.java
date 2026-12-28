@@ -20,6 +20,21 @@ public class CustomVertexFormat {
             .add("UV2", ELEMENT_UV2)
             .build();
 
+    // [DELTA] TAMIZ T3 VERTICE16 (2026-12-25): formato de 16 B = UN atributo UINTx4 (uvec4 en el
+    // shader) con el layout de `Vertice16`; kill-switch `organellium.mesher.tamiz.v16=false`. (o_-)
+    public static final VertexFormatElement ELEMENT_TERRAIN16 = new VertexFormatElement(0, 0,
+            VertexFormatElement.Type.UINT, VertexFormatElement.Usage.POSITION, 4);
+
+    public static final VertexFormat COMPRESSED_TERRAIN16 = VertexFormat.builder()
+            .add("Terrain16", ELEMENT_TERRAIN16)
+            .build();
+
+    /** true si el formato activo de esta sesion es el de 16 B (flag de desarrollo). (o_-) */
+    public static boolean terrain16Activo() {
+        return team.visceral.organellium.glue.config.OrganelliumFlags.getBoolean(
+                "organellium.mesher.tamiz.v16", true);
+    }
+
     public static final VertexFormat EXTERNAL_LOD = VertexFormat.builder()
             .add("Position", ELEMENT_EXTERNAL_LOD_POSITION)
             .add("Color", ELEMENT_COLOR)

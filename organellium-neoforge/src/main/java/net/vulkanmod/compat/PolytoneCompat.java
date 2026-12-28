@@ -76,6 +76,18 @@ public final class PolytoneCompat {
         }
     }
 
+    /**
+     * [DELTA] TAMIZ T5-MESHER-GPU (2026-12-25): true si Polytone modifica quads u offsets. El
+     * mesher de GPU (catalogo de cubos) lo consulta para dejar el mundo al mesher de CPU: los
+     * parches de Polytone se aplican por posicion y no se pueden hornear en un catalogo. (o_-)
+     */
+    public static boolean activo() {
+        if (!initialized) {
+            init();
+        }
+        return variantTexturesActive || blockOffsetActive;
+    }
+
     public static BakedQuad maybeModifyQuad(BakedQuad quad, BlockAndTintGetter level, BlockState state, BlockPos pos) {
         if (!initialized) {
             init();

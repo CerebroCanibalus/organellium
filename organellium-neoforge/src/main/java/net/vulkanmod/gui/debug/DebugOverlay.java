@@ -259,36 +259,10 @@ public class DebugOverlay extends HUD {
     }
 
     private static HardwareInfos getHardwareInfos() {
-        String cpu = "Unknown CPU";
-        try {
-            String os = System.getProperty("os.name", "").toLowerCase();
-            if (os.contains("win")) {
-                Process process = Runtime.getRuntime().exec(new String[]{"wmic", "cpu", "get", "name"});
-                try (var reader = new BufferedReader(new InputStreamReader(process.getInputStream()))) {
-                    cpu = reader.lines()
-                            .map(String::trim)
-                            .filter(trim -> !trim.equalsIgnoreCase("Name"))
-                            .filter(line -> !line.isEmpty())
-                            .findFirst()
-                            .orElse(cpu);
-                }
-            } else if (os.contains("linux")) {
-                try (var reader = new BufferedReader(new FileReader("/proc/cpuinfo"))) {
-                    cpu = reader.lines()
-                            .filter(line -> line.startsWith("model name"))
-                            .map(line -> line.split(":", 2)[1].trim())
-                            .findFirst()
-                            .orElse(cpu);
-                }
-            } else if (os.contains("mac")) {
-                Process process = Runtime.getRuntime().exec(new String[]{"sysctl", "-n", "machdep.cpu.brand_string"});
-                try (var reader = new BufferedReader(new InputStreamReader(process.getInputStream()))) {
-                    cpu = reader.readLine();
-                }
-            }
-        } catch (Exception ignored) {}
-
-        cpu = cpu.replace("(R)", "").replace("(TM)", "").replace(" CPU", "").trim();
+        String cpu = net.vulkanmod.vulkan.SystemInfo.cpuInfo;
+        if (cpu == null || cpu.isBlank()) {
+            cpu = "Unknown CPU";
+        }
 
         Device device = Vulkan.getDevice();
         String gpu = device != null ? device.deviceName : "Unknown GPU";

@@ -58,9 +58,14 @@ layout (binding = 6) uniform usampler2D Sampler6;
 // el binding es el hueco del descriptor set y el indice lo resuelve `SamplerTextureSlot`.
 // El slot 10 estaba libre (5 = la grilla de ocupacion, 6 = el campo, 7/8/9 = las cascadas del sol).
 layout (binding = 10) uniform sampler2D Sampler10;
+// [DELTA] LUMINA PERF (2026-12-21): EL ATLAS DE ESQUINAS (el promedio 2x2x2 del composito ya
+// precalculado en 1 texel por esquina de bloque). Se lee SOLO por `orgCampoTerreno` y SOLO si el
+// tira `z` de `u_OrgTaps` vale 1 (atlas fresco); si no, camino de siempre. (o_-)
+layout (binding = 12) uniform usampler2D Sampler12;
 
 // [DELTA] LUMINA (2026-11-30): EL MUESTREO DEL CAMPO SE PUEDE LEER CON MENOS TAPS (`u_OrgTaps`). Solo
 // el VERTICE del terreno (que es quien paga los 8 texeles por vertice); el fragment lo deja en 8.
+#define ORG_ESQUINAS
 #define ORG_TAPS_VERTICE
 // [DELTA] C2c (2026-10-19): el muestreo del campo (compartido con el fragment). Va DESPUES del UBO
 // porque usa `u_OrgField` y `Sampler6`.
@@ -95,22 +100,44 @@ layout (location = 4) flat out vec4 tileAM;
 // para que el FRAGMENT pueda multiplicarla por la sombra del sol (que es POR PIXEL) sin tocar el
 // termino de bloque. OJO: en `terrain_fade.vsh` esta varying va en el location 6 (el 5 es `fadeAlpha`).
 layout (location = 5) out vec3 vSkyPart;
+// [DELTA] FASE A TAMIZ (2026-12-24): repeticion (U,V) de los quads greedy de seccion (1,1 en los
+// quads normales). Sale de los bits 25..31 de la palabra UV2: bit 25 = flag greedy, 26..28 =
+// repU-1, 29..31 = repV-1 (ver `GreedySeccion` en Java y `orgUvGreedy` en el fragment). (o_-)
+layout (location = 6) flat out vec2 vTileRepeat;
 
+#ifdef ORG_TERRAIN16
+#include "vertice16.glsl"
+#else
 layout (location = 0) in ivec4 Position;
 layout (location = 1) in vec4 Color;
 layout (location = 2) in uvec2 UV0;
 layout (location = 3) in ivec2 UV2;
+#endif
 
 const float UV_INV = 1.0 / 32768.0;
 const vec3 POSITION_INV = vec3(1.0 / 2048.0);
 
 void main() {
+
+#ifdef ORG_TERRAIN16
+    ivec4 Position;
+    vec4 Color;
+    uvec2 UV0;
+    ivec2 UV2;
+    org16Decodificar(V16, Position, Color, UV0, UV2);
+#endif
     // [DELTA] LUMINA 2.0 P2 (2026-11-18): la cobertura del brick, para el instrumento `w = 6`.
     // Vive en `main` (y no dentro de la rama del cielo) porque el instrumento se pinta AL FINAL, despues
     // de la composicion.
     bool brickUsado = false;
+    // [DELTA] TAMIZ T3 (2026-12-21): EL VERTEX BUFFER ES UNO SOLO. `baseInstance` ya no es la
+    // posicion dentro del area sino el INDICE DE SECCION ABSOLUTO modulo 256 (8 bits/eje = 4096
+    // bloques); la seccion relativa a la camara se reconstruye con modulo 4096 a partir de
+    // ChunkOffset (camara modulo 4096: un push para todo el pase). El +4 es el POS_OFFSET del
+    // formato comprimido (el vertex guarda `pos - 4`). Misma cuenta que el kernel de tabla. (o_-)
     const vec3 baseOffset = bitfieldExtract(ivec3(gl_InstanceIndex) >> ivec3(0, 16, 8), 0, 8);
-    vec4 pos = vec4(fma(Position.xyz, POSITION_INV, ChunkOffset + baseOffset), 1.0);
+    vec3 relSec = mod(baseOffset * 16.0 - ChunkOffset + 2048.0, 4096.0) - 2048.0;
+    vec4 pos = vec4(fma(Position.xyz, POSITION_INV, relSec + 4.0), 1.0);
 
     int waveCode = int(Position.a) & 0xF;
     float heightWeight = float((int(Position.a) >> 8) & 0xF) / 15.0;
@@ -265,7 +292,9 @@ void main() {
         lightCol = fldDbg.rgb * 3.0 + vec3(0.0, 0.0, 0.2);
     } else if (u_FieldSky > 0.5) {
         vec3 skyTerm = sample_lightmap_sky(Sampler2, Position.a).rgb;
-        vec4 fld = orgFieldMaskTerreno(preWavePos);
+        // [DELTA] LUMINA PERF (2026-12-21): 1 texel del atlas de ESQUINAS cuando esta fresco (el
+        // camino de 8 taps queda como respaldo, identico a ayer). (o_-)
+        vec4 fld = orgCampoTerreno(preWavePos);
         // [DELTA] (2026-11-15) LUMINA DISPERSA: SI EL BRICK DE ESTE BLOQUE ESTA AL DIA, SU LUZ MANDA.
         //
         // POR QUE ASI Y NO UN FLAG EN EL UBO: `Uniforms.java` es un fichero COMPARTIDO con otro track y
@@ -286,7 +315,12 @@ void main() {
         //   de secciones. Sin esto, "el camino de bricks funciona" no distingue "los lee todos" de
         //   "cae al atlas en el 90 % y no se nota" (que es exactamente la landmine 102).
         brickUsado = false;
-        {
+        // [DELTA] LUMINA PERF (2026-12-21): EL BRICK SE APAGA EN EL VERTEX. Apagado por defecto
+        // (`organellium.light.brick.enabled=false`), pero la rama se ejecutaba igual: hash FNV + un
+        // `texelFetch` de tag contra Sampler11 (blanco) por VERTICE para nada. `u_OrgTaps.y` lleva
+        // `BrickAtlasGpu.activo() ? 1 : 0`: con 0 la rama ni se entra y el campo sale identico
+        // (con el atlas blanco `orgBrickTiene` era siempre false). (o_-)
+        if (u_OrgTaps.y > 0.5) {
             // [DELTA] LUMINA 2.0 P2-fix (2026-11-18): **LA CLAVE ES DE MUNDO, Y `preWavePos` NO LO ES.**
             //
             // MEDIDO con el instrumento w=6: cobertura de bricks **0 %** con la feature encendida y
@@ -538,6 +572,10 @@ void main() {
     worldPos = pos.xyz;
 
     uint packed = (uint(UV2.y) << 16) | (uint(UV2.x) & 0xFFFFu);
+    // [DELTA] FASE A TAMIZ (2026-12-24): repeticion del quad greedy (ver `GreedySeccion`). (o_-)
+    vTileRepeat = ((packed & 0x02000000u) != 0u)
+            ? vec2(float((packed >> 26u) & 7u) + 1.0, float((packed >> 29u) & 7u) + 1.0)
+            : vec2(1.0);
     vec2 midCoord = vec2(float(packed & 0xFFFu), float((packed >> 12u) & 0xFFFu)) / 4095.0;
     vec2 texMinMid = texCoord0 - midCoord;
     tileAM.zw = abs(texMinMid) * 2.0;

@@ -216,6 +216,17 @@ public final class SectionEmitters {
 
     private static StorageBuffer buffer;
 
+    /**
+     * [DELTA] LUMINA PERF (2026-12-21): **LA SUBIDA DE EMISORES ES BAJO DEMANDA.**
+     *
+     * <p>MEDIDO (diseccion 21-12): `SectionEmitters.tick` hacia `recordCopyCmd` del staging ENTERO
+     * (8.000 x 129 x 4 = 4,1 MB) en CADA frame, aunque ninguna seccion hubiera cambiado. Ese
+     * `memcpy` era ~0,4 ms de los 0,42 ms que publicaba `emisores` (y 4 MB/frame de ancho de banda
+     * a GPU). Ahora solo se sube si alguna escritura cambio de verdad (mismo patron que la grilla
+     * con `subidaPendiente`). (^o^)</p>
+     */
+    private static boolean subidaPendiente = true;
+
     private static final ByteBuffer STAGING =
             ByteBuffer.allocateDirect(BYTES).order(ByteOrder.LITTLE_ENDIAN);
     private static final IntBuffer STAGING_I = STAGING.asIntBuffer();
@@ -248,7 +259,7 @@ public final class SectionEmitters {
      * <p>El peso por eje: un escalon VERTICAL cuesta como dos horizontales. Lo que ilumina al jugador
      * esta a su altura; las secciones de arriba y abajo suelen ser aire o piedra sin emisores.</p>
      */
-    private static final int[] ORDEN = new int[SECTIONS];
+    static final int[] ORDEN = new int[SECTIONS];
 
     /**
      * [DELTA] (2026-11-17, noche 3) Secciones por frame mientras NO se ha completado un barrido
@@ -256,7 +267,7 @@ public final class SectionEmitters {
      * mismo pico que ya se paga al moverse la caja (128 secciones), y solo durante el primer barrido.
      */
     private static final int BARRIDO_FRIO =
-            Math.max(1, Integer.getInteger("organellium.light.emitters.coldSweep", 32));
+            Math.max(1, Integer.getInteger("organellium.light.emitters.coldSweep", 1024));
 
     /** Barridos completos desde el arranque: con 0 el presupuesto es {@link #BARRIDO_FRIO}. (o_-) */
     private static int barridos;
@@ -558,6 +569,10 @@ public final class SectionEmitters {
                 HASH_SECCION.put(kHashFuera, hashDelSlot(rslot));
                 fueraDelMundoSecciones++;
                 if (changed || escritaSinChunk[rslot]) {
+                    versionEmisores++;
+                    if (changed) {
+                        subidaPendiente = true;   // [DELTA] LUMINA PERF (2026-12-21) (o_-)
+                    }
                     if (escritaSinChunk[rslot]) {
                         reparadas++;
                         dudasAbiertas = Math.max(0, dudasAbiertas - 1);
@@ -581,11 +596,19 @@ public final class SectionEmitters {
                 if (STAGING_I.get(base) != 0) {
                     changed = true;
                 }
+                if (changed) {
+                    versionEmisores++;
+                    subidaPendiente = true;     // [DELTA] LUMINA PERF (2026-12-21): staging cambio (o_-)
+                }
                 STAGING_I.put(base, 0);
-                if (!escritaSinChunk[rslot]) {
+                final boolean eraDuda = escritaSinChunk[rslot];
+                if (!eraDuda) {
                     dudasAbiertas++;
                 }
                 escritaSinChunk[rslot] = true;   // [DELTA] S5-V40: es una DUDA, no un dato
+                // [DELTA] LUMINA PERF (2026-12-21): solo se encola una vez por duda: el barrido
+                // (fino con el atajo de paleta) la reintenta igualmente porque no lleva sello, y
+                // meterla otra vez en la cola de 128 solo hacia `arraycopy` por seccion ausente. (o_-)
                 // [DELTA] S5-V41 (2026-11-24) **Y NO SE PONE EL SELLO.** Ponerlo dejaba la seccion
                 // "al dia" con una lista VACIA: el barrido no la volvia a mirar y la cola de
                 // reintento solo guarda 128 (`RETRY_MAX`), asi que las demas se PERDIAN con sello
@@ -603,7 +626,9 @@ public final class SectionEmitters {
                 // la clave del cache diga "no lo se" y la seccion se hornee en vez de servirse con
                 // una clave de lista vacia que podria coincidir con la de una seccion de aire. (x_x)
                 HASH_SECCION.remove(net.minecraft.core.SectionPos.asLong(sx, sy, sz));
-                pushRetry(sx, sy, sz);
+                if (!eraDuda) {
+                    pushRetry(sx, sy, sz);
+                }
                 writtenSinceReset++;
                 collected++;
                 return;
@@ -611,6 +636,7 @@ public final class SectionEmitters {
             int bx0 = sx * 16;
             int by0 = sy * 16;
             int bz0 = sz * 16;
+            ctxBloque = section.getBlockState(0, 8, 0).getBlock().toString();
             // [DELTA] (2026-11-19, T3-f) EL TESTIGO QUE LOCALIZO LA COLISION: cuando la seccion del
             // cristal se escribe, se deja en el log QUE bloque ve (una vez por sesion). Con la guarda
             // de caja ya no hay pisadas, pero si algun dia vuelve a pasar, aqui esta el punto de vista
@@ -621,6 +647,28 @@ public final class SectionEmitters {
                         + "bloque(0,200,0)={} level={}", rslot, section.getBlockState(0, 8, 0),
                         level.getClass().getSimpleName());
             }
+            // [DELTA] LUMINA PERF (2026-12-01): ¿alguien usa el COLOR del albedo? (ver el comentario
+            // de `getMapColor` mas abajo). Se lee por seccion: los dos flags cambian en caliente. (o_-)
+            final boolean albedoUtil = OrganelliumField.GI_ENABLED || OrganelliumField.BOUNCE_FINE_ENABLED;
+            // [DELTA] LUMINA PERF (2026-12-21) **EL ATAJO POR PALETA: LA MAYORIA DE SECCIONES NO
+            // TIENE NADA QUE RECORRER.**
+            //
+            // MEDIDO (diseccion 20-12): `emisores` = 0,445 ms/frame era el barrido de seguridad (4
+            // secciones/frame x 4.096 bloques = 16.384 lecturas + 16.384 `SectionAlbedo.pon`). En un
+            // mundo normal casi todas las secciones son aire, piedra o tierra SIN emisores, SIN lore
+            // y SIN tinte: con la paleta (`PalettedContainer.maybeHas`, O(paleta)) se responde lo
+            // mismo en microsegundos y solo hay que llenar el albedo neutro de una vez
+            // (`SectionAlbedo.llenar`). Si hay emisor/lore/tinte se cae al recorrido de siempre:
+            // nada se pierde. (^o^)
+            final boolean hayEmisorOLore = section.getStates().maybeHas(
+                    s -> s.getLightEmission() > 0 || LoreEmitters.isCandidate(s));
+            final boolean hayTinte = VoxelOccupancy.TINTE
+                    && section.getStates().maybeHas(s -> VoxelOccupancy.indiceDeTinte(s) >= 0);
+            if (!albedoUtil && !hayEmisorOLore && !hayTinte) {
+                albedoSaltado++;
+                SectionAlbedo.llenar(rslot, SectionAlbedo.NEUTRO, -1);
+                count = 0;
+            } else {
             // [DELTA] (2026-11-15) EL TOPE YA NO ES "LOS PRIMEROS 32 EN ORDEN DE BARRIDO".
             //
             // EL BUG (reportado por el General: "en lagos de lava a partir de cierta altura no se
@@ -635,11 +683,9 @@ public final class SectionEmitters {
             // emision. Despues se eligen los MAX_PER_SECTION mejores: el volumen queda repartido en vez
             // de amontonado en un rincon, y un bloque de luz nuevo gana su celda.
             java.util.Arrays.fill(BUCKET_P0, 0);
-            // [DELTA] LUMINA PERF (2026-12-01): ¿alguien usa el COLOR del albedo? (ver el comentario
-            // de `getMapColor` mas abajo). Se lee por seccion: los dos flags cambian en caliente. (o_-)
-            final boolean albedoUtil = OrganelliumField.GI_ENABLED || OrganelliumField.BOUNCE_FINE_ENABLED;
             if (!albedoUtil) {
                 albedoSaltado++;
+                SectionAlbedo.llenar(rslot, SectionAlbedo.NEUTRO, -1);
             }
             java.util.Arrays.fill(MEDIO_P0, 0);
             // [DELTA] S5-P1: el AABB de cada celda arranca "al reves" (min al maximo, max al minimo): el
@@ -666,9 +712,6 @@ public final class SectionEmitters {
                         // bioma, redstone rojo puro). AQUI y no en otra pasada porque writeSlot ya lee
                         // estos 4096 bloques: una lectura mas no abre una segunda vuelta por la seccion.
                         // El indice de muestra es el del atlas: `lx | (lz << 4) | (ly << 8)`.
-                        if (x == 0 && y == 8 && z == 0) {
-                            ctxBloque = state.getBlock().toString();
-                        }
                         // [DELTA] LUMINA PERF (2026-12-01) **EL COLOR DE 4.096 BLOQUES, SOLO SI ALGUIEN LO USA.**
                         //
                         // MEDIDO (`t4-on`): `emisoresCortes=3` y pico `emisores=33,21 ms` => cortando
@@ -679,7 +722,10 @@ public final class SectionEmitters {
                         // hoy- se calculaba para NADIE. El TINTE se sigue calculando siempre: es
                         // `indiceDeTinte`, que mira la clase del bloque y no el bioma, asi que el
                         // cristal de color no pierde nada. (o_-)
-                        int col = 0x7F7F7F;                 // neutro: el mismo que `SectionAlbedo` usa para "sin color"
+                        // [DELTA] LUMINA PERF (2026-12-21): con `!albedoUtil` el albedo ya viene
+                        // pre-llenado neutro (`SectionAlbedo.llenar`) y solo se pisa la celda que tine:
+                        // el caso comun no paga ni una escritura por bloque. (o_-)
+                        int col = SectionAlbedo.NEUTRO;
                         if (albedoUtil) {
                             MAP_POS.set(bx0 + x, by0 + y, bz0 + z);
                             col = state.getMapColor(level, MAP_POS).col;
@@ -695,13 +741,17 @@ public final class SectionEmitters {
                         // es la CLASE del bloque (el `instanceof`), el color (`getColor`) o que el
                         // bloque no se este leyendo. Sin esto, "el tinte no se ve" admite cuatro
                         // culpables y ninguno se puede descartar desde el log. (x_x)
-                        int tinte = VoxelOccupancy.TINTE ? VoxelOccupancy.indiceDeTinte(state) : -1;
+                        int tinte = hayTinte ? VoxelOccupancy.indiceDeTinte(state) : -1;
                         if (tinte >= 0 && tinteVistos++ == 0) {
                             Initializer.LOGGER.info("[SectionEmitters] PRIMER TINTE visto: bloque={} "
                                     + "clase={} tinte={}", state.getBlock(),
                                     state.getBlock().getClass().getSimpleName(), tinte);
                         }
-                        SectionAlbedo.pon(rslot, x | (z << 4) | (y << 8), col, tinte);
+                        if (albedoUtil) {
+                            SectionAlbedo.pon(rslot, x | (z << 4) | (y << 8), col, tinte);
+                        } else if (tinte >= 0) {
+                            SectionAlbedo.pon(rslot, x | (z << 4) | (y << 8), SectionAlbedo.NEUTRO, tinte);
+                        }
                         // [DELTA] LUMINA (2026-10-21): LAS REGLAS DE LORE.
                         //
                         // Hay bloques que DEBERIAN iluminar y vanilla no les da luz porque su estado no
@@ -847,6 +897,7 @@ public final class SectionEmitters {
                 STAGING_I.put(base + 1 + k * 2, p0);
                 STAGING_I.put(base + 2 + k * 2, p1);
             }
+            }   // fin del camino por bloque (la paleta ya dejo count = 0 si no hacia falta)
         } else {
             missingSections++;
             // [DELTA] F15 (2026-11-17, noche 9): SIN CHUNK NO HAY ALBEDO, y el del slot anterior NO
@@ -857,6 +908,9 @@ public final class SectionEmitters {
             changed = true;
         }
         STAGING_I.put(base, count);
+        if (changed) {
+            subidaPendiente = true;     // [DELTA] LUMINA PERF (2026-12-21): staging cambio (o_-)
+        }
         // [DELTA] P6 (2026-10-20): EL SELLO. A partir de aqui, este slot tiene los datos de ESTA
         // seccion de mundo => el barrido ya no lo tiene que refrescar (hasta que la caja se mueva y
         // otra seccion le robe el slot).
@@ -876,6 +930,7 @@ public final class SectionEmitters {
         // Sin esta rama, el tile horneado con la lista vacia se quedaba negro y no habia nada que
         // lo reintentara (era el sintoma de `estres`: solo se veian las luces del spawn). (x_x)
         if (changed || escritaSinChunk[rslot]) {
+            versionEmisores++;
             if (escritaSinChunk[rslot]) {
                 reparadas++;
                 dudasAbiertas = Math.max(0, dudasAbiertas - 1);
@@ -1065,7 +1120,7 @@ public final class SectionEmitters {
         // un mundo, las secciones del borde de la caja suelen leerse ANTES de que su chunk este en FULL
         // => se van a la cola de reintento y con 2 por frame el color de esas luces llegaba tarde. Ya
         // esta pagado (es el mismo trabajo, repartido en menos frames). (o_-)
-        int n = Math.min(barridos == 0 ? 8 : 2, retryCount);
+        int n = Math.min(barridos == 0 ? 64 : 8, retryCount);
         for (int i = 0; i < n; i++) {
             // [DELTA] LUMINA PERF (2026-12-03): el techo tambien se mira ANTES (antes solo se miraba
             // despues de `writeSlot`, asi que con el limite ya agotado se pagaba UN reintento de mas).
@@ -1089,6 +1144,12 @@ public final class SectionEmitters {
             if (sx < ox || sx >= ox + VoxelOccupancyBuffer.BOX_X
                     || sy < oy || sy >= oy + VoxelOccupancyBuffer.BOX_Y
                     || sz < oz || sz >= oz + VoxelOccupancyBuffer.BOX_Z) {
+                continue;
+            }
+            // [DELTA] LUMINA PERF (2026-12-21): columna sin mundo (censo) => no se gasta el intento
+            // (en regimen eran 3.600 `hasChunk`/s para nada: la cola de 128 giraba sobre las mismas
+            // secciones ausentes). El barrido de viejas las reintenta cuando el chunk llegue. (o_-)
+            if (!VoxelOccupancyBuffer.columnaConMundoCaja(sx - ox, sz - oz)) {
                 continue;
             }
             // [DELTA] LUMINA PERF (2026-12-01): sin esperar al chunk (ver `ChunksCargados`). (x_x)
@@ -1151,6 +1212,8 @@ public final class SectionEmitters {
         java.util.Arrays.fill(escritaSinChunk, false);
         dudasAbiertas = 0;
         HASH_SECCION.clear();      // [DELTA] S5-A3: otro mundo, otra memoria de contenido (o_-)
+        versionEmisores++;
+        subidaPendiente = true;    // [DELTA] LUMINA PERF (2026-12-21): staging recien puesto a cero (o_-)
         ValidezSlots.reiniciar();  // [DELTA] S5-V: ningun slot de emisores vale hasta releerse (x_x)
         lastOriginSx = Integer.MIN_VALUE;
         lastOriginSy = 0;
@@ -1252,7 +1315,16 @@ public final class SectionEmitters {
         // emisores, y hasta entonces el horneado de esas secciones no puede ser correcto (el fix de
         // `esperasEmisores` lo espera, pero esperar 500 frames es "la luz no aparece"). Con 64 son
         // 125 frames (4 s a 30 fps), el MISMO presupuesto que ya paga `VoxelOccupancyBuffer.tick`.
-        int staleBudget = Math.max(n * 2, Math.min(64, stale));
+        // [DELTA] LUMINA PERF (2026-12-21): con el atajo de paleta (`writeSlot`) la seccion sin
+        // emisores cuesta microsegundos, asi que el tope de cuentas sube a 1024 y el que manda es el
+        // TECHO DE TIEMPO de `EMITTERS_MS` (3 ms): la caja entera de 8000 se barre en ~8 frames en
+        // vez de 250 (el arranque de 3-4 s medido al entrar al mundo). OJO: el tope NO se escala con
+        // `n` (el presupuesto frio): con 2048 se reescribian las mismas secciones sin chunk 2048
+        // veces por frame (medido: 2M peticiones en 3 s con 100 % ausentes). En regimen (barrido ya
+        // cerrado) se limita a 128/frame: mover la caja marca ~400 viejas y asi se reparten en 3-4
+        // frames (pico medido de 2,3 ms se vuelve ~0,7 ms). (^o^)
+        int topeStale = barridos == 0 ? 1024 : 128;
+        int staleBudget = Math.min(topeStale, stale);
         // [DELTA] LUMINA PERF (2026-12-01) **EL MISMO TECHO DE TIEMPO QUE LA GRILLA.**
         //
         // MEDIDO (medida buena, mundo congelado): `emisores=18,72 ms` en el frame mas caro, y eso
@@ -1295,7 +1367,11 @@ public final class SectionEmitters {
         // esas tienen prioridad, su luz es la que falta). Si el frame ya se corto por tiempo, solo
         // UNA: el techo manda sobre la red de seguridad. (x_x)
         int seguridad = cortado ? 1 : n;
-        while (done < seguridad) {
+        // [DELTA] LUMINA PERF (2026-12-21): el contador de la seguridad es PROPIO (antes compartia
+        // `done` con el bucle de viejas: si las viejas llenaban el cupo, `cursor` no avanzaba y el
+        // tope frio de `barridos == 0` no terminaba nunca). (o_-)
+        int hechasSeguridad = 0;
+        while (hechasSeguridad < seguridad) {
             // [DELTA] LUMINA PERF (2026-12-03): el mismo techo ANTES de la seccion (ver arriba). (o_-)
             if (System.nanoTime() >= limiteNs) {
                 cortes++;
@@ -1314,6 +1390,7 @@ public final class SectionEmitters {
             int y = rest / VoxelOccupancyBuffer.BOX_Z;
             writeSlot(level, slot, originSx + x, originSy + y, originSz + z);
             done++;
+            hechasSeguridad++;
             // [DELTA] LUMINA PERF (2026-12-01): **EL TECHO TAMBIEN AQUI.** MEDIDO en `t2-on`: el
             // pico de la pieza era `emisores=26,61 ms` con el bucle de recuperacion ya acotado. El
             // que se pasaba era ESTE: en el primer barrido `n` vale `BARRIDO_FRIO` (32) y cada
@@ -1324,9 +1401,10 @@ public final class SectionEmitters {
                 break;
             }
         }
-        if (cb != null) {
+        if (cb != null && subidaPendiente) {
             buffer().reset();
             buffer().recordCopyCmd(staging());
+            subidaPendiente = false;
             uploads++;
         }
         // [DELTA] P6 (2026-10-20): los reintentos de las secciones cuyo chunk no estaba cargado.
@@ -1368,17 +1446,11 @@ public final class SectionEmitters {
      * que se refrescan).
      */
     private static int countStale(int ox, int oy, int oz) {
+        VoxelOccupancyBuffer.asegurarMapaPos(ox, oy, oz);
         int n = 0;
         for (int pos = 0; pos < SECTIONS; pos++) {
-            int x = pos % VoxelOccupancyBuffer.BOX_X;
-            int rest = pos / VoxelOccupancyBuffer.BOX_X;
-            int z = rest % VoxelOccupancyBuffer.BOX_Z;
-            int y = rest / VoxelOccupancyBuffer.BOX_Z;
-            int sx = ox + x;
-            int sy = oy + y;
-            int sz = oz + z;
-            int rslot = VoxelOccupancyBuffer.ringSlot(sx, sy, sz);
-            if (slotStamp[rslot] != sectionStamp(sx, sy, sz)) {
+            int rslot = VoxelOccupancyBuffer.mapaRslot(pos);
+            if (slotStamp[rslot] != VoxelOccupancyBuffer.mapaStamp(pos)) {
                 n++;
             }
         }
@@ -1396,18 +1468,23 @@ public final class SectionEmitters {
      * comparaciones, no 256 lecturas de seccion.
      */
     private static int nextStaleSlot(int ox, int oy, int oz) {
+        VoxelOccupancyBuffer.asegurarMapaPos(ox, oy, oz);
+        // [DELTA] LUMINA PERF (2026-12-21): igual que en la grilla: el cursor avanza en cada posicion
+        // examinada y las columnas sin mundo se saltan por el censo (antes `continue` dejaba el
+        // cursor clavado y se pedian 2.048 `hasChunk` por frame de secciones que no existen). (^o^)
         for (int i = 0; i < SECTIONS; i++) {
-            int pos = (staleCursor + i) % SECTIONS;
-            int x = pos % VoxelOccupancyBuffer.BOX_X;
-            int rest = pos / VoxelOccupancyBuffer.BOX_X;
-            int z = rest % VoxelOccupancyBuffer.BOX_Z;
-            int y = rest / VoxelOccupancyBuffer.BOX_Z;
-            int sx = ox + x;
-            int sy = oy + y;
-            int sz = oz + z;
-            int rslot = VoxelOccupancyBuffer.ringSlot(sx, sy, sz);
-            if (slotStamp[rslot] != sectionStamp(sx, sy, sz)) {
-                staleCursor = (pos + 1) % SECTIONS;
+            int pos = ORDEN[staleCursor];
+            staleCursor = staleCursor + 1;
+            if (staleCursor >= SECTIONS) {
+                staleCursor = 0;
+            }
+            int rslot = VoxelOccupancyBuffer.mapaRslot(pos);
+            if (slotStamp[rslot] != VoxelOccupancyBuffer.mapaStamp(pos)) {
+                int x = pos % VoxelOccupancyBuffer.BOX_X;
+                int z = (pos / VoxelOccupancyBuffer.BOX_X) % VoxelOccupancyBuffer.BOX_Z;
+                if (!VoxelOccupancyBuffer.columnaConMundoCaja(x, z)) {
+                    continue;
+                }
                 return pos;
             }
         }
@@ -1449,17 +1526,11 @@ public final class SectionEmitters {
      * no llega".
      */
     public static int staleInBox(int ox, int oy, int oz) {
+        VoxelOccupancyBuffer.asegurarMapaPos(ox, oy, oz);
         int n = 0;
         for (int pos = 0; pos < SECTIONS; pos++) {
-            int x = pos % VoxelOccupancyBuffer.BOX_X;
-            int rest = pos / VoxelOccupancyBuffer.BOX_X;
-            int z = rest % VoxelOccupancyBuffer.BOX_Z;
-            int y = rest / VoxelOccupancyBuffer.BOX_Z;
-            int sx = ox + x;
-            int sy = oy + y;
-            int sz = oz + z;
-            int rslot = VoxelOccupancyBuffer.ringSlot(sx, sy, sz);
-            if (slotStamp[rslot] != sectionStamp(sx, sy, sz)) {
+            int rslot = VoxelOccupancyBuffer.mapaRslot(pos);
+            if (slotStamp[rslot] != VoxelOccupancyBuffer.mapaStamp(pos)) {
                 n++;
             }
         }
@@ -1516,8 +1587,7 @@ public final class SectionEmitters {
         if (!VoxelOccupancyBuffer.enCaja(sx, sy, sz)) {
             return OrganelliumFieldCache.HASH_INDECIDIBLE;
         }
-        Long v = HASH_SECCION.get(net.minecraft.core.SectionPos.asLong(sx, sy, sz));
-        return v == null ? OrganelliumFieldCache.HASH_INDECIDIBLE : v;
+        return HASH_SECCION.get(net.minecraft.core.SectionPos.asLong(sx, sy, sz));
     }
 
     /** [DELTA] S5-A3: el hash de lo que este slot ACABA de recibir (se apunta por seccion). (o_-) */
@@ -1531,7 +1601,12 @@ public final class SectionEmitters {
     }
 
     /** [DELTA] S5-A3: el registro por SECCION (ver `VoxelOccupancyBuffer.HASH_SECCION`). (o_-) */
-    private static final java.util.HashMap<Long, Long> HASH_SECCION = new java.util.HashMap<>();
+    private static final it.unimi.dsi.fastutil.longs.Long2LongOpenHashMap HASH_SECCION =
+            new it.unimi.dsi.fastutil.longs.Long2LongOpenHashMap();
+
+    static {
+        HASH_SECCION.defaultReturnValue(OrganelliumFieldCache.HASH_INDECIDIBLE);
+    }
 
     // [DELTA] S5-V4 (2026-11-23): el mismo tope que su espejo de la ocupacion, DERIVADO de la caja
     // (era 8192 con 8000 secciones: se vaciaba entero y el hash de medio mundo era indecidible). (x_x)
@@ -1649,6 +1724,13 @@ public final class SectionEmitters {
             }
         }
         Initializer.LOGGER.info("[SectionEmitters] NINGUN slot con emisores todavia (slots={})", collected);
+    }
+
+    /** [DELTA] LUMINA PERF (2026-12-20): sube cuando cambia la lista de emisores (cache del bloom). (o_-) */
+    private static long versionEmisores = 1;
+
+    public static long versionEmisores() {
+        return versionEmisores;
     }
 
     /** Slots escritos desde el ultimo cambio de caja: cuando llega a SECTIONS, TODO el buffer tiene datos. */

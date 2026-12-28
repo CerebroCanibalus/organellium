@@ -79,8 +79,12 @@ public final class OrganelliumCliente {
      */
     @SubscribeEvent
     public static void onRegisterReloadListeners(final RegisterClientReloadListenersEvent event) {
-        event.registerReloadListener((ResourceManagerReloadListener) rm ->
-                team.visceral.organellium.render.lighting.GlintLight.invalidar());
+        event.registerReloadListener((ResourceManagerReloadListener) rm -> {
+            team.visceral.organellium.render.lighting.GlintLight.invalidar();
+            // [DELTA] TAMIZ T5-MESHER-GPU (2026-12-25): los modelos pueden cambiar al recargar
+            // recursos (F3+T); el catalogo de cubos se rehace en la proxima extraccion. (o_-)
+            team.visceral.organellium.render.tamiz.CatalogoCubos.invalidar();
+        });
     }
 
     /**
@@ -113,6 +117,10 @@ public final class OrganelliumCliente {
             // pusiera despues, el terreno se compilaria con el valor de reserva y habria DOS verdades.
             net.vulkanmod.vulkan.shader.SPIRVUtils.setOrgDefines(
                     team.visceral.organellium.render.lighting.VoxelOccupancyBuffer.definesDeCaja()); // (^_^)
+            // [DELTA] TAMIZ T3 VERTICE16 (2026-12-25): variante de SHADERS del formato de 16 B;
+            // tiene que fijarse ANTES de `new Initializer` (compila los pipelines). (o_-)
+            net.vulkanmod.vulkan.shader.SPIRVUtils.setTerrain16(
+                    net.vulkanmod.render.vertex.CustomVertexFormat.terrain16Activo());
             // [DELTA] LUMINA PERF (2026-12-02): la caja efectiva, en el log. Sin esta linea no hay forma
             // de saber si la clave del archivo llego (el sintoma de que NO llega es silencioso: el
             // default, y el campo con otra caja que la que el jugador cree).

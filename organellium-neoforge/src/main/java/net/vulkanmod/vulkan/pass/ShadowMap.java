@@ -240,10 +240,18 @@ public class ShadowMap {
             Renderer.clearViewportScale();
             this.cascadeFb[i][frame].getColorAttachment().transitionImageLayout(
                     stack, commandBuffer, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL);
-            this.cascadeFb[i][frame].beginRenderPass(commandBuffer, this.renderPass, stack);
 
             VRenderSystem.applyMVP(this.sunView[i], this.sunProj[i]);
             VRenderSystem.captureShadowCascadeMVP(i);
+
+            // [DELTA] TAMIZ SOMBRAS (2026-12-25): el cull compute de la tabla se despacha FUERA
+            // del render pass (Vulkan no permite vkCmdDispatch dentro de un render pass); dentro
+            // del pass solo se graba el draw indirecto del lote ya preparado. (o_-)
+            if (worldRenderer != null) {
+                worldRenderer.prepararShadowLotes(commandBuffer, cam.x, cam.y, cam.z, i, cascadeRadius(i));
+            }
+
+            this.cascadeFb[i][frame].beginRenderPass(commandBuffer, this.renderPass, stack);
 
             worldRenderer.renderShadowTerrain(cam.x, cam.y, cam.z, i, cascadeRadius(i));
 

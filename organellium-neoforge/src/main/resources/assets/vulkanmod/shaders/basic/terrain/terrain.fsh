@@ -161,6 +161,8 @@ layout(location = 4) flat in vec4 tileAM;
 // [DELTA] F-SUN (2026-10-19): la parte de CIELO de la luz (la calcula el vertex). Es la unica parte
 // que la sombra del sol puede apagar => el termino de bloque (antorchas) no se toca.
 layout(location = 5) in vec3 vSkyPart;
+// [DELTA] FASE A TAMIZ (2026-12-24): repeticion de los quads greedy de seccion (1,1 = normal). (o_-)
+layout(location = 6) flat in vec2 vTileRepeat;
 // [DELTA] LUMINA 2.0 (2026-11-19, T7): la cola lejana como VECTOR DE IRRADIANCIA (direccion x
 // magnitud) y su color. `flat` porque la celda mide 16 bloques (ver terrain.vsh).
 
@@ -173,6 +175,21 @@ const float SHADOW_DEPTH = 0.6;
 
 vec2 tileWrap(vec2 inTile) {
     return fract(inTile) * tileAM.zw + tileAM.xy;
+}
+
+// [DELTA] FASE A TAMIZ (2026-12-24): UV de un quad greedy. `texCoord0` sigue siendo la esquina
+// de UN tile (asi `tileAM` se deriva igual que siempre) y la repeticion viene en `vTileRepeat`:
+// el eje que repite envuelve su coordenada dentro del rect del sprite. Con rep (1,1) devuelve
+// `uv` tal cual (cero cambio para los quads normales). (o_-)
+vec2 orgUvGreedy(vec2 uv) {
+    if (vTileRepeat.x + vTileRepeat.y <= 2.5) {
+        return uv;
+    }
+    vec2 inTile = (uv - tileAM.xy) / max(tileAM.zw, vec2(1e-6));
+    vec2 t = inTile * vTileRepeat;
+    vec2 w = mix(inTile, t - floor(t), step(1.5, vTileRepeat));
+    // sin clamp extra: en el borde del sprite el uv es EXACTAMENTE el del quad original. (o_-)
+    return tileAM.xy + w * tileAM.zw;
 }
 
 vec3 slopeNormal(vec2 inTile, float traceZ, vec3 viewDir, vec2 dcdx, vec2 dcdy) {
@@ -222,8 +239,9 @@ void main() {
     // POR QUE: el vertex los calcula (slot, rel, tres terminos...) pero el fragment los MULTIPLICA
     // por el albedo y el tinte, asi que el numero que se lee en la foto no es el que se midio. Con
     // esto se lee el valor tal cual (y se descarta el cutout, como el modo debug de siempre). (x_x)
+    vec2 uvG = orgUvGreedy(texCoord0);
     if (u_OrgField.w > 0.2 && u_OrgField.w < 0.3) {
-        if (texture(Sampler0, texCoord0).a < AlphaCutout) {
+        if (texture(Sampler0, uvG).a < AlphaCutout) {
             discard;
         }
         fragColor = vec4(vertexColor.rgb, 1.0);
@@ -235,15 +253,21 @@ void main() {
         // (`orgFieldMaskTerreno(worldPos)`) => instrumentaba otro camino y el dato mentia.
         // El tinte AZUL constante (puesto en el vertex) es el marcador de "este shader SI dibuja":
         // si se ve azul oscuro => el terreno dibuja y el campo devuelve 0.
-        if (texture(Sampler0, texCoord0).a < AlphaCutout) {
+        if (texture(Sampler0, uvG).a < AlphaCutout) {
             discard;
         }
         fragColor = vec4(vertexColor.rgb, 1.0);
         return;
     }
     if (CamilleActive < 0.5) {
-        vec4 texelColor = texture(Sampler0, texCoord0);
-    vec4 vanillaColor = texelColor * vertexColor;
+        // [DELTA] FASE A TAMIZ (2026-12-24): fract() en uvG rompe las derivadas implicitas
+        // en cada costura de tile; el gradiente real del muestreo es el del tile x rep.
+        // MEDIDO: textura normal 4,4% px distintos vs textureGrad 0,7%. (o_-)
+        vec4 texelColor = (vTileRepeat.x + vTileRepeat.y <= 2.5)
+                ? texture(Sampler0, uvG)
+                : textureGrad(Sampler0, uvG, dFdx(texCoord0) * vTileRepeat,
+                        dFdy(texCoord0) * vTileRepeat);
+        vec4 vanillaColor = texelColor * vertexColor;
         if (vanillaColor.a < AlphaCutout) {
             discard;
         }
@@ -334,8 +358,10 @@ void main() {
     if (dot(geoN, worldPos) > 0.0) {
         geoN = -geoN;
     }
-    vec2 duv1 = dFdx(texCoord0);
-    vec2 duv2 = dFdy(texCoord0);
+    // [DELTA] FASE A TAMIZ (2026-12-24): duv1/duv2 son del tile unico que estira
+    // texCoord0 sobre el quad; el gradiente real por tile lleva la repeticion. (o_-)
+    vec2 duv1 = dFdx(texCoord0) * vTileRepeat;
+    vec2 duv2 = dFdy(texCoord0) * vTileRepeat;
     vec3 dp2perp = cross(dp2, geoN);
     vec3 dp1perp = cross(geoN, dp1);
     vec3 T = dp2perp * duv1.x + dp1perp * duv2.x;
@@ -346,12 +372,16 @@ void main() {
     vec3 eyeDir = normalize(-worldPos);
     vec3 tV = vec3(dot(eyeDir, Tn), dot(eyeDir, Bn), dot(eyeDir, geoN));
 
-    vec2 uv = texCoord0;
+    vec2 uv = uvG;
     float pomDepth = 0.0;
     float traceZ = 1.0;
     bool axisAligned = max(max(abs(geoN.x), abs(geoN.y)), abs(geoN.z)) > 0.95;
     float pomActive = axisAligned ? (1.0 - smoothstep(24.0, 44.0, vertexDistance)) * u_OrgPom : 0.0;
-    float heightStart = texture(Sampler4, texCoord0).a;
+    // [DELTA] FASE A TAMIZ (2026-12-24): mismo motor de gradientes para el mapa de altura. (o_-)
+    float heightStart = (vTileRepeat.x + vTileRepeat.y <= 2.5)
+            ? texture(Sampler4, uvG).a
+            : textureGrad(Sampler4, uvG, dFdx(texCoord0) * vTileRepeat,
+                    dFdy(texCoord0) * vTileRepeat).a;
     float pomStrength = pomActive * (1.0 - pow(heightStart, 32.0));
 
     if (pomStrength > 0.01) {
@@ -364,7 +394,7 @@ void main() {
         vec2 deltaUV = P * layerDepth;
 
         float rayHeight = 1.0;
-        vec2 curTile = (texCoord0 - tileAM.xy) / max(tileAM.zw, vec2(1e-6));
+        vec2 curTile = (uvG - tileAM.xy) / max(tileAM.zw, vec2(1e-6));
         float surfH = textureGrad(Sampler4, tileWrap(curTile), duv1, duv2).a;
         for (int i = 0; i < LAYERS; i++) {
             if (surfH >= rayHeight) break;

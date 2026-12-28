@@ -164,8 +164,22 @@ public final class DepthSnapshot {
         return grid != null ? grid.camPos : null;
     }
 
+    /** [DELTA] CULLING 2.0 F3: edad en frames del Hi-Z publicado (0 = del frame inmediato). (o_-) */
+    public static int ageFrames() {
+        Grid grid = published;
+        if (grid == null || !grid.valid || grid.depth == null) {
+            return Integer.MAX_VALUE;
+        }
+        // [DELTA] CULLING 2.0 F3 (2026-12-20): edad REAL en frames. El anillo entrega el slot
+        // cuando su fence vuelve (framesNum de retraso) y el Hi-Z se horneo con la profundidad del
+        // frame anterior => retraso total = (frameCounter - grid.frame) + 1. (o_-)
+        long age = frameCounter - grid.frame;
+        return (int) Math.max(0L, age) + 1;
+    }
+
     private static Grid current() {
-        if (!Initializer.CONFIG.lodDepthSnapshot) {
+        if (!Initializer.CONFIG.lodDepthSnapshot
+                && !net.vulkanmod.render.culling.CullFlags.HIZ_PER_FRAME) {
             return null;
         }
         Grid grid = published;

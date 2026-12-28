@@ -19,6 +19,7 @@ import net.vulkanmod.render.chunk.build.task.ChunkTask;
 import net.vulkanmod.render.chunk.build.task.CompiledSection;
 import net.vulkanmod.render.chunk.build.task.SortTransparencyTask;
 import net.vulkanmod.render.chunk.graph.GraphDirections;
+import net.vulkanmod.render.chunk.graph.SectionGraphSolver;
 import net.vulkanmod.render.chunk.util.Util;
 import net.vulkanmod.render.vertex.TerrainRenderType;
 
@@ -29,16 +30,27 @@ import java.util.Set;
 public class RenderSection {
     static final Map<RenderSection, Set<BlockEntity>> globalBlockEntitiesMap = new Reference2ReferenceOpenHashMap<>();
 
-    private static final long FADE_DURATION_NANOS = 400_000_000L;
+    // [DELTA] LUMINA PERF (2026-12-21): la duracion y la conversion a ms son publicas para que el
+    // area y el kernel de tabla usen el MISMO numero (el shader declara FADE_MS = 400u; gate
+    // `FadeEnTablaTest`). (o_-)
+    public static final long FADE_DURATION_NANOS = 400_000_000L;
+    public static final int FADE_DURATION_MS = (int) (FADE_DURATION_NANOS / 1_000_000L);
     private static long lastFadeStartNanos = System.nanoTime() - FADE_DURATION_NANOS;
 
+    /** Milisegundos del reloj monotono en 32 bits (el kernel resta en unsigned). (o_-) */
+    public static int aMs(long nanos) {
+        return (int) Math.floorDiv(nanos, 1_000_000L);
+    }
+
     private ChunkArea chunkArea;
+    // [DELTA] CULLING 2.0 (2026-12-20): indice estable en SectionGrid.sections para el snapshot. (o_-)
+    public int gridIndex = -1;
     public byte frustumIndex;
-    public short lastFrame = -1;
+    public int lastFrame = -1; // [DELTA] CULLING 2.0 F1: int, no short. (o_-)
 
     // [DELTA] (2026-10-29) F3/F4: slot en la tabla de secciones del area (-1 si no esta). (o_o)
     private int tableSlot = -1;
-    private short lastFrame2 = -1;
+    private int lastFrame2 = -1;
 
     public byte adjDirs;
     public RenderSection
@@ -50,6 +62,47 @@ public class RenderSection {
 
     private boolean dirty = true;
     private boolean playerChanged;
+
+    // [DELTA] LUMINA PERF (2026-12-21): ESPEJO PLANO del estado volatil para el snapshot del grafo
+    // (ver `SectionGrid.graphVis`/`graphFlags`). `syncGraphMirror` se llama en cada setter que
+    // cambia uno de esos campos: una escritura en array por mutacion y el render thread deja de
+    // recorrer las 10.584 secciones cada frame. (o_-)
+    private long[] graphVis;
+    private byte[] graphFlags;
+    private int[] graphFrame;
+    private int graphIdx;
+
+    public void bindGraphMirror(long[] vis, byte[] flags, int[] frames, int idx) {
+        this.graphVis = vis;
+        this.graphFlags = flags;
+        this.graphFrame = frames;
+        this.graphIdx = idx;
+        syncGraphMirror();
+    }
+
+    private void syncGraphMirror() {
+        if (this.graphFlags == null) {
+            return;
+        }
+        byte f = 0;
+        if (this.compileStatus.compiledSection != CompiledSection.UNCOMPILED) {
+            f |= SectionGraphSolver.FLAG_COMPILED;
+        }
+        if (this.completelyEmpty) {
+            f |= SectionGraphSolver.FLAG_EMPTY;
+        }
+        if (this.containsBlockEntities) {
+            f |= SectionGraphSolver.FLAG_HAS_BE;
+        }
+        if (this.dirty) {
+            f |= SectionGraphSolver.FLAG_DIRTY;
+            if (this.playerChanged) {
+                f |= SectionGraphSolver.FLAG_DIRTY_PLAYER;
+            }
+        }
+        this.graphFlags[this.graphIdx] = f;
+        this.graphVis[this.graphIdx] = this.visibility;
+    }
 
     // [DELTA] (2026-10-29) Paso 6 (H3): desde cuando esta sucia. Arranca en CERO y solo se fija cuando
 // algo la invalida DESPUES de existir: si arrancara en el instante de construccion, las secciones
@@ -327,6 +380,7 @@ public class RenderSection {
     public void setNotDirty() {
         this.dirty = false;
         this.playerChanged = false;
+        syncGraphMirror(); // [DELTA] LUMINA PERF (2026-12-21) (o_-)
     }
 
     public boolean isDirty() {
@@ -360,6 +414,21 @@ public class RenderSection {
     public void markFadeStart(long now) {
         this.fadeStartNanos = now;
         lastFadeStartNanos = now;
+        // [DELTA] LUMINA PERF (2026-12-21): el fade entra en la TABLA (G1-bis). El area recuerda
+        // que tiene secciones desvaneciendose (para el pase de fade) y el registro guarda el
+        // instante en ms; el kernel calcula el alfa por frame sin que la CPU reescriba nada. (o_-)
+        ChunkArea area = this.chunkArea;
+        if (area != null) {
+            area.markFade(now);
+            int slot = tableSlot();
+            if (slot >= 0) {
+                SectionTable table = area.sectionTable();
+                int ms = aMs(now);
+                for (int type = 0; type < TerrainRenderType.VALUES.length; type++) {
+                    table.setFadeStartMs(slot, type, ms);
+                }
+            }
+        }
     }
 
     public int fadeAlpha127(long now) {
@@ -369,6 +438,11 @@ public class RenderSection {
         if (age <= 0)
             return 0;
         return (int) (age * 127L / FADE_DURATION_NANOS);
+    }
+
+    /** Instante de inicio del fade de ESTA seccion, en ms del reloj (para la tabla). (o_-) */
+    public int fadeStartMs() {
+        return aMs(this.fadeStartNanos);
     }
 
     public static boolean anyFading(long now) {
@@ -432,6 +506,14 @@ public class RenderSection {
         table.setFirstIndex(slot, type, params.commandFirstIndex());
         table.setVertexOffset(slot, type, params.commandVertexOffset());
         table.setFirstInstance(slot, type, params.commandFirstInstance());
+        // [DELTA] LUMINA PERF (2026-12-21): el espejo tambien lleva el instante de fade (ms) para que
+        // una reconstruccion a mitad de fade no lo pierda. (o_-)
+        table.setFadeStartMs(slot, type, fadeStartMs());
+        if (params.indexCount() > 0) {
+            table.orFlags(slot, type, SectionTable.FLAG_HAS_GEOMETRY);
+        } else {
+            table.clearFlags(slot, type, SectionTable.FLAG_HAS_GEOMETRY);
+        }
     }
     /**
      * [DELTA] (2026-10-29) Marca en la TABLA si la seccion tiene geometria. Es el campo que el cull
@@ -444,12 +526,17 @@ public class RenderSection {
         if (this.chunkArea == null || slot < 0)
             return;
 
-        int type = 0; // el registro por tipo se rellena en F4; aqui la bandera es por seccion
-
-        if (hasGeometry)
-            this.chunkArea.sectionTable().orFlags(slot, type, SectionTable.FLAG_HAS_GEOMETRY);
-        else
-            this.chunkArea.sectionTable().clearFlags(slot, type, SectionTable.FLAG_HAS_GEOMETRY);
+        // [DELTA] CULLING 2.0 F3 (2026-12-20): POR TIPO, no solo type=0. El fallo "F4-B borra el
+        // opaco" era esta bandera: con uniqueOpaqueLayer el opaco queda en CUTOUT_MIPPED y el
+        // kernel lee flags de SU tipo. (o_o)
+        SectionTable table = this.chunkArea.sectionTable();
+        for (int type = 0; type < TerrainRenderType.VALUES.length; type++) {
+            boolean conGeometria = hasGeometry && this.drawParametersArray[type].indexCount() > 0;
+            if (conGeometria)
+                table.orFlags(slot, type, SectionTable.FLAG_HAS_GEOMETRY);
+            else
+                table.clearFlags(slot, type, SectionTable.FLAG_HAS_GEOMETRY);
+        }
     }
 
     /**
@@ -488,14 +575,17 @@ public class RenderSection {
 
     public void setVisibility(long visibility) {
         this.visibility = visibility;
+        syncGraphMirror(); // [DELTA] LUMINA PERF (2026-12-21) (o_-)
     }
 
     public void setCompletelyEmpty(boolean b) {
         this.completelyEmpty = b;
+        syncGraphMirror(); // [DELTA] LUMINA PERF (2026-12-21) (o_-)
     }
 
     public void setContainsBlockEntities(boolean b) {
         this.containsBlockEntities = b;
+        syncGraphMirror(); // [DELTA] LUMINA PERF (2026-12-21) (o_-)
     }
 
     public void setReflective(boolean b) {
@@ -511,6 +601,17 @@ public class RenderSection {
     }
 
     public byte getVisibilityDirs() {
+        // [DELTA] CULLING 2.0 F1 (2026-12-20): seccion SIN DATO = todas las caras. Una seccion
+        // recien reseteada (UNCOMPILED) tiene visibility=0 y era indistinguible de una maciza:
+        // el BFS cortaba la traversada y lo de atras desaparecia hasta el rebuild. (o_O)
+        if (net.vulkanmod.render.culling.CullFlags.UNKNOWN_OPEN && !this.isCompiled()) {
+            return (byte) 0xFF;
+        }
+        // Nodo inicial (source bit 7): el viejo initFirstNode ensuciaba visibility con filas 6/7.
+        // Ahora ese caso se resuelve aqui, sin mutar el dato de la seccion. (o_-)
+        if ((this.sourceDirs & 0x80) != 0) {
+            return (byte) 0xFF;
+        }
         // [DELTA] (2026-10-29) H5: UNION de las conexiones de TODAS las direcciones de entrada, no
         // solo la ultima (`mainDir`). El dato ya estaba en la seccion (el long de 8x8 que produce el
         // VisGraph del mesher) y `sourceDirs` ya acumulaba por donde la alcanzaron; lo que faltaba
@@ -581,6 +682,14 @@ public class RenderSection {
     }
 
     private void reset() {
+        // [DELTA] CULLING 2.0 F2 (2026-12-20): un bump por seccion reseteada CON geometria real,
+        // no cinco (uno por tipo) aunque estuviera vacia. (o_-)
+        boolean habiaGeometria = this.compileStatus.compiledSection != CompiledSection.UNCOMPILED;
+        for (TerrainRenderType r : TerrainRenderType.VALUES) {
+            if (this.drawParametersArray[r.ordinal()].indexCount() > 0) {
+                habiaGeometria = true;
+            }
+        }
         this.clearGlobalBlockEntities();
         this.cancelTasks();
         this.compileStatus.compiledSection = CompiledSection.UNCOMPILED;
@@ -588,8 +697,13 @@ public class RenderSection {
         this.dirty = true;
         this.visibility = 0;
         this.completelyEmpty = true;
+        syncGraphMirror(); // [DELTA] LUMINA PERF (2026-12-21): estado volatil reseteado. (o_-)
 
         this.resetDrawParameters();
+        if (habiaGeometria) {
+            net.vulkanmod.render.chunk.WorldRenderer.bumpGeometryVersion();
+        }
+        net.vulkanmod.render.culling.CullProbe.reset();
     }
 
     private void clearGlobalBlockEntities() {
@@ -613,6 +727,7 @@ public class RenderSection {
 
         this.playerChanged = playerChanged || this.dirty && this.playerChanged;
         this.dirty = true;
+        syncGraphMirror(); // [DELTA] LUMINA PERF (2026-12-21) (o_-)
         // [DELTA] LUMINA PERF (2026-12-03): el renderer clasico puede no existir si el camino
         // activo es Organellium (`OrganelliumWorldRenderer`). Sin la guarda, marcar una seccion
         // desde el camino nuevo reventaba con NPE. (o_-)
@@ -629,26 +744,36 @@ public class RenderSection {
 
     public void setCompiledSection(CompiledSection compiledSection) {
         this.compileStatus.compiledSection = compiledSection;
+        syncGraphMirror(); // [DELTA] LUMINA PERF (2026-12-21) (o_-)
 
         // [DELTA] (2026-10-29) F3/F4: la tabla se entera de que hay geometria. (o_o)
         this.publishGeometry(compiledSection != null && !compiledSection.isCompletelyEmpty);
     }
 
-    public boolean setLastFrame(short i) {
+    public boolean setLastFrame(int i) {
+        if (this.graphFrame != null) {
+            int idx = this.graphIdx;
+            boolean alreadySet = this.graphFrame[idx] == i;
+            this.graphFrame[idx] = i;
+            return alreadySet;
+        }
         boolean alreadySet = i == this.lastFrame;
         if (!alreadySet)
             this.lastFrame = i;
         return alreadySet;
     }
 
-    public boolean setLastFrame2(short i) {
+    public boolean setLastFrame2(int i) {
         boolean alreadySet = i == this.lastFrame2;
         if (!alreadySet)
             this.lastFrame2 = i;
         return alreadySet;
     }
 
-    public short getLastFrame() {
+    public int getLastFrame() {
+        if (this.graphFrame != null) {
+            return this.graphFrame[this.graphIdx];
+        }
         return this.lastFrame;
     }
 

@@ -24,10 +24,15 @@ layout (location = 1) out float vViewDist;
 layout (location = 2) flat out vec4 vSpriteRect;
 layout (location = 3) smooth out vec2 vTileUV;
 layout (location = 4) out vec3 vWorldPos;
+// [DELTA] MERMA (2026-12-24) APARICION: alpha de aparicion por celda (0 = opaca sin animacion).
+layout (location = 5) flat out float vFadeIn;
 
 void main() {
     vec3 modelOffset = ExternalLodModelOffsetAndYOffset.xyz + ExternalLodCellOrigins[gl_InstanceIndex].xyz;
     float worldYOffset = ExternalLodModelOffsetAndYOffset.w;
+    // Camino indirecto: w de CellOrigins; directo (sin instancias): w del push constant. (o_-)
+    float orgFadePush = ExternalLodModelOffsetAndYOffset.w;
+    vFadeIn = orgFadePush > 0.0 ? orgFadePush : ExternalLodCellOrigins[gl_InstanceIndex].w;
     float microOffset = ExternalLodRenderParams.x;
     bool isWhiteWorld = ExternalLodRenderParams.z != 0.0;
 

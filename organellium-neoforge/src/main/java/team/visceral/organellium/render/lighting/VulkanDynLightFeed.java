@@ -13,6 +13,7 @@ import org.apache.logging.log4j.Logger;
 import team.visceral.organellium.Organellium;
 import team.visceral.organellium.render.chunk.DynLightSource;
 import team.visceral.organellium.render.chunk.DynLightState;
+import team.visceral.organellium.render.sonda.FasesFrame;
 
 /**
  * [DELTA] L2-Vulkan (2026-10-19): alimenta la luz dinamica/coloreada en el backend <b>Vulkan</b>.
@@ -54,8 +55,24 @@ public final class VulkanDynLightFeed {
 
     @SubscribeEvent
     public static void onRenderLevelStage(RenderLevelStageEvent event) {
+        // [DELTA] LUMINA PERF (2026-12-21): marca de la sonda `[fases]` en cada etapa (este handler
+        // recibe todas; abajo se filtra AFTER_SKY para el trabajo). (o_-)
+        if (FasesFrame.ON && VULKAN) {
+            FasesFrame.etapa(event.getStage());
+        }
         if (!VULKAN || event.getStage() != RenderLevelStageEvent.Stage.AFTER_SKY) {
             return;
+        }
+        // [DELTA] DISECCION (2026-12-20): marca de TARJETA al entrar y salir de este hook. La entrada
+        // separa "antes del campo" (cielo + comienzo del pase) del hook entero; la salida cierra la
+        // fase `campo` de la GPU (ver `FrameTimer.M_PRE_CAMPO` / `M_SKY_FIN`). (o_-)
+        net.vulkanmod.vulkan.FrameTimer ft = net.vulkanmod.vulkan.FrameTimer.instance();
+        if (ft != null) {
+            org.lwjgl.vulkan.VkCommandBuffer cb0 = net.vulkanmod.vulkan.Renderer.getCommandBuffer();
+            if (cb0 != null) {
+                ft.cmdMarca(cb0, net.vulkanmod.vulkan.Renderer.getCurrentFrame(),
+                        net.vulkanmod.vulkan.FrameTimer.M_PRE_CAMPO);
+            }
         }
         // [DELTA] (2026-11-14) EL MEDIDOR DE FRAME, AQUI PORQUE ESTE PUNTO CORRE UNA VEZ POR FRAME (el
         // propio javadoc de la clase lo dice) y `OrganelliumField.tick` ya cuelga de aqui: el
@@ -65,9 +82,15 @@ public final class VulkanDynLightFeed {
         if (team.visceral.organellium.render.sonda.Perfil.ON) {
             team.visceral.organellium.render.sonda.Perfil.frame();
         }
+        // [DELTA] DISECCION (2026-12-20): el hook entero como pieza de TOPE del CPU (ver `Perfil.HOOK`).
+        // El reloj se toma DESPUES de `Perfil.frame()` para no caer en el reinicio de `ACUM`. (o_-)
+        long tHook = team.visceral.organellium.render.sonda.Perfil.t();
 
+        // [DELTA] DISECCION (2026-12-20): DynLightSource.update + DynLightUniforms.update. (o_-)
+        long tDyn = MedidorCampo.t();
         float[] dyn = DynLightSource.update(event.getModelViewMatrix());
         DynLightUniforms.update();
+        MedidorCampo.suma(MedidorCampo.DYN, tDyn);
 
         // [DELTA] P2 (2026-10-20): LA CAMARA, UNA SOLA VEZ Y AL PRINCIPIO.
         //
@@ -92,6 +115,7 @@ public final class VulkanDynLightFeed {
         // buffer de profundidad. Con la del evento el FOV sale de 5 grados (medido por el bloom,
         // landmine 206). Sin esto `FrustumCampo.activo` era false SIEMPRE y la puerta "no hornear
         // lo que no se ve" no existia. (x_x)
+        long tFrustum = MedidorCampo.t();
         try {
             java.nio.FloatBuffer pf = net.vulkanmod.vulkan.VRenderSystem.projectionMatrix.buffer
                     .asFloatBuffer();
@@ -105,11 +129,15 @@ public final class VulkanDynLightFeed {
             // que es el defecto seguro (parches nunca, trabajo de mas si).
             FrustumCampo.limpiar();
         }
+        MedidorCampo.suma(MedidorCampo.FRUSTUM, tFrustum);
 
         // [DELTA] L1 (2026-10-19): la grilla de ocupacion -> GPU (refresco incremental + subida), y
         // con el flag de sonda, el compute que la LEE y compara el checksum. Va en el MISMO hook que
         // el feed de luz dinamica porque ya esta resuelto: una vez por frame, antes del terreno.
+        long tOcupacion = team.visceral.organellium.render.sonda.Perfil.t();
         VoxelOccupancyProbe.tick(net.vulkanmod.vulkan.Renderer.getCommandBuffer());
+        team.visceral.organellium.render.sonda.Perfil.suma(
+                team.visceral.organellium.render.sonda.Perfil.OCUPACION, tOcupacion);
 
         // [DELTA] C1 (2026-10-19): EL CAMPO DE IRRADIANCIA (el reemplazo del lightmap). Va aca por lo
         // mismo: una vez por frame, antes de dibujar el terreno. Hoy hornea con un emisor sintetico
@@ -135,7 +163,9 @@ public final class VulkanDynLightFeed {
         // la deja en GENERAL (lo necesita tambien la sonda, que es otro compute) y el fragment la lee
         // como sampler => tiene que estar en SHADER_READ_ONLY_OPTIMAL, que es lo que el vendor espera
         // cuando la bindea (`Pipeline.DescriptorSets.needsUpdate` -> `image.readOnlyLayout()`).
+        long tPublicar = MedidorCampo.t();
         OrganelliumField.publishToShaders(net.vulkanmod.vulkan.Renderer.getCommandBuffer());
+        MedidorCampo.suma(MedidorCampo.PUBLICAR, tPublicar);
 
         // [DELTA] LUMINA (2026-12-01): CERRAR EL MEDIDOR DEL CAMPO. Va AQUI porque este hook corre
         // una vez por frame y ya han pasado los dos ticks (`VoxelOccupancyProbe` y
@@ -155,6 +185,7 @@ public final class VulkanDynLightFeed {
         // (una vez por frame, antes de dibujar el terreno) y NO en el pase de sombras: el pase corre
         // en FRAME_START (antes del render pass principal) y anidar render passes es ilegal en Vulkan.
         // Las imagenes son POR FRAME (`Renderer.getCurrentFrame()`) => hay que re-bindearlas aqui.
+        long tSun = MedidorCampo.t();
         SunShadow.bindCascades();
 
         // [DELTA] F-SUN (2026-10-19): la CASCADA del sol necesita la POSICION DE LA CAMARA y la
@@ -171,17 +202,20 @@ public final class VulkanDynLightFeed {
             net.vulkanmod.vulkan.VRenderSystem.captureCameraPos(camX, camY, camZ);
             net.vulkanmod.vulkan.VRenderSystem.captureSunDir();
         }
+        MedidorCampo.suma(MedidorCampo.SUN, tSun);
 
         // [DELTA] C2 (2026-10-19): el ORIGEN de la caja del campo, RELATIVO A LA CAMARA. Mismo patron y
         // mismo motivo que la grilla: `worldPos` del fragment ya es relativo a la camara, asi que la resta
         // contra el origen de mundo se hace en la CPU (una resta por frame) y no en el shader.
         // [DELTA] P2: la camara es la misma que se leyo al principio.
         if (mc != null && mc.gameRenderer != null) {
+            long tOrigen = MedidorCampo.t();
             OrganelliumField.setOrigin(
                     VoxelOccupancyBuffer.originSx() * 16.0,
                     VoxelOccupancyBuffer.originSy() * 16.0,
                     VoxelOccupancyBuffer.originSz() * 16.0,
-                    camX, camY, camZ, OrganelliumField.SAMPLE);
+                    camX, camY, camZ, OrganelliumField.muestreoActivo());
+            MedidorCampo.suma(MedidorCampo.ORIGEN, tOrigen);
         }
 
         if (!tracedActive && dyn[3] > 0.0f) {
@@ -202,5 +236,17 @@ public final class VulkanDynLightFeed {
                     DynLightCandidates.count(),
                     mc.level == null ? "?" : mc.level.dimension().location());
         }
+        // [DELTA] DISECCION (2026-12-20): cierra la pieza CPU del hook entero y la fase GPU de AFTER_SKY.
+        team.visceral.organellium.render.sonda.Perfil.suma(
+                team.visceral.organellium.render.sonda.Perfil.HOOK, tHook);
+        if (ft != null) {
+            org.lwjgl.vulkan.VkCommandBuffer cb1 = net.vulkanmod.vulkan.Renderer.getCommandBuffer();
+            if (cb1 != null) {
+                ft.cmdMarca(cb1, net.vulkanmod.vulkan.Renderer.getCurrentFrame(),
+                        net.vulkanmod.vulkan.FrameTimer.M_SKY_FIN);
+            }
+        }
+        // [DELTA] LUMINA PERF (2026-12-21): cierre del tramo `hook_lumina` de la sonda `[fases]`. (o_-)
+        FasesFrame.marca(FasesFrame.HOOK_FIN);
     }
 }

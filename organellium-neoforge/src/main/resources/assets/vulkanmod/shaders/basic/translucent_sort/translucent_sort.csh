@@ -103,7 +103,17 @@ vec3 quadCenter(uint quad) {
         uint wordBase = (baseVertex + quad * 4u + v) * stride;
         vec3 p;
 
-        if (flags.x != 0u) {
+        if (flags.x == 2u) {
+            // [DELTA] TAMIZ T3 VERTICE16 (2026-12-25): posicion 12 bits c/u (1/128 de bloque).
+            // Misma cuenta que `TranslucentSortVulkan.captureFromBuffer` (v16) y `Vertice16`. (o_-)
+            uint w0 = vdata[wordBase];
+            uint w1 = vdata[wordBase + 1u];
+            float qx = float(w0 & 0xFFFu);
+            float qy = float((w0 >> 12u) & 0xFFFu);
+            float qz = float(((w0 >> 24u) & 0xFFu) | ((w1 & 0xFu) << 8u));
+
+            p = vec3(qx, qy, qz) * origin.w + posOffset;
+        } else if (flags.x != 0u) {
             // Comprimido: 3 shorts a partir del primer uint (x e y en el uint 0, z en el 1). (o_o)
             uint w0 = vdata[wordBase];
             uint w1 = vdata[wordBase + 1u];

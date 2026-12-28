@@ -36,6 +36,7 @@ public class TerrainBufferBuilder {
     protected VertexBuilder vertexBuilder;
 
     private final int materialSlotOffset;
+    private final boolean v16;
     private int currentMaterialId;
     private float currentMidU;
     private float currentMidV;
@@ -47,9 +48,12 @@ public class TerrainBufferBuilder {
         this.capacity = size;
 
         this.format = pipelineManager.TERRAIN_VERTEX_FORMAT;
-        this.vertexBuilder = pipelineManager.TERRAIN_VERTEX_FORMAT == CustomVertexFormat.COMPRESSED_TERRAIN
-                ? new VertexBuilder.CompressedVertexBuilder() : new VertexBuilder.DefaultVertexBuilder();
-        this.materialSlotOffset = pipelineManager.TERRAIN_VERTEX_FORMAT == CustomVertexFormat.COMPRESSED_TERRAIN ? 16 : -1;
+        this.v16 = this.format == CustomVertexFormat.COMPRESSED_TERRAIN16;
+        this.vertexBuilder = this.format == CustomVertexFormat.COMPRESSED_TERRAIN
+                ? new VertexBuilder.CompressedVertexBuilder()
+                : (this.v16 ? new VertexBuilder.CompressedVertex16Builder()
+                : new VertexBuilder.DefaultVertexBuilder());
+        this.materialSlotOffset = this.format == CustomVertexFormat.COMPRESSED_TERRAIN ? 16 : -1;
     }
 
     public void ensureCapacity() {
@@ -206,12 +210,29 @@ public class TerrainBufferBuilder {
     }
 
     public void endVertex() {
-        this.nextElementByte += this.vertexBuilder.getStride();
+        this.nextElementByte += this.v16 ? 16 : this.vertexBuilder.getStride();
         ++this.vertexCount;
     }
 
     public void vertex(float x, float y, float z, int color, float u, float v, int light, int packedNormal) {
         final long ptr = this.bufferPtr + this.nextElementByte;
+
+        if (this.v16) {
+            // [DELTA] TAMIZ T3 VERTICE16 (2026-12-25): un solo pack de 16 B con todo el vertice
+            // (posicion 1/128, luz/ola nibbles, RGB565, UV0 12b, mid 10b, material y greedy off).
+            // Los quad greedy (`GreedySeccion`) no se aplican a este formato aun. (o_-)
+            int block = (light >>> 4) & 0xF;
+            int sky = (light >>> 20) & 0xF;
+            int wave = light & 0xF;
+            int height = (light >>> 16) & 0xF;
+            team.visceral.organellium.render.chunk.Vertice16.packTo(ptr, x, y, z, block, sky,
+                    wave, height, color, u, v, this.currentMidU, this.currentMidV,
+                    this.currentMaterialId, false, 1, 1);
+            this.endVertex();
+
+            return;
+        }
+
         this.vertexBuilder.vertex(ptr, x, y, z, color, u, v, light, packedNormal);
         if (this.materialSlotOffset >= 0) {
             int midU = Math.round(this.currentMidU * 4095.0f);
@@ -226,6 +247,40 @@ public class TerrainBufferBuilder {
 
     public void setBlockAttributes(BlockState blockState) {
         this.currentMaterialId = MaterialRegistry.materialId(blockState);
+    }
+
+    /**
+     * [DELTA] FASE A TAMIZ (2026-12-24): pasada GREEDY sobre la capa ya emitida (solo formato
+     * comprimido, solo capas opacas: sin orden de translucido ni sorting pendiente). Funde quads
+     * coplanares identicos y deja la marca de repeticion en UV2; la nodo-imposicion en el
+     * shader (terrain.vsh/fsh) repite la textura. Flag OFF por defecto. (o_-)
+     */
+    public void aplicarGreedy() {
+        if (!net.vulkanmod.render.chunk.build.GreedySeccion.ACTIVO) {
+            return;
+        }
+        if (this.needsSorting || this.indexOnly || this.vertexCount < 8) {
+            return;
+        }
+        if (this.v16) {
+            // [DELTA] TAMIZ T3 VERTICE16 (2026-12-25): misma pasada greedy sobre los 4 uints del
+            // formato de 16 B (misma politica; el greedy de 20 B no se aplica a este buffer). (o_-)
+            if (this.vertexBuilder.getStride() != net.vulkanmod.render.chunk.build.GreedySeccion16.VERTS) {
+                return;
+            }
+            this.vertexCount = net.vulkanmod.render.chunk.build.GreedySeccion16
+                    .reescribir(this.bufferPtr, this.vertexCount);
+            this.nextElementByte = this.vertexCount
+                    * net.vulkanmod.render.chunk.build.GreedySeccion16.VERTS;
+            return;
+        }
+        if (this.vertexBuilder.getStride() != net.vulkanmod.render.chunk.build.GreedySeccion.VERTS) {
+            return;
+        }
+        this.vertexCount = net.vulkanmod.render.chunk.build.GreedySeccion
+                .reescribir(this.bufferPtr, this.vertexCount);
+        this.nextElementByte = this.vertexCount
+                * net.vulkanmod.render.chunk.build.GreedySeccion.VERTS;
     }
 
     public void setQuadMidUV(float u, float v) {

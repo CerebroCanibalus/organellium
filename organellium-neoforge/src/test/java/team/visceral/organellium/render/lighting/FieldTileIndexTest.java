@@ -55,10 +55,17 @@ class FieldTileIndexTest {
 
         // El vertex usa los nombres del include de LECTURA (ls = indice dentro de la seccion).
         String read = leer(READ);
-        assertEquals(1, contar(read, "TILE_W +"),
-                READ + ": tiene que haber UNA sola linea de texel");
-        assertTrue(read.contains("ls.y * FIELD_LATTICE + ls.x"),
-                READ + ": el texel tiene que ser `ls.y * FIELD_LATTICE + ls.x`");
+        // [DELTA] LUMINA PERF (2026-12-21): ahora hay DOS consumidores en el include de lectura: el
+        // camino de 8 taps (`fieldSample`) y el de 1 texel del atlas de ESQUINAS (`orgCampoTerreno`).
+        // Los dos tienen que usar la MISMA formula. (o_-)
+        assertEquals(2, contar(read, "TILE_W +"),
+                READ + ": tienen que ser las DOS lineas de texel (8 taps y esquina)");
+        for (String linea : read.split("\n")) {
+            if (linea.contains("TILE_W +")) {
+                assertTrue(linea.contains("ls.y * FIELD_LATTICE + ls.x"),
+                        READ + ": el texel tiene que ser `ls.y * FIELD_LATTICE + ls.x`: " + linea.trim());
+            }
+        }
     }
 
     /**

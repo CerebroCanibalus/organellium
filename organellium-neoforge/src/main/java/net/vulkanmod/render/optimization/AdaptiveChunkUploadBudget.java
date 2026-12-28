@@ -41,7 +41,13 @@ public final class AdaptiveChunkUploadBudget {
 
     /** Con esta cola, el drenaje va al maximo permitido y el reloj manda. (^-^) */
     private static final int BACKLOG_TRIGGER_UPLOADS = 48;
-    private static final int MAX_UPLOADS_PER_FRAME = 16;
+    // [DELTA] FASE A TAMIZ (2026-12-24): el techo de 16/frame estrangulaba en atraso (el reloj de
+    // 8 ms sobraba: cada subida cuesta ~0,1 ms). Medido en el humo: `[pipe] n=1408/s` con
+    // `uploads=16 deadline_ms=8.0 pendientes=128`: manda el CONTEO, no el reloj, y los workers se
+    // paran contra el tope de 128 resultados. Se sube el techo del regimen de atraso a 48: el
+    // reloj (`uploadTimeBudgetNanos`) sigue siendo el gobernador y el conteo es solo techo. Sin
+    // atraso sigue mandando el valor configurado. (o_-)
+    private static final int MAX_UPLOADS_PER_FRAME = 48;
 
     /** Techo del presupuesto de reconstruccion (armar region cuesta ~90 us medidos en [region]). */
     private static final int MAX_REBUILD_SCHEDULES = 48;
